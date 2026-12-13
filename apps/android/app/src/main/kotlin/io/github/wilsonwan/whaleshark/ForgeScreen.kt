@@ -109,6 +109,8 @@ internal fun ForgeScreen(
             Action("Refresh", "forge-refresh", online && Part.ACCOUNT !in view.busy, store::refresh)
         }
         ForgeStatus(store, view, Part.ACCOUNT, online)
+        ForgeActions(store, view) { active() && nav.store === store }
+        if (view.form != null) return@Column
         val list: @Composable () -> Unit = { ForgeList(nav, store, view, enabled) }
         if (view.item == null) list()
         else

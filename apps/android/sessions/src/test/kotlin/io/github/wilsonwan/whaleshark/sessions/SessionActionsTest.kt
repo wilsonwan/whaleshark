@@ -36,6 +36,14 @@ import org.junit.Test
 
 class SessionActionsTest {
     @Test
+    fun forgeAdviceIsCleanAndMarkedOnlyWhenCut() {
+        val max = "🐳".repeat(4000)
+        assertEquals(max, forgeMessage(max))
+        assertEquals("🐳".repeat(3999) + "…", forgeMessage(max + "x"))
+        assertEquals("??a?b?", forgeMessage("\u0001\uD800a\uDC00b\n"))
+    }
+
+    @Test
     fun composerReadsBindTheConnectionAndBoundFailures() = runTest {
         val machine = fake()
         val actions = testActions(machine)
@@ -98,7 +106,7 @@ class SessionActionsTest {
                 send("s", "hello")
             }
         assertTrue(result is Failure)
-        assertNull(actions.write(first) { error("The original connection has ended") })
+        assertNull(actions.write<Unit>(first) { error("The original connection has ended") })
         assertTrue(machine.calls("sessions.send").isEmpty())
     }
 
@@ -107,7 +115,7 @@ class SessionActionsTest {
         val machine = fake()
         val actions = testActions(machine)
         val other = (machine.state.value as MachineState.Connected).copy()
-        assertNull(actions.write(other) { error("Wrong connection") })
+        assertNull(actions.write<Unit>(other) { error("Wrong connection") })
     }
 
     @Test
@@ -149,7 +157,7 @@ class SessionActionsTest {
                 is StartResult.Refused
         )
         assertTrue(machine.calls("sessions.start").isEmpty())
-        actions.write(source) {
+        actions.write<Unit>(source) {
             assertTrue(send("s", "", Delivery.QUEUE, listOf(image, image)) is Failure)
             assertTrue(send("s", "🌊".repeat(100001), Delivery.STEER, listOf(image)) is Failure)
             assertTrue(send("s", "ok", attachments = listOf(image.copy(size = 5242881))) is Failure)
@@ -444,5 +452,47 @@ class SessionActionsTest {
             testActions(machine).start("p", "fake", "hello", mode = null) as StartResult.Started
         assertNull(result.sendFailure)
         assertFalse("mode" in machine.calls("sessions.start").single())
+    }
+
+    @Test
+    fun closedAndFullConnectionsRefuseBeforeDispatch() = runTest {
+        val machine = fake()
+        val source = machine.state.value as MachineState.Connected
+        val frames = mutableListOf<ByteArray>()
+        val client =
+            io.github.wilsonwan.whaleshark.protocol.ClientConnection({ frames.add(it) }, "1")
+        client.open()
+        client.streamClosed()
+        frames.clear()
+        val destination =
+            io.github.wilsonwan.whaleshark.protocol.ForgeDestination(
+                "p",
+                io.github.wilsonwan.whaleshark.protocol.ForgeRepository("github", "o", "r"),
+                "me",
+            )
+        for (full in listOf(false, true)) {
+            var bound = false
+            val actions =
+                testActions(
+                    object : MachineLink by machine {
+                        override suspend fun callOn(
+                            connection: MachineState.Connected,
+                            method: String,
+                            params: JsonObject,
+                        ): JsonObject {
+                            assertSame(source, connection)
+                            bound = true
+                            if (full) throw CallException(CallFailure.TooManyWaiting)
+                            return client.call(method, params)
+                        }
+                    }
+                )
+            val failure =
+                actions.write(source) { forgeWrite(destination.comment(41, "One")) } as Failure
+            assertTrue(bound)
+            assertTrue(frames.isEmpty())
+            assertFalse(failure.replyLost)
+            assertTrue(failure.message.startsWith(if (full) "Too many calls" else "Not connected"))
+        }
     }
 }

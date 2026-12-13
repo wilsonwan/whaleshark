@@ -171,6 +171,17 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                ForgeWrites.createIssue,
+                ForgeWrites.editIssue,
+                ForgeWrites.setIssueState,
+                ForgeWrites.addComment,
+                ForgeWrites.setLabels,
+                ForgeWrites.setAssignees,
+                ForgeWrites.setMilestone,
+                ForgeWrites.addSubIssue,
+                ForgeWrites.removeSubIssue,
+                ForgeWrites.rerunRun,
+                ForgeWrites.cancelRun,
                 Forge.account,
                 Forge.issues,
                 Forge.pullRequests,

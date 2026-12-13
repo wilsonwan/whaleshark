@@ -47,7 +47,8 @@ sealed interface CallFailure {
     data object TooManyWaiting : CallFailure
 }
 
-class CallException(val failure: CallFailure) : Exception(failure.toString())
+class CallException(val failure: CallFailure, val sent: Boolean = true) :
+    Exception(failure.toString())
 
 sealed interface KnownEvent {
     data class NotificationSent(val sent: SentNotification) : KnownEvent
@@ -166,7 +167,7 @@ class ClientConnection(
                 }
             }
         when (sent) {
-            is CallFailure -> continuation.resumeWithException(CallException(sent))
+            is CallFailure -> continuation.resumeWithException(CallException(sent, sent = false))
             is Long ->
                 continuation.invokeOnCancellation {
                     synchronized(lock) { waiting.remove(sent) }

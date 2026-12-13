@@ -1,5 +1,6 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
+  forgeCommentFooter,
   eventExamples,
   maxStreamControlBody,
   maxStreamDataBody,
@@ -279,6 +280,7 @@ export function exportText(source: ExportSource = packageSource): string {
     if (count === 0) throw new Error(`${name} has no examples`);
   }
   const text = JSON.stringify({
+    forgeCommentFooter,
     protocolMajor: source.protocolMajor,
     limits: source.limits,
     sessionStates: source.sessionStates,

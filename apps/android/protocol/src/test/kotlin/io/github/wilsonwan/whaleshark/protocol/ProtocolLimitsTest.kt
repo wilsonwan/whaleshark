@@ -11,6 +11,7 @@ class ProtocolLimitsTest {
     fun everyLimitEqualsTheExportedOne() {
         val exported = ExportedExamples.table("limits").mapValues { it.value.jsonPrimitive.long }
         assertEquals(exported, kotlinLimits())
+        assertEquals(ExportedExamples.root.str("forgeCommentFooter"), FORGE_FOOTER)
     }
 
     @Test

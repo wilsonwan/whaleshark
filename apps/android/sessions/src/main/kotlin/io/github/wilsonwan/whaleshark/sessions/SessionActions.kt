@@ -7,6 +7,8 @@ import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.ForgeChange
+import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
@@ -77,7 +79,7 @@ class SessionActions(
 ) {
     suspend fun <T> forge(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =
         withContext(dispatcher) {
-            require(call.method.name.startsWith("forge."))
+            require(call.method.name.startsWith("forge.") && call.method !in ForgeWrites.methods)
             if (!eligible() || client.online !== connection) client.disconnected()
             else
                 kotlinx.coroutines.withTimeoutOrNull(
@@ -318,15 +320,20 @@ class SessionActions(
     }
 
     /** Runs [action] on the session worker. A null result means no call was sent. */
-    suspend fun write(
+    suspend fun <T> write(
         connection: Connected,
-        action: suspend Writes.() -> SessionResult<Unit>?,
-    ): SessionResult<Unit>? =
+        action: suspend Writes.() -> SessionResult<T>?,
+    ): SessionResult<T>? =
         withContext(dispatcher) {
             if (connection === client.online) Writes(connection).action() else null
         }
 
     inner class Writes internal constructor(private val connection: Connected) {
+        suspend fun <T : ForgeChange> forgeWrite(call: SessionCall<T>): SessionResult<T> =
+            kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                client.call(call, writeOn = connection)
+            } ?: Failure("The forge request timed out.", replyLost = true)
+
         suspend fun send(
             session: String,
             text: String,

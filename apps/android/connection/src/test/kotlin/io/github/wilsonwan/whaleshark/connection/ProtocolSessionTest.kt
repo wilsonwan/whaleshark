@@ -138,4 +138,21 @@ class ProtocolSessionTest {
         reading.release()
         assertEquals("The server is stopping", end.await().message)
     }
+
+    @Test
+    fun endedSessionRefusesBeforeQueueingCall() = runTest {
+        val server = ScriptedServer()
+        val link = FakeSshLink(server)
+        val carrier = AttachCarrier(backgroundScope, link, link, "desk", AttachLimits()) {}
+        val session = ProtocolSession(carrier, "desk", "1")
+        carrier.start(ByteArray(0))
+        link.server.greet()
+        backgroundScope.launch { session.read(MutableSharedFlow()) }
+        assertNotNull(session.start(DirectoryStore(backgroundScope)))
+        session.end(SessionEnd.Ended("Ended"))
+        val before = server.received.size
+        val failure = runCatching { session.call("ping", JsonObject(emptyMap())) }.exceptionOrNull()
+        assertEquals(NotConnectedException::class.java, failure?.javaClass)
+        assertEquals(before, server.received.size)
+    }
 }

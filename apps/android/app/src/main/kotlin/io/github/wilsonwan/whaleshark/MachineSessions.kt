@@ -91,6 +91,7 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
+                drafts.forge.retire(link)
                 archives.observe()
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()
@@ -174,6 +175,8 @@ internal class MachineSessions(
     }
 
     fun cancel() {
+        forge.close()
+        drafts.forge.retire(link, removed = true)
         dictation.shutdown()
         setups.leave()
         closePage()
