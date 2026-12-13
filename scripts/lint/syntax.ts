@@ -22,3 +22,28 @@ export function initializer(source: SourceCode, node: ESTree.Node) {
     ? (def.init ?? node)
     : node;
 }
+
+export function unwrap(node: ESTree.Node): ESTree.Node {
+  while (
+    node.type === "TSAsExpression" ||
+    node.type === "TSSatisfiesExpression" ||
+    node.type === "TSNonNullExpression"
+  )
+    node = node.expression;
+  return node;
+}
+
+export function localFunction(source: SourceCode, input: ESTree.Node | undefined) {
+  if (!input) return;
+  const node = unwrap(input);
+  if (node.type !== "Identifier") return node;
+  const variable = binding(source, node);
+  const def = variable?.defs[0];
+  if (def?.type === "FunctionName") return def.node;
+  if (def?.type !== "Variable" || def.node.type !== "VariableDeclarator") return;
+  const write = variable?.references.findLast(
+    (ref) => ref.isWrite() && ref.identifier.range[0] < node.range[0],
+  );
+  const value = write?.writeExpr ?? def.node.init;
+  return value ? unwrap(value) : undefined;
+}

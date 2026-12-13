@@ -8,7 +8,11 @@ export function run(
   cases: { valid: string[]; invalid: string[] },
 ) {
   new RuleTester().run(name, plugin.rules[name], {
-    valid: cases.valid,
-    invalid: cases.invalid.map((code) => ({ code, errors: [{ messageId: "violation" }] })),
+    valid: cases.valid.map((code) => ({ code, filename: "sample.test.ts" })),
+    invalid: cases.invalid.map((code) => ({
+      code,
+      filename: "sample.test.ts",
+      errors: [{ messageId: "violation" }],
+    })),
   });
 }

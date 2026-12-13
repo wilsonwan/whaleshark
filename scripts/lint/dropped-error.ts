@@ -1,10 +1,10 @@
 import { defineRule, type ESTree } from "vite-plus/lint/plugins";
-import { binding, property } from "./syntax.ts";
+import { localFunction, property } from "./syntax.ts";
 export default defineRule({
   meta: {
     docs: {
       description:
-        "Check local handlers for reads or top-level throws and leave indirect or imported handlers to review.",
+        "Check the first use of local handler parameters and top-level throws, leaving branching assignments and imported handlers to review.",
     },
     messages: { violation: "Read the caught error or throw from the handler’s top level." },
   },
@@ -19,7 +19,10 @@ export default defineRule({
       )
         return;
       if (!handler.body) return;
-      const param = handler.type === "CatchClause" ? handler.param : handler.params[0];
+      const param =
+        handler.type === "CatchClause"
+          ? handler.param
+          : handler.params.find((p) => p.type !== "Identifier" || p.name !== "this");
       if (
         handler.body.type === "BlockStatement" &&
         handler.body.body.some((s) => s.type === "ThrowStatement")
@@ -33,7 +36,7 @@ export default defineRule({
             (v) =>
               v.identifiers.some(
                 (id) => id.range[0] >= param.range[0] && id.range[1] <= param.range[1],
-              ) && v.references.some((ref) => ref.isRead()),
+              ) && v.references.find((ref) => ref.identifier.range[0] >= param.range[1])?.isRead(),
           )
       )
         return;
@@ -45,8 +48,7 @@ export default defineRule({
         const method = property(node.callee);
         if (method !== "catch" && method !== "then") return;
         const arg = node.arguments[method === "catch" ? 0 : 1];
-        const local = binding(source, arg)?.defs[0]?.node;
-        check(local?.type === "VariableDeclarator" ? (local.init ?? undefined) : (local ?? arg));
+        check(localFunction(source, arg));
       },
     };
   },

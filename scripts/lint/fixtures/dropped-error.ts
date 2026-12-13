@@ -1,5 +1,10 @@
 export default {
   valid: [
+    "function wrap(first,h){p.catch(h)}",
+    "const wrap=(first,h)=>p.catch(h)",
+    "function h(this: void,e: Error){log(e)};p.catch(h)",
+    "p.catch(e=>{log(e);e=0})",
+    "let h;h=e=>log(e);p.catch(h)",
     "try{}catch(e){log(e)}",
     "try{}catch{throw Error()}",
     "p.catch(e=>log(e))",
@@ -11,6 +16,11 @@ export default {
     "function fail(e){log(e)}p.catch(fail)",
   ],
   invalid: [
+    "let h;h=e=>false;p.catch(h)",
+    "p.catch((e=>false) as Handler)",
+    "p.then(ok,((e)=>0) satisfies Handler)",
+    "try{}catch(e){e=0;log(e)}",
+    "p.catch(e=>{e=other;log(e)})",
     "try{}catch{}",
     "try{}catch(e){returnValue(false)}",
     "p.catch(()=>false)",
