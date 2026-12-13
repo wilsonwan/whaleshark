@@ -45,7 +45,7 @@ internal fun noticeText(raw: String, limit: Int = 100): String = buildString {
         val code = raw.codePointAt(i)
         i += Character.charCount(code)
         val hidden = code <= 0xffff && code.toChar() in hiddenCharacters
-        val mark = if (hidden) hiddenMark(code.toChar()) else null
+        val mark = if (hidden) revealHidden(code.toChar().toString()).text else null
         val size = mark?.length ?: 1
         if (size > remaining || (size == remaining && i < raw.length)) {
             append("…")
@@ -72,12 +72,16 @@ internal data class Ongoing(
 internal class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
-    private data class Child(
+    private class Child(
         val notice: SessionNotice,
         val line: String,
         val token: String,
         val epoch: String,
-    )
+        val title: String,
+        val subText: String,
+    ) {
+        var actions: NoticeAnswers? = null
+    }
 
     private val children = linkedMapOf<NoticeDestination, Child>()
     private val stopped = mutableSetOf<String>()
@@ -109,7 +113,7 @@ internal class Notices(private val context: Context) {
                     extras.getString("session").orEmpty(),
                 )
             val token = extras.getString("token")
-            if (token == null || key.tag != item.tag || !n.actions.isNullOrEmpty()) {
+            if (token == null || key.tag != item.tag) {
                 manager.cancel(item.tag, 1)
                 continue
             }
@@ -131,7 +135,10 @@ internal class Notices(private val context: Context) {
                     extras.getString("line").orEmpty(),
                     token,
                     extras.getString("epoch").orEmpty(),
+                    extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
+                    extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString(),
                 )
+            if (notice.cause == "needs-you") render(key, children.getValue(key))
         }
         trim()
         if (children.isNotEmpty() || active.any { it.id == SUMMARY }) summary()
@@ -233,7 +240,9 @@ internal class Notices(private val context: Context) {
 
     fun reconcile(machine: String, directory: DirectorySnapshot) {
         remove { key, child ->
-            key.machine == machine && !child.notice.matches(directory.sessionData(key.session))
+            key.machine == machine &&
+                (child.epoch != directory.cursor?.epoch ||
+                    !child.notice.matches(directory.sessionData(key.session)))
         }
     }
 
@@ -244,22 +253,28 @@ internal class Notices(private val context: Context) {
         remove { _, child -> child.token in dismissed }
     }
 
+    private fun posted(key: NoticeDestination, child: Child) =
+        manager.activeNotifications.any {
+            it.id == 1 &&
+                it.tag == key.tag &&
+                it.notification.extras.getString("token") == child.token
+        }
+
+    private fun discard(key: NoticeDestination) {
+        val child = children.remove(key) ?: return
+        child.actions?.cancel()
+        if (posted(key, child)) manager.cancel(key.tag, 1)
+    }
+
     private fun remove(test: (NoticeDestination, Child) -> Boolean) {
         val gone = children.filter { test(it.key, it.value) }.keys
         if (gone.isEmpty()) return
-        for (key in gone) {
-            children.remove(key)
-            manager.cancel(key.tag, 1)
-        }
+        for (key in gone) discard(key)
         summary()
     }
 
     private fun trim() {
-        while (children.size > 24) {
-            val key = children.keys.first()
-            children.remove(key)
-            manager.cancel(key.tag, 1)
-        }
+        while (children.size > 24) discard(children.keys.first())
     }
 
     fun show(
@@ -289,7 +304,83 @@ internal class Notices(private val context: Context) {
         val title = noticeText(row.title)
         val text = n.words()
         val token = UUID.randomUUID().toString()
-        val child = Child(n, "$title · $text", token, epoch)
+        val child =
+            Child(
+                n,
+                "$title · $text",
+                token,
+                epoch,
+                title,
+                noticeText(name.take(202) + " · " + row.project),
+            )
+        children.remove(key)?.actions?.cancel()
+        children[key] = child
+        trim()
+        render(key, child, silent = mode == NoticeDelivery.SILENT, initial = true)
+        summary()
+        return false
+    }
+
+    fun follow(id: String, machine: MachineSessions, saved: () -> Boolean) {
+        for ((key, child) in children.toMap()) {
+            if (key.machine != id || child.notice.cause != "needs-you" || children[key] !== child)
+                continue
+            val current = machine.link.directory.snapshot.value
+            val summary = current.sessionData(key.session)?.request
+            if (
+                summary == null ||
+                    summary.kind !in setOf("approval", "question", "trust") ||
+                    current.cursor?.epoch != child.epoch ||
+                    !child.notice.matches(current.sessionData(key.session))
+            ) {
+                child.actions?.cancel()
+                if (child.actions != null) render(key, child)
+                child.actions = null
+                continue
+            }
+            if (child.actions?.summary != summary) {
+                child.actions?.cancel()
+                if (child.actions != null) render(key, child)
+                child.actions =
+                    NoticeAnswers(
+                        context,
+                        key,
+                        machine,
+                        child.epoch,
+                        summary,
+                        saved,
+                        { posted(key, child) },
+                        { status, preview, actions ->
+                            if (children[key] === child)
+                                render(key, child, status, preview, actions)
+                        },
+                        { if (children[key] === child) opened(key) },
+                    )
+            }
+            child.actions?.follow()
+        }
+    }
+
+    fun answer(intent: Intent) {
+        val key = intent.answerDestination() ?: return
+        children[key]?.actions?.accept(intent)
+    }
+
+    private fun render(
+        key: NoticeDestination,
+        child: Child,
+        status: String? = null,
+        preview: NoticePreview? = null,
+        actions: List<NotificationCompat.Action> = emptyList(),
+        silent: Boolean = true,
+        initial: Boolean = false,
+    ) {
+        val n = child.notice
+        val needs = n.cause == "needs-you"
+        val channel = if (needs) "needs-you" else "turns"
+        val machine = key.machine
+        val token = child.token
+        val epoch = child.epoch
         val extras =
             Bundle().apply {
                 putString("machine", machine)
@@ -305,24 +396,32 @@ internal class Notices(private val context: Context) {
         val publicText = if (needs) "A session needs you" else "A session " + n.cause
         val notification =
             privateBuilder(channel, publicText)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setSubText(noticeText(name.take(202) + " · " + row.project))
+                .setContentTitle(child.title)
+                .setContentText(status ?: preview?.short ?: n.words())
+                .setSubText(child.subText)
+                .apply {
+                    if (preview != null)
+                        setStyle(
+                            NotificationCompat.BigTextStyle().bigText(preview.expanded).also {
+                                if (status != null) it.setBigContentTitle(status)
+                            }
+                        )
+                    actions.forEach { addAction(it) }
+                }
                 .setContentIntent(tap(key))
                 .setAutoCancel(true)
                 .setDeleteIntent(delete(token))
                 .setGroup(GROUP)
-                .setSilent(mode == NoticeDelivery.SILENT)
+                .setSilent(silent)
                 .setWhen(minOf(n.at, System.currentTimeMillis()))
                 .setShowWhen(true)
                 .addExtras(extras)
                 .build()
-        children.remove(key)
-        children[key] = child
-        trim()
-        post(key.tag, 1, notification)
-        summary()
-        return false
+        if (initial || posted(key, child)) post(key.tag, 1, notification)
+        else if (children.remove(key, child)) {
+            child.actions?.cancel()
+            summary()
+        }
     }
 
     private fun summary() {

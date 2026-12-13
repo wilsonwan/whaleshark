@@ -1,0 +1,263 @@
+package io.github.wilsonwan.whaleshark
+
+import android.app.KeyguardManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.cutMessage
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.watch.sessionData
+import java.security.SecureRandom
+import java.util.Base64
+import kotlinx.coroutines.*
+
+private const val UNLOCK = "Unlock your phone to answer."
+private const val CLOSED = "This request was already answered or has ended."
+private const val INPUT = "answer"
+private val random = SecureRandom()
+
+private fun String.fitsPoints(limit: Int) =
+    length <= 2 * limit && codePointCount(0, length) in 1..limit
+
+internal fun Intent.answerDestination(): NoticeDestination? {
+    if (identifier?.length != 22 || NoticeAction.entries.none { it.name == action }) return null
+    val machine = getStringExtra("machine") ?: return null
+    val session = getStringExtra("session") ?: return null
+    if (machine.length !in 1..128 || !session.fitsPoints(ProtocolLimits.MAX_ENTITY_ID_LENGTH))
+        return null
+    if (getStringExtra("request")?.fitsPoints(ProtocolLimits.MAX_REQUEST_ID_LENGTH) != true)
+        return null
+    if (
+        hasExtra("choice") &&
+            getStringExtra("choice")?.fitsPoints(ProtocolLimits.MAX_CHOICE_ID_LENGTH) != true
+    )
+        return null
+    return NoticeDestination(machine, session)
+}
+
+internal class NoticeAnswers(
+    private val context: Context,
+    private val key: NoticeDestination,
+    private val machine: MachineSessions,
+    private val epoch: String,
+    val summary: SessionRequest,
+    private val saved: () -> Boolean,
+    private val posted: () -> Boolean,
+    private val render: (String?, NoticePreview?, List<NotificationCompat.Action>) -> Unit,
+    private val remove: () -> Unit,
+) {
+    private val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private val directory = machine.link.directory
+    private val composer = machine.composerFor(key.session, epoch)
+    private val request =
+        composer.request?.takeIf { it.summary == summary }
+            ?: PendingRequest(composer, summary).also { composer.request = it }
+    private val tokens = mutableMapOf<String, NoticeButton>()
+    private var details: RequestDetails? = null
+    private var read: Job? = null
+    private var lost = false
+    private var expiry: Job? = null
+    @Volatile private var source: Connected? = null
+    @Volatile private var cancelled = false
+
+    fun cancel() {
+        cancelled = true
+        request.onClosed = null
+        read?.cancel()
+        expiry?.cancel()
+        tokens.clear()
+        details = null
+    }
+
+    private fun current(connection: Connected): Boolean {
+        val snapshot = directory.snapshot.value
+        val row = snapshot.sessionData(key.session)
+        return !cancelled &&
+            source === connection &&
+            machine.connection === connection &&
+            saved() &&
+            directory.activity.value.current &&
+            snapshot.cursor?.epoch == epoch &&
+            row?.state == SessionState.NEEDS_YOU &&
+            row.unread &&
+            row.archivedAt == null &&
+            row.request == summary &&
+            composer.request === request &&
+            !request.closed &&
+            !request.timelineClosed() &&
+            !request.uncertainOn(connection)
+    }
+
+    fun follow() {
+        if (cancelled || expiry != null) return
+        request.onClosed = remove
+        request.checkTimeline()
+        if (request.closed) {
+            remove()
+            return
+        }
+        val next = machine.connection?.takeIf { directory.activity.value.current && saved() }
+        if (source === next) return
+        read?.cancel()
+        if (source != null && !lost) show()
+        source = next
+        if (next == null || !current(next)) return
+        read =
+            machine.scope.launch {
+                val result = machine.actions.requestDetails(key.session, summary)
+                if (current(next) && result is SessionResult.Success) show(result.value)
+            }
+    }
+
+    private fun show(value: RequestDetails? = null, status: String? = null) {
+        tokens.clear()
+        lost = status == LOST_ANSWER
+        val preview = value?.noticePreview()
+        details = value?.takeIf { !preview?.buttons.isNullOrEmpty() }
+        render(status, preview, preview?.buttons.orEmpty().map(::action))
+    }
+
+    private fun action(button: NoticeButton): NotificationCompat.Action {
+        val token =
+            Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(ByteArray(16).also(random::nextBytes))
+        tokens[token] = button
+        val intent =
+            Intent(context, WatchService::class.java)
+                .setIdentifier(token)
+                .setAction(button.action.name)
+                .putExtra("machine", key.machine)
+                .putExtra("session", key.session)
+                .putExtra("request", summary.id)
+        button.choice?.let { intent.putExtra("choice", it) }
+        val reply = button.action == NoticeAction.REPLY
+        val flags = if (reply) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        val pending =
+            PendingIntent.getForegroundService(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_ONE_SHOT or flags,
+            )
+        val builder =
+            NotificationCompat.Action.Builder(0, button.label, pending)
+                .setAuthenticationRequired(true)
+                .setAllowGeneratedReplies(false)
+        if (reply)
+            builder.addRemoteInput(RemoteInput.Builder(INPUT).setLabel("Your answer").build())
+        return builder.build()
+    }
+
+    fun accept(intent: Intent) {
+        val button = tokens[intent.identifier] ?: return
+        if (
+            intent.action != button.action.name ||
+                intent.getStringExtra("choice") != button.choice ||
+                intent.getStringExtra("request") != summary.id
+        )
+            return
+        val connection = source ?: return
+        val held = details ?: return
+        if (!current(connection) || !posted()) {
+            show()
+            return
+        }
+        if (request.busy) return show(held)
+        tokens.clear()
+        if (keyguard.isDeviceLocked) return show(held, UNLOCK)
+        val answer =
+            if (button.choice != null) Answer.Approval(button.choice)
+            else {
+                val input = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(INPUT) ?: ""
+                if (
+                    input.length > 2 * ProtocolLimits.MAX_WRITTEN_LENGTH ||
+                        Character.codePointCount(input, 0, input.length) >
+                            ProtocolLimits.MAX_WRITTEN_LENGTH
+                )
+                    return show(held, "Answers are limited to 10,000 characters.")
+                val text = input.toString()
+                if (text.isBlank()) return show(held, "Write an answer to send it.")
+                Answer.Questions(listOf(QuestionAnswer(emptyList(), text)))
+            }
+        if (!request.reserve(connection)) return
+        read =
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                var result: SessionResult<Unit>? = null
+                var locked = false
+                try {
+                    show(status = "Sending…")
+                    if (cancelled) return@launch
+                    val fresh = machine.actions.requestDetails(key.session, summary)
+                    if (fresh is SessionResult.Success && current(connection)) {
+                        read = null
+                        result =
+                            machine.actions.write(connection) {
+                                if (fresh.value != held) return@write null
+                                answerNotice(key.session, summary, fresh.value, button, answer) {
+                                    if (!current(connection) || !posted()) false
+                                    else {
+                                        locked = keyguard.isDeviceLocked
+                                        !locked
+                                    }
+                                }
+                            }
+                    }
+                } finally {
+                    request.finish(connection, result, notify = false)
+                }
+                if (cancelled) return@launch
+                if (
+                    result is SessionResult.Failure &&
+                        result.replyLost &&
+                        machine.connection == null
+                ) {
+                    show(status = LOST_ANSWER)
+                    return@launch
+                }
+                if (source !== connection) return@launch
+                when {
+                    result is SessionResult.Success -> remove()
+                    result is SessionResult.Failure &&
+                        (result.code == ErrorCodes.REQUEST_CLOSED ||
+                            result.code == ErrorCodes.NOT_FOUND) -> {
+                        show(status = CLOSED)
+                        if (cancelled) return@launch
+                        expiry =
+                            machine.scope.launch {
+                                delay(10_000)
+                                remove()
+                            }
+                    }
+                    result is SessionResult.Failure && result.replyLost ->
+                        show(status = LOST_ANSWER)
+                    !current(connection) -> show()
+                    locked -> show(held, UNLOCK)
+                    result is SessionResult.Failure ->
+                        show(
+                            held,
+                            cutMessage(result.message).ifBlank { "The answer could not be sent." },
+                        )
+                    else -> show()
+                }
+            }
+    }
+}
+
+internal suspend fun SessionActions.Writes.answerNotice(
+    session: String,
+    summary: SessionRequest,
+    details: RequestDetails,
+    button: NoticeButton,
+    answer: Answer,
+    canSend: () -> Boolean,
+): SessionResult<Unit>? {
+    if (button !in details.noticePreview().buttons || !answer.matches(details)) return null
+    if ((answer as? Answer.Approval)?.choice != button.choice || !canSend()) return null
+    return answer(session, summary, answer)
+}
