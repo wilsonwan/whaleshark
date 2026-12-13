@@ -24,6 +24,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use light mode", undefined],
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
+  ["Move to worktree…", undefined],
   ["Stop the agent", undefined],
   ["Switch agent…", undefined],
   ["Compact the conversation", undefined],
