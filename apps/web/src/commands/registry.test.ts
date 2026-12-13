@@ -25,6 +25,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use dark mode", undefined],
   ["Use the system colour scheme", undefined],
   ["Stop the agent", undefined],
+  ["Switch agent…", undefined],
   ["Compact the conversation", undefined],
   ["Dictate", "Ctrl+Shift+D"],
   ["Open dictation settings", undefined],

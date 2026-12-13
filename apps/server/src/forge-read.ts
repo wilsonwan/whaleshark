@@ -7,8 +7,7 @@ import { MethodError } from "./method-error.ts";
 
 type List = "forge.issues" | "forge.pullRequests";
 
-export async function resolveForge(forges: Forges, target: GitTarget) {
-  const request = forges.request();
+export async function resolveForge(forges: Forges, target: GitTarget, request = forges.request()) {
   const location = await forges.locate(target, request);
   request.folders = location.folders;
   const { forge, repository: repo } = await forges.forTarget(
