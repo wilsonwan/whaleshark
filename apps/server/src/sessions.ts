@@ -2400,6 +2400,7 @@ export class Sessions implements ToolSessions {
       await live.opening;
       if (this.#closed || live.turn !== turn) return;
     }
+    if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
       await closing.catch(() => {});

@@ -512,7 +512,7 @@ export class AcpLink {
       typeof parsed.method === "string" &&
       this.#options.onNotification?.(
         parsed.method,
-        message?.kind === "notification" ? parsed.params : undefined,
+        message?.kind === "notification" || message?.kind === "update" ? parsed.params : undefined,
         typeof entry !== "string",
       )
     )

@@ -468,7 +468,14 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
     startScript === "start-after" ||
     startScript === "start-late" ||
     startScript === "start-missing";
-  const reply = () => respond(id, fresh ? { sessionId } : {});
+  const reply = () =>
+    respond(id, {
+      ...(fresh && { sessionId }),
+      ...(startScript === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
+    });
+  if (startScript === "start-held-auto") {
+    process.on("SIGTERM", () => setTimeout(() => process.exit(0), 500));
+  }
   if (after) await reply();
   if (startScript === "start-missing") return;
   if (startScript === "start-late") await untilReleased();
@@ -500,13 +507,17 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
     startScript === "start-differing"
       ? event("default") + "\n" + event("auto")
       : event(
-          !policy
+          !policy || startScript === "start-held-auto"
             ? "auto"
             : ["auto", "plan", "bypassPermissions"].includes(mode)
               ? mode
               : "default",
         ),
   );
+  if (startScript === "start-eof") {
+    process.stdout.end();
+    return;
+  }
   if (!after) await reply();
 }
 
@@ -572,8 +583,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
   }
   if (method === "initialize") {
-    if (startScript === "start-early")
-      await write({ jsonrpc: "2.0", method: "_x.ai/hooks/event", params: {} });
+    if (startScript === "auth-initialize") return fail(id, -32000, "agent message");
     initializeParams = params;
     reportTitle("initialize");
     if (title === "early-question")
@@ -849,4 +859,4 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-process.stdin.on("end", () => process.exit(0));
+if (startScript !== "start-held-auto") process.stdin.on("end", () => process.exit(0));

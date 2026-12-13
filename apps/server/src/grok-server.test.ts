@@ -21,6 +21,7 @@ import {
   turn,
   useSessionServers,
   waitForOpenRequests,
+  waitForAgentItem,
   waitForState,
   type RequestItem,
 } from "./test-session-server.ts";
@@ -109,7 +110,7 @@ test("only ask is available, trust waits at opening and in the turn, lasting gra
   expect(sentMethods(session)).not.toContain("session/set_mode");
 });
 
-test("stopping one process leaves the other approval and conversation intact across restart", async () => {
+test("stopping one process preserves the other approval and an immediate retry opens a fresh process", async () => {
   const { server, client, session, ask, answer, start } = await setup();
   const other = await start();
   await ask("question");
@@ -126,7 +127,7 @@ test("stopping one process leaves the other approval and conversation intact acr
   await stop(server);
   await begin("grok");
   const next = await connect();
-  chooseStartScript("start-auto");
+  chooseStartScript("start-held-auto");
   expect(await turn(next, other, "never")).toBe("error");
   expect(storedReference(other)).toBe(reference);
   chooseStartScript("start-after");
@@ -145,4 +146,29 @@ test("stdout ending withdraws an approval and a question", async () => {
       .filter((i) => i.kind === "request")
       .map((i) => i.outcome),
   ).toEqual(["cancelled", "cancelled"]);
+});
+
+test.each(["changed", "finished"])(
+  "a %s Grok Build call cannot use a pending approval",
+  async (kind) => {
+    const { client, session, ask, answer } = await setup();
+    const [request] = await ask("ask-stale " + kind);
+    await waitForAgentItem(client, session);
+    await answer(request);
+    await waitForState(client, session, "done");
+    expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("cancelled"));
+  },
+);
+
+test("a verified Grok Build child can ask a question on the parent", async () => {
+  const { client, session, ask } = await setup();
+  const [item] = await ask("question child");
+  expect(item.details.kind).toBe("question");
+  await client.client.call("sessions.answer", {
+    session,
+    request: item.request,
+    answer: { kind: "question", answers: null },
+  });
+  await waitForState(client, session, "done");
+  expect(lastAgentText(known(await timeline(client, session)))).toBe('{"action":"decline"}');
 });

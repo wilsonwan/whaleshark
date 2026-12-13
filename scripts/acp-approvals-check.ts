@@ -834,7 +834,7 @@ export async function runApprovalChecks(
   if (hooks === grok) {
     await check("approve command", "ask");
     await check("deny command", "ask");
-    return results;
+    return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
   }
   await check("accept-edits", "accept-edits");
   await check("question", currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask");

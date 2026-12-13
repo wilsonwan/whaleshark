@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import { currentMode } from "./acp-modes.ts";
 import { advertised } from "./acp-opening.ts";
 import { isObject } from "./acp-updates.ts";
 
@@ -40,6 +41,8 @@ export const grok: AcpHooks = {
             : "refused";
         }
         if (input.type === "reply") {
+          const mode = currentMode(input.result);
+          if (mode !== undefined && mode !== "default") return "refused";
           if (
             !isObject(input.result) ||
             ("sessionId" in input.result && input.result.sessionId !== input.sessionId)
@@ -47,6 +50,20 @@ export const grok: AcpHooks = {
             return "refused";
           opened = input.sessionId;
         } else {
+          if (
+            input.method === "session/update" &&
+            opened &&
+            isObject(input.params) &&
+            input.params.sessionId === opened
+          ) {
+            const update = input.params.update;
+            if (
+              isObject(update) &&
+              update.sessionUpdate === "current_mode_update" &&
+              update.currentModeId !== "default"
+            )
+              return "refused";
+          }
           if (input.method !== "_x.ai/hooks/event") return "ignored";
           const event = input.params;
           if (
@@ -58,10 +75,11 @@ export const grok: AcpHooks = {
             (started && started !== event.sessionId)
           )
             return "refused";
-          const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
+          const { sessionId, ...details } = event;
+          const digest = createHash("sha256").update(JSON.stringify(details)).digest("hex");
           if (fingerprint && digest !== fingerprint) return "refused";
           fingerprint = digest;
-          started = readId(event.sessionId);
+          started = readId(sessionId);
         }
         if (!opened || !started) return "waiting";
         return started === opened ? "accepted" : "refused";

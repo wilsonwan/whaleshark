@@ -2025,18 +2025,46 @@ describe("Grok Build", () => {
     expect(sent(run)).toEqual(["initialize", "session/new"]);
   });
   for (const path of ["new", "resume", "load"] as const) {
+    async function savedReference() {
+      if (path === "new") return undefined;
+      const seed = await open();
+      await seed.session.startTurn("mode", []);
+      await turnEnd(seed);
+      const reference = seed.events.find((e) => e.type === "reference")?.reference;
+      expect(reference).toBeTruthy();
+      await seed.session.close();
+      return reference;
+    }
+    test.each(["start-eof", "start-plan-reply", "report-plan"])(
+      path + " refuses %s without sending another prompt",
+      async (script) => {
+        const reference = await savedReference();
+        const run = await open(script, reference, path === "load" ? ["load"] : ["resume"]);
+        const error = acpTexts.unconfirmed(grok.name);
+        if (script === "report-plan") {
+          await run.session.startTurn(script, []);
+          expect(await turnEnd(run)).toMatchObject({ outcome: "failed", error });
+          await vi.waitFor(
+            () => expect(run.events.some((e) => e.type === "exited")).toBe(true),
+            wait,
+          );
+        } else {
+          expect(await failure(run, "never")).toBe(error);
+          expect(run.events.some((e) => e.type === "reference")).toBe(false);
+        }
+        expect(sent(run)).toEqual([
+          "initialize",
+          "session/" + path,
+          ...(script === "report-plan" ? ["session/prompt", "session/cancel"] : []),
+        ]);
+        expect(run.events.some((e) => e.type === "conversation-gone")).toBe(false);
+      },
+      30000,
+    );
     test(
       path + " requires the matching start, in either order",
       async () => {
-        let reference: string | undefined;
-        if (path !== "new") {
-          const first = await open();
-          await first.session.startTurn("default", []);
-          await turnEnd(first);
-          reference = first.events.find((e) => e.type === "reference")?.reference;
-          expect(reference).toBeDefined();
-          await first.session.close();
-        }
+        const reference = await savedReference();
         const attempt = (script: string) =>
           open(script, reference, path === "load" ? ["load"] : ["resume", "load", "close"]);
         for (const script of ["default", "start-after"]) {
@@ -2058,7 +2086,6 @@ describe("Grok Build", () => {
           "callback",
           "differing",
           "malformed",
-          "early",
           "unadvertised",
           "no-auto",
           "no-yolo",
@@ -2069,14 +2096,15 @@ describe("Grok Build", () => {
           const result = failure(run, "never");
           if (script === "missing" || script === "late") {
             await vi.waitFor(() => expect(sent(run)).toContain("session/" + path), wait);
-            run.clock.advance(30001);
+            if (script === "late") {
+              run.clock.jump(30001);
+              writeFileSync(join(run.folder, "release"), "");
+            } else run.clock.advance(30001);
           }
           expect(await result, script).toBe(acpTexts.unconfirmed(grok.name));
           await run.session.close();
           expect(sent(run), script).toEqual(
-            ["early", "unadvertised"].includes(script)
-              ? ["initialize"]
-              : ["initialize", "session/" + path],
+            script === "unadvertised" ? ["initialize"] : ["initialize", "session/" + path],
           );
           expect(run.events.some((e) => e.type === "conversation-gone")).toBe(false);
         }
@@ -2091,7 +2119,7 @@ describe("Grok Build", () => {
     expect(await failure(gone, "never")).toBe(acpTexts.conversationGone(grok.name));
     expect(sent(gone)).toEqual(["initialize", "session/resume"]);
   });
-  test.each(["auth-other", "auth-duplicate", "auth-missing", "auth-terminal"])(
+  test.each(["auth-initialize", "auth-other", "auth-duplicate", "auth-missing", "auth-terminal"])(
     "%s prevents silent startup",
     async (script) => {
       const run = await open(script);

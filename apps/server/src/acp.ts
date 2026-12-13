@@ -345,6 +345,10 @@ class AcpSession implements AdapterSession {
     );
   }
 
+  get closing() {
+    return !!this.#evidence && this.#ended();
+  }
+
   startTurn(text: string, attachments: readonly AdapterAttachment[] = []) {
     return this.#start(text, attachments, false);
   }
@@ -739,9 +743,10 @@ class AcpSession implements AdapterSession {
         onOutput: (text) => link.push(text),
         onOutputEnd: () => {
           this.#outputEnded = true;
-          evidence?.finish();
+          if (evidence && this.#phase.type === "opening") evidence.refuse();
+          else evidence?.finish();
           this.#tools.release(this.#phase.type === "opening");
-          if (this.#phase.type === "opening" && open.tools) link.close();
+          if (this.#phase.type === "opening" && (open.tools || evidence)) link.close();
           this.#requests.end();
           this.#modes.close();
           void this.#agent?.close();
@@ -763,6 +768,7 @@ class AcpSession implements AdapterSession {
       acpTexts.didNotStart(name),
     );
     if ("error" in answered) {
+      if (this.#evidence) throw this.#failureOf(answered.error);
       throw new AcpFailure(this.#agentText(answered.error.message) ?? acpTexts.didNotStart(name));
     }
     this.#facts = validateInitialize(this.#hooks, answered.result);

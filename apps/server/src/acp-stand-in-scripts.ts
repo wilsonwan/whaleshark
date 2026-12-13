@@ -1124,6 +1124,28 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
 
+  async "ask-stale"(player) {
+    const toolCallId = player.callId();
+    const toolCall = { toolCallId, kind: "execute", title: "pwd", rawInput: { command: "pwd" } };
+    await player.update({ sessionUpdate: "tool_call", status: "pending", ...toolCall });
+    const options = permissionOptions();
+    const reply = player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall,
+      options,
+    });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      ...(player.words[0] === "finished"
+        ? { status: "completed" }
+        : { rawInput: { command: "ls" } }),
+    });
+    await say(player, ["Updated"], "update");
+    await say(player, [askText(chosenKind(await reply, options))], "answer");
+    return { stopReason: "end_turn" };
+  },
+
   async "ask-ending"(player) {
     const personal = player.words[1] === "trust";
     void player.request(
@@ -1189,8 +1211,11 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async question(player) {
+    const child = player.words[0] === "child";
+    if (child)
+      await player.update({ sessionUpdate: "subagent_update", sessionId: subagentSession });
     const answer = await player.request("elicitation/create", {
-      sessionId: player.sessionId,
+      sessionId: child ? subagentSession : player.sessionId,
       message: "Choose the finish",
       mode: "form",
       requestedSchema: {
@@ -1256,6 +1281,11 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async mode(player) {
     await say(player, [player.mode() ?? "default"], "mode");
+    return { stopReason: "end_turn" };
+  },
+
+  async "report-plan"(player) {
+    await player.update({ sessionUpdate: "current_mode_update", currentModeId: "plan" });
     return { stopReason: "end_turn" };
   },
 
@@ -1401,11 +1431,14 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "start-eof",
+  "start-held-auto",
+  "start-plan-reply",
+  "auth-initialize",
   "start-oversize",
   "start-limit",
   "start-question",
   "start-after",
-  "start-early",
   "start-late",
   "start-missing",
   "start-auto",
