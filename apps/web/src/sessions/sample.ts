@@ -424,7 +424,7 @@ function build(
   The sample set, with its times relative to `start`. Each working session plays a script once,
   from when the source is made.
 */
-export function sampleSet(start: number): SampleSet {
+export function sampleSet(start: number, machine?: string): SampleSet {
   const timelines = {
     ...Object.fromEntries(drafts.map((draft) => [draft.id, []])),
     ...sampleTimelines(start),
@@ -438,6 +438,6 @@ export function sampleSet(start: number): SampleSet {
     queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),
     settings: sampleSettings,
     scripts: sampleScripts(),
-    folders: sampleFolderTree(),
+    folders: sampleFolderTree(machine),
   };
 }

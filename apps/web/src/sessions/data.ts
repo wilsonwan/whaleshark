@@ -301,6 +301,7 @@ export type StartOutcome =
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forMachine?: (id: string) => SessionSource;
+  machineId?: string;
   routeKey?: string;
   /** Read the owning machine before an action, without publishing the next merged frame. */
   readOwner?: (

@@ -84,6 +84,7 @@ export function serverClones(ask: DesktopServer["request"], live: () => boolean)
       },
     },
     connect(on: number) {
+      if (connection === on) return;
       disconnect();
       connection = on;
       void subscribe();

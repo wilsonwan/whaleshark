@@ -64,14 +64,14 @@ async function desktop(b: object | null = child) {
     expect(source.getState()).toBe(shown);
   }
   async function replace(action: () => void) {
-    const before = source.getConnection();
+    const before = merged.root.getConnection();
     await act(async () => {
       fake.setState(connectedState(2));
       fake.subscribed(2, { epoch: "e", seq: 1, reset: false, entities: [] });
       await Promise.resolve();
       await Promise.resolve();
       expect(owner.getConnection()).toMatchObject({ live: true, state: { connection: 2 } });
-      expect(source.getConnection()).toBe(before);
+      expect(merged.root.getConnection()).toBe(before);
       action();
     });
   }
@@ -178,22 +178,25 @@ test("permission selection respects a lower parent mode before the merged frame"
   const { fake, source, user, change } = await desktop();
   const set = vi.spyOn(source, "setMode");
   await openSession("local/b");
-  await act(async () =>
-    fake.replyTo(
-      "agents.list",
-      result({
-        agents: [
-          {
-            ...agent("fake", "Fake"),
-            permissionModes: [
-              { mode: "ask", enforcedBy: "app" },
-              { mode: "full-access", enforcedBy: "agent" },
+  await act(async () => {
+    // Startup and the new-session view can each request a listing.
+    for (const method of fake.waiting())
+      if (method === "agents.list")
+        fake.replyTo(
+          "agents.list",
+          result({
+            agents: [
+              {
+                ...agent("fake", "Fake"),
+                permissionModes: [
+                  { mode: "ask", enforcedBy: "app" },
+                  { mode: "full-access", enforcedBy: "agent" },
+                ],
+              },
             ],
-          },
-        ],
-      }),
-    ),
-  );
+          }),
+        );
+  });
   await user.click(await screen.findByRole("combobox", { name: "Permission mode" }));
   const option = await screen.findByRole("option", { name: /^Full access/ });
   expect(option.getAttribute("aria-disabled")).not.toBe("true");

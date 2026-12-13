@@ -87,13 +87,17 @@ async function openDialog(source: MockSource = testSource()) {
   const result = renderApp({ source });
   await result.user.click(screen.getByRole("button", { name: "Add project" }));
   await screen.findByRole("dialog", { name: "Add project" });
-  await waitFor(() => expect(list().getAttribute("aria-label")).toBe("Folders in /home/u"));
+  await waitFor(() =>
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on This computer"),
+  );
   await waitFor(() => expect(optionNames().length).toBeGreaterThan(0));
   return result;
 }
 
 async function browsed(path: string) {
-  await waitFor(() => expect(list().getAttribute("aria-label")).toBe(`Folders in ${path}`));
+  await waitFor(() =>
+    expect(list().getAttribute("aria-label")).toBe(`Folders in ${path} on This computer`),
+  );
 }
 
 describe("opening", () => {
@@ -235,7 +239,9 @@ describe("browsing", () => {
     await user.dblClick(option("inner"));
     await browsed("/home/u/beta/inner");
     expect(field().value).toBe("/home/u/beta/inner");
-    expect(within(dialog()).getByText("/home/u/beta/inner", { selector: "span" })).toBeTruthy();
+    expect(
+      within(dialog()).getByText("This computer · /home/u/beta/inner", { selector: "span" }),
+    ).toBeTruthy();
   });
 
   test("browsing into a link shows the link's target by its real path", async () => {
@@ -359,8 +365,7 @@ describe("browsing", () => {
     expect(up!.params.path).toBe("/home");
     act(() => up!.resolve());
     await browsed("/home");
-    act(() => open!.resolve());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => open!.resolve());
     await browsed("/home");
     expect(optionNames()).toEqual(["u"]);
   });
@@ -516,8 +521,7 @@ describe("what the user does while a listing is on its way", () => {
     act(() => second!.resolve());
     await browsed("/home/u/beta");
     expect(field().value).toBe("/home/u/beta");
-    act(() => first!.resolve());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => first!.resolve());
     await browsed("/home/u/beta");
   });
 });
@@ -599,7 +603,9 @@ describe("when the app is not connected", () => {
     const fake = fakeServer({ state: "not-running", connectedBefore: true, ...onLocal });
     const source = createServerSource(fake.server);
     const { user } = renderApp({ source });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await waitFor(() =>
+      expect(source.getConnection()).toMatchObject({ state: { state: "not-running" } }),
+    );
     await user.click(
       within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("button", {
         name: "Add project",

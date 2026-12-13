@@ -5,7 +5,7 @@ import { Composer } from "../composer/Composer";
 import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
-import { remember } from "../new-session/memory";
+import { visitedProject } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
 import { sessionTitle } from "../sessions/subagents";
@@ -129,7 +129,7 @@ function Conversation({ session }: { session: Session }) {
   const source = useSource();
   useListAgentsWhenShown(source, session.id);
   useMarkSeen(source, session);
-  useEffect(() => remember({ project: session.project }), [session.project]);
+  useEffect(() => visitedProject(source, session.project), [source, session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
       <Subagents key={`family-${session.id}`} session={session} />

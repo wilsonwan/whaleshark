@@ -103,6 +103,7 @@ export function dictate(
   id: string,
   machine: string,
   field: HTMLTextAreaElement,
+  newSession?: { project: string | null; agent: string | null },
 ) {
   const { text, dictation, taking } = draft.read();
   if (taking || dictation?.kind === "downloading" || activeRecording(draft)) return;
@@ -129,7 +130,7 @@ export function dictate(
   const local = chosen?.name ?? "Local model";
   const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
   if (status.state.dictating) return error(draft, busyMessage(machine));
-  const session = sessions.getState()?.sessions.find((item) => item.id === id);
+  const session = newSession ?? sessions.getState()?.sessions.find((item) => item.id === id);
   if (!session) return;
   const finished = begin("dictation");
   if (!finished) return;
@@ -184,7 +185,10 @@ export function dictate(
 
   const recording = record(source, {
     machine,
-    params: { agent, project: sessions.forMachine ? splitId(project)!.id : project },
+    params: {
+      ...(agent && { agent }),
+      ...(project && { project: sessions.forMachine ? splitId(project)!.id : project }),
+    },
     started: (id) => {
       const actual = cloudProviders.find((p) => id === `cloud.${p}`);
       update({
