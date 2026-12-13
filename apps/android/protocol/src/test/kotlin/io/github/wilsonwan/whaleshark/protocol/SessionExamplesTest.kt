@@ -109,6 +109,7 @@ class SessionExamplesTest {
             is String -> assertEquals(JsonPrimitive(value), raw)
             is Number -> assertEquals(JsonPrimitive(value), raw)
             is Boolean -> assertEquals(JsonPrimitive(value), raw)
+            is SetupAction -> assertEquals(JsonPrimitive(value.wire), raw)
             is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
             is List<*> -> {
                 val list = checkNotNull(raw).jsonArray
@@ -178,6 +179,15 @@ class SessionExamplesTest {
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
             "agents.list" -> listAgents()
+            "agents.setupStart" ->
+                setupStart(
+                    p.str("agent"),
+                    SetupAction.entries.single { it.wire == p.str("action") },
+                    p["provider"]?.jsonPrimitive?.content,
+                )
+            "agents.setupInput" -> setupInput(p.str("run"), p.str("text"))
+            "agents.setupStop" -> setupStop(p.str("run"))
+            "agents.setupRuns" -> setupRuns()
             "sessions.commands" -> listCommands(session())
             "files.list",
             "files.read",
@@ -317,6 +327,10 @@ class SessionExamplesTest {
                 "projects.add",
                 "projects.rename",
                 "agents.list",
+                "agents.setupStart",
+                "agents.setupRuns",
+                "agents.setupInput",
+                "agents.setupStop",
                 "sessions.commands",
                 "files.list",
                 "files.read",
@@ -371,6 +385,7 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("reset"), result.reset)
                         assertEquals(raw.flag("older"), result.older)
                     }
+                    is SetupRun -> compareFields(raw["run"], result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
                     is Project -> {
@@ -398,6 +413,10 @@ class SessionExamplesTest {
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
                     is List<*> -> {
+                        if (method == SessionMethods.setupRuns) {
+                            compareFields(raw["runs"], result)
+                            continue
+                        }
                         if (method == SessionMethods.queue) {
                             val entries =
                                 raw.getValue("entries").jsonArray.map {
@@ -462,6 +481,8 @@ class SessionExamplesTest {
                 "projects.add",
                 "projects.rename",
                 "agents.list",
+                "agents.setupStart",
+                "agents.setupRuns",
                 "sessions.commands",
                 "files.list",
                 "files.read",
