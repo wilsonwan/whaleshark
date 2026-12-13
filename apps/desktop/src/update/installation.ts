@@ -71,6 +71,8 @@ export function windowsInstalled(executable: string, local: string, installed = 
     local.length <= 32767 &&
     executable.length <= 32767 &&
     !/\p{Cc}/u.test(executable) &&
+    !/[<>:"|?*]/.test(local.slice(2)) &&
+    !local.split("\\").some((part) => /[. ]$/.test(part)) &&
     win32.normalize(local) === local &&
     win32.join(local, "Programs", "Whaleshark", "Whaleshark.exe").toLowerCase() ===
       executable.toLowerCase() &&
@@ -113,8 +115,24 @@ export function installation(copy: Copy, isMounted = mounted, installed = instal
     if (!stat.isFile() || stat.nlink !== 1) return;
     const key = readBoundedBytes(path, keyLimit).toString();
     parseReleaseKey(key);
-    if (os === "win32" && windowsInstalled(executable, env.LOCALAPPDATA ?? "", installed))
-      return { platform: "windows" as const, key, version };
+    if (os === "win32") {
+      const local = env.LOCALAPPDATA ?? "";
+      const entry = win32.join(local, "Programs", "Whaleshark", "Whaleshark.exe");
+      const candidate = win32.join(
+        win32.dirname(entry),
+        "update-" + version,
+        version,
+        "Whaleshark.exe",
+      );
+      if (
+        windowsInstalled(entry, local, installed) &&
+        (entry.toLowerCase() === executable.toLowerCase() ||
+          (candidate.length <= 32767 &&
+            candidate.toLowerCase() === executable.toLowerCase() &&
+            installed(executable)))
+      )
+        return { platform: "windows" as const, key, version };
+    }
     if (os === "linux" && env.APPIMAGE && env.APPDIR && isMounted(env.APPDIR, executable)) {
       const image = linuxImage(env.APPIMAGE, process.getuid!());
       return { platform: "linux" as const, image, key, version };

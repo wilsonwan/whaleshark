@@ -1,6 +1,6 @@
 import {
   errorCode,
-  maxTerminalsPerTarget,
+  jobNameSchema,
   safeCount,
   terminalColsSchema,
   terminalIdSchema,
@@ -9,9 +9,10 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
+import { jobExit } from "../terminals/jobs.ts";
 import { maxReadLines } from "../terminals/host-protocol.ts";
 import { maxWaitTextLength, type WaitCondition } from "../terminals/output-waits.ts";
-import type { Terminals } from "../terminals/terminals.ts";
+import { unsupportedJobs, type Terminals } from "../terminals/terminals.ts";
 import { invalidInputText } from "./calls.ts";
 import {
   defineTool,
@@ -62,6 +63,9 @@ function terminalTool<Input>(
               return failure(error.code, "The terminal has exited or was lost.");
             case errorCode.terminalBusy:
               return failure(error.code, "The terminal input or the server's wait queue is full.");
+            case errorCode.terminalsUnavailable:
+              if (error.message === unsupportedJobs) return failure(error.code, error.message);
+              break;
             case errorCode.tooManyTerminals:
               return failure(error.code, error.message);
           }
@@ -90,40 +94,40 @@ const list = terminalTool({
   name: "terminal_list",
   title: "List terminals",
   description:
-    "List this session's terminals, including the user's. Returns their ids, names, titles, who started them, state, exit status, size and output offset.",
-  input: z.strictObject({}),
+    "List this session's terminals, including the user's. Returns their ids, names, titles, who started them, state, exit status, size and output offset. Set jobs to true for open jobs and up to ten recent closed jobs instead.",
+  input: z.strictObject({ jobs: z.boolean().optional() }),
   askFirst: false,
-  run: (terminals, { session }) => json({ terminals: terminals.list({ session }).map(summary) }),
+  run(terminals, { session, input }) {
+    if (!input.jobs) return json({ terminals: terminals.list({ session }).map(summary) });
+    const all = terminals.jobs?.list(session) ?? [];
+    const jobs = all.filter((job) => !job.closed);
+    const limit = jobs.length + 10;
+    while (jobs.length < limit && jobs.length < all.length) {
+      if (
+        encodedBytes({ jobs: [...jobs, all[jobs.length]], omitted: all.length - jobs.length - 1 }) >
+        maxResultBytes
+      )
+        break;
+      jobs.push(all[jobs.length]!);
+    }
+    return json({ jobs, omitted: all.length - jobs.length });
+  },
 });
 
 const create = terminalTool({
   name: "terminal_create",
   title: "Start a terminal",
   description:
-    "Start a shell in this session and return its terminal details. At the limit of 8 terminals, this replaces the oldest exited agent terminal. Send exit with enter to end your shell.",
+    "Start a shell in this session and return its terminal details. At the limit of 8 terminals, this replaces the oldest exited agent terminal. Set job to a short name to receive a message with the outcome and last 50 lines when the shell exits. Use terminal_send with enter and append ; exit on POSIX. Without shell exit the job keeps running until closed or archived.",
   input: z.strictObject({
+    job: jobNameSchema.optional(),
     cols: terminalColsSchema.default(120),
     rows: terminalRowsSchema.default(30),
   }),
   askFirst: true,
   async run(terminals, { session, input, signal }) {
-    const target = { session };
-    for (;;) {
-      try {
-        return json(summary(await terminals.create(target, input, "agent", signal)));
-      } catch (error) {
-        if (!(error instanceof MethodError && error.code === errorCode.tooManyTerminals))
-          throw error;
-        const existing = terminals.list(target);
-        if (existing.length < maxTerminalsPerTarget) throw error;
-        const oldest = existing.find(
-          (item) => item.startedBy === "agent" && item.state === "exited",
-        );
-        if (oldest === undefined) throw error;
-        signal.throwIfAborted();
-        await terminals.close(oldest.id);
-      }
-    }
+    const terminal = await terminals.create({ session }, input, "agent", signal, input.job);
+    return json({ ...summary(terminal), job: terminal.job });
   },
 });
 
@@ -176,7 +180,7 @@ const read = terminalTool({
   name: "terminal_read",
   title: "Read a terminal screen",
   description:
-    "Read the last lines of screen and scrollback as the user sees them. Returns text, cursor, altScreen, state, exit status and offset. Page back with skip if more is true. linesOmitted counts older lines dropped to fit 8 KiB. A single shortened line has cut set to true.",
+    "Read the last lines of screen and scrollback as the user sees them. Returns text, cursor, altScreen, state, exit status and offset. Page back with skip if more is true. linesOmitted counts older lines dropped to fit 8 KiB. A single shortened line has cut set to true. For a closed job, returns closed and retained text or unavailable, without a cursor or offset.",
   input: z.strictObject({
     terminal: terminalIdSchema,
     lines: z.int().min(1).max(200).default(50),
@@ -188,8 +192,27 @@ const read = terminalTool({
   }),
   askFirst: false,
   async run(terminals, { session, input }) {
-    const { id } = find(terminals, session, input.terminal);
     const { lines, skip } = input;
+    const job = terminals.jobs?.retained(session, input.terminal);
+    if (job) {
+      const saved = job.output?.split("\n") ?? [];
+      const end = Math.max(0, saved.length - skip);
+      return screenResult(
+        saved.slice(Math.max(0, end - lines), end),
+        {
+          closed: true,
+          state: job.state,
+          exit: jobExit(job),
+          ...(job.output === null && { unavailable: true }),
+        },
+        end > lines,
+      );
+    }
+    const { id } = find(terminals, session, input.terminal);
+    if (terminals.jobs?.unavailable(id)) {
+      const { state, exit } = find(terminals, session, id);
+      return json({ state, exit, unavailable: true, text: "" });
+    }
     const screen = await terminals.read(id, Math.min(maxReadLines, lines + skip + 1));
     const { state, exit } = find(terminals, session, id);
     const end = Math.max(0, screen.lines.length - skip);

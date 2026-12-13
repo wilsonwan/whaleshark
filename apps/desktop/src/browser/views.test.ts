@@ -1,0 +1,519 @@
+import { EventEmitter } from "node:events";
+import { setImmediate as tick } from "node:timers/promises";
+import type { BrowserWindow } from "electron";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { browsers } from "./views";
+import { address } from "./address";
+import { Forwards, type Target } from "./forwards";
+import type { Server } from "node:net";
+import { platformFor } from "../platform";
+import type { MachineRegistry } from "../ssh/machines";
+
+const origin = "http://127.0.0.1:5050";
+const target = { machine: "local", session: "abc", route: 1 };
+const load = { ...target, action: "load", connection: 1, text: origin };
+const rect = { x: 1, y: 2, width: 40, height: 50 };
+const contents: Guest[] = [];
+class Guest extends EventEmitter {
+  url = "";
+  title = "🌱".repeat(121);
+  dead = false;
+  getURL = () => this.url;
+  getTitle = () => this.title;
+  isDestroyed = () => this.dead;
+  setWindowOpenHandler = vi.fn();
+  setWebRTCIPHandlingPolicy = vi.fn();
+  setZoomMode = vi.fn();
+  setZoomFactor = vi.fn();
+  focus = vi.fn(() => this.emit("focus"));
+  loadURL = vi.fn(async (url: string) => {
+    this.url = url;
+  });
+  reload = vi.fn();
+  executeJavaScriptInIsolatedWorld = vi.fn(async () => false);
+  stop = vi.fn();
+  close = vi.fn(() => {
+    this.dead = true;
+    this.emit("destroyed");
+  });
+  navigationHistory = {
+    canGoToOffset: (n: number) => n === -1 || n === 1,
+    getActiveIndex: () => 1,
+    getEntryAtIndex: vi.fn((index: number) => ({
+      url: index === 0 ? origin + "/before" : "http://127.0.0.1:9999",
+    })),
+    goToOffset: vi.fn(),
+  };
+  finish() {
+    this.emit("did-navigate", {}, this.url);
+    this.emit("dom-ready");
+    this.emit("did-finish-load");
+  }
+}
+class Native {
+  webContents = new Guest();
+  setBackgroundColor = vi.fn();
+  setVisible = vi.fn();
+  setBounds = vi.fn();
+  options: unknown;
+  constructor(options: unknown) {
+    this.options = options;
+    contents.push(this.webContents);
+  }
+}
+function partition() {
+  return Object.assign(new EventEmitter(), {
+    getPreloadScripts: () => [],
+    setProxy: vi.fn(),
+    forceReloadProxyConfig: vi.fn(),
+    resolveProxy: vi.fn((url: string) =>
+      [origin, origin.replace("http", "ws")].includes(url) ? "DIRECT" : "PROXY 127.0.0.1:5000",
+    ),
+    setPermissionCheckHandler: vi.fn(),
+    setPermissionRequestHandler: vi.fn(),
+    setDevicePermissionHandler: vi.fn(),
+    setDisplayMediaRequestHandler: vi.fn(),
+    webRequest: { onBeforeRequest: vi.fn(), onHeadersReceived: vi.fn() },
+    closeAllConnections: vi.fn(),
+    clearAuthCache: vi.fn(),
+    clearCache: vi.fn(),
+    clearData: vi.fn(),
+    clearStorageData: vi.fn(),
+  });
+}
+const fromPartition = vi.fn((_name: string) => partition());
+vi.mock("electron", () => ({
+  app: { isPackaged: true },
+  get WebContentsView() {
+    return Native;
+  },
+  session: { fromPartition: (name: string) => fromPartition(name) },
+}));
+vi.mock("./network", async (original) => ({
+  ...(await original<typeof import("./network")>()),
+  sink: async () => ({ port: 5000, close: vi.fn() }),
+}));
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const close of cleanups.splice(0)) close();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  contents.length = 0;
+});
+function fakeWindow() {
+  const win = Object.assign(new EventEmitter(), {
+    webContents: Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      getZoomFactor: () => 2,
+      isDestroyed: () => false,
+      focus: vi.fn(),
+    }),
+    isDestroyed: () => false,
+    getContentSize: () => [100, 100],
+    contentView: { addChildView: vi.fn((_view: Native) => {}), removeChildView: vi.fn() },
+  });
+  return win;
+}
+function setup() {
+  const win = fakeWindow();
+  const route = new AbortController();
+  let connected = true;
+  const forwards = {
+    watch: vi.fn(),
+    request: vi.fn(),
+    select: vi.fn((_target: Target, c: number, text: string) => {
+      const url = address(text, true);
+      if (url && c === 1) return { url, current: () => connected, signal: route.signal };
+    }),
+  };
+  const b = browsers(win as unknown as BrowserWindow, forwards, 4000);
+  cleanups.push(b.close);
+  const last = () => win.webContents.send.mock.calls.at(-1)![1];
+  const command = (action: string, patch: object = {}) =>
+    b.request({ ...target, view: last().view, load: last().load, action, ...patch });
+  return {
+    ...b,
+    forwards,
+    win,
+    last,
+    command,
+    route,
+    disconnect() {
+      connected = false;
+      b.sync();
+    },
+  };
+}
+test("a visible view follows zoom and checks keys, placement and every history destination", async () => {
+  const b = setup();
+  await b.request({
+    action: "bindings",
+    bindings: [{ key: "k", ctrl: true, alt: false, shift: false }],
+  });
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  const native = b.win.contentView.addChildView.mock.calls[0]![0];
+  expect(native.options).toMatchObject({
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      webSecurity: true,
+      nodeIntegration: false,
+      devTools: false,
+      disableDialogs: true,
+      focusOnNavigation: false,
+    },
+  });
+  expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");
+  wc.finish();
+  expect(b.last()).toMatchObject({
+    title: "🌱".repeat(120),
+    state: "loaded",
+    back: true,
+    forward: false,
+  });
+  await b.command("place", { rect });
+  expect(native.setBounds).toHaveBeenCalledWith({ x: 2, y: 4, width: 80, height: 96 });
+  await b.command("focus");
+  const key = () =>
+    wc.emit(
+      "before-input-event",
+      { preventDefault: vi.fn() },
+      { type: "keyDown", key: "k", control: true, alt: false, shift: false },
+    );
+  key();
+  expect(b.last().shortcut).toBe(0);
+  await b.command("place", { rect: { ...rect, x: Infinity } });
+  expect(b.win.webContents.focus).toHaveBeenCalledOnce();
+  const count = b.win.webContents.send.mock.calls.length;
+  key();
+  expect(b.win.webContents.send.mock.calls).toHaveLength(count);
+  await b.command("forward");
+  await b.command("back");
+  expect(wc.navigationHistory.goToOffset).toHaveBeenCalledExactlyOnceWith(-1);
+  wc.url = origin + "/#part";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  expect(b.last().address).toBe(wc.url);
+  const old = b.last();
+  await b.command("reload");
+  expect(wc.reload).toHaveBeenCalledOnce();
+  wc.finish();
+  await b.command("place", { rect, load: old.load });
+  await b.command("dismiss", { view: old.view + 1 });
+  expect(native.setVisible).toHaveBeenLastCalledWith(false);
+  expect(wc.dead).toBe(false);
+  await b.command("dismiss");
+  expect(wc.close).toHaveBeenCalledWith({ waitForBeforeUnload: false });
+  expect(b.forwards.request).not.toHaveBeenCalled();
+});
+test("late failures cannot retire a replacement, or outlive a route", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  const failure = defer();
+  wc.loadURL.mockReturnValueOnce(failure.promise);
+  await b.request({ ...load, text: origin + "/old" });
+  await b.request({ ...load, text: origin + "/new" });
+  wc.finish();
+  failure.reject(Error("private"));
+  wc.emit("did-fail-load", {}, -2, "private", origin + "/old", true);
+  await tick();
+  expect(b.last()).toMatchObject({ address: origin + "/new", state: "loaded" });
+  b.route.abort();
+  expect(wc.dead).toBe(true);
+  expect(b.last().state).toBe("offline");
+});
+test("the least recently displayed view yields a cleared slot even across equal raw ids", async () => {
+  const b = setup();
+  for (const machine of ["local", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]) {
+    await b.request({ ...load, machine });
+    await tick();
+    contents.at(-1)!.finish();
+  }
+  const local = (await b.request({ ...target, action: "status" })) as {
+    view: number;
+    load: number;
+  };
+  await b.request({ ...target, view: local.view, load: local.load, action: "place", rect });
+  const second = fromPartition.mock.results[1]!.value;
+  const ready = defer();
+  second.clearData.mockReturnValueOnce(ready.promise);
+  await b.request({ ...load, session: "next" });
+  await tick();
+  expect(contents).toHaveLength(4);
+  expect(contents[1]!.dead).toBe(true);
+  expect(contents[0]!.dead).toBe(false);
+  expect(await b.request({ ...target, machine: "aaaaaaaaaaaa", action: "status" })).toMatchObject({
+    state: "evicted",
+  });
+  ready.resolve();
+  await tick();
+  expect(contents).toHaveLength(5);
+  expect(fromPartition).toHaveBeenCalledTimes(4);
+  expect(new Set(fromPartition.mock.calls.map(([name]) => name)).size).toBe(4);
+  for (const [name] of fromPartition.mock.calls) expect(name).toMatch(/^[a-f0-9]{32}$/);
+  expect(second.closeAllConnections).toHaveBeenCalledTimes(2);
+  expect(second.clearStorageData).toHaveBeenCalledOnce();
+  expect(second.clearCache).toHaveBeenCalledOnce();
+  expect(second.clearAuthCache).toHaveBeenCalledOnce();
+  b.disconnect();
+  expect(contents.every((c) => c.dead)).toBe(true);
+});
+test("a failed clean retires the partition and pending starts cannot outlive the UI", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  fromPartition.mock.results[0]!.value.clearStorageData.mockRejectedValueOnce(Error("private"));
+  await b.command("dismiss");
+  await tick();
+  await b.request(load);
+  await tick();
+  expect(fromPartition).toHaveBeenCalledTimes(2);
+  await b.request({ ...load, session: "waiting" });
+  b.win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  await tick();
+  expect(contents).toHaveLength(2);
+  expect(contents.every((c) => c.dead)).toBe(true);
+});
+test("a silent service expires at thirty seconds, and a renderer failure closes the view", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(load);
+  await tick();
+  await vi.advanceTimersByTimeAsync(29999);
+  expect(b.last().state).toBe("loading");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(b.last().state).toBe("timeout");
+  await b.request(load);
+  await tick();
+  contents.at(-1)!.emit("render-process-gone");
+  expect(b.last().state).toBe("failed");
+});
+test("no reserved port, malformed load or stale connection reaches a view", async () => {
+  const b = setup();
+  for (const patch of [
+    { text: "http://127.0.0.1:4000" },
+    { text: "http://127.0.0.1:5000" },
+    { route: 0 },
+    { connection: 2 },
+    { session: "" },
+    { machine: "all" },
+    { extra: 1 },
+    { text: "x".repeat(2049) },
+  ]) {
+    await b.request({ ...load, ...patch });
+    await tick();
+  }
+  expect(contents).toEqual([]);
+});
+
+function defer() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+test("a previous document cannot finish the pending navigation or cancel its deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  wc.emit("did-start-navigation", {
+    isMainFrame: true,
+    isSameDocument: false,
+    url: origin + "/next",
+  });
+  wc.emit("did-finish-load");
+  expect(b.last().state).toBe("loading");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(b.last().state).toBe("timeout");
+});
+
+test("a late failure for the same URL cannot close a successful retry", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  await b.request(load);
+  wc.finish();
+  wc.emit("did-fail-load", {}, -2, "private", wc.url, true);
+  await tick();
+  expect(b.last().state).toBe("loaded");
+  expect(wc.dead).toBe(false);
+});
+
+test("the document still reports blocked navigation after a toolbar fragment change", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  let block!: () => void;
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      block = () => resolve(true);
+    }),
+  );
+  wc.finish();
+  const text = origin + "/#hash";
+  await b.request({ ...load, text });
+  wc.emit("did-navigate-in-page", {}, text, true);
+  expect(b.last().state).toBe("loaded");
+  block();
+  await tick();
+  expect(b.last()).toMatchObject({ state: "blocked", address: text });
+});
+
+test("the first thirty seconds include partition preparation", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  const prepared = defer();
+  const p = partition();
+  p.setProxy.mockReturnValue(prepared.promise);
+  fromPartition.mockReturnValueOnce(p);
+  await b.request(load);
+  await vi.advanceTimersByTimeAsync(29000);
+  expect(contents).toHaveLength(0);
+  prepared.resolve();
+  await tick();
+  expect(contents[0]!.loadURL).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(b.last().state).toBe("timeout");
+  expect(contents[0]!.dead).toBe(true);
+});
+
+test("reserved ports and oversized input leave the safe view in place", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.title = "x".repeat(121);
+  wc.finish();
+  expect(b.last().title).toBe("x".repeat(120));
+  for (const port of [4000, 5000]) {
+    expect(await b.request({ ...load, text: "http://127.0.0.1:" + port })).toBeUndefined();
+    expect(wc.dead).toBe(false);
+  }
+  b.forwards.select.mockClear();
+  await b.request({ ...load, text: "x".repeat(2049) });
+  expect(b.forwards.select).not.toHaveBeenCalled();
+  expect(b.last().state).toBe("loaded");
+  wc.url = "http://127.0.0.1:4000/";
+  await b.command("reload");
+  expect(wc.reload).not.toHaveBeenCalled();
+  expect(wc.dead).toBe(true);
+});
+
+test("only the latest 128 notices remain after teardown", async () => {
+  const b = setup();
+  for (let i = 0; i < 129; i++) {
+    await b.request({ ...load, session: String(i) });
+    await tick();
+    contents.at(-1)!.emit("render-process-gone");
+  }
+  const status = (session: string) => b.request({ ...target, session, action: "status" });
+  expect(await status("0")).toBeUndefined();
+  expect(await status("1")).toMatchObject({ state: "failed" });
+  expect(await status("128")).toMatchObject({ state: "failed" });
+});
+
+test("membership is rechecked after pinning before creating native contents", async () => {
+  const b = setup();
+  const ready = defer();
+  const p = partition();
+  p.forceReloadProxyConfig.mockReturnValue(ready.promise);
+  fromPartition.mockReturnValueOnce(p);
+  const current = vi.fn(() => true);
+  b.forwards.select.mockReturnValueOnce({ url: new URL(origin), current, signal: b.route.signal });
+  await b.request(load);
+  await tick();
+  expect(p.forceReloadProxyConfig).toHaveBeenCalledOnce();
+  current.mockReturnValue(false);
+  ready.resolve();
+  await tick();
+  expect(contents).toHaveLength(0);
+});
+
+test("showing another native view hides the focused one and restores UI focus", async () => {
+  const b = setup();
+  for (const session of ["first", "second"]) {
+    await b.request({ ...load, session });
+    await tick();
+    contents.at(-1)!.finish();
+    await b.command("place", { rect, session });
+    await b.command("focus", { session });
+  }
+  expect(b.win.contentView.addChildView.mock.calls[0]![0].setVisible).toHaveBeenLastCalledWith(
+    false,
+  );
+  expect(b.win.webContents.focus).toHaveBeenCalledOnce();
+});
+
+test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
+  const scope = { ...target, machine: "aaaaaaaaaaaa" };
+  const directory = {
+    watching: true,
+    session: () => "present",
+    interrupted: () => undefined,
+    allowPortForwardStreams: true,
+  };
+  const connection = { machine: scope.machine, liveConnection: 1, directory, forwardClient: {} };
+  const signal = new AbortController().signal;
+  let changed!: () => void;
+  const registry = {
+    target: () => ({ active: true, route: 1, signal, connection }),
+    machines: {
+      onChange: (fn: () => void) => {
+        changed = fn;
+        return () => {};
+      },
+    },
+  };
+  const server = Object.assign(new EventEmitter(), {
+    listening: true,
+    listen: vi.fn(),
+    address: () => ({ address: "127.0.0.1", port: 5050 }),
+    close: vi.fn(),
+  });
+  const win = fakeWindow();
+  const forwards = new Forwards({
+    registry: registry as unknown as MachineRegistry,
+    commands: new WeakMap(),
+    platform: platformFor("win32"),
+    server: () => server as unknown as Server,
+    log: vi.fn(),
+    changed: () => manager.sync(),
+    open: (...args) => manager.open(...args),
+  });
+  const manager = browsers(win as unknown as BrowserWindow, forwards, 4000);
+  cleanups.push(() => {
+    manager.close();
+    forwards.close();
+  });
+  const id = await manager.request({ ...scope, action: "create", remote: 80, connection: 1 });
+  server.emit("listening");
+  const snapshot = await forwards.request({ ...scope, action: "list" });
+  if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
+  const generation = snapshot.rows[0]!.generation;
+  await manager.request({ ...scope, action: "open", id, generation });
+  await tick();
+  const wc = contents[0]!;
+  expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");
+  wc.finish();
+  expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "loaded" });
+  directory.allowPortForwardStreams = false;
+  changed();
+  expect(server.close).toHaveBeenCalledOnce();
+  expect(wc.dead).toBe(true);
+  expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "offline" });
+  await manager.request({ ...scope, action: "load", text: "5050", connection: 1 });
+  expect(contents).toHaveLength(1);
+});

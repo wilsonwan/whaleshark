@@ -16,6 +16,7 @@ export type SettingsPage =
   | "connections"
   | "projects"
   | "dictation"
+  | "usage"
   | "word-list"
   | "agents";
 
@@ -108,6 +109,10 @@ export function closeCleanup() {
 export function focusWhenUncovered(element: HTMLElement) {
   if (overlayOpen()) returnFocus = element;
   else if (!document.querySelector('[role="dialog"]')) element.focus();
+}
+
+export function paletteInvoker() {
+  return current.palette ? returnFocus : focused();
 }
 
 export function openPalette() {

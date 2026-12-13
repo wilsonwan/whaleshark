@@ -422,7 +422,7 @@ test("MCP sign-in exposes only a start, cancellation and progress for the page",
 test("browser IPC carries a command or a revision and exposes no stream operations", async () => {
   const { browserChannels } = await import("./server-channels");
   const browser = exposed.browser!;
-  expect(Object.keys(browser).sort()).toEqual(["onChange", "request"]);
+  expect(Object.keys(browser).sort()).toEqual(["onChange", "onView", "request"]);
   await browser.request!({ action: "list" });
   expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(browserChannels.request, {
     action: "list",

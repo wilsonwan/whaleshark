@@ -130,7 +130,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts.
 
 ## Methods and events
 
@@ -1634,7 +1634,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | Method             | Params                                                                                     | Result                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `terminals.list`   | `target`: optional, a project or a session, as in `git.status`. `watch`: optional boolean. | `terminals`: every terminal, or the target's, oldest first.                         |
-| `terminals.create` | `target`, `cols`, `rows`.                                                                  | `terminal`: the new one.                                                            |
+| `terminals.create` | `target`, `cols`, `rows`, optional `job`.                                                  | `terminal`: the new one.                                                            |
 | `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
 | `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
 | `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
@@ -1678,7 +1678,11 @@ While a connection holds more than 1 MiB of unsent output, the server sends it n
 | Output in one data frame | 64 KiB                               |
 | Open transfers           | 16 per connection, 256 on the server |
 
-A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". A message never carries a path, a command, an environment value or anything the shell printed.
+A session terminal may carry a `job` name of 1 to 60 Unicode code points without controls or lone surrogates. The name appears on creation, listing and changes. Up to four jobs count toward the eight terminals, including exited jobs until closed. A fifth gives `too_many_terminals`. A host without job support gives `terminals_unavailable` for jobs.
+
+Shell exit, manual close or loss sends the session a user item with `automatic: "job-ended"`, the terminal id as `automaticId` and no sender. During a turn it queues a follow-up. The report includes up to 50 lines (8 KiB) of screen and scrollback. On refusal or worktree closure the session gets a notice. Archive suppresses pending reports. The terminal tools retain the last 20 closed reports.
+
+A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". Apart from the output included in a job report, terminal messages omit paths, commands, environment values and shell output.
 
 ## Attachments
 
@@ -1912,3 +1916,38 @@ run has no end time. Up to four runs can start or deliver messages at
 once. Acceptance gives `started` or `sent`. Other outcomes are `skipped`,
 `failed`, `missed` (more than 12 hours late) and `interrupted` (a restart
 during a start). Only one late occurrence runs after a gap.
+
+#### Schedule checks
+
+Use `script` only when both peers announce `schedule-checks`. An older
+server can ignore it and send the prompt unconditionally. On create or
+update, supply shell text of 1 to 16,384 Unicode code points without NUL
+or lone surrogates. Omit it on update to keep it, or send null to remove
+it. Full schedules can include `check`, either null or
+`{ script, sha256, approved }`. The server hashes the exact UTF-8 bytes,
+including line endings. Directory entries contain no check details.
+
+A person's new text is approved. An agent's text waits for a person to
+review the whole script, including hidden characters. Saving identical
+text preserves approval. To approve, send only `id`, `approveScript: true`
+and `scriptSha256` (64 lowercase hex digits) to `schedules.update`.
+Mixed edits or an incomplete pair give `invalid_params`. A changed or
+removed script gives `conflict`. Repeating approval is safe. Until then,
+timed runs are skipped and `runNow` gives `not_allowed`. Each run uses
+the script and approval it had when claimed.
+
+The user's shell runs the text with `-c` in the project for a new session
+or the session folder for a follow-up. It receives `WHALESHARK_SCHEDULE`
+and `WHALESHARK_DUE_AT` (epoch milliseconds). Exit 0 sends the prompt
+and a fenced report, even for empty output. Exit 1 records `no-work`
+without a turn. Peers that did not announce `schedule-checks` see
+`skipped` for that outcome in directory updates, resets and run history.
+Other exits, a timeout at 60 seconds or more than 64 KiB
+on either stream fail the run with `stage: "check"`. The reason can
+include the end of stderr (up to 4 KiB within the 500-character reason).
+
+Runs can include `checkMs` and `checkExit` (code or signal). For work,
+`output` previews the first 2 KiB of the report and `outputCut` says
+whether stdout was shortened for delivery. The report holds up to
+16 KiB of scrubbed UTF-8 text. Its fences are longer than any run of
+backticks in it.

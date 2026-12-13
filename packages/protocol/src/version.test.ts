@@ -8,19 +8,28 @@ import {
 } from "./version.ts";
 
 describe("compatibility", () => {
-  test("the protocol major version is 1, and a client announces dictation", () => {
+  test("a version 1 client announces dictation and schedule checks", () => {
     expect(protocolMajor).toBe(1);
-    expect(supportedFeatures).toEqual(["dictation"]);
+    expect(supportedFeatures).toEqual(["dictation", "schedule-checks"]);
   });
 
-  test("dictation is in use between a client and a server of this version", () => {
+  test("a current client and server negotiate schedule checks", () => {
     expect(
       featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
+    ).toEqual(["dictation", "schedule-checks"]);
+  });
+
+  test("an older server cannot negotiate schedule checks", () => {
+    expect(
+      featuresInUse(
+        { features: [...supportedFeatures] },
+        { features: ["dictation", "portForwardStreams"] },
+      ),
     ).toEqual(["dictation"]);
   });
 
-  test("a server announces dictation", () => {
-    expect(serverFeatures).toEqual(["dictation", "portForwardStreams"]);
+  test("a server announces dictation, forwarding and schedule checks", () => {
+    expect(serverFeatures).toEqual(["dictation", "portForwardStreams", "schedule-checks"]);
   });
 
   test("equal majors can talk, whatever else differs", () => {

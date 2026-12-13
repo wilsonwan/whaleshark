@@ -17,6 +17,8 @@ export interface FeedView {
 
 export interface Feed {
   getView(): FeedView;
+  /** Includes revisions waiting for the next animation frame. */
+  latest(id: string): TimelineItem | undefined;
   subscribe(listener: () => void): () => void;
   /** Fetches the page before the oldest loaded item, unless one is running or none is older. */
   loadOlder(): void;
@@ -127,6 +129,13 @@ export function openFeed(
 
   return {
     getView: () => view,
+    latest(id) {
+      let latest = view.timeline.versions.get(id);
+      for (const item of queue) {
+        if (item.id === id && (!latest || item.rev > latest.rev)) latest = item;
+      }
+      return latest;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {

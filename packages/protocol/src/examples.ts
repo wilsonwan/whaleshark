@@ -661,8 +661,17 @@ const scheduleRun = {
   manual: false,
 };
 const scheduleKey = { id: scheduleId };
+const scheduleCheck = {
+  script: "printf work",
+  sha256: "9c41b63eaed0ac3d7b75545cbf06782f6c568531003e495481e680913dbba23e",
+  approved: true,
+};
+const checkedSchedule = { ...schedule, check: scheduleCheck };
 const scheduleExamples = {
-  "schedules.create": { params: [scheduleChange], result: [{ schedule }] },
+  "schedules.create": {
+    params: [scheduleChange, { ...scheduleChange, script: scheduleCheck.script }],
+    result: [{ schedule }, { schedule: checkedSchedule }],
+  },
   "schedules.update": {
     params: [
       {
@@ -671,15 +680,26 @@ const scheduleExamples = {
         target: { kind: "self", session: sessionId },
       },
       { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
+      { ...scheduleKey, script: null },
+      { ...scheduleKey, approveScript: true, scriptSha256: scheduleCheck.sha256 },
     ],
-    result: [{ schedule }],
+    result: [
+      { schedule },
+      { schedule: { ...schedule, check: null } },
+      { schedule: checkedSchedule },
+    ],
   },
   "schedules.get": {
     params: [scheduleKey],
     result: [
       { schedule },
       {
-        schedule: { ...schedule, createdBy: { kind: "agent", session: sessionId }, modeCap: "ask" },
+        schedule: {
+          ...schedule,
+          check: { ...scheduleCheck, approved: false },
+          createdBy: { kind: "agent", session: sessionId },
+          modeCap: "ask",
+        },
       },
     ],
   },
@@ -690,7 +710,32 @@ const scheduleExamples = {
   },
   "schedules.runs": {
     params: [{ ...scheduleKey, before: scheduleRun.id, limit: 10 }],
-    result: [{ runs: [scheduleRun], more: false }],
+    result: [
+      {
+        runs: [
+          { ...scheduleRun, checkMs: 1, checkExit: 0, output: "work", outputCut: false },
+          {
+            ...scheduleRun,
+            id: "aaaaaaaaaaaaaaaaaaaaaa",
+            session: null,
+            outcome: "no-work",
+            checkMs: 1,
+            checkExit: 1,
+          },
+          {
+            ...scheduleRun,
+            id: "bbbbbbbbbbbbbbbbbbbbbb",
+            session: null,
+            outcome: "failed",
+            stage: "check",
+            reason: "signal SIGTERM",
+            checkMs: 1,
+            checkExit: "SIGTERM",
+          },
+        ],
+        more: false,
+      },
+    ],
   },
 };
 const scheduleDirectory = [
@@ -2298,6 +2343,21 @@ const timelineChanged = [
       },
     ],
   },
+  {
+    session: sessionId,
+    epoch,
+    previous: 77,
+    seq: 78,
+    items: [
+      {
+        ...envelope(78),
+        kind: "user",
+        text: 'The job "Build" in terminal t-job ended with exit code 0 after 1s. Output unavailable.',
+        automatic: "job-ended",
+        automaticId: "t-job",
+      },
+    ],
+  },
 ];
 
 const reading = {
@@ -3203,8 +3263,10 @@ const killedTerminal = terminal({
   exit: { code: null, signal: "SIGKILL" },
 });
 const lostTerminal = terminal({ id: "t-6e3f1b94", name: "Terminal 5", state: "lost", offset: 0 });
+const jobTerminal = terminal({ id: "t-job", job: "Build" });
 const allTerminals = [
   runningTerminal,
+  jobTerminal,
   titledTerminal,
   agentTerminal,
   exitedTerminal,
@@ -3221,11 +3283,13 @@ const terminalsCreate = {
     { target: { session: sessionId }, cols: 120, rows: 32 },
     { target: { project: apiId }, cols: 20, rows: 5 },
     { target: { project: apiId }, cols: 400, rows: 200 },
+    { target: { session: sessionId }, cols: 120, rows: 32, job: "Build" },
   ],
   result: [
     { terminal: runningTerminal },
     { terminal: agentTerminal },
     { terminal: titledTerminal },
+    { terminal: jobTerminal },
   ],
 };
 const terminalsAttach = {
@@ -3255,6 +3319,7 @@ const terminalsClose = { params: [{ terminal: "t-4f2a9c1e" }], result: [{}] };
 
 const terminalsChanged = [
   { terminal: runningTerminal },
+  { terminal: jobTerminal },
   { terminal: titledTerminal },
   { terminal: agentTerminal },
   { terminal: exitedTerminal },

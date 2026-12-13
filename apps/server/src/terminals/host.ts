@@ -18,6 +18,7 @@ import {
   encodeHostMessage,
   encodeOutput,
   hostProtocol,
+  maxJobsPerSession,
   HostReader,
   parseServerMessage,
   preamble,
@@ -44,6 +45,7 @@ interface Peer {
   socket: Socket;
   reader: HostReader;
   ready: boolean;
+  lastJob?: { id: number; terminal: string };
 }
 
 class RequestError extends Error {
@@ -57,7 +59,7 @@ class RequestError extends Error {
 
 /**
  * The terminal host: it owns every terminal of one data folder and serves them to one server at a
- * time on `terminals.sock`. It exits 60 seconds after its last running terminal ends.
+ * time on `terminals.sock`. It exits 60 seconds after its last running terminal ends and all jobs close.
  */
 export class TerminalHost {
   #options: HostOptions;
@@ -159,6 +161,7 @@ export class TerminalHost {
     socket.write(
       encodeHostMessage({
         type: "hello",
+        jobs: true,
         hostProtocol: this.#version,
         pid: process.pid,
         terminals: [...this.#terminals.values()].map(({ record }) => record),
@@ -188,8 +191,16 @@ export class TerminalHost {
         this.#byNumber.get(message.number)?.acknowledged(message.bytes);
         continue;
       }
+      if (message.type === "cancelJob") {
+        if (peer.lastJob?.id === message.id) {
+          const terminal = this.#terminals.get(peer.lastJob.terminal);
+          if (terminal) this.#close(terminal);
+          peer.lastJob = undefined;
+        }
+        continue;
+      }
       const { id, type: _, ...request } = message;
-      this.#handle(request, (outcome) => {
+      this.#handle(peer, id, request, (outcome) => {
         if (this.#peer === peer) this.#send({ type: "reply", id, ...outcome });
       });
     }
@@ -201,13 +212,18 @@ export class TerminalHost {
   }
 
   #handle(
+    peer: Peer,
+    id: number,
     request: HostRequest,
     reply: (outcome: { result: unknown } | { error: HostError }) => void,
   ): void {
     try {
       switch (request.op) {
-        case "create":
-          return reply({ result: { terminal: this.#create(request) } });
+        case "create": {
+          const terminal = this.#create(request);
+          if (terminal.job) peer.lastJob = { id, terminal: terminal.id };
+          return reply({ result: { terminal } });
+        }
         case "input": {
           const terminal = this.#running(request.terminal);
           if (!terminal.input(Buffer.from(request.data))) {
@@ -271,6 +287,11 @@ export class TerminalHost {
         `The machine already has ${maxTerminals} terminals, its most.`,
       );
     }
+    if (request.job && sameTarget.filter(({ record }) => record.job).length >= maxJobsPerSession)
+      throw new RequestError(
+        errorCode.tooManyTerminals,
+        `A session can have at most ${maxJobsPerSession} open job terminals.`,
+      );
     if (sameTarget.length >= maxTerminalsPerTarget) {
       throw new RequestError(
         errorCode.tooManyTerminals,
@@ -288,6 +309,7 @@ export class TerminalHost {
       number,
       target: request.target,
       name: request.name,
+      job: request.job,
       title: null,
       folder: request.folder,
       startedBy: request.startedBy,
@@ -350,6 +372,7 @@ export class TerminalHost {
 
   #changed(terminal: HostedTerminal): void {
     if (terminal.record.state === "exited") {
+      terminal.record.exitedAt ??= this.#clock.now();
       const exit = terminal.record.exit;
       this.#options.log(
         `Terminal ${terminal.record.id} exited with ${exit?.signal === null ? `code ${exit.code}` : `signal ${exit?.signal}`}`,
@@ -360,7 +383,9 @@ export class TerminalHost {
   }
 
   #checkIdle(): void {
-    const running = [...this.#terminals.values()].some(({ record }) => record.state === "running");
+    const running = [...this.#terminals.values()].some(
+      ({ record }) => record.state === "running" || record.job !== undefined,
+    );
     if (running) {
       this.#clock.clearTimeout(this.#idleTimer);
       this.#idleTimer = undefined;

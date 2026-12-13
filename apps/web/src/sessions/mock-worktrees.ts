@@ -203,6 +203,7 @@ export function mockWorktrees(
     | "listBases"
     | "setWorktreeSettings"
     | "checkWorktree"
+    | "moveToWorktree"
     | "removeWorktree"
     | "worktreeDetails"
   > = {
@@ -226,6 +227,34 @@ export function mockWorktrees(
           change.defaultBase === undefined ? list.value.default : (change.defaultBase ?? fallback),
       });
       return ok(undefined);
+    },
+    moveToWorktree: async (id, branch) => {
+      const current = find(id);
+      if (!current) return failed("Session not found.", "not_found");
+      if (current.worktree || current.archivedAt !== null)
+        return failed("This session cannot move.", "invalid_params");
+      const result = create(
+        id,
+        current.project,
+        { base: { kind: "current" }, branch },
+        current.title,
+      );
+      if (!result.ok) return result;
+      const session = { ...current, worktree: result.value, pullRequest: null };
+      publish(session);
+      return ok({
+        session,
+        moved: { paths: 3, untrackedBytes: 128 },
+        copied: {
+          files: 1,
+          bytes: 64,
+          skippedCount: 1,
+          skipped: [{ path: ".env.local", reason: "link" }],
+          limit: null,
+        },
+        left: { count: 1, paths: ["docs/guide.md"] },
+        submodules: { count: 1, paths: ["vendor/theme"] },
+      });
     },
     worktreeDetails: async (id) => {
       const session = find(id);

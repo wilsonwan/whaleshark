@@ -181,8 +181,19 @@ export class HostedTerminal {
       }
     }
     const text: string[] = [];
-    for (let index = Math.max(0, end - lines); index < end; index++) {
-      text.push(buffer.getLine(index)?.translateToString(true).replace(/ +$/, "") ?? "");
+    let start = end;
+    for (let remaining = lines; start > 0 && remaining > 0;) {
+      start--;
+      if (!this.record.job || !buffer.getLine(start)?.isWrapped) remaining--;
+    }
+    let line = "";
+    for (let index = start; index < end; index++) {
+      const continues = this.record.job && index + 1 < end && buffer.getLine(index + 1)?.isWrapped;
+      line += buffer.getLine(index)?.translateToString(!continues) ?? "";
+      if (!continues) {
+        text.push(line.replace(/ +$/, ""));
+        line = "";
+      }
     }
     return {
       lines: text,

@@ -187,6 +187,28 @@ describe("output", () => {
   });
 });
 
+function fitLargeEdit(content: ItemContent): ItemContent {
+  const edit =
+    content.kind === "tool"
+      ? content.tool
+      : content.kind === "request" && content.details.kind === "approval"
+        ? content.details.subject
+        : undefined;
+  if (edit?.kind !== "edit") throw new Error("expected an edit");
+  const limit = 5 * edit.changes.length;
+  let encoded = 0;
+  let fitting = true;
+  function toJSON(this: unknown) {
+    if (fitting && ++encoded > limit) throw new Error(`Encoded ${encoded} changes, limit ${limit}`);
+    return this;
+  }
+  for (const change of edit.changes) Object.assign(change, { toJSON });
+  const fitted = fitContent(content).content;
+  fitting = false;
+  expect(encoded).toBeGreaterThan(0);
+  return fitted;
+}
+
 describe("edits", () => {
   const lines = (count: number, file: string) =>
     Array.from({ length: count }, (_, index) => ({
@@ -249,13 +271,10 @@ describe("edits", () => {
     ).toBe(true);
   });
 
-  test("an edit of 70,000 changes is fitted in under a second, keeping as many changes as fit", () => {
+  test("an edit of 70,000 changes is fitted with linear work, keeping as many changes as fit", () => {
     const content = edit(manyChanges(70_000));
-    const started = performance.now();
-    const fitted = fitContent(content).content;
-    const took = performance.now() - started;
+    const fitted = fitLargeEdit(content);
     checkFits(fitted);
-    expect(took).toBeLessThan(1000);
     if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
     const { changes, changesOmitted } = fitted.tool;
     expect(changes.length + changesOmitted).toBe(70_000);
@@ -304,13 +323,10 @@ describe("requests", () => {
       outcome: "open",
     });
 
-  test("an approval of 70,000 changes is fitted in under a second, keeping as many changes as fit", () => {
+  test("an approval of 70,000 changes is fitted with linear work, keeping as many changes as fit", () => {
     const content = approval({ kind: "edit", changes: manyChanges(70_000), changesOmitted: 0 });
-    const started = performance.now();
-    const fitted = fitContent(content).content;
-    const took = performance.now() - started;
+    const fitted = fitLargeEdit(content);
     checkFits(fitted);
-    expect(took).toBeLessThan(1000);
     if (fitted.kind !== "request" || fitted.details.kind !== "approval") {
       throw new Error("expected an approval");
     }
