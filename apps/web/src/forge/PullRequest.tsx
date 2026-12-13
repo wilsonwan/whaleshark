@@ -82,12 +82,12 @@ export function PullRequest({
   pull: p,
   restart,
   repository,
-  refreshed,
+  revision,
 }: {
   pull: ForgePullRequest;
   restart: () => void;
   repository: string;
-  refreshed: boolean;
+  revision: number;
 }) {
   const { view } = useForge();
   const threads = p.threads.toSorted((a, b) => Number(a.resolved) - Number(b.resolved));
@@ -132,7 +132,7 @@ export function PullRequest({
                     />
                   </p>
                 ))}
-                <Comments issue={p} restart={restart} />
+                <Comments key={revision} issue={p} restart={restart} />
                 <h3>Review threads</h3>
                 {threads.length === 0 && <p>No review threads.</p>}
                 {threads.map(renderThread)}
@@ -178,7 +178,7 @@ export function PullRequest({
             panel: (
               <Files
                 number={p.number}
-                refresh={refreshed}
+                revision={revision}
                 threads={threads}
                 renderThread={renderThread}
               />

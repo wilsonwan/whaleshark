@@ -1,3 +1,4 @@
+import { failed } from "../sessions/project-actions";
 import type { ForgeThread } from "@whaleshark/protocol";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
@@ -6,7 +7,7 @@ import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { useForge, useRead } from "./reads";
+import { useRead } from "./reads";
 import type { Reply } from "./source";
 
 type Page = Reply<"changedFiles">;
@@ -28,16 +29,16 @@ export function appendFiles(previous: Page | undefined, page: Page) {
 }
 export function Files({
   number,
-  refresh,
+  revision,
   threads,
   renderThread,
 }: {
   number: number;
-  refresh: boolean;
+  revision: number;
   threads: ForgeThread[];
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
-  const { forge } = useForge();
+  const refresh = revision > 1;
   const load = useRead();
   const diff = useRead();
   const [page, setPage] = useState<Page>();
@@ -46,38 +47,52 @@ export function Files({
   function read(previous?: Page, restarted = false) {
     const cursor = previous?.next;
     load.read(
-      () =>
+      (forge) =>
         forge.changedFiles({
           number,
-          ...(cursor ? { cursor } : refresh || restarted ? { refresh: true } : {}),
+          ...(cursor && { cursor }),
+          ...((refresh || restarted) && { refresh: true }),
         }),
       (value) => {
         const next = appendFiles(previous, value);
-        setPage(next);
+        if (!page || !next.next) setPage(next);
         if (next.next) read(next, restarted);
       },
       (failure) => {
         if (!cursor || restarted || failure.code !== "invalid_params") return false;
-        diff.cancel();
-        select(undefined);
-        setFile(undefined);
+        clearSelection();
         setPage(undefined);
         read(undefined, true);
         return true;
       },
     );
   }
+  function clearSelection() {
+    diff.cancel();
+    select(undefined);
+    setFile(undefined);
+  }
   useLayoutEffect(() => {
+    diff.cancel();
     read();
-  }, []);
+  }, [revision]);
+  useLayoutEffect(() => {
+    if (page && !page.next && path && !page.items.some((f) => f.path === path)) clearSelection();
+  }, [page, path]);
   function open(next: string) {
     if (next === path && diff.pending()) return;
     select(next);
     if (next !== path) setFile(undefined);
-    diff.read(
-      () => forge.fileDiff({ number, path: next, ...(refresh && { refresh: true }) }),
-      setFile,
-    );
+    diff.read(async (forge) => {
+      const response = await forge.fileDiff({
+        number,
+        path: next,
+        ...(refresh && { refresh: true }),
+      });
+      return response.ok && response.value.diff.path !== next
+        ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
+        : response;
+    }, setFile);
   }
   const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
   return (

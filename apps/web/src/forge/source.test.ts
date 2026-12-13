@@ -1,3 +1,4 @@
+import { verifyItem, checkedSource } from "./identity";
 import { methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { project as sampleProject } from "../test/sessions";
@@ -5,7 +6,7 @@ import { readOutcome } from "../desktop/server";
 import { connectedState, fakeServer, result } from "../test/server";
 import { createMockSource } from "../sessions/mock";
 import { translated } from "../sessions/whole-id";
-import { failed, appFailures } from "../sessions/project-actions";
+import { ok, failed, appFailures } from "../sessions/project-actions";
 import { createForgeServerSource } from "./server-source";
 import { createMockForgeSource } from "./mock-source";
 import { routeForge, type Read, type Request } from "./source";
@@ -197,3 +198,44 @@ test.each(["route", "project", "connection"])(
     }
   },
 );
+test("sample logs and searches reject a different job", async () => {
+  const f = createMockForgeSource(project);
+  for (const result of [
+    await f.log({ job: "52", from: -200, count: 200 }),
+    await f.logSearch({ job: "52", text: "Build" }),
+  ])
+    expect(result).toMatchObject({ ok: false, failure: { code: "not_found" } });
+});
+test.each([
+  "issue repository",
+  "issue number",
+  "run id",
+  "run head",
+  "run attempt",
+  "before",
+  "after",
+  "cancelled",
+] as const)("identity checks stop on %s", async (mode) => {
+  const forge = createMockForgeSource(project);
+  const issue = await forge.issue({ number: 1 }),
+    run = await forge.run({ run: "1001" });
+  if (!issue.ok || !run.ok) throw Error();
+  const verify = verifyItem(forge, mode.startsWith("issue") ? issue.value : run.value);
+  const changed = structuredClone(run.value);
+  const other = structuredClone(issue.value);
+  if (mode === "issue repository") other.repository.owner = "different";
+  if (mode === "issue number") other.issue.number++;
+  if (mode === "run id") changed.run.id = "1002";
+  if (mode === "run head") changed.run.headCommit = "other";
+  if (mode === "run attempt") changed.run.attempt++;
+  vi.spyOn(forge, "issue").mockResolvedValue(ok(other));
+  const check = vi.spyOn(forge, "run").mockResolvedValue(ok(changed));
+  if (mode === "before") check.mockResolvedValueOnce(failed("refused"));
+  if (mode === "after") check.mockResolvedValueOnce(run).mockResolvedValueOnce(failed("refused"));
+  const log = vi.spyOn(forge, "log");
+  const source = checkedSource(forge, verify, () => mode !== "cancelled");
+  const reply = await source.log({ job: "51", from: -200, count: 200 });
+  expect(reply.ok).toBe(false);
+  expect(log).toHaveBeenCalledTimes(mode === "after" ? 1 : 0);
+  if (mode === "before" || mode === "after") expect(reply).toEqual(failed("refused"));
+});

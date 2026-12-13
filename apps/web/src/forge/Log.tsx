@@ -1,4 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { overlayOpen } from "../shell/overlays";
+import { moveDialogOpen } from "../worktrees/move-command";
+import { failed } from "../sessions/project-actions";
+import { useReducer, useLayoutEffect, useRef, useState } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -12,10 +15,12 @@ import { extendLog, type LogPage } from "./log-range";
 const height = 24;
 const visible = 16;
 export function Log({ job, name, revision }: { job: string; name: string; revision: number }) {
-  const { forge, current } = useForge();
+  const { current } = useForge();
   const read = useRead();
   const search = useRead();
-  const [page, setPage] = useState<LogPage>();
+  const windowPage = useRef<LogPage>(undefined);
+  const [, redraw] = useReducer((n) => n + 1, 0);
+  const page = windowPage.current;
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Reply<"logSearch">>();
   const [selected, setSelected] = useState<number>();
@@ -29,7 +34,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
   const last = lines.at(-1)?.line;
   const valid = query.length > 0 && !query.includes("\0") && Array.from(query).length <= 200;
   function display(value: LogPage, at: number, hit?: number) {
-    setPage(value);
+    windowPage.current = { ...value, lines: value.lines.slice() };
     setCopyError(false);
     const next = Math.min(Math.max(0, value.lines.length - visible), Math.max(0, at));
     if (hit !== undefined && viewport.current?.contains(document.activeElement))
@@ -55,7 +60,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     search.cancel();
     jumping.current = false;
     read.read(
-      () => forge.log({ job, from: -200, count: 200, ...(refresh && { refresh: true }) }),
+      (forge) => forge.log({ job, from: -200, count: 200, ...(refresh && { refresh: true }) }),
       (value) => {
         setResult(undefined);
         display(value, value.lines.length - visible);
@@ -70,7 +75,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     search.cancel();
     jumping.current = false;
     read.read(
-      (active) => extendLog(forge, job, page, earlier, active),
+      (forge, active) => extendLog(forge, job, page, earlier, active, redraw),
       (value) => {
         const anchor = earlier ? first! : last! + 1;
         display(value, anchor - value.lines[0]!.line - (earlier ? visible : 0));
@@ -86,7 +91,12 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     } else {
       jumping.current = true;
       read.read(
-        () => forge.log({ job, from: line, count: 200 }),
+        async (forge) => {
+          const reply = await forge.log({ job, from: line, count: 200 });
+          return reply.ok && reply.value.lines[0]?.line !== line
+            ? failed<LogPage>("This match is no longer available.")
+            : reply;
+        },
         (value) => {
           jumping.current = false;
           display(value, 0, line);
@@ -105,7 +115,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
       return;
     }
     search.read(
-      () => forge.logSearch({ job, text: query }),
+      (forge) => forge.logSearch({ job, text: query }),
       (value) => {
         setResult(value);
         const hit = backwards ? value.matches.at(-1) : value.matches[0];
@@ -124,6 +134,9 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
           e.key === "Enter" &&
           !e.repeat &&
           !e.nativeEvent.isComposing &&
+          !overlayOpen() &&
+          !moveDialogOpen() &&
+          !document.querySelector('[role="dialog"]:not([data-ending-style])') &&
           (e.target instanceof HTMLInputElement ||
             (e.target instanceof HTMLElement && e.target.hasAttribute("data-log-line")))
         ) {

@@ -8,6 +8,7 @@ export async function extendLog(
   page: LogPage,
   earlier: boolean,
   active: () => boolean,
+  trimmed: () => void,
 ) {
   const first = page.lines[0]!.line;
   const last = page.lines.at(-1)!.line;
@@ -26,12 +27,16 @@ export async function extendLog(
       value.lines.some((l, i) => l.line !== from + i)
     )
       return failed<LogPage>("Could not continue this range. Refresh the log.");
+    const room = 10000 - added.length - value.lines.length;
+    if (page.lines.length > room) {
+      if (earlier) page.lines.length = room;
+      else page.lines.splice(0, page.lines.length - room);
+      if (earlier && from + value.lines.length < end) trimmed();
+    }
     added.push(...value.lines);
     from += value.lines.length;
     if (!earlier || from === end) {
-      const lines = earlier
-        ? added.concat(page.lines).slice(0, 10000)
-        : page.lines.concat(added).slice(-10000);
+      const lines = earlier ? added.concat(page.lines) : page.lines.concat(added);
       return ok({ ...value, lines });
     }
   }

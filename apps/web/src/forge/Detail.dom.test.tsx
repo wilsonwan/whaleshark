@@ -190,6 +190,7 @@ test("the last hundred commits and failed checks, safe links and exact ids acros
   expect(marks()).toHaveLength(200);
   await tab("Checks");
   expect(marks()).toHaveLength(2);
+  expect(within(region()).getByRole("tabpanel").textContent).toContain("failed · 2 passed");
   expect(content()).toContain("Showing 4 checks");
   expect(content().indexOf("build")).toBeLessThan(content().indexOf("other"));
   const panel = within(region()).getByRole("tabpanel");
@@ -199,9 +200,9 @@ test("the last hundred commits and failed checks, safe links and exact ids acros
   expect(log).not.toHaveBeenCalled();
   expect(files).not.toHaveBeenCalled();
   await click(button(/build/));
-  expect(run).toHaveBeenCalledExactlyOnceWith({ run: runId });
+  expect(run.mock.calls).toEqual([[{ run: runId }], [{ run: runId }], [{ run: runId }]]);
   expect(log).toHaveBeenCalledExactlyOnceWith({ job, from: -200, count: 200 });
-  expect(content()).toContain("not listed");
+  expect(content()).toContain("Job " + job + " is not listed");
   await act(async () => goBack());
   expect(button(/build/)).toBeTruthy();
   await act(async () => goForward());
@@ -245,12 +246,13 @@ test("changed files restart once, count skipped records and hold only the select
     { number: 100 },
     { number: 100, cursor: page.next },
     { number: 100, refresh: true },
-    { number: 100, cursor: page.next },
+    { number: 100, cursor: page.next, refresh: true },
   ]);
   expect(content()).not.toContain("gone");
   expect(content()).toContain("Unreadable files: 6");
   expect(content()).toContain("GitHub lists only the first 3,000 changed files.");
   expect(marks()).toHaveLength(3);
+  expect(content()).toContain("renamed +2 −1");
   expect(diff).not.toHaveBeenCalled();
   await click(button("new[U+202E]"));
   expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path });
@@ -370,6 +372,7 @@ test("threads attach at exact context, removal, addition and range ends within t
     "thread 5",
   ]);
   expect(groups[4]?.getAttribute("aria-label")).toContain("new line 20–22");
+  expect(groups[4]?.textContent).toContain("new line 20–22");
   expect(groups.map((g) => g.previousElementSibling?.getAttribute("data-line"))).toEqual([
     "context",
     null,
@@ -380,6 +383,9 @@ test("threads attach at exact context, removal, addition and range ends within t
   ]);
   await tab("Conversation");
   expect(content()).toContain("thread 9");
+  const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
+  expect(unplaced.getAttribute("aria-label")).toBe("src/a[U+202E] new");
+  expect(unplaced.textContent).not.toContain("line null");
 });
 test("refresh preserves detail on rate limiting, guards same-turn commands and invalidates an old head", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
@@ -399,7 +405,7 @@ test("refresh preserves detail on rate limiting, guards same-turn commands and i
   expect(content()).toContain("Limited");
   expect(content()).toContain("README.md");
   await act(() => vi.advanceTimersByTimeAsync(3600000));
-  expect(detail).toHaveBeenCalledTimes(2);
+  expect(detail.mock.calls.filter(([p]) => p.refresh)).toHaveLength(1);
   const data = value(await createMockForgeSource("p1").pullRequest({ number: 101 }));
   data.pullRequest.headCommit = "b".repeat(40);
   detail.mockResolvedValueOnce(ok(data));
@@ -505,4 +511,275 @@ test("checks stop at 100, showing the actual truncated count", async () => {
   expect(content()).toContain("Showing 100 checks");
   expect(content()).toContain("check-99");
   expect(content()).not.toContain("check-100");
+});
+
+test.each(["files", "diff", "comments", "comment", "proposal"] as const)(
+  "a remote change during %s discards the dependent reply",
+  async (kind) => {
+    const { forge, send } = setup();
+    const original = value(await forge.pullRequest({ number: 100 }));
+    let changed = false;
+    vi.spyOn(forge, "pullRequest").mockImplementation(async () =>
+      ok(
+        changed ? { ...original, repository: { ...original.repository, name: "other" } } : original,
+      ),
+    );
+    await open();
+    const swap = () => {
+      changed = true;
+    };
+    if (kind === "files") {
+      vi.spyOn(forge, "changedFiles").mockImplementationOnce(async () => {
+        swap();
+        return ok({ ...page, next: null });
+      });
+      await tab("Files changed");
+      expect(content()).not.toContain(file.path);
+    } else if (kind === "diff") {
+      await tab("Files changed");
+      const diff = await forge.fileDiff({ number: 100, path: "README.md" });
+      vi.spyOn(forge, "fileDiff").mockImplementationOnce(async () => {
+        swap();
+        return diff;
+      });
+      await click(button("README.md"));
+      expect(content()).not.toContain("Welcome");
+    } else if (kind === "proposal") {
+      vi.spyOn(forge, "startText").mockImplementationOnce(async () => {
+        swap();
+        return ok({ text: "wrong proposal" });
+      });
+      await click(button("Start session"));
+      expect(draftFor(newSessionKey, "local").read().text).toBe("");
+      expect(send).not.toHaveBeenCalled();
+    } else if (kind === "comments") {
+      const more = await forge.comments({ number: 100, cursor: "50" });
+      vi.spyOn(forge, "comments").mockImplementationOnce(async () => {
+        swap();
+        return more;
+      });
+      await click(button("Load more comments"));
+      expect(content()).not.toContain("Reply 100");
+    } else {
+      const whole = await forge.comment({ id: "1" });
+      vi.spyOn(forge, "comment").mockImplementationOnce(async () => {
+        swap();
+        return whole;
+      });
+      await click(within(region()).getAllByText("Show the whole comment")[0]!);
+      expect(content()).not.toContain("Reply 1 in full");
+    }
+    expect(content()).toContain("repository or item changed");
+  },
+);
+test.each(["repository", "number", "head"] as const)(
+  "a changed %s blocks files and session preparation before they start",
+  async (field) => {
+    const { forge } = setup();
+    await open("101");
+    const next = value(await forge.pullRequest({ number: 101 }));
+    if (field === "repository") next.repository.name = "other";
+    if (field === "number") next.pullRequest.number = 102;
+    if (field === "head") next.pullRequest.headCommit = "changed";
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(next));
+    const files = vi.spyOn(forge, "changedFiles"),
+      start = vi.spyOn(forge, "startText");
+    await tab("Files changed");
+    await click(button("Start session"));
+    expect(files).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(content()).toContain("repository or item changed");
+  },
+);
+test("refresh bypasses every file page and retains the last list and diff on refusal", async () => {
+  const { forge } = setup();
+  const pages = vi.spyOn(forge, "changedFiles");
+  await open("101");
+  await tab("Files changed");
+  await click(button("README.md"));
+  pages
+    .mockResolvedValueOnce(ok(page))
+    .mockResolvedValueOnce(failed("Slow down", "forge_rate_limited"));
+  await click(button("Refresh"));
+  expect(pages.mock.calls.slice(-2)).toEqual([
+    [{ number: 101, refresh: true }],
+    [{ number: 101, cursor: page.next, refresh: true }],
+  ]);
+  expect(content()).toContain("Slow down");
+  expect(content()).toContain("Welcome");
+  expect(button("README.md")).toBeTruthy();
+});
+test("rate limiting the first refreshed page keeps the selected diff", async () => {
+  const { forge } = setup();
+  await open("101");
+  await tab("Files changed");
+  await click(button("README.md"));
+  vi.spyOn(forge, "changedFiles").mockResolvedValueOnce(failed("Slow down", "forge_rate_limited"));
+  await click(button("Refresh"));
+  expect(content()).toContain("Slow down");
+  expect(content()).toContain("Welcome");
+  expect(button("README.md")).toBeTruthy();
+});
+test("refused expansion restores the last whole comment and a refused page does not restart", async () => {
+  const { forge } = setup();
+  await open();
+  const expand = () => within(region()).getAllByText("Show the whole comment")[0]!;
+  await click(expand());
+  vi.spyOn(forge, "comment").mockResolvedValueOnce(failed("Wait", "forge_rate_limited"));
+  await click(expand());
+  expect(content()).toContain("Reply 1 in full");
+  expect(content()).toContain("Wait");
+  vi.spyOn(forge, "comments").mockResolvedValueOnce(failed("Refused", "forge_failed"));
+  await click(button("Load more comments"));
+  expect(content()).toContain("Refused");
+  expect(content()).toContain("Reply 1 in full");
+});
+test("only a diff of the selected path can be shown and duplicate opens do not issue reads", async () => {
+  const { forge } = setup();
+  await open("101");
+  await tab("Files changed");
+  const wrong = value(await forge.fileDiff({ number: 101, path: "README.md" }));
+  wrong.diff.path = "elsewhere";
+  const held = deferred<Outcome<Reply<"fileDiff">>>();
+  const read = vi.spyOn(forge, "fileDiff").mockReturnValueOnce(held.promise);
+  await click(button("README.md"));
+  await click(button("README.md"));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(within(region()).getByRole("heading", { name: "README.md" })).toBeTruthy();
+  await act(async () => held.resolve(ok(wrong)));
+  expect(content()).not.toContain("Welcome");
+});
+test.each(["run", "code"] as const)(
+  "wrong-kind redirects exclude a mismatched %s",
+  async (mode) => {
+    const { forge } = setup();
+    const issue = vi.spyOn(forge, "issue"),
+      pull = vi.spyOn(forge, "pullRequest");
+    if (mode === "run") {
+      vi.spyOn(forge, "run").mockResolvedValueOnce(failed("#1001 is a pull request.", "not_found"));
+      await open("1001", "runs");
+      expect(pull).not.toHaveBeenCalled();
+    } else {
+      pull.mockResolvedValueOnce(failed("#100 is an issue.", "forge_failed"));
+      await open();
+    }
+    expect(issue).not.toHaveBeenCalled();
+    expect(content()).toContain(" is a");
+  },
+);
+test.each(["repository", "number", "run"] as const)(
+  "detail rejects a different %s on refresh",
+  async (mode) => {
+    const { forge } = setup();
+    if (mode === "run") {
+      await open("1001", "runs");
+      vi.spyOn(forge, "run").mockResolvedValueOnce(await forge.run({ run: "1002" }));
+    } else {
+      await open("101");
+      const other = value(await forge.pullRequest({ number: 101 }));
+      if (mode === "number") other.pullRequest.number = 102;
+      else other.repository.name = "moved";
+      vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(ok(other));
+    }
+    await click(button("Refresh"));
+    expect(content()).toContain("Could not match");
+    expect(content()).not.toContain("Start session");
+  },
+);
+test("a head change closes a proposal confirmation and releases its guard", async () => {
+  const { forge } = setup();
+  await open("101");
+  draftFor(newSessionKey, "local").update({ text: "mine" });
+  await click(button("Start session"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  const next = value(await forge.pullRequest({ number: 101 }));
+  next.pullRequest.headCommit = "changed";
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(next));
+  await act(async () => forgeActions()!.refresh());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(forgeActions()?.start).toBeTypeOf("function");
+});
+test("an invalid first page never restarts and a stale continuation cancels its diff and selection", async () => {
+  const { forge } = setup();
+  const more = deferred<Outcome<Reply<"changedFiles">>>(),
+    replacement = deferred<Outcome<Reply<"changedFiles">>>(),
+    diff = deferred<Outcome<Reply<"fileDiff">>>();
+  const pages = vi
+    .spyOn(forge, "changedFiles")
+    .mockResolvedValueOnce(failed("First", "invalid_params"))
+    .mockResolvedValueOnce(ok(page))
+    .mockReturnValueOnce(more.promise)
+    .mockReturnValueOnce(replacement.promise);
+  vi.spyOn(forge, "fileDiff").mockReturnValueOnce(diff.promise);
+  await open("101");
+  await tab("Files changed");
+  expect(pages).toHaveBeenCalledTimes(1);
+  await click(button("Try again"));
+  await click(button("new[U+202E]"));
+  await act(async () => more.resolve(failed("stale", "invalid_params")));
+  expect(content()).not.toContain(file.path);
+  await act(async () => diff.resolve(failed("late diff")));
+  expect(content()).not.toContain("late diff");
+  await act(async () => replacement.resolve(ok({ ...page, items: [], next: null })));
+  expect(content()).toContain("No readable files");
+});
+test("opening another file clears the old diff, and an expired cursor clears a loaded selection", async () => {
+  const { forge } = setup();
+  const more = deferred<Outcome<Reply<"changedFiles">>>();
+  const files = value(await forge.changedFiles({ number: 101 }));
+  const diff = value(await forge.fileDiff({ number: 101, path: "README.md" }));
+  vi.spyOn(forge, "changedFiles")
+    .mockResolvedValueOnce(ok({ ...page, items: [...files.items, file] }))
+    .mockReturnValueOnce(more.promise);
+  const read = vi.spyOn(forge, "fileDiff");
+  await open("101");
+  await tab("Files changed");
+  await click(button("README.md"));
+  expect(content()).toContain("Welcome");
+  await click(button("new[U+202E]"));
+  expect(content()).not.toContain("Welcome");
+  await click(button("README.md"));
+  expect(content()).toContain("Welcome");
+  await act(async () => more.resolve(failed("stale", "invalid_params")));
+  expect(content()).not.toContain("Welcome");
+  expect(within(region()).queryByRole("heading", { name: "README.md" })).toBeNull();
+  await click(button("Refresh"));
+  read.mockResolvedValueOnce(ok(diff));
+  await click(button("README.md"));
+  expect(read).toHaveBeenLastCalledWith({ number: 101, path: "README.md", refresh: true });
+});
+test("a changed head clears the preparation warning", async () => {
+  const { forge } = setup();
+  await open("101");
+  draftFor(newSessionKey, "local").update({ taking: "edit" });
+  await click(button("Start session"));
+  expect(content()).toContain("Finish editing");
+  const changed = value(await forge.pullRequest({ number: 101 }));
+  changed.pullRequest.headCommit = "different";
+  vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(ok(changed));
+  await click(button("Refresh"));
+  expect(content()).not.toContain("Finish editing");
+});
+test("a repository mismatch stays pinned across a second refresh", async () => {
+  const { forge } = setup();
+  await open("101");
+  const data = await createMockForgeSource("other").pullRequest({ number: 101 });
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(data);
+  await click(button("Refresh"));
+  await click(button("Refresh"));
+  expect(content()).toContain("Could not match");
+  expect(content()).not.toContain("Start session");
+});
+test("a completed file refresh clears a selection removed during the traversal", async () => {
+  const { forge } = setup();
+  await open("101");
+  await tab("Files changed");
+  const held = deferred<Outcome<Reply<"changedFiles">>>();
+  vi.spyOn(forge, "changedFiles").mockReturnValueOnce(held.promise);
+  await click(button("Refresh"));
+  await click(button("README.md"));
+  expect(content()).toContain("Welcome");
+  await act(async () => held.resolve(ok({ ...page, next: null })));
+  expect(content()).not.toContain("Welcome");
+  expect(content()).toContain(file.path);
 });

@@ -72,7 +72,7 @@ export function Run({
       )}
       {job && (
         <Log
-          key={JSON.stringify([run.attempt, job])}
+          key={JSON.stringify([run.headCommit, run.attempt, job])}
           job={job}
           name={selected?.name ?? job}
           revision={revision}

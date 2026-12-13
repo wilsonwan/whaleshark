@@ -1,7 +1,8 @@
+import * as history from "../history/history";
 import { ForgeContext, useRead } from "./reads";
 import * as status from "../connection/status";
 import { forgeActions } from "./navigation";
-import { renderHook, act, fireEvent, screen, within } from "@testing-library/react";
+import { render, renderHook, act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { draftFor, forgetMachineDrafts, newSessionKey } from "../composer/drafts";
@@ -415,7 +416,11 @@ test.each([true, false])(
       );
     const more = () => click(within(region()).getByText("Load more comments"));
     await more();
-    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 1, refresh: true });
+    expect(detail.mock.calls).toEqual([
+      [{ number: 1 }],
+      [{ number: 1 }],
+      [{ number: 1, refresh: true }],
+    ]);
     for (let i = 0; i < 9; i++) await more();
     expect(comments).toHaveBeenCalledTimes(10);
     expect(region().querySelectorAll("article")).toHaveLength(500);
@@ -581,9 +586,11 @@ test("two start commands in one turn prepare once and a failed read releases the
   const held = deferred<Outcome<Reply<"startText">>>();
   const prepare = vi.spyOn(forge, "startText").mockReturnValue(held.promise);
   const start = commandById("forge.start");
-  act(() => {
+  const verify = vi.spyOn(forge, "issue");
+  await act(async () => {
     runCommand(start);
     runCommand(start);
+    expect(verify).toHaveBeenCalledTimes(1);
   });
   expect(prepare).toHaveBeenCalledTimes(1);
   await act(async () => held.resolve(failed("Failed")));
@@ -814,9 +821,9 @@ test("refresh discards whole comments and cancels both outstanding comment reads
   vi.spyOn(forge, "comment").mockReturnValueOnce(held.promise);
   vi.spyOn(forge, "comments").mockReturnValueOnce(page.promise);
   await click(expand()[0]!);
-  expect(region().textContent).not.toContain("Reply 1 in full");
-  expect(expand()[1]?.closest("button")?.hasAttribute("disabled")).toBe(true);
-  expect(expand()[0]?.closest("button")?.hasAttribute("disabled")).toBe(false);
+  expect(region().textContent).toContain("Reply 1 in full");
+  expect(expand()[0]?.closest("button")?.hasAttribute("disabled")).toBe(true);
+  expect(expand()).toHaveLength(1);
   await click(button("Load more comments"));
   await command("refresh");
   await act(async () => {
@@ -875,4 +882,83 @@ test("two list refresh commands in the same turn start one read", async () => {
     refresh();
   });
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("list navigation carries only the item and repository and ignores shortcuts outside Forge", async () => {
+  const { forge } = setup();
+  const list = vi.spyOn(forge, "pullRequests");
+  await command("pullRequests");
+  const outside = screen.getByRole("button", { name: "Forge" });
+  expect(fireEvent.keyDown(outside, { key: "F5" })).toBe(true);
+  expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
+  expect(list).toHaveBeenCalledTimes(1);
+  await click(row(100));
+  expect(currentView(getHistory())).toEqual({
+    kind: "forge",
+    project: "p1",
+    machine: "local",
+    tab: "pullRequests",
+    item: "100",
+    repository: "example/p1",
+  });
+});
+test("a queued command belongs to the exact history object even within one visit", async () => {
+  const { forge } = await opened();
+  const view = currentView(getHistory());
+  const read = vi.spyOn(forge, "issue");
+  vi.spyOn(history, "currentView").mockReturnValueOnce({ ...view });
+  await act(async () => forgeActions()!.refresh());
+  expect(read).not.toHaveBeenCalled();
+});
+test("an out-of-date start cannot even report a draft problem", async () => {
+  const { source } = await opened();
+  const start = forgeActions()!.start!;
+  draft().update({ taking: "edit" });
+  vi.spyOn(source, "getState").mockReturnValueOnce({ ...source.getState()!, projects: [] });
+  act(() => start());
+  expect(region().textContent).not.toContain("Finish editing");
+});
+test("readers check currency before, after and on retry, including stale retry controls", async () => {
+  const forge = createMockForgeSource("p1");
+  const current = vi.fn(() => false);
+  const { result } = renderHook(useRead, {
+    wrapper: ({ children }) => (
+      <ForgeContext.Provider
+        value={{
+          forge,
+          view: { kind: "forge", project: "p1", machine: "local", tab: "issues" },
+          current,
+          unavailable: vi.fn(),
+          redirect: vi.fn(),
+        }}
+      >
+        {children}
+      </ForgeContext.Provider>
+    ),
+  });
+  const held = deferred<Outcome<string>>();
+  const request = vi.fn(() => held.promise);
+  const accept = vi.fn();
+  const read = () => result.current.read(request, accept);
+  act(read);
+  expect(request).not.toHaveBeenCalled();
+  current.mockReturnValue(true);
+  act(read);
+  current.mockReturnValue(false);
+  await act(async () => held.resolve(ok("late")));
+  expect(accept).not.toHaveBeenCalled();
+  current.mockReturnValue(true);
+  request.mockResolvedValue(failed("failed"));
+  await act(async () => read());
+  const statusView = render(result.current.status);
+  const retry = () => fireEvent.click(statusView.getByText("Try again"));
+  await act(async () => {
+    retry();
+    retry();
+  });
+  expect(request).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    retry();
+  });
+  expect(request).toHaveBeenCalledTimes(3);
 });

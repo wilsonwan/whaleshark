@@ -1,12 +1,13 @@
+import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { listFor, registerActions, repositoryKey } from "./navigation";
-import { useForge, useRead } from "./reads";
+import { ForgeContext, useForge, useRead } from "./reads";
 import { date, rowName, Summary } from "./Rows";
 import { useProposal } from "./Start";
 import { Comments, Conversation } from "./Comments";
@@ -16,12 +17,20 @@ import type { Reply } from "./source";
 
 type Detail = ForgeIssue | ForgePullRequest | ForgeRun;
 export function Item() {
-  const { forge, view, redirect } = useForge();
-  const [detail, setDetail] = useState<{ row: Detail; revision: number; repository: string }>();
+  const access = useForge();
+  const { forge, view, redirect } = access;
+  const [detail, setDetail] = useState<{
+    row: Detail;
+    revision: number;
+    repository: string;
+    verify: Verify;
+  }>();
+  const expectedRepository = useRef(view.repository);
   const [job, selectJob] = useState(view.job);
   const [mismatch, setMismatch] = useState(false);
   const load = useRead();
   const proposal = useProposal(
+    detail?.verify,
     detail && "threads" in detail.row ? detail.row.headCommit : undefined,
   );
   const number = Number(view.item);
@@ -41,7 +50,7 @@ export function Item() {
         const next =
           "run" in result ? result.run : "issue" in result ? result.issue : result.pullRequest;
         const repository = repositoryKey(result.repository);
-        const expected = view.repository ?? detail?.repository;
+        const expected = expectedRepository.current;
         const { origin } = view;
         const matches = "jobs" in next ? next.id === view.item : next.number === number;
         if (
@@ -58,8 +67,14 @@ export function Item() {
           setMismatch(true);
           return;
         }
+        expectedRepository.current = repository;
         setMismatch(false);
-        setDetail({ row: next, revision: (detail?.revision ?? 0) + 1, repository });
+        setDetail({
+          verify: verifyItem(forge, result),
+          row: next,
+          revision: (detail?.revision ?? 0) + 1,
+          repository,
+        });
       },
       (failure) => {
         if (view.origin && failure.code === "not_found") {
@@ -130,23 +145,29 @@ export function Item() {
         </p>
       )}
       {row && <Summary row={row} />}
-      {detail &&
-        ("jobs" in detail.row ? (
-          <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
-        ) : (
-          <Conversation key={detail.revision}>
-            {"threads" in detail.row ? (
-              <PullRequest
-                pull={detail.row}
-                restart={refresh}
-                repository={detail.repository}
-                refreshed={detail.revision > 1}
-              />
-            ) : (
-              <Issue issue={detail.row} restart={refresh} />
-            )}
-          </Conversation>
-        ))}
+      {detail && (
+        <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
+          {"jobs" in detail.row ? (
+            <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
+          ) : (
+            <Conversation
+              key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
+              revision={detail.revision}
+            >
+              {"threads" in detail.row ? (
+                <PullRequest
+                  pull={detail.row}
+                  restart={refresh}
+                  repository={detail.repository}
+                  revision={detail.revision}
+                />
+              ) : (
+                <Issue issue={detail.row} restart={refresh} />
+              )}
+            </Conversation>
+          )}
+        </ForgeContext.Provider>
+      )}
     </>
   );
 }

@@ -1,24 +1,28 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { date } from "./Rows";
-import { useForge, useRead } from "./reads";
+import { useRead } from "./reads";
 
-function useExpansion() {
+function useExpansion(revision: number) {
   const [whole, setWhole] = useState<ForgeComment>();
   const [selected, setSelected] = useState<string>();
 
   const expand = useRead();
+  useLayoutEffect(() => {
+    expand.cancel();
+    setWhole(undefined);
+    setSelected(undefined);
+  }, [revision]);
   return { whole, setWhole, selected, setSelected, expand };
 }
 const Expansion = createContext<ReturnType<typeof useExpansion> | null>(null);
-export function Conversation({ children }: { children: ReactNode }) {
-  return <Expansion.Provider value={useExpansion()}>{children}</Expansion.Provider>;
+export function Conversation({ children, revision }: { children: ReactNode; revision: number }) {
+  return <Expansion.Provider value={useExpansion(revision)}>{children}</Expansion.Provider>;
 }
 export function Comment({ item }: { item: ForgeComment }) {
-  const { forge } = useForge();
   const { whole, setWhole, selected, setSelected, expand } = useContext(Expansion)!;
   const comment = whole?.id === item.id ? whole : item;
   return (
@@ -36,9 +40,8 @@ export function Comment({ item }: { item: ForgeComment }) {
             disabled={selected === item.id && expand.busy}
             onClick={() => {
               setSelected(item.id);
-              setWhole(undefined);
               expand.read(
-                () => forge.comment({ id: item.id }),
+                (forge) => forge.comment({ id: item.id }),
                 (r) => setWhole(r.comment),
               );
             }}
@@ -65,12 +68,11 @@ export function Comments({
   issue: Pick<ForgeIssue, "number" | "commentPage">;
   restart: () => void;
 }) {
-  const { forge } = useForge();
   const [page, setPage] = useState(() => appendComments([], issue.commentPage));
   const load = useRead();
   function more() {
     load.read(
-      () => forge.comments({ number: issue.number, cursor: page.next! }),
+      (forge) => forge.comments({ number: issue.number, cursor: page.next! }),
       (next) => setPage(appendComments(page.items, next)),
       (failure) => {
         if (failure.code !== "invalid_params") return false;
