@@ -1,4 +1,5 @@
 import { sampleDirectory, mockMcp } from "../mcp/mock";
+import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
 import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
@@ -1483,9 +1484,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     loadArchived,
     searchArchived,
     retain: () => {},
-    showReference(id) {
+    showReference(id, settled) {
       const session = hidden.get(id);
       if (session) giveOut([session]);
+      settled?.();
       return () => {};
     },
     listCommands,
@@ -1595,6 +1597,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...trees.actions,
     updateSettings,
     ...mockUsage(agents),
+    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,

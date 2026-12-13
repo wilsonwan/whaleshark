@@ -47,6 +47,7 @@ class SessionMenuTest : ShellFixture() {
         testScheduler.runCurrent()
         tap("more-s1")
         text("Snooze").assertDoesNotExist()
+        text("Archive").assertDoesNotExist()
         text("Pin").assertIsEnabled()
         text("Mark as read").assertIsEnabled()
     }
@@ -112,7 +113,7 @@ class SessionMenuTest : ShellFixture() {
         testScheduler.runCurrent()
         tap("more-s1")
         text("Not connected to office.").assertExists()
-        for (label in listOf("Unpin", "Rename", "Mark as unread", "Snooze")) text(label)
+        for (label in listOf("Unpin", "Rename", "Mark as unread", "Snooze", "Archive")) text(label)
             .assertIsNotEnabled()
     }
 
@@ -130,5 +131,46 @@ class SessionMenuTest : ShellFixture() {
         tag("session-s1").assertIsDisplayed()
         tag("dismiss-row-failure").performClick()
         compose.onNodeWithText("Could not pin", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun workingHoldDisablesArchiveAndRotationKeepsUnarchiveBusy() = runTest {
+        val fake = openList()
+        fake.change(
+            FakeMachine.session("s1").sessionData {
+                put("state", "working")
+                putJsonObject("hold") {
+                    put("until", 99)
+                    put("reason", "busy")
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        tap("more-s1")
+        text("Archive").assertIsNotEnabled()
+        choose("Cancel")
+        tap("more-s2")
+        choose("Archive")
+        tag("archives").assertTextEquals("Archived sessions (1)")
+        tap("archives")
+        testScheduler.runCurrent()
+        tag("session-s2").performTouchInput { longClick() }
+        text("Pin").assertDoesNotExist()
+        text("Snooze").assertDoesNotExist()
+        text("Rename").assertIsEnabled()
+        fake.holdDirectory = true
+        val reply = fake.hold("sessions.archive")
+        choose("Unarchive")
+        compose.activityRule.scenario.recreate()
+        awaitTag("more-s2")
+        tag("more-s2").assertIsNotEnabled()
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        tag("more-s2").assertIsEnabled()
+        fake.flushDirectory()
+        testScheduler.runCurrent()
+        text("No archived sessions.").assertExists()
+        tap("back")
+        tag("archives").assertTextEquals("Archived sessions (0)")
     }
 }

@@ -38,14 +38,19 @@ internal enum class RowAction(val label: String) {
     UNREAD("Mark as unread"),
     SNOOZE("Snooze"),
     WAKE("Wake now"),
+    ARCHIVE("Archive"),
+    UNARCHIVE("Unarchive"),
 }
 
 internal fun EntityData.Session.choices(section: Section) = buildList {
-    if (section != Section.SNOOZED) add(if (pinnedAt == null) RowAction.PIN else RowAction.UNPIN)
+    if (section != Section.SNOOZED && section != Section.ARCHIVED)
+        add(if (pinnedAt == null) RowAction.PIN else RowAction.UNPIN)
     add(RowAction.RENAME)
     add(if (unread) RowAction.READ else RowAction.UNREAD)
     if (section == Section.SESSIONS) add(RowAction.SNOOZE)
     if (section == Section.SNOOZED) add(RowAction.WAKE)
+    if (section == Section.SESSIONS || section == Section.SNOOZED) add(RowAction.ARCHIVE)
+    if (section == Section.ARCHIVED) add(RowAction.UNARCHIVE)
 }
 
 internal class RowTarget(
@@ -79,9 +84,7 @@ internal class RowActions(
             if (target.machine !== machine || machine.connection !== target.connection) return false
             val directory = machine.link.directory.snapshot.value
             if (directory.cursor?.epoch != target.epoch) return false
-            val session =
-                directory.entities[EntityKey("session", id)]?.data as? EntityData.Session
-                    ?: return false
+            val session = directory.session(id)?.data as? EntityData.Session ?: return false
             val time = now()
             if (
                 session.section(time) != target.section ||
@@ -89,6 +92,7 @@ internal class RowActions(
             )
                 return false
             return when (action) {
+                RowAction.ARCHIVE -> !session.running
                 RowAction.RENAME ->
                     session.title == target.row.session.title && sessionTitle(title) != null
                 RowAction.SNOOZE ->
@@ -114,6 +118,8 @@ internal class RowActions(
                             RowAction.READ -> markRead(id)
                             RowAction.UNREAD -> markUnread(id)
                             RowAction.SNOOZE -> snooze(id, until)
+                            RowAction.ARCHIVE,
+                            RowAction.UNARCHIVE -> archive(id, action == RowAction.ARCHIVE)
                             RowAction.WAKE -> snooze(id, null)
                         }
                     }
