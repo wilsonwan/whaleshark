@@ -253,22 +253,28 @@ internal class Notices(private val context: Context) {
         remove { _, child -> child.token in dismissed }
     }
 
+    private fun posted(key: NoticeDestination, child: Child) =
+        manager.activeNotifications.any {
+            it.id == 1 &&
+                it.tag == key.tag &&
+                it.notification.extras.getString("token") == child.token
+        }
+
+    private fun discard(key: NoticeDestination) {
+        val child = children.remove(key) ?: return
+        child.actions?.cancel()
+        if (posted(key, child)) manager.cancel(key.tag, 1)
+    }
+
     private fun remove(test: (NoticeDestination, Child) -> Boolean) {
         val gone = children.filter { test(it.key, it.value) }.keys
         if (gone.isEmpty()) return
-        for (key in gone) {
-            children.remove(key)?.actions?.cancel()
-            manager.cancel(key.tag, 1)
-        }
+        for (key in gone) discard(key)
         summary()
     }
 
     private fun trim() {
-        while (children.size > 24) {
-            val key = children.keys.first()
-            children.remove(key)?.actions?.cancel()
-            manager.cancel(key.tag, 1)
-        }
+        while (children.size > 24) discard(children.keys.first())
     }
 
     fun show(
@@ -310,7 +316,7 @@ internal class Notices(private val context: Context) {
         children.remove(key)?.actions?.cancel()
         children[key] = child
         trim()
-        render(key, child, silent = mode == NoticeDelivery.SILENT)
+        render(key, child, silent = mode == NoticeDelivery.SILENT, initial = true)
         summary()
         return false
     }
@@ -343,6 +349,7 @@ internal class Notices(private val context: Context) {
                         child.epoch,
                         summary,
                         saved,
+                        { posted(key, child) },
                         { status, preview, actions ->
                             if (children[key] === child)
                                 render(key, child, status, preview, actions)
@@ -366,6 +373,7 @@ internal class Notices(private val context: Context) {
         preview: NoticePreview? = null,
         actions: List<NotificationCompat.Action> = emptyList(),
         silent: Boolean = true,
+        initial: Boolean = false,
     ) {
         val n = child.notice
         val needs = n.cause == "needs-you"
@@ -409,7 +417,11 @@ internal class Notices(private val context: Context) {
                 .setShowWhen(true)
                 .addExtras(extras)
                 .build()
-        post(key.tag, 1, notification)
+        if (initial || posted(key, child)) post(key.tag, 1, notification)
+        else if (children.remove(key, child)) {
+            child.actions?.cancel()
+            summary()
+        }
     }
 
     private fun summary() {

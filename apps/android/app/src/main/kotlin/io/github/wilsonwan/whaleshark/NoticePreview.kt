@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
+import java.text.Normalizer
 
 private const val PREVIEW = 1000
 private const val LABEL = 30
@@ -47,6 +48,22 @@ private fun lines(parts: List<String>): String = buildString {
     }
 }
 
+private fun String.normalizedLabel() =
+    Normalizer.normalize(trim(), Normalizer.Form.NFKC).lowercase()
+
+private val refusal =
+    Regex(
+        """\b(no|nope|not|deny|reject|decline|disallow|disapprove|refuse|cancel|block|never|don['’]t)\b"""
+    )
+private val approval =
+    Regex("""\b(yes|allow|approve|accept|permit|grant|confirm|agree|ok|okay)\b""")
+
+private fun ApprovalChoice.contradictsEffect(): Boolean {
+    val text = label.normalizedLabel()
+    val negative = refusal.containsMatchIn(text)
+    return if (allows) negative else !negative && approval.containsMatchIn(text)
+}
+
 private fun RequestDetails.Approval.preview(): NoticePreview {
     val parts =
         when (val subject = subject) {
@@ -72,8 +89,10 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
                 label.complete(LABEL) &&
                 label.isNotBlank() &&
                 choices.none {
-                    it !== allow &&
-                        noticeText(it.label, LABEL).trim().equals(label.trim(), ignoreCase = true)
+                    it.contradictsEffect() ||
+                        (it !== allow &&
+                            noticeText(it.label, LABEL).normalizedLabel() ==
+                                label.normalizedLabel())
                 }
         )
             add(NoticeButton(NoticeAction.ALLOW, "Allow $label", allow.id))

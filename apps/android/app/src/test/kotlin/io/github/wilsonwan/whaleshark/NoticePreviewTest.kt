@@ -148,4 +148,28 @@ class NoticePreviewTest {
         val frame = encodeMessage(Request(MAX_SAFE_INTEGER, call.method.name, call.params))
         assertTrue(frame.size < 128 * 1024)
     }
+
+    @Test
+    fun canonicallyEquivalentLabelsLeaveAllowToThePanel() {
+        val command = ApprovalSubject.Command("run")
+        assertEquals(onlyDeny, preview(command, "Café", "Cafe\u0301").ids())
+        assertEquals(onlyDeny, preview(command, "Cafe\u0301", " CAFÉ ").ids())
+        assertEquals(both, preview(command, "Café", "Cafe").ids())
+    }
+
+    @Test
+    fun contradictoryChoiceLabelsLeaveAllowToThePanel() {
+        val command = ApprovalSubject.Command("run")
+        for (label in
+            listOf("Deny", "REJECT", "No", "Don't allow", "Decline this", "Disallow")) assertEquals(
+            onlyDeny,
+            preview(command, label, "Reject").ids(),
+        )
+        for (label in
+            listOf("Allow", "Yes", "Accept", "Approve once", "Always allow")) assertEquals(
+            onlyDeny,
+            preview(command, "Once", label).ids(),
+        )
+        assertEquals(both, preview(command, "Allow once", "Do not allow").ids())
+    }
 }

@@ -9,6 +9,7 @@ import androidx.core.app.RemoteInput
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.watch.sessionData
 import java.security.SecureRandom
@@ -46,6 +47,7 @@ internal class NoticeAnswers(
     private val epoch: String,
     val summary: SessionRequest,
     private val saved: () -> Boolean,
+    private val posted: () -> Boolean,
     private val render: (String?, NoticePreview?, List<NotificationCompat.Action>) -> Unit,
     private val remove: () -> Unit,
 ) {
@@ -58,6 +60,7 @@ internal class NoticeAnswers(
     private val tokens = mutableMapOf<String, NoticeButton>()
     private var details: RequestDetails? = null
     private var read: Job? = null
+    private var lost = false
     private var expiry: Job? = null
     @Volatile private var source: Connected? = null
     @Volatile private var cancelled = false
@@ -101,7 +104,7 @@ internal class NoticeAnswers(
         val next = machine.connection?.takeIf { directory.activity.value.current && saved() }
         if (source === next) return
         read?.cancel()
-        if (source != null) show()
+        if (source != null && !lost) show()
         source = next
         if (next == null || !current(next)) return
         read =
@@ -113,6 +116,7 @@ internal class NoticeAnswers(
 
     private fun show(value: RequestDetails? = null, status: String? = null) {
         tokens.clear()
+        lost = status == LOST_ANSWER
         val preview = value?.noticePreview()
         details = value?.takeIf { !preview?.buttons.isNullOrEmpty() }
         render(status, preview, preview?.buttons.orEmpty().map(::action))
@@ -160,7 +164,7 @@ internal class NoticeAnswers(
             return
         val connection = source ?: return
         val held = details ?: return
-        if (!current(connection)) {
+        if (!current(connection) || !posted()) {
             show()
             return
         }
@@ -182,26 +186,26 @@ internal class NoticeAnswers(
                 Answer.Questions(listOf(QuestionAnswer(emptyList(), text)))
             }
         if (!request.reserve(connection)) return
-        show(status = "Sending…")
         read =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var result: SessionResult<Unit>? = null
                 var locked = false
                 try {
+                    show(status = "Sending…")
+                    if (cancelled) return@launch
                     val fresh = machine.actions.requestDetails(key.session, summary)
                     if (fresh is SessionResult.Success && current(connection)) {
                         read = null
                         result =
                             machine.actions.write(connection) {
-                                if (
-                                    fresh.value != held ||
-                                        button !in fresh.value.noticePreview().buttons ||
-                                        !answer.matches(fresh.value) ||
-                                        !current(connection)
-                                )
-                                    return@write null
-                                locked = keyguard.isDeviceLocked
-                                if (locked) null else answer(key.session, summary, answer)
+                                if (fresh.value != held) return@write null
+                                answerNotice(key.session, summary, fresh.value, button, answer) {
+                                    if (!current(connection) || !posted()) false
+                                    else {
+                                        locked = keyguard.isDeviceLocked
+                                        !locked
+                                    }
+                                }
                             }
                     }
                 } finally {
@@ -223,6 +227,7 @@ internal class NoticeAnswers(
                         (result.code == ErrorCodes.REQUEST_CLOSED ||
                             result.code == ErrorCodes.NOT_FOUND) -> {
                         show(status = CLOSED)
+                        if (cancelled) return@launch
                         expiry =
                             machine.scope.launch {
                                 delay(10_000)
@@ -242,4 +247,17 @@ internal class NoticeAnswers(
                 }
             }
     }
+}
+
+internal suspend fun SessionActions.Writes.answerNotice(
+    session: String,
+    summary: SessionRequest,
+    details: RequestDetails,
+    button: NoticeButton,
+    answer: Answer,
+    canSend: () -> Boolean,
+): SessionResult<Unit>? {
+    if (button !in details.noticePreview().buttons || !answer.matches(details)) return null
+    if ((answer as? Answer.Approval)?.choice != button.choice || !canSend()) return null
+    return answer(session, summary, answer)
 }
