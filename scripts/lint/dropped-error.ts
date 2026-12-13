@@ -28,18 +28,31 @@ export default defineRule({
         handler.body.body.some((s) => s.type === "ThrowStatement")
       )
         return;
-      if (
-        param &&
-        source
-          .getDeclaredVariables(handler)
-          .some(
-            (v) =>
-              v.identifiers.some(
-                (id) => id.range[0] >= param.range[0] && id.range[1] <= param.range[1],
-              ) && v.references.find((ref) => ref.identifier.range[0] >= param.range[1])?.isRead(),
+      if (param) {
+        for (const variable of source.getDeclaredVariables(handler)) {
+          if (
+            !variable.identifiers.some(
+              (id) => id.range[0] >= param.range[0] && id.range[1] <= param.range[1],
+            )
           )
-      )
-        return;
+            continue;
+          const first = variable.references.find(
+            (ref) => ref.identifier.range[0] >= param.range[1],
+          );
+          if (first?.isRead()) return;
+          const value = first?.writeExpr;
+          if (
+            value &&
+            variable.references.some(
+              (ref) =>
+                ref.isRead() &&
+                ref.identifier.range[0] >= value.range[0] &&
+                ref.identifier.range[1] <= value.range[1],
+            )
+          )
+            return;
+        }
+      }
       context.report({ node: handler, messageId: "violation" });
     }
     return {

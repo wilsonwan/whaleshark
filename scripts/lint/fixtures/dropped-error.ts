@@ -1,5 +1,7 @@
 export default {
   valid: [
+    "try { f() } catch (e) { e = normalize(e); log(e) }",
+    "p.catch(e => { e = new Error(String(e)); log(e) })",
     "function wrap(first,h){p.catch(h)}",
     "const wrap=(first,h)=>p.catch(h)",
     "function h(this: void,e: Error){log(e)};p.catch(h)",
