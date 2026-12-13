@@ -291,8 +291,8 @@ internal constructor(
     fun networkChanged() = tell(Command.NetworkChanged)
 
     /**
-     * Tells that the app came back to the foreground. A connection whose server then leaves a
-     * `ping` without a reply for 10 seconds is replaced at once.
+     * A connection whose server then leaves a `ping` without a reply for 10 seconds is replaced at
+     * once.
      */
     fun foreground() = tell(Command.Foreground)
 

@@ -48,7 +48,7 @@ private class Backlog {
     }
 }
 
-/** Calls and events run on the owner's serial scope. Only the microphone feeds the backlog. */
+/** Calls and events run on the owner's serial scope. */
 class Recording(
     private val scope: CoroutineScope,
     private val calls: DictationCalls,

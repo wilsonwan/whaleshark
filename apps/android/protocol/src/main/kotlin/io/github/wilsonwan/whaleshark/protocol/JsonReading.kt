@@ -73,9 +73,6 @@ internal class Fields(val json: JsonObject, val path: String) {
 
     fun required(key: String): JsonElement = json[key] ?: invalid(at(key), "required")
 
-    /**
-     * A field that may be absent. Present, it is read like a required one, so `null` is invalid.
-     */
     fun <T> optional(key: String, read: (JsonElement, String) -> T): T? =
         json[key]?.let { read(it, at(key)) }
 
@@ -112,7 +109,6 @@ internal fun readArray(value: JsonElement, path: String): JsonArray =
 internal fun readString(value: JsonElement, path: String): String =
     (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid(path, "expected a string")
 
-/** A string of 1 to [max] characters, counted as Unicode code points. */
 internal fun readText(value: JsonElement, path: String, max: Int): String {
     val text = readString(value, path)
     if (text.codePointCount(0, text.length) !in 1..max)

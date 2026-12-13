@@ -1063,9 +1063,6 @@ class ForgeStore(
             }
     }
 
-    /**
-     * True on replacement, null for a read overtaken by a write before the repository was known.
-     */
     private fun repository(next: ForgeRepository): Boolean? {
         if (next in changedWhileLoading) {
             invalidate()

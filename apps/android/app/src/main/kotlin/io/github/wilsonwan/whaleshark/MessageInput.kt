@@ -208,7 +208,6 @@ internal class MessageInput(
 
     private var commandJob: Job? = null
     private var fileJob: Job? = null
-    // Measure starts on the session worker, which may have other work queued.
     @Volatile private var nextStart = machine.clock.markNow()
 
     fun focus(active: Boolean) {

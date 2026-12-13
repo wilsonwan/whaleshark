@@ -45,7 +45,6 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
     if (!canScrollForward) return true
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return true
-    // The final spacer is a scroll target, including when the last reply is taller than the screen.
     return last.index >= info.totalItemsCount - 2 &&
         last.offset + last.size - info.viewportEndOffset <= threshold
 }

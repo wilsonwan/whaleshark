@@ -28,10 +28,10 @@ sealed interface ConnectionEnd {
     /** The server sent `bye`. [message] is cut to [MAX_BYE_MESSAGE_LENGTH] code points. */
     data class Bye(val reason: String, val message: String) : ConnectionEnd
 
-    /** The server broke the rules. This side sent `bye` with `protocol_error`. */
+    /** This side sent `bye` with `protocol_error`. */
     data class ProtocolError(val problem: String) : ConnectionEnd
 
-    /** The stream did not start with the preamble. Nothing was sent. */
+    /** Nothing was sent. */
     data object NoPreamble : ConnectionEnd
 
     data object Closed : ConnectionEnd
@@ -84,8 +84,7 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
         )
 
 /**
- * Writes through [write] and is fed the bytes that arrive through [receive]. It holds no timer: a
- * caller that wants a time limit closes the connection when it runs out.
+ * It holds no timer: a caller that wants a time limit closes the connection when it runs out.
  *
  * [write] is called in stream order while the connection's lock is held, so it must not block on
  * the peer or call back into the connection. [receive], [streamClosed] and [close] may run on
@@ -204,10 +203,10 @@ class ClientConnection(
         }
     }
 
-    /** The carrier closed. Every waiting call fails. */
+    /** Every waiting call fails. */
     fun streamClosed() = finish(ConnectionEnd.Closed)
 
-    /** Ends the connection from this side. Every waiting call fails. */
+    /** Every waiting call fails. */
     fun close() = finish(ConnectionEnd.Closed)
 
     internal fun protocolError(problem: String): ConnectionEnd {

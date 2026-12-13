@@ -111,7 +111,7 @@ sealed interface SignInResult {
     class Failed(val cause: Throwable?) : SignInResult
 }
 
-/** A command started by [SshConnection.run]. Closing its connection ends it. */
+/** Closing its connection ends it. */
 interface SshCommand {
     /** Standard output, in order. Closes when the command's output ends or the connection ends. */
     val stdout: ReceiveChannel<ByteArray>

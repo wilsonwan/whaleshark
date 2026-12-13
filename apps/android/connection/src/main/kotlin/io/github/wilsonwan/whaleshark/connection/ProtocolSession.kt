@@ -49,7 +49,6 @@ internal sealed interface SessionEnd {
     data class Ended(override val message: String) : SessionEnd
 }
 
-/** Its caller runs [read], [watchCarrier] and [answerChecks], and closes [carrier]. */
 internal class ProtocolSession(
     private val carrier: AttachCarrier,
     private val name: String,
