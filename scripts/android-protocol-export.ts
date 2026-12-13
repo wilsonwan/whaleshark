@@ -14,6 +14,7 @@ import {
   maxFeatures,
   maxFrameLength,
   maxForgeCommentLength,
+  maxForgeLogBytes,
   maxFrameLengthBeforeHello,
   maxMachineNameLength,
   maxModeIdLength,
@@ -96,6 +97,7 @@ export const packageSource: ExportSource = {
   limits: {
     maxFrameLength,
     maxForgeCommentLength,
+    maxForgeLogBytes,
     maxFrameLengthBeforeHello,
     maxFeatures,
     maxFeatureNameLength,

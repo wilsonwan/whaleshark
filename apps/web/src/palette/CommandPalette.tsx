@@ -1,3 +1,4 @@
+import { useAgentPickerAvailable } from "../agent-line/picker";
 import { machineDescription } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
@@ -152,11 +153,11 @@ export function CommandPalette() {
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
-  const [available, setAvailable] = useState<Command[]>([]);
+  const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
-      setAvailable(commands.filter((command) => command.available()));
+      setAvailable(new Set(commands.filter((command) => command.available())));
       setQuery("");
     }
   }
@@ -169,7 +170,12 @@ export function CommandPalette() {
       items: sessions.map((match) => ({ kind: "session", ...match })),
     });
   }
-  const matched = available.filter((command) => commandMatches(command, query));
+  const canSwitch = useAgentPickerAvailable();
+  const matched = commands.filter((command) => {
+    const shown =
+      palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
+    return shown && commandMatches(command, query);
+  });
   if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",

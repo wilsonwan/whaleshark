@@ -42,6 +42,7 @@ export interface MachineSettings {
   branchPrefix?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
+  allowPortForwardStreams?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -56,6 +57,7 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }
@@ -356,6 +358,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Looks up a displayed reference without retaining it. Stop when it leaves the view. */
   showReference: (id: string) => () => void;
 
+  switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (

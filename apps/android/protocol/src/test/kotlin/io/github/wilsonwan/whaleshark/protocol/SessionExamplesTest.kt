@@ -168,6 +168,15 @@ class SessionExamplesTest {
         return when (name) {
             "attachments.upload" ->
                 uploadAttachment(p.str("name"), p.num("size"), p.num("transfer").toInt())
+            "folders.list" ->
+                listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
+            "projects.add" -> addProject(p.str("path"))
+            "projects.rename" -> renameProject(p.str("id"), p.str("name"))
+            "projects.setTrust" ->
+                setProjectTrust(
+                    p.str("project"),
+                    ProjectTrust.entries.single { it.wire == p.str("trust") },
+                )
             "agents.list" -> listAgents()
             "sessions.commands" -> listCommands(session())
             "files.find" -> {
@@ -269,10 +278,14 @@ class SessionExamplesTest {
         val expected =
             setOf(
                 "attachments.upload",
+                "folders.list",
+                "projects.add",
+                "projects.rename",
                 "agents.list",
                 "sessions.commands",
                 "files.find",
                 "agents.models",
+                "projects.setTrust",
                 "sessions.setModel",
                 "sessions.compact",
                 "pages.list",
@@ -313,6 +326,12 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("older"), result.older)
                     }
                     is Attachment -> compareFields(raw["attachment"], result)
+                    is FolderListing -> compareFields(raw, result)
+                    is Project -> {
+                        val project = raw.obj("project")
+                        assertEquals(project.str("id"), result.id)
+                        compareFields(project, result.data)
+                    }
                     is StartedSession -> compareFields(raw["session"], result)
                     is SessionCommands,
                     is FoundFiles,
@@ -378,6 +397,9 @@ class SessionExamplesTest {
                 "timeline.subscribe",
                 "sessions.start",
                 "attachments.upload",
+                "folders.list",
+                "projects.add",
+                "projects.rename",
                 "agents.list",
                 "sessions.commands",
                 "files.find",
