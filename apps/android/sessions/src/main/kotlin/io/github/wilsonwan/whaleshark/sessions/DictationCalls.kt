@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -13,7 +14,12 @@ internal constructor(private val client: SessionClient, private val worker: Coro
     private suspend fun <T> on(source: Connected, call: () -> SessionCall<T>) =
         withContext(worker) {
             if (client.online !== source || "dictation" !in source.features) client.disconnected()
-            else client.call(call(), writeOn = source)
+            else {
+                val result = client.call(call(), writeOn = source)
+                if (result is SessionResult.Failure && result.replyLost)
+                    result.copy(message = cutMessage("${result.message} Dictation stopped."))
+                else result
+            }
         }
 
     suspend fun subscribe(source: Connected) = on(source) { subscribeDictation() }

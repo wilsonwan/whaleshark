@@ -7,11 +7,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -68,6 +73,7 @@ class DictationControlsTest : ConversationFixture() {
                             options: ActivityOptionsCompat?,
                         ) {
                             assertEquals(permission, input)
+                            assertNull(request)
                             request = requestCode
                         }
                     }
@@ -87,6 +93,8 @@ class DictationControlsTest : ConversationFixture() {
         assertNull(request)
         for (grant in listOf(false, true)) {
             button.performClick()
+            compose.waitForIdle()
+            button.assertIsNotEnabled().performClick()
             compose.waitForIdle()
             if (grant) shadowOf(activity.application).grantPermissions(permission)
             compose.runOnUiThread {
@@ -193,5 +201,61 @@ class DictationControlsTest : ConversationFixture() {
             settle()
             assertEquals(transition, mic.starts, mic.releases)
         }
+    }
+
+    @Test fun wholeDiffStopsCapture() = covered(false)
+
+    @Test fun wholeDiffPreventsPendingStart() = covered(true)
+
+    private fun covered(pending: Boolean) = runTest {
+        val fake = show()
+        val gate = if (pending) fake.hold("dictation.subscribe") else null
+        val activity = compose.activity
+        val lines = List(201) { DiffLine(LineKind.ADDED, "line $it") }
+        val file = FileChange(ChangeKind.ADDED, "file", null, false, listOf(Hunk(1, 1, lines)), 0)
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Dictate(checkNotNull(sessions.composer), checkNotNull(sessions.connection))
+                        ConversationDiff(Tool.Edit(listOf(file), 0))
+                    }
+                }
+            }
+        }
+        button.performClick()
+        settle()
+        assertEquals(if (pending) 0 else 1, mic.starts)
+        compose.onNodeWithTag("show-diff").performScrollTo().performClick()
+        await(hasTestTag("full-diff"))
+        assertTrue(activity.covers > 0)
+        gate?.complete(Unit)
+        settle()
+        assertEquals(if (pending) 0 else 1, mic.starts)
+        assertEquals(mic.starts, mic.releases)
+        assertEquals(mic.starts, fake.params("dictation.finish").size)
+    }
+
+    @Test
+    fun localCancelShowsOnlyOneTerminalWarning() = runTest {
+        val fake = show()
+        button.performClick()
+        settle()
+        fake.piece("kept")
+        settle()
+        compose.onNodeWithTag("cancel-dictation").performClick()
+        settle()
+        fake.piece("ignored", 1)
+        fake.piece("ignored", revise = true)
+        fake.ended("cancelled", "warning")
+        settle()
+        compose.onNodeWithTag("message").assertTextContains("kept")
+        text("warning").assertExists()
+        compose.onNodeWithTag("dismiss-clean-up").performClick()
+        fake.ended("cancelled", "warning")
+        settle()
+        text("warning").assertDoesNotExist()
+        assertEquals(1, mic.releases)
+        assertEquals(1, mic.starts)
     }
 }

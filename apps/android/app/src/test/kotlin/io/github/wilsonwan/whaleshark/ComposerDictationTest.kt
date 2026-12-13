@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -67,7 +69,7 @@ internal class TestMicrophone : Microphone {
 }
 
 class ComposerDictationTest {
-    private class Rig(val scope: TestScope) {
+    private class Rig(val scope: TestScope, link: (FakeMachine) -> MachineLink = { it }) {
         val fake =
             FakeMachine(
                 scope.backgroundScope,
@@ -80,7 +82,7 @@ class ComposerDictationTest {
         val worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(scope.testScheduler))
         val machine =
             MachineSessions(
-                fake,
+                link(fake),
                 "desk",
                 scope.backgroundScope,
                 MutableStateFlow(null),
@@ -480,6 +482,234 @@ class ComposerDictationTest {
                 assertEquals("new", owner.draft.text)
             } else assertEquals(sendMessage("s", "new", action.delivery).params, sent.single())
             machine.cancel()
+        }
+    }
+
+    @Test
+    fun pendingDownloadSurvivesAnUnchangedSnapshot() = runTest {
+        for (status in listOf("absent", "failed")) with(Rig(this)) {
+            open()
+            val model = fake.dictation.state.getValue("models").jsonArray.single().jsonObject
+            fun snapshot(state: String) =
+                fake.dictation.state.changed {
+                    put(
+                        "models",
+                        JsonArray(
+                            listOf(
+                                model.changed {
+                                    putJsonObject("download") {
+                                        put("state", state)
+                                        put("code", "failed")
+                                        put("message", "try again")
+                                        put("received", 1)
+                                        put("total", 100)
+                                    }
+                                }
+                            )
+                        ),
+                    )
+                }
+            fake.dictation.state = snapshot(status)
+            press()
+            val gate = fake.hold("dictation.download")
+            controller.download(owner, checkNotNull(controller.offer(owner)), false)
+            run()
+            fake.emit(Event("dictation.changed", snapshot(status)))
+            run()
+            gate.complete(Unit)
+            run()
+            fake.emit(Event("dictation.changed", snapshot("downloading")))
+            run()
+            val progress = checkNotNull(controller.offer(owner))
+            assertTrue(controller.ours(progress))
+            controller.download(owner, progress, true)
+            run()
+            assertEquals(1, fake.params("dictation.cancelDownload").size)
+            fake.emit(Event("dictation.changed", snapshot("absent")))
+            run()
+            assertFalse(controller.ours(progress))
+        }
+    }
+
+    @Test
+    fun previewOnlyTracksTheNextPieceAndSkippedCleanupIsSilent() = runTest {
+        with(Rig(this)) {
+            open()
+            press()
+            fake.piece("first")
+            preview("current", "?", 1)
+            preview("old", "", 0)
+            preview("later", "", 2)
+            assertEquals("current", active.preview?.committed)
+            fake.ended()
+            run()
+            assertNull(owner.cleanUpFailure)
+            assertNull(owner.failure)
+        }
+    }
+
+    @Test
+    fun revisionAtLimitFitsButOneNewSpaceOverflows() = runTest {
+        with(Rig(this)) {
+            open()
+            owner.draft = Draft("z".repeat(99998))
+            press()
+            fake.piece("!")
+            fake.piece("!!", revise = true)
+            fake.ended()
+            run()
+            assertEquals(100000, owner.draft.text.length)
+            assertNull(owner.failure)
+            owner.draft = Draft("z".repeat(99999))
+            press()
+            fake.piece("!")
+            run()
+            val before = owner.draft
+            fake.piece("x", revise = true)
+            run()
+            assertSame(before, owner.draft)
+            assertTrue(owner.failure!!.contains("100,001"))
+            assertEquals(1, fake.params("dictation.cancel").size)
+        }
+    }
+
+    @Test
+    fun extraPressesAndStaleConnectionsNeverRestartCapture() = runTest {
+        with(Rig(this)) {
+            open()
+            val source = checkNotNull(machine.connection)
+            val gate = fake.hold("dictation.subscribe")
+            press()
+            press()
+            gate.complete(Unit)
+            run()
+            assertEquals(0, mic.starts)
+            press()
+            press()
+            press()
+            assertEquals(1, mic.starts)
+            assertEquals(1, mic.releases)
+            assertEquals(1, fake.params("dictation.finish").size)
+            fake.ended()
+            fake.drop()
+            run()
+            controller.toggle(owner, source, mic) { true }
+            fake.connect()
+            run()
+            controller.toggle(owner, source, mic) { true }
+            run()
+            assertEquals(1, mic.starts)
+            assertEquals(1, fake.params("dictation.subscribe").size)
+        }
+    }
+
+    @Test
+    fun refusedFinishCannotSendEvenAfterALateEnd() = runTest {
+        with(Rig(this)) {
+            open()
+            press()
+            fake.piece("review")
+            fake.failNext("dictation.finish", "bad", "refused")
+            active.send(SendAction.SEND)
+            run()
+            fake.ended()
+            run()
+            assertTrue(sent.isEmpty())
+            assertEquals("review", owner.draft.text)
+            assertEquals("refused", owner.failure)
+        }
+    }
+
+    @Test
+    fun lostReplyBeforeStateChangeShowsDictationLoss() = runTest {
+        for (lost in listOf("subscribe", "begin", "audio", "finish")) with(
+            Rig(this) { fake ->
+                object : MachineLink by fake {
+                    override suspend fun callOn(
+                        connection: Connected,
+                        method: String,
+                        params: JsonObject,
+                    ): JsonObject {
+                        if (method == "dictation.$lost") throw ConnectionEndedException("gone")
+                        return fake.callOn(connection, method, params)
+                    }
+                }
+            }
+        ) {
+            open()
+            press()
+            if (lost == "audio") assertTrue(mic.samples(shortArrayOf(1)))
+            if (lost == "finish") active.send(SendAction.SEND)
+            run()
+            assertEquals(lost, "Lost the connection to desk. Dictation stopped.", owner.failure)
+            assertEquals(mic.starts, mic.releases)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun allRecordingExitsCancelEveryBlockedAudioCall() = runTest {
+        for (exit in listOf("cancel", "failure", "end", "disconnect")) {
+            val writer = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var queued = 0
+            with(
+                Rig(this) { fake ->
+                    object : MachineLink by fake {
+                        override suspend fun callOn(
+                            connection: Connected,
+                            method: String,
+                            params: JsonObject,
+                        ): JsonObject {
+                            if (method == "dictation.audio") {
+                                queued++
+                                try {
+                                    writer.await()
+                                } finally {
+                                    queued--
+                                }
+                            }
+                            return fake.callOn(connection, method, params)
+                        }
+                    }
+                }
+            ) {
+                open()
+                press()
+                repeat(10) { assertTrue(mic.samples(shortArrayOf(1))) }
+                run()
+                assertEquals(10, queued)
+                when (exit) {
+                    "cancel" -> controller.cancel(owner)
+                    "failure" -> fake.piece("gap", 2)
+                    "end" -> fake.ended("failed")
+                    "disconnect" -> fake.drop()
+                }
+                run()
+                assertEquals(exit, 0, queued)
+                writer.complete(Unit)
+                run()
+                assertTrue(fake.params("dictation.audio").isEmpty())
+                assertEquals(1, mic.releases)
+            }
+        }
+    }
+
+    @Test
+    fun cancelBeforeBeginAcceptsOnlyTheLateCleanupSummary() = runTest {
+        with(Rig(this)) {
+            open()
+            val gate = fake.hold("dictation.begin")
+            press()
+            controller.cancel(owner)
+            gate.complete(Unit)
+            run()
+            assertEquals(1, fake.params("dictation.cancel").size)
+            fake.piece("ignored")
+            fake.ended("cancelled", "warning")
+            run()
+            assertEquals("", owner.draft.text)
+            assertEquals("warning", owner.cleanUpFailure)
+            assertEquals(1, mic.releases)
         }
     }
 }

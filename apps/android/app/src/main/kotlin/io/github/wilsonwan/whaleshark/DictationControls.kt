@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.*
@@ -43,29 +44,35 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
             permissionPending = false
             denied = !it
         }
-    fun visible() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && power.isInteractive
-    DisposableEffect(owner, connection, lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) controller.leave(owner)
-        }
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action == Intent.ACTION_SCREEN_OFF) controller.leave(owner)
-                }
+    val activity = LocalActivity.current as? MainActivity
+    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.page != null
+    fun visible() =
+        !covered() &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            power.isInteractive
+    if (!covered())
+        DisposableEffect(owner, connection, lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) controller.leave(owner)
             }
-        lifecycle.addObserver(observer)
-        context.registerReceiver(
-            receiver,
-            IntentFilter(Intent.ACTION_SCREEN_OFF),
-            Context.RECEIVER_NOT_EXPORTED,
-        )
-        onDispose {
-            controller.leave(owner)
-            lifecycle.removeObserver(observer)
-            context.unregisterReceiver(receiver)
+            val receiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        if (intent.action == Intent.ACTION_SCREEN_OFF) controller.leave(owner)
+                    }
+                }
+            lifecycle.addObserver(observer)
+            context.registerReceiver(
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+            onDispose {
+                controller.leave(owner)
+                lifecycle.removeObserver(observer)
+                context.unregisterReceiver(receiver)
+            }
         }
-    }
     val label = if (owner.dictating) "Stop dictation" else "Dictate"
     val enabled =
         !permissionPending &&

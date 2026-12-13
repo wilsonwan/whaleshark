@@ -57,6 +57,7 @@ class Recording(
     private val finishing: (String?) -> Unit,
     private val event: (DictationEvent.Recording) -> Unit,
     private val closed: (String?, String?, DictationEvent.Ended?) -> Unit,
+    private val cancelling: (String) -> Unit = {},
 ) {
     private val backlog = Backlog()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -65,11 +66,14 @@ class Recording(
     private var capture: AutoCloseable? = null
     private var deadline: Job? = null
     private var id: String? = null
+
     private var seq = 0L
     private var outstanding = 0
     private var finishSent = false
     private var done = false
+
     private val early = ArrayDeque<DictationEvent.Recording>()
+    private val overflow = linkedSetOf<String>()
     internal val held
         get() = outstanding + backlog.count()
 
@@ -108,7 +112,13 @@ class Recording(
                     }
                     id = started.dictation
                     listening(started)
-                    while (early.isNotEmpty()) receive(early.removeFirst())
+                    val buffered = early.filter { it.dictation == started.dictation }
+                    early.clear()
+                    if (started.dictation in overflow) {
+                        this@Recording.cancel("Too many events before dictation started.")
+                        return@launch
+                    }
+                    buffered.forEach(::receive)
                     pump()
                 }
             }
@@ -118,8 +128,17 @@ class Recording(
     fun receive(value: DictationEvent.Recording) {
         if (done) return
         if (id == null) {
-            if (early.size == 64) cancel("Too many events before dictation started.")
-            else early.add(value)
+            if (value.dictation in overflow) return
+            if (early.size == 64) {
+                val other = early.indexOfFirst { it.dictation != value.dictation }
+                if (other == -1) {
+                    if (overflow.size == 64) overflow.remove(overflow.first())
+                    overflow.add(value.dictation)
+                    return
+                }
+                early.removeAt(other)
+            }
+            early.add(value)
             return
         }
         if (value.dictation != id) return
@@ -172,6 +191,7 @@ class Recording(
     }
 
     private fun cancelId(current: String) {
+        cancelling(current)
         scope.launch { calls.cancel(connection, current) }
     }
 

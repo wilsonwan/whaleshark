@@ -4,15 +4,18 @@ import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.dictationAudio
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,6 +37,58 @@ class ProtocolSessionTest {
             val open = checkNotNull(session.start(DirectoryStore(scope)))
             assertEquals(listOf("dictation"), (server.received.first() as Hello).features)
             assertEquals(offered - "other", open.features)
+        }
+    }
+
+    @Test
+    fun blockedWriterDropsQueuedAudioWhenItsCallEnds() = runTest {
+        for (disconnect in listOf(false, true)) {
+            val server = ScriptedServer()
+            val link = FakeSshLink(server)
+            val gate = CompletableDeferred<Unit>()
+            var blocked = false
+            val command =
+                object : SshCommand by link {
+                    override suspend fun write(bytes: ByteArray) {
+                        if (blocked) gate.await()
+                        link.write(bytes)
+                    }
+                }
+            val carrier = AttachCarrier(backgroundScope, link, command, "desk", AttachLimits()) {}
+            val session = ProtocolSession(carrier, "desk", "1")
+            carrier.start(ByteArray(0))
+            link.server.greet()
+            backgroundScope.launch { session.read(MutableSharedFlow()) }
+            assertNotNull(session.start(DirectoryStore(backgroundScope)))
+            blocked = true
+            val empty = JsonObject(emptyMap())
+            backgroundScope.launch {
+                try {
+                    session.call("ping", empty)
+                } catch (_: ConnectionEndedException) {
+                    return@launch
+                }
+            }
+            testScheduler.runCurrent()
+            val audio =
+                List(10) { seq ->
+                    backgroundScope.launch {
+                        val call = dictationAudio("d", seq.toLong(), "AAA=")
+                        try {
+                            session.call(call.method.name, call.params)
+                        } catch (_: ConnectionEndedException) {
+                            return@launch
+                        }
+                    }
+                }
+            testScheduler.runCurrent()
+            assertEquals(listOf("directory.subscribe"), server.requests.map { it.method })
+            if (disconnect) session.end(SessionEnd.Ended("gone")) else audio.forEach { it.cancel() }
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(listOf("directory.subscribe", "ping"), server.requests.map { it.method })
+            carrier.close()
         }
     }
 

@@ -20,7 +20,13 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
     private var settings by mutableStateOf<DictationState?>(null)
     private var waiting by mutableStateOf<ComposerState?>(null)
     private var offered by mutableStateOf<ComposerState?>(null)
-    private var downloading by mutableStateOf<String?>(null)
+
+    private class Download(val id: String) {
+        var pending = true
+    }
+
+    private var downloading by mutableStateOf<Download?>(null)
+    private var cancelled: Pair<String, ComposerState>? = null
     private var active by mutableStateOf<Attempt?>(null)
     val busy
         get() = waiting != null || active != null
@@ -44,6 +50,7 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
             settings = null
             offered = null
             downloading = null
+            cancelled = null
             waiting?.failure = lost
             waiting = null
             active?.recording?.cancel(lost)
@@ -83,8 +90,11 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
 
     private fun update(state: DictationState) {
         settings = state
-        if (state.models.none { it.id == downloading && it.download.state == "downloading" })
-            downloading = null
+        downloading?.let { request ->
+            val status = state.models.find { it.id == request.id }?.download?.state
+            if (status == "downloading") request.pending = false
+            else if (!request.pending || status == null || status == "ready") downloading = null
+        }
         if (state.provider != "local" || selected()?.download?.state == "ready") offered = null
     }
 
@@ -92,7 +102,7 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
 
     fun offer(owner: ComposerState) = selected()?.takeIf { offered === owner }
 
-    fun ours(model: DictationModel) = downloading == model.id
+    fun ours(model: DictationModel) = downloading?.id == model.id
 
     fun download(owner: ComposerState, model: DictationModel, cancel: Boolean) {
         val connection = source ?: return
@@ -106,16 +116,19 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
             if (!ours(model)) return
         } else {
             if (ours(model) || model.download.state == "downloading") return
-            downloading = model.id
+            downloading = Download(model.id)
         }
+        val request = downloading ?: return
         machine.scope.launch {
             val result =
                 if (cancel) calls.cancelDownload(connection, model.id)
                 else calls.download(connection, model.id)
-            if (source === connection && result is Failure) {
-                if (!cancel && ours(model)) downloading = null
+            if (source !== connection || downloading !== request) return@launch
+            if (!cancel) request.pending = false
+            if (result is Failure) {
+                if (!cancel) downloading = null
                 owner.failure = result.message.dictationMessage()
-            }
+            } else if (cancel) downloading = null
         }
     }
 
@@ -205,7 +218,17 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
                     if (machine.connection !== connection || source !== connection) return@collect
                     when (val value = readDictationEvent(raw)) {
                         is DictationEvent.Changed -> update(value.state)
-                        is DictationEvent.Recording -> active?.recording?.receive(value)
+                        is DictationEvent.Recording -> {
+                            val previous = cancelled
+                            if (previous != null && previous.first == value.dictation) {
+                                if (value is DictationEvent.Ended) {
+                                    cancelled = null
+                                    value.cleanUp?.failure?.let {
+                                        previous.second.cleanUpFailure = it.dictationMessage()
+                                    }
+                                }
+                            } else active?.recording?.receive(value)
+                        }
                         null -> Unit
                     }
                 }
@@ -235,6 +258,7 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
                 calls,
                 connection,
                 listening = {
+                    if (cancelled?.first == it.dictation) cancelled = null
                     model = it.model
                     liveText = it.liveText
                 },
@@ -247,6 +271,7 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
                 },
                 event = ::receive,
                 closed = ::ended,
+                cancelling = { if (source === connection) cancelled = it to owner },
             )
 
         fun valid(): Boolean {

@@ -160,11 +160,13 @@ class RecordingTest {
             repeat(64) { recording.receive(Notice("d", "loading")) }
             assertEquals(0, closed)
             recording.receive(Notice("d", "extra"))
+            repeat(65) { recording.receive(Notice("other", "noise")) }
+            assertEquals(0, closed)
+            gate.complete(Unit)
+            run()
             assertEquals("Too many events before dictation started.", failure)
             assertEquals(1, released)
             assertEquals(0, recording.held)
-            gate.complete(Unit)
-            run()
             assertEquals(1, calls("cancel").size)
         }
     }
@@ -265,5 +267,65 @@ class RecordingTest {
         assertEquals("a!🐋 and world tail", insertion.revise(1, "and")?.text)
         assertEquals("a b !", Insertion("a !", 2, 2).insert("b\n").text)
         assertEquals(" hi", Insertion("", 0, 0).insert(" hi").text)
+    }
+
+    @Test
+    fun unrelatedEarlyEventsCannotCancelBegin() = runTest {
+        for (same in listOf(true, false)) with(Rig(this)) {
+            val gate = machine.hold("dictation.begin")
+            begin()
+            repeat(65) { recording.receive(Notice(if (same) "other" else "other-$it", "noise")) }
+            repeat(63) { recording.receive(Notice("d", "loading")) }
+            recording.receive(Text("d", 0, "mine"))
+            gate.complete(Unit)
+            run()
+            assertEquals(0, closed)
+            assertEquals(listOf("mine"), pieces)
+            assertTrue(calls("cancel").isEmpty())
+            end()
+        }
+    }
+
+    @Test
+    fun caretAndSelectionNeverSplitASurrogatePair() {
+        assertEquals(Insertion.Edit("🐋 hi", 5), Insertion("🐋", 1, 1).insert("hi"))
+        for ((start, end) in listOf(1 to 3, 3 to 1)) assertEquals(
+            Insertion.Edit("🐋 hi 🐋", 5),
+            Insertion("🐋x🐋", start, end).insert("hi"),
+        )
+    }
+
+    @Test
+    fun aStraddlingChunkSendsOnlyTheRemainingSamples() = runTest {
+        with(Rig(this)) {
+            begin()
+            val chunk = ShortArray(3200)
+            repeat(2999) {
+                assertTrue(feed(chunk))
+                if (it % 50 == 0) run()
+            }
+            assertTrue(feed(ShortArray(3199)))
+            assertFalse(feed(shortArrayOf(1, 2)))
+            run()
+            assertEquals("AQA=", calls("audio").last().getValue("pcm").jsonPrimitive.content)
+            assertTrue(calls("finish").isEmpty())
+            end("limit")
+        }
+    }
+
+    @Test
+    fun refusedFinishReleasesAudioAndCancelsOnce() = runTest {
+        with(Rig(this)) {
+            begin()
+            machine.failNext("dictation.finish", "bad", "refused")
+            assertTrue(feed(shortArrayOf(1)))
+            recording.stop()
+            run()
+            assertEquals("refused", failure)
+            assertEquals(1, calls("cancel").size)
+            assertEquals(0, recording.held)
+            assertEquals(1, released)
+            end()
+        }
     }
 }
