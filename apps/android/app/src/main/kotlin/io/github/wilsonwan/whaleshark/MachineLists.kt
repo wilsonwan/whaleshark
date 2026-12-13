@@ -78,21 +78,32 @@ internal fun MachinesList(
     add: () -> Unit,
     key: () -> Unit,
     dialogs: ServerDialogs,
+    activity: MainActivity,
+    notifications: (Long?) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().testTag("machines")) {
-        Header("Machines", menu = mapOf("Phone key" to key))
+        Header(
+            "Machines",
+            menu =
+                mapOf(
+                    "Phone key" to key,
+                    "Notifications" to { notifications(activity.watch.unseen) },
+                ),
+        )
         if (machines.isEmpty()) {
             Column(
-                Modifier.fillMaxSize().padding(20.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
+                NotificationCards(activity, notifications)
                 Text("No machines yet. Add one to start.")
                 Action("Add a machine", "add", onClick = add)
             }
         } else
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(contentPadding = PaddingValues(bottom = 92.dp)) {
+                    item { NotificationCards(activity, notifications) }
                     items(machines, key = { it.entry.id }) { machine ->
                         val entry = machine.entry
                         val state = machine.state()

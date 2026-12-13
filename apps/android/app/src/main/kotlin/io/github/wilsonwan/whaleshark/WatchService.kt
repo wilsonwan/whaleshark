@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -73,7 +74,32 @@ internal class WatchOwner(
     private var timer: Job? = null
     private var lastUpdate = 0L
     private var info = Ongoing(0, emptyList())
-    private var flags: WatchFlags? = null
+    var flags by mutableStateOf<WatchFlags?>(null)
+        private set
+
+    var setup by mutableStateOf<SetupFlags?>(null)
+        private set
+
+    var connectedOnce by mutableStateOf(false)
+        private set
+
+    var watching by mutableStateOf(false)
+        private set
+
+    val unseen: Long?
+        get() = setup?.let { saved -> flags?.refused?.takeIf { it > saved.acknowledged } }
+
+    fun updateSetup(change: SetupFlags.() -> SetupFlags) {
+        val next = checkNotNull(setup).change()
+        if (next == setup) return
+        setup = next
+        scope.launch(io) { files.await().save(next) }
+    }
+
+    fun acknowledge(time: Long) = updateSetup { copy(acknowledged = maxOf(acknowledged, time)) }
+
+    fun requested() = remember(checkNotNull(flags).copy(asked = true))
+
     private val loadedFlags = CompletableDeferred<Unit>()
     val settingsLoaded
         get() = loadedFlags.isCompleted
@@ -90,7 +116,12 @@ internal class WatchOwner(
 
     init {
         scope.launch {
-            val stored = withContext(io) { files.await().flags(elapsed()) }
+            val (stored, savedSetup) =
+                withContext(io) {
+                    val files = files.await()
+                    files.flags(elapsed()) to files.setup()
+                }
+            setup = savedSetup
             flags = stored
             loadedFlags.complete(Unit)
             refresh()
@@ -146,6 +177,7 @@ internal class WatchOwner(
             val fresh = state !== previous
             previous = state
             if (connected != null) {
+                connectedOnce = true
                 if (fresh) notices.connected(id)
                 watch.connected(now)
                 if (feed.failed) watch.clear()
@@ -262,10 +294,7 @@ internal class WatchOwner(
         val active = links.values.filter { it.watch.active }
         val held = links.values.filter { it.watch.held }
         val stored = flags
-        if (visible && active.isNotEmpty() && stored?.asked == false && !notices.granted) {
-            remember(stored.copy(asked = true))
-            explain.value = true
-        }
+        watching = active.any { it.watch.sessions.isNotEmpty() }
         if (notices.granted) explain.value = false
         var next = if (visible || held.isNotEmpty()) now + 60_000 else Long.MAX_VALUE
         if (!allowed || paused || (!restoring && held.isEmpty())) {

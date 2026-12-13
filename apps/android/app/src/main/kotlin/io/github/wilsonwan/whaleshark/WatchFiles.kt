@@ -12,7 +12,32 @@ internal data class WatchFlags(
     fun canWarn(now: Long) = warned == null || now - warned >= HOUR
 }
 
+internal data class SetupFlags(
+    val shown: Boolean = false,
+    val samsung: Boolean = false,
+    val hidden: Boolean = false,
+    val acknowledged: Long = 0,
+)
+
 internal class WatchFiles(folder: File, private val boot: Int) {
+    private val setup = AtomicFile(File(folder, "notification-setup"))
+
+    fun setup() =
+        read(setup, 32, SetupFlags()) {
+            require(readUnsignedByte() == 1)
+            fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
+            SetupFlags(flag(), flag(), flag(), readLong().also { require(it >= 0) })
+        }
+
+    fun save(flags: SetupFlags) =
+        write(setup, 32) {
+            writeByte(1)
+            writeBoolean(flags.shown)
+            writeBoolean(flags.samsung)
+            writeBoolean(flags.hidden)
+            writeLong(flags.acknowledged)
+        }
+
     private val links = AtomicFile(File(folder, "watch-links"))
     private val settings = AtomicFile(File(folder, "watch-settings"))
 
