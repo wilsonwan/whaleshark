@@ -54,6 +54,7 @@ test("job names count code points and belong to a session", () => {
   const valid = { target, cols: 80, rows: 24, job: "🐋".repeat(60) };
   expect(accepts(terminalsCreateParamsSchema, valid)).toBe(true);
   expect(accepts(terminalsCreateParamsSchema, { ...valid, target: { project: "p" } })).toBe(false);
+  expect(accepts(terminalSchema, terminal({ target: { project: "p" }, job: "Build" }))).toBe(false);
   for (const job of ["", valid.job + "x", "a\n", "b\u0085", "\ud800", "\udfff"]) {
     expect(accepts(terminalsCreateParamsSchema, { ...valid, job })).toBe(false);
     expect(accepts(terminalSchema, terminal({ job }))).toBe(false);

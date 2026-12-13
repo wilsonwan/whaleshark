@@ -180,7 +180,7 @@ const read = terminalTool({
   name: "terminal_read",
   title: "Read a terminal screen",
   description:
-    "Read the last lines of screen and scrollback as the user sees them. Returns text, cursor, altScreen, state, exit status and offset. Page back with skip if more is true. linesOmitted counts older lines dropped to fit 8 KiB. A single shortened line has cut set to true.",
+    "Read the last lines of screen and scrollback as the user sees them. Returns text, cursor, altScreen, state, exit status and offset. Page back with skip if more is true. linesOmitted counts older lines dropped to fit 8 KiB. A single shortened line has cut set to true. For a closed job, returns closed and retained text or unavailable, without a cursor or offset.",
   input: z.strictObject({
     terminal: terminalIdSchema,
     lines: z.int().min(1).max(200).default(50),
@@ -209,6 +209,10 @@ const read = terminalTool({
       );
     }
     const { id } = find(terminals, session, input.terminal);
+    if (terminals.jobs?.unavailable(id)) {
+      const { state, exit } = find(terminals, session, id);
+      return json({ state, exit, unavailable: true, text: "" });
+    }
     const screen = await terminals.read(id, Math.min(maxReadLines, lines + skip + 1));
     const { state, exit } = find(terminals, session, id);
     const end = Math.max(0, screen.lines.length - skip);

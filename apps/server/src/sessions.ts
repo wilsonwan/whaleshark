@@ -249,6 +249,7 @@ export interface SessionsOptions {
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   archived?: (id: string) => void;
+  jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -1552,15 +1553,38 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
   }
 
-  async reportJob(session: string, text: string, job: JobDelivery) {
+  async reportJob(session: string, job: JobDelivery) {
     await this.inWorktree(
       session,
-      () => this.send({ session, text, delivery: "queue", [jobDelivery]: job }).pending,
+      () =>
+        this.send({
+          session,
+          get text() {
+            return job.message();
+          },
+          delivery: "queue",
+          [jobDelivery]: job,
+        }).pending,
     );
   }
 
+  #jobSecrets = new Map<string, GivenSecrets>();
+
+  retainJobSecrets(id: string) {
+    const secrets = this.#jobSecrets.get(id) ?? this.#find(id)?.secrets;
+    if (!secrets) return false;
+    secrets.retain();
+    this.#jobSecrets.set(id, secrets);
+    return secrets.hasValues;
+  }
+
+  releaseJobSecrets(id: string) {
+    this.#jobSecrets.get(id)?.release();
+    this.#jobSecrets.delete(id);
+  }
+
   scrubJob(id: string, text: string) {
-    return this.#find(id)?.secrets.scrub(text) ?? text;
+    return (this.#jobSecrets.get(id) ?? this.#find(id)?.secrets)?.scrub(text) ?? text;
   }
 
   isArchived(id: string): boolean {
@@ -1717,7 +1741,10 @@ export class Sessions implements ToolSessions {
     if (request.kind === "secret") {
       this.#closeRequests(live, turn, [request], closing);
       const value = params.answer.kind === "secret" ? params.answer.value : null;
-      if (value !== null) live.secrets.add(live.generation, value);
+      if (value !== null) {
+        live.secrets.add(live.generation, value);
+        inTransaction(this.#options.db, () => this.#options.jobSecretGiven?.(live.record.id));
+      }
       request.settle(value);
       return {};
     }
@@ -3771,7 +3798,7 @@ export class Sessions implements ToolSessions {
   #text(live: Live, entry: QueuedEntry): string {
     const text = this.#store.entryText(live.record.id, entry.id);
     if (text === undefined) throw new Error(`The text of queue entry ${entry.id} is missing`);
-    return text;
+    return entry.job ? live.secrets.scrub(text) : text;
   }
 
   #checkRoom(live: Live): void {
@@ -4260,6 +4287,7 @@ export class Sessions implements ToolSessions {
 
 const jobDelivery = Symbol("job-ended");
 interface JobDelivery {
+  message: () => string;
   id: string;
   accepted: () => void;
   check: () => void;

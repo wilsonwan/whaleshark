@@ -1670,7 +1670,7 @@ A session terminal may carry a `job` name of 1 to 60 Unicode code points without
 
 Shell exit, manual close or loss sends the session a user item with `automatic: "job-ended"`, the terminal id as `automaticId` and no sender. During a turn it queues a follow-up. The report includes up to 50 lines (8 KiB) of screen and scrollback. On refusal or worktree closure the session gets a notice. Archive suppresses pending reports. The terminal tools retain the last 20 closed reports.
 
-A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". A message never carries a path, a command, an environment value or anything the shell printed.
+A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". Apart from the output included in a job report, terminal messages omit paths, commands, environment values and shell output.
 
 ## Attachments
 

@@ -335,6 +335,7 @@ function serverHandlers(
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     archived: (id) => forwards.cancel(id),
+    jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
     closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),
     presence: new WorktreePresence({

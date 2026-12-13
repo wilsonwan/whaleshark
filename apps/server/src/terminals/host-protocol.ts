@@ -28,6 +28,7 @@ export const hostProtocol = 1;
 export const terminalsSocketName = "terminals.sock";
 /** The most lines a read gives: the scrollback the host keeps. */
 export const maxReadLines = 1000;
+export const maxJobsPerSession = 4;
 export const terminalsLogName = "terminals.log";
 
 /** A terminal as the host keeps it: the package's terminal, and the number its output frames carry. */
@@ -78,6 +79,7 @@ export interface HostResults {
 export type ServerMessage =
   | { type: "hello"; hostProtocol: number }
   | { type: "stop" }
+  | { type: "cancelJob"; id: number }
   | ({ type: "request"; id: number } & HostRequest)
   | { type: "ack"; number: number; bytes: number };
 
@@ -260,6 +262,8 @@ export function parseServerMessage(value: Record<string, unknown>): ServerMessag
       return Number.isSafeInteger(value.hostProtocol)
         ? { type: "hello", hostProtocol: value.hostProtocol as number }
         : undefined;
+    case "cancelJob":
+      return isCount(value.id) ? { type: "cancelJob", id: value.id } : undefined;
     case "stop":
       return { type: "stop" };
     case "ack":

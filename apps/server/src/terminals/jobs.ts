@@ -22,7 +22,10 @@ interface Job {
 
 interface Options {
   db: DatabaseSync;
-  sessions: Pick<Sessions, "isArchived" | "scrubJob" | "reportJob" | "jobNotice">;
+  sessions: Pick<
+    Sessions,
+    "retainJobSecrets" | "releaseJobSecrets" | "isArchived" | "scrubJob" | "reportJob" | "jobNotice"
+  >;
   terminals: Terminals;
   now: () => number;
   fail: (error: unknown) => void;
@@ -64,6 +67,7 @@ export function jobExit(job: Job) {
 export class TerminalJobs {
   #options: Options;
   #db: DatabaseSync;
+  #unavailable = new Set<string>();
   #stopped = false;
   #recording = new Map<string, Promise<void>>();
   #sending = new Map<string, Promise<void>>();
@@ -72,6 +76,10 @@ export class TerminalJobs {
   constructor(options: Options) {
     this.#options = options;
     this.#db = options.db;
+    for (const { id } of this.#db
+      .prepare("SELECT id FROM terminal_jobs WHERE had_secret=1 AND closed=0")
+      .all())
+      this.#unavailable.add(String(id));
     const { terminals, fail } = options;
     terminals.jobs = this;
     terminals.watch((name, data) => {
@@ -105,12 +113,43 @@ export class TerminalJobs {
       createdAt,
     } = terminal;
     if (!job || !session) return;
-    terminal.job = this.name(session, job);
+    terminal.job = this.name(session, this.#get(id)?.name ?? job);
+    const held = this.#options.sessions.retainJobSecrets(session);
     this.#db
       .prepare(
-        "INSERT OR IGNORE INTO terminal_jobs(id,session,name,created,suppressed) SELECT ?,id,?,?,archived_at IS NOT NULL FROM sessions WHERE id=?",
+        "INSERT OR IGNORE INTO terminal_jobs(id,session,name,created,had_secret,suppressed) SELECT ?,id,?,?,?,archived_at IS NOT NULL FROM sessions WHERE id=?",
       )
-      .run(id, terminal.job, createdAt, session);
+      .run(id, terminal.job, createdAt, Number(held), session);
+  }
+
+  secretGiven(session: string) {
+    const { sessions } = this.#options;
+    const update = this.#db.prepare(
+      "UPDATE terminal_jobs SET name=?,output=?,had_secret=1 WHERE id=?",
+    );
+    for (const row of this.#db
+      .prepare("SELECT id,name,output FROM terminal_jobs WHERE session=? AND (closed=0 OR told=0)")
+      .all(session)) {
+      const output =
+        row.output === null ? null : jobTail(sessions.scrubJob(session, String(row.output)));
+      update.run(this.name(session, String(row.name)), output, row.id);
+    }
+    for (const row of this.#db
+      .prepare("SELECT id,text FROM queue_entries WHERE session_id=? AND job_id IS NOT NULL")
+      .all(session)) {
+      this.#db
+        .prepare("UPDATE queue_entries SET text=? WHERE session_id=? AND id=?")
+        .run(sessions.scrubJob(session, String(row.text)), session, row.id);
+    }
+  }
+
+  screen(id: string, session: string, lines: string[]) {
+    if (this.unavailable(id)) return [];
+    return this.#options.sessions.scrubJob(session, lines.join("\n")).split("\n");
+  }
+
+  unavailable(id: string) {
+    return this.#unavailable.has(id);
   }
 
   cancel(id: string) {
@@ -164,7 +203,7 @@ export class TerminalJobs {
 
   #record(terminal: Terminal, removal: boolean) {
     const { id, state, exit } = terminal;
-    const { terminals, now, fail, sessions } = this.#options;
+    const { terminals, now, fail } = this.#options;
     const ended = terminals.exitedAt(id) ?? now();
     const session = terminal.target.session!;
     const previous = this.#recording.get(session) ?? Promise.resolve();
@@ -173,11 +212,11 @@ export class TerminalJobs {
       const job = this.#get(id);
       if (!job || job.session !== session || job.ended !== null) return;
       let output: string | null = null;
-      if (state !== "lost") {
+      if (state !== "lost" && !this.unavailable(id)) {
         const screen = await terminals.read(id, 50).catch(() => undefined);
         if (this.#stopped) return;
         if (screen)
-          output = jobTail(sessions.scrubJob(job.session, screen.lines.slice(-50).join("\n")));
+          output = jobTail(this.#options.sessions.scrubJob(session, screen.lines.join("\n")));
       }
       this.#db
         .prepare(
@@ -202,7 +241,6 @@ export class TerminalJobs {
   }
 
   #schedule(job: Job) {
-    if (job.told || job.suppressed) return;
     const { session } = job;
     const previous = this.#sending.get(session) ?? Promise.resolve();
     const next = previous
@@ -236,11 +274,13 @@ export class TerminalJobs {
         .run(id);
       this.#prune(session);
     };
-    const summary = outcome({ ...job, name: this.name(session, job.name) });
+    const message = () => {
+      const current = this.#get(id)!;
+      return sessions.scrubJob(session, jobMessage(outcome(current), current.output));
+    };
     if (!job.removed) {
       try {
-        const output = job.output === null ? null : jobTail(sessions.scrubJob(session, job.output));
-        await sessions.reportJob(session, jobMessage(summary, output), { id, check, accepted });
+        await sessions.reportJob(session, { id, message, check, accepted });
         return;
       } catch (error) {
         if (!(error instanceof MethodError)) throw error;
@@ -249,7 +289,7 @@ export class TerminalJobs {
     if (pending() && !sessions.isArchived(session))
       sessions.jobNotice(
         session,
-        `${summary} Use terminal_read with terminal ${id} to read the retained lines.` +
+        `${outcome(this.#get(id)!)} Use terminal_read with terminal ${id} to read the retained lines.` +
           (job.output === null ? " Output unavailable." : ""),
         accepted,
       );
@@ -259,6 +299,11 @@ export class TerminalJobs {
     const job = this.#get(id);
     if (!job) return;
     this.#db.prepare("UPDATE terminal_jobs SET closed=1 WHERE id=?").run(id);
+    this.#unavailable.delete(id);
+    if (
+      !this.#db.prepare("SELECT 1 FROM terminal_jobs WHERE session=? AND closed=0").get(job.session)
+    )
+      this.#options.sessions.releaseJobSecrets(job.session);
     this.#prune(job.session);
   }
 

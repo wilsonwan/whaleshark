@@ -31,6 +31,7 @@ import {
 } from "./host-connection.ts";
 import {
   maxReadLines,
+  maxJobsPerSession,
   parseHostTerminal,
   parseReadResult,
   parseSnapshotResult,
@@ -154,11 +155,17 @@ export class Terminals {
     if (this.#host.kind === "connecting") await this.#host.ready;
   }
 
+  #present(terminal: Terminal) {
+    const copy = { ...terminal };
+    if (copy.job && this.jobs) copy.job = this.jobs.name(copy.target.session!, copy.job);
+    return copy;
+  }
+
   /** Every terminal, or a target's, oldest first. */
   list(target?: Target): Terminal[] {
     return [...this.#entries.values()]
       .filter(({ terminal }) => target === undefined || sameTarget(terminal.target, target))
-      .map(({ terminal }) => ({ ...terminal }));
+      .map(({ terminal }) => this.#present(terminal));
   }
 
   /** Sends every later change to a terminal as an event, until the returned function is called. */
@@ -213,14 +220,14 @@ export class Terminals {
       { op: "resize", terminal: id, ...size },
       ({ terminal }) => this.#update(entry, terminal, true),
     );
-    return { ...entry.terminal };
+    return this.#present(entry.terminal);
   }
 
   /** Hangs up a terminal's shell and removes it; an exited or lost one is only removed. */
   async close(id: string, removal = false): Promise<void> {
     const entry = this.#get(id);
     if (entry.terminal.job && entry.terminal.state === "lost") await this.settled();
-    if (entry.terminal.job) await this.jobs?.beforeClose({ ...entry.terminal }, removal);
+    if (entry.terminal.job) await this.jobs?.beforeClose(this.#present(entry.terminal), removal);
     if (entry.number !== undefined && this.#host.kind === "connected") {
       await this.#host.connection.request({ op: "close", terminal: id }).catch((error: unknown) => {
         if (!(error instanceof MethodError && error.code === errorCode.notFound)) throw error;
@@ -239,10 +246,17 @@ export class Terminals {
     }
     const entry = this.#get(id);
     if (entry.number === undefined) throw lost();
+    const job = entry.terminal.job && this.jobs;
     const result = parseReadResult(
-      await this.#connection().request({ op: "read", terminal: id, lines }, undefined, deadline),
+      await this.#connection().request(
+        { op: "read", terminal: id, lines: job ? maxReadLines : lines },
+        undefined,
+        deadline,
+      ),
     );
     if (result === undefined) throw unavailable("The terminal host sent an invalid reply.");
+    if (job)
+      result.lines = job.screen(id, entry.terminal.target.session!, result.lines).slice(-lines);
     return result;
   }
 
@@ -322,7 +336,7 @@ export class Terminals {
       throw error;
     }
     call.afterReply(() => this.#begin(attachment, snapshot));
-    return { terminal: { ...entry.terminal }, offset, snapshotBytes: snapshot.length };
+    return { terminal: this.#present(entry.terminal), offset, snapshotBytes: snapshot.length };
   }
 
   /** Ends a transfer of a connection. One it does not have is ignored. */
@@ -385,7 +399,7 @@ export class Terminals {
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
     if (job !== undefined) {
       if (!this.#supportsJobs) throw unavailable(unsupportedJobs);
-      if (ofTarget.filter((e) => e.terminal.job).length >= 4)
+      if (ofTarget.filter((e) => e.terminal.job).length >= maxJobsPerSession)
         throw new MethodError(
           errorCode.tooManyTerminals,
           "A session can have at most 4 open job terminals. Close one first.",
@@ -444,7 +458,7 @@ export class Terminals {
     }
     this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);
     this.#broadcast(entry);
-    return { ...entry.terminal };
+    return this.#present(entry.terminal);
   }
 
   #add(record: HostTerminal): Entry {
@@ -474,7 +488,7 @@ export class Terminals {
     entry.number = number;
     this.#byNumber.set(number, entry);
     if (terminal.exit === undefined) delete entry.terminal.exit;
-    Object.assign(entry.terminal, terminal);
+    Object.assign(entry.terminal, terminal, { job: entry.terminal.job });
     this.#waits.restart(terminal.id, terminal.offset);
     this.#options.log(`Terminal ${terminal.id} of ${targetText(terminal.target)} was found again`);
     this.#broadcast(entry);
@@ -498,7 +512,7 @@ export class Terminals {
     const { number: _, offset: __, exitedAt, ...fields } = record;
     entry.exitedAt = exitedAt;
     if (fields.exit === undefined) delete entry.terminal.exit;
-    Object.assign(entry.terminal, fields);
+    Object.assign(entry.terminal, fields, { job: entry.terminal.job });
     if (now) this.#broadcast(entry);
     else this.#broadcastLater(entry);
   }
@@ -508,7 +522,7 @@ export class Terminals {
     entry.changeTimer = undefined;
     entry.lastChangeAt = this.#options.clock.now();
     for (const send of this.#watchers)
-      send("terminals.changed", { terminal: { ...entry.terminal } });
+      send("terminals.changed", { terminal: this.#present(entry.terminal) });
   }
 
   #broadcastLater(entry: Entry): void {

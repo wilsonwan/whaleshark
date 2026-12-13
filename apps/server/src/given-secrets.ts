@@ -7,6 +7,8 @@ export const secretMark = "[secret]";
 
 const structural: ReadonlySet<string> = new Set([
   "kind",
+  "automatic",
+  "automaticId",
   "status",
   "outcome",
   "trigger",
@@ -22,6 +24,24 @@ const structural: ReadonlySet<string> = new Set([
  * adapter session.
  */
 export class GivenSecrets {
+  #deferred?: Set<number>;
+
+  get hasValues() {
+    return this.#forms.length > 0;
+  }
+
+  retain() {
+    this.#deferred ??= new Set();
+  }
+
+  release() {
+    const deferred = this.#deferred;
+    this.#deferred = undefined;
+    if (!deferred?.size) return;
+    for (const generation of deferred) this.#values.delete(generation);
+    this.#rebuild();
+  }
+
   #values = new Map<number, string[]>();
   #forms: string[] = [];
   #failures: number[][] = [];
@@ -82,6 +102,10 @@ export class GivenSecrets {
   }
 
   forget(adapter: number): void {
+    if (this.#deferred && this.#values.has(adapter)) {
+      this.#deferred.add(adapter);
+      return;
+    }
     if (!this.#values.delete(adapter)) return;
     this.#rebuild();
   }

@@ -65,7 +65,7 @@ export class HostConnection {
   #reader = new HostReader();
   #pending = new Map<number, Pending>();
   #nextId = 1;
-  #lateAgentCreate?: number;
+  #lateCreate?: number;
   #closed = false;
   #helloSeen = false;
   #muted = false;
@@ -172,8 +172,9 @@ export class HostConnection {
    */
   request<R>(request: HostRequest, onReply?: (result: R) => void, deadline = Infinity): Promise<R> {
     if (this.#closed) return Promise.reject(unavailable("The terminal host ended."));
-    const agentCreate = request.op === "create" && request.startedBy === "agent";
-    if (agentCreate && this.#lateAgentCreate !== undefined) {
+    const trackedCreate =
+      request.op === "create" && (request.startedBy === "agent" || request.job !== undefined);
+    if (trackedCreate && this.#lateCreate !== undefined) {
       return Promise.reject(unavailable("The terminal host has not answered the previous create."));
     }
     const remaining = deadline - this.#clock.now();
@@ -184,7 +185,8 @@ export class HostConnection {
       const timer = this.#clock.setTimeout(
         () => {
           if (!this.#pending.delete(id)) return;
-          if (agentCreate) this.#lateAgentCreate = id;
+          if (trackedCreate) this.#lateCreate = id;
+          if (request.op === "create" && request.job) this.#send({ type: "cancelJob", id });
           if (remaining <= hostRequestLimitMs) return reject(expired());
           this.#log(
             `A request to the terminal host (${request.op}) timed out after ${hostRequestLimitMs / 1000} seconds`,
@@ -261,8 +263,8 @@ export class HostConnection {
         this.#events.changed(message.terminal);
         continue;
       }
-      if (message.id === this.#lateAgentCreate) {
-        this.#lateAgentCreate = undefined;
+      if (message.id === this.#lateCreate) {
+        this.#lateCreate = undefined;
         if (
           "result" in message &&
           message.result &&
@@ -270,7 +272,7 @@ export class HostConnection {
           "terminal" in message.result
         ) {
           const terminal = parseHostTerminal(message.result.terminal);
-          if (terminal?.startedBy === "agent") {
+          if (terminal?.startedBy === "agent" || terminal?.job) {
             this.#send({ type: "request", id: this.#nextId++, op: "close", terminal: terminal.id });
           }
         }

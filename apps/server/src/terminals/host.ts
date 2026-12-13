@@ -18,6 +18,7 @@ import {
   encodeHostMessage,
   encodeOutput,
   hostProtocol,
+  maxJobsPerSession,
   HostReader,
   parseServerMessage,
   preamble,
@@ -44,6 +45,7 @@ interface Peer {
   socket: Socket;
   reader: HostReader;
   ready: boolean;
+  lastJob?: { id: number; terminal: string };
 }
 
 class RequestError extends Error {
@@ -189,8 +191,16 @@ export class TerminalHost {
         this.#byNumber.get(message.number)?.acknowledged(message.bytes);
         continue;
       }
+      if (message.type === "cancelJob") {
+        if (peer.lastJob?.id === message.id) {
+          const terminal = this.#terminals.get(peer.lastJob.terminal);
+          if (terminal) this.#close(terminal);
+          peer.lastJob = undefined;
+        }
+        continue;
+      }
       const { id, type: _, ...request } = message;
-      this.#handle(request, (outcome) => {
+      this.#handle(peer, id, request, (outcome) => {
         if (this.#peer === peer) this.#send({ type: "reply", id, ...outcome });
       });
     }
@@ -202,13 +212,18 @@ export class TerminalHost {
   }
 
   #handle(
+    peer: Peer,
+    id: number,
     request: HostRequest,
     reply: (outcome: { result: unknown } | { error: HostError }) => void,
   ): void {
     try {
       switch (request.op) {
-        case "create":
-          return reply({ result: { terminal: this.#create(request) } });
+        case "create": {
+          const terminal = this.#create(request);
+          if (terminal.job) peer.lastJob = { id, terminal: terminal.id };
+          return reply({ result: { terminal } });
+        }
         case "input": {
           const terminal = this.#running(request.terminal);
           if (!terminal.input(Buffer.from(request.data))) {
@@ -272,6 +287,11 @@ export class TerminalHost {
         `The machine already has ${maxTerminals} terminals, its most.`,
       );
     }
+    if (request.job && sameTarget.filter(({ record }) => record.job).length >= maxJobsPerSession)
+      throw new RequestError(
+        errorCode.tooManyTerminals,
+        `A session can have at most ${maxJobsPerSession} open job terminals.`,
+      );
     if (sameTarget.length >= maxTerminalsPerTarget) {
       throw new RequestError(
         errorCode.tooManyTerminals,

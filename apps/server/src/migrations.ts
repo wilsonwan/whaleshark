@@ -492,6 +492,7 @@ export const migrations: readonly Migration[] = [
           code INTEGER,
           signal TEXT,
           output TEXT,
+          had_secret INTEGER NOT NULL DEFAULT 0,
           removed INTEGER NOT NULL DEFAULT 0,
           closed INTEGER NOT NULL DEFAULT 0,
           suppressed INTEGER NOT NULL DEFAULT 0,
