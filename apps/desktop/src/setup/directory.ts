@@ -1,3 +1,4 @@
+import { settingsEntityId } from "@whaleshark/protocol";
 import type { DirectoryChanged, DirectorySubscribeResult, Entity } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../server-connection";
 
@@ -6,15 +7,26 @@ interface View {
   epoch: string;
   seq: number;
   busy: Set<string>;
+  sessions: Map<string, boolean>;
+  allowed?: boolean;
 }
 
 function apply(view: View, entities: Entity[]) {
+  let changed = false;
   for (const entity of entities) {
+    if (entity.kind === "settings" && entity.id === settingsEntityId) {
+      changed ||= view.allowed !== entity.data.allowPortForwardStreams;
+      view.allowed = entity.data.allowPortForwardStreams;
+    }
     if (entity.kind !== "session") continue;
+    const archived = entity.data.archivedAt != null;
+    changed ||= view.sessions.get(entity.id) !== archived;
+    view.sessions.set(entity.id, archived);
     if (entity.data.state === "working" || entity.data.state === "needs-you")
       view.busy.add(entity.id);
     else view.busy.delete(entity.id);
   }
+  return changed;
 }
 
 export class Directory {
@@ -38,6 +50,14 @@ export class Directory {
     this.#request = request;
     this.#limits = limits;
   }
+  session(id: string) {
+    if (!this.#view || this.#activity === "unknown") return "unknown";
+    const archived = this.#view.sessions.get(id);
+    return archived === undefined ? "missing" : archived ? "archived" : "present";
+  }
+  get allowPortForwardStreams() {
+    return this.#activity === "unknown" ? undefined : this.#view?.allowed;
+  }
   get activity() {
     return this.#activity;
   }
@@ -50,8 +70,8 @@ export class Directory {
       this.#listeners.delete(listener);
     };
   }
-  #publish(activity: Activity) {
-    if (activity === this.#activity) return;
+  #publish(activity: Activity, changed = false) {
+    if (activity === this.#activity && !changed) return;
     this.#activity = activity;
     if (activity !== "idle") this.#revision++;
     for (const listener of this.#listeners) listener();
@@ -74,6 +94,13 @@ export class Directory {
       for (const listener of this.#listeners) listener();
     }
     if (!this.#view && this.#connection !== undefined && !this.#tooOld) void this.subscribe();
+  }
+
+  recheck() {
+    this.#pending = undefined;
+    this.#view = undefined;
+    this.#publish("unknown");
+    if (this.#connection !== undefined) void this.subscribe();
   }
 
   async fresh() {
@@ -111,6 +138,7 @@ export class Directory {
     this.#changes = [];
     this.#overflow = false;
     this.#bytes = 0;
+    const startedAt = this.#view?.seq;
     const pending = this.#request().then((reply) => {
       if (this.#pending !== pending) return reply;
       this.#pending = undefined;
@@ -127,10 +155,10 @@ export class Directory {
             }
             if (seq > through) this.#publish("unknown");
           } else if (previous) this.#publish("unknown");
-          const stale = previous?.epoch === epoch && seq < previous.seq;
+          const stale = previous?.epoch === epoch && startedAt !== undefined && seq < startedAt;
           if (stale) this.#publish("unknown");
           else {
-            this.#view = { epoch, seq, busy: new Set() };
+            this.#view = { epoch, seq, busy: new Set(), sessions: new Map() };
             apply(this.#view, entities);
           }
           const view = this.#view!;
@@ -147,7 +175,7 @@ export class Directory {
           if (valid) {
             this.#known = { epoch, seq: view.seq };
             this.#tooOld = false;
-            this.#publish(view.busy.size ? "busy" : "idle");
+            this.#publish(view.busy.size ? "busy" : "idle", true);
             if (stale)
               return {
                 outcome: "failure" as const,
@@ -176,13 +204,14 @@ export class Directory {
     }
   }
 
-  #apply(change: DirectoryChanged) {
+  #apply(change: DirectoryChanged, publish = false) {
     const view = this.#view;
     if (!view || view.epoch !== change.epoch) return false;
     if (change.seq <= view.seq) return true;
     if (view.seq !== change.previous) return false;
-    apply(view, change.entities);
+    const changed = apply(view, change.entities);
     view.seq = change.seq;
+    if (publish) this.#publish(view.busy.size ? "busy" : "idle", changed);
     return true;
   }
   change(change: DirectoryChanged) {
@@ -197,7 +226,12 @@ export class Directory {
         this.#publish("unknown");
       } else {
         this.#changes.push(change);
-        if (
+        if (this.#view) {
+          if (!this.#apply(change, true)) {
+            this.#view = undefined;
+            this.#publish("unknown");
+          }
+        } else if (
           change.entities.some(
             (e) =>
               e.kind === "session" && (e.data.state === "working" || e.data.state === "needs-you"),
@@ -206,11 +240,10 @@ export class Directory {
           this.#publish("busy");
       }
     } else if (this.#view) {
-      if (!this.#apply(change)) {
+      if (!this.#apply(change, true)) {
         this.#lost();
         return;
       }
-      this.#publish(this.#view.busy.size ? "busy" : "idle");
     }
   }
 }

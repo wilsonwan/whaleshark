@@ -542,3 +542,29 @@ test("only the main frame can ask for microphone denial without arguments", () =
   expect(send(microphoneDeniedChannel, own)).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+test("browser commands and changes stay on the live main frame", async () => {
+  const { installBrowserBridge } = await import("./server-bridge");
+  const { browserChannels } = await import("./server-channels");
+  const { ipc, window, send, own, webContents } = setup();
+  const request = vi.fn(async () => 1);
+  const notify = installBrowserBridge(ipc, window, request);
+  const call = (event: unknown, ...args: unknown[]) =>
+    send(browserChannels.request, event, ...args);
+  expect(await call(own, {})).toBe(1);
+  call({ ...own, sender: {} }, {});
+  call({ ...own, senderFrame: {} }, {});
+  call({ ...own, senderFrame: null }, {});
+  call(own, {}, 1);
+  notify(1);
+  notify(-1);
+  window.isDestroyed = () => true;
+  call(own, {});
+  notify(2);
+  window.isDestroyed = () => false;
+  webContents.isDestroyed = () => true;
+  notify(3);
+  call(own, {});
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(browserChannels.changed, 1);
+});

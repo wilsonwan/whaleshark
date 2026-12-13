@@ -417,6 +417,7 @@ export function createServerSource(
           worktreeFolder,
           branchPrefix,
           worktreeIdleDays,
+          allowPortForwardStreams,
           worktreeSweep,
         } = entity.data;
         const next = {
@@ -425,6 +426,7 @@ export function createServerSource(
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
+          ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
@@ -1371,6 +1373,11 @@ export function createServerSource(
         : call("projects.setWorktreeSettings", { project, ...change }, done);
     },
     updateSettings: async (change) => {
+      if (
+        "allowPortForwardStreams" in change &&
+        (!live || settings?.allowPortForwardStreams === undefined)
+      )
+        return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
       return error ? failed(error, "invalid_params") : call("settings.update", change, done);
     },
