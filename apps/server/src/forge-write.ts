@@ -3,6 +3,7 @@ import type { Forge, Forges, ForgeWriteRequest, ForgeRequest } from "./forge.ts"
 import {
   resolveForge,
   checkDestination,
+  checkoutOf,
   changedDestination,
   type ForgeDestination,
 } from "./forge-read.ts";
@@ -30,6 +31,7 @@ export interface ToolWrite {
   signal: AbortSignal;
   checkout: ForgeDestination["checkout"];
   expectedBase?: string;
+  scrub: (text: string) => string;
   checkSecrets: (...values: unknown[]) => void;
   outcome: { status?: "sent" | "accepted" };
 }
@@ -37,16 +39,14 @@ export interface ToolWrite {
 export async function toolDestination(forges: Forges, session: string, signal: AbortSignal) {
   const request = forges.request();
   request.signal = AbortSignal.any([request.signal, signal]);
-  const { forge, repo, location, branch, remote } = await resolveForge(
-    forges,
-    { session },
-    request,
-  );
+  const resolved = await resolveForge(forges, { session }, request);
+  const { forge, repo } = resolved;
+  const checkout = await checkoutOf(resolved);
   const login = await signedIn(forge, request);
   return {
     repository: { forge: forge.id, owner: repo.owner, name: repo.name },
     login,
-    checkout: { gitDir: location.repository.gitDir, branch, remote, host: repo.host },
+    checkout,
   };
 }
 
@@ -62,26 +62,32 @@ export function writeResolver(forges: Forges) {
   >) {
     const request = forges.request();
     if (tool) request.signal = AbortSignal.any([request.signal, tool.signal]);
-    const check = async () => {
+    const verifyCheckout = async () => {
       const resolved = await resolveForge(forges, target, request);
-      checkDestination(resolved, repository, tool?.checkout);
-      const write = Object.assign(request, { login });
-      await checkLogin(resolved.forge, write);
+      await checkDestination(resolved, repository, tool?.checkout);
       request.signal.throwIfAborted();
       tool?.checkSecrets(repository, login, tool.expectedBase);
-      return { ...resolved, request: write };
+      return resolved;
     };
-    const result = await check();
-    if (tool)
+    const resolved = await verifyCheckout();
+    const write = Object.assign(request, { login });
+    const verify = () => checkLogin(resolved.forge, write);
+    await verify();
+    if (tool) {
+      request.scrub = tool.scrub;
       request.writeGuard = {
         login,
         expectedBase: tool.expectedBase,
         outcome: tool.outcome,
-        verify: async () => {
-          await check();
+        verify,
+        verifyCheckout: async () => {
+          await verifyCheckout();
         },
       };
-    return result;
+      await verifyCheckout();
+    }
+    request.signal.throwIfAborted();
+    return { ...resolved, request: write };
   };
 }
 

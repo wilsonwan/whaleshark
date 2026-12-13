@@ -106,6 +106,7 @@ function write<Input extends object>(
           tool: {
             signal,
             checkout,
+            scrub,
             outcome,
             checkSecrets(...values) {
               if (unsafe(input, scrub) || unsafe(values, scrub)) unavailable();
@@ -163,6 +164,7 @@ async function freshPull({ forge, destination }: Context, number: number) {
     refresh: true,
     signal,
     expected: { repository, login, checkout: destination.tool.checkout },
+    scrub: destination.tool.scrub,
   });
   signal.throwIfAborted();
   if (

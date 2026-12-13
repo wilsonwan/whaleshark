@@ -6,6 +6,7 @@ import {
   forgeCommentFooter,
 } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { checkCheckout } from "../forge-read.ts";
 import { questions } from "../fake-scripts.ts";
 import { setupHandlers } from "../test-connection.ts";
 import { GivenSecrets } from "../given-secrets.ts";
@@ -48,7 +49,15 @@ const inputs: Record<string, object> = {
 };
 const repository = { forge: "github", owner: "test-owner", name: "project" } as const;
 const login = "test-login";
-const checkout = { gitDir: "/repo", branch: "topic", remote: "origin", host: "example.test" };
+const checkout = {
+  gitDir: "/repo",
+  dev: 1n,
+  ino: 2n,
+  head: review.commit,
+  branch: "topic",
+  remote: "origin",
+  host: "example.test",
+};
 const secret = "test-secret-373";
 const pull = {
   ...methods["forge.pullRequest"].result.parse(methodExamples["forge.pullRequest"].result[0])
@@ -102,7 +111,7 @@ function harness(overrides: Partial<ForgeTools> = {}) {
     h.sessions.send({ session: h.caller, text: "go" });
     await tick();
   };
-  return { ...h, launcherCall: h.call, call, start, submit, forge, destination, logs };
+  return { ...h, secrets, launcherCall: h.call, call, start, submit, forge, destination, logs };
 }
 function accepts(name: string, args: object, valid = true) {
   expect(catalogue.entries.get(name)!.input.safeParse(args).success, name).toBe(valid);
@@ -346,7 +355,12 @@ test("no turn, disallowed method, draft and sixteen pending questions cannot mer
   expect(await h.call("pull_request_merge", merge)).toEqual({ error: needsTurnText });
   expect(h.destination).not.toHaveBeenCalled();
   await h.start();
-  expect(await h.call("pull_request_merge", { number, method: "merge" })).toEqual({
+  const result = vi.fn();
+  await Promise.race([
+    h.call("pull_request_merge", { number, method: "merge" }).then(result),
+    tick(),
+  ]);
+  expect(result).toHaveBeenCalledWith({
     error: invalidInput,
   });
   h.forge["forge.pullRequest"] = async () => ({
@@ -359,7 +373,9 @@ test("no turn, disallowed method, draft and sixteen pending questions cannot mer
   h.forge["forge.pullRequest"] = async () => ({ repository, pullRequest: pull });
   for (let i = 0; i < 16; i++)
     h.agent.report({ type: "request", key: String(i), details: { kind: "question", questions } });
-  expect(await h.call("pull_request_merge", merge)).toEqual({
+  result.mockClear();
+  await Promise.race([h.call("pull_request_merge", merge).then(result), tick()]);
+  expect(result).toHaveBeenCalledWith({
     error: expect.stringMatching(/^limit_reached:/),
   });
   expect(h.submit).not.toHaveBeenCalled();
@@ -533,4 +549,61 @@ test("the returned run is authoritative and provider failures never include diag
     expect(result.error).not.toMatch(/\n|raw diagnostic|test-secret/);
     expect(result.error.length).toBeLessThanOrEqual(1024);
   }
+});
+
+test.each(["gitDir", "remote", "host"])("checkout comparison includes %s", (field) => {
+  expect(() => checkCheckout({ ...checkout, [field]: "elsewhere" }, checkout)).toThrow(
+    expect.objectContaining({ code: errorCode.forgeConflict }),
+  );
+});
+
+test.each(["cancellation", "a newly given value"])(
+  "merge checks for %s immediately after approval",
+  async (change) => {
+    const h = harness();
+    await h.start();
+    const controller = new AbortController();
+    const pending = h.call("pull_request_merge", merge, controller.signal);
+    await tick();
+    h.sessions.answer({
+      session: h.caller,
+      request: h.data(h.caller).request!.id,
+      answer: { kind: "approval", choice: "merge" },
+    });
+    if (change === "cancellation") controller.abort();
+    else h.secrets.add(1, pull.headCommit);
+    expect(await pending).toEqual({
+      error: change === "cancellation" ? cancelledText : expect.stringMatching(/^forge_failed:/),
+    });
+    await tick();
+    expect(h.submit).not.toHaveBeenCalled();
+  },
+);
+
+test("link checks the returned number before storage", async () => {
+  const link = vi.fn<ForgeTools["link"]>();
+  const h = harness({
+    link,
+    "forge.pullRequest": async () => ({ repository, pullRequest: { ...pull, number: number + 1 } }),
+  });
+  expect(await h.call("pull_request_link", { number })).toEqual({
+    error: expect.stringMatching(/^not_found:/),
+  });
+  expect(link).not.toHaveBeenCalled();
+});
+
+test("link rejects a given value in a returned identifier before storage", async () => {
+  const store = vi.fn();
+  const h = harness({
+    "forge.pullRequest": async () => ({ repository, pullRequest: { ...pull, head: secret } }),
+    link: async ({ clean }, value) => {
+      const safe = clean(value);
+      store(safe);
+      return { ...safe, linkedBy: "tool", checkedAt: 0 };
+    },
+  });
+  expect(await h.call("pull_request_link", { number })).toEqual({
+    error: expect.stringMatching(/^forge_failed:/),
+  });
+  expect(store).not.toHaveBeenCalled();
 });

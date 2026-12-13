@@ -46,7 +46,11 @@ export type ForgeTools = Pick<
   } & Reads;
 type Reads = {
   [M in Method]: (
-    input: ParsedParams<M> & { signal?: AbortSignal; expected?: ForgeDestination },
+    input: ParsedParams<M> & {
+      signal?: AbortSignal;
+      expected?: ForgeDestination;
+      scrub?: (text: string) => string;
+    },
   ) => Promise<Result<M>>;
 };
 

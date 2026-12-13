@@ -1,4 +1,6 @@
 import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { stat } from "node:fs/promises";
+import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
 import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
@@ -8,9 +10,13 @@ import { MethodError } from "./method-error.ts";
 export type ForgeDestination = {
   repository: Result<"forge.issue">["repository"];
   login: string;
-  checkout: { gitDir: string; branch: string | null; remote: string; host: string };
+  checkout: Awaited<ReturnType<typeof checkoutOf>>;
 };
-type Reader = { signal?: AbortSignal; expected?: ForgeDestination };
+type Reader = {
+  signal?: AbortSignal;
+  expected?: ForgeDestination;
+  scrub?: (text: string) => string;
+};
 type List = "forge.issues" | "forge.pullRequests";
 
 export async function resolveForge(forges: Forges, target: GitTarget, request = forges.request()) {
@@ -28,17 +34,41 @@ export async function resolveForge(forges: Forges, target: GitTarget, request = 
   return { forge, repo, request, location, branch, remote };
 }
 
-export function checkDestination(
-  { forge, repo, location, branch, remote }: Awaited<ReturnType<typeof resolveForge>>,
+type Resolved = Awaited<ReturnType<typeof resolveForge>>;
+
+export async function checkoutOf({ location, branch, remote, repo, request }: Resolved) {
+  const { gitDir } = location.repository;
+  const { dev, ino } = await stat(gitDir, { bigint: true });
+  request.signal.throwIfAborted();
+  const head = await refCommit(location, "HEAD");
+  request.signal.throwIfAborted();
+  return { gitDir, dev, ino, head, branch, remote, host: repo.host };
+}
+
+export function checkCheckout(
+  actual: ForgeDestination["checkout"],
+  expected: ForgeDestination["checkout"],
+) {
+  if (
+    actual.gitDir !== expected.gitDir ||
+    actual.dev !== expected.dev ||
+    actual.ino !== expected.ino ||
+    actual.head !== expected.head ||
+    actual.branch !== expected.branch ||
+    actual.remote !== expected.remote ||
+    actual.host !== expected.host
+  )
+    changedDestination();
+}
+
+export async function checkDestination(
+  resolved: Resolved,
   repository: ForgeDestination["repository"],
   checkout?: ForgeDestination["checkout"],
 ) {
+  const { forge, repo } = resolved;
+  if (checkout) checkCheckout(await checkoutOf(resolved), checkout);
   if (
-    (checkout &&
-      (checkout.gitDir !== location.repository.gitDir ||
-        checkout.branch !== branch ||
-        checkout.remote !== remote ||
-        checkout.host !== repo.host)) ||
     forge.id !== repository.forge ||
     repo.owner.toLowerCase() !== repository.owner.toLowerCase() ||
     repo.name.toLowerCase() !== repository.name.toLowerCase()
@@ -69,12 +99,16 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     refresh = false,
     signal,
     expected,
+    scrub,
   }: Reader & { target: GitTarget; refresh?: boolean }) {
     const own = forges.request();
     const stop = own.signal;
     if (signal) own.signal = AbortSignal.any([stop, signal]);
     const resolved = await resolveForge(forges, target, own);
-    if (expected) checkDestination(resolved, expected.repository, expected.checkout);
+    if (expected) {
+      await checkDestination(resolved, expected.repository, expected.checkout);
+      own.scrub = scrub;
+    }
     const { forge, repo, request } = resolved;
     const { host, owner, name } = repo;
     const repository = { forge: forge.id, owner, name };

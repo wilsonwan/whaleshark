@@ -281,6 +281,10 @@ export class GhRunner {
             env.XDG_CONFIG_HOME,
           ].filter(Boolean);
           const command = await this.#program(env, signal, folders);
+          if (guard) {
+            checkReady();
+            await guard.verifyCheckout();
+          }
           checkReady();
           mutation?.beforeSpawn();
           return await this.#logged(operation, async () => {

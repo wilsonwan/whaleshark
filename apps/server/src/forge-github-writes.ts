@@ -137,12 +137,15 @@ export abstract class GitHubWrites extends GitHubReads {
           throw new MethodError(errorCode.forgeFailed, "An issue cannot be its own parent.");
         const id = issueId(data);
         if (!request.writeGuard) await checkLogin(this, request);
+        else request.writeGuard.outcome.status = undefined;
         await this.#item(repo, parent, request);
         await this.#link(repo, parent, id, request, false);
       } catch (error) {
         if (!(error instanceof MethodError)) throw error;
         result.parentFailed = request.writeGuard
-          ? "The issue was created. Read the parent link again. " + error.code
+          ? (request.writeGuard.outcome.status === "sent"
+              ? "The issue was created. The parent link may have been made. Read it again. "
+              : "The issue was created. Read the parent link again. ") + error.code
           : "The issue was created. Check the parent link. " + error.message;
       }
     }

@@ -54,12 +54,13 @@ const refreshIntervalMs = 15_000;
 const priority = { turn: 0, client: 1, force: 2, push: 3, publish: 4 };
 type Reason = keyof typeof priority;
 
+type LinkFilter = { clean: ToolTarget["clean"]; scrub: ToolWrite["scrub"] };
 interface Refresh {
   reason: Reason;
   result: Promise<Reading>;
   recovery?: Recovery;
   replaced?: boolean;
-  clean?: ToolTarget["clean"];
+  filter?: LinkFilter;
   next?: Refresh;
 }
 
@@ -104,22 +105,22 @@ export class PullRequests {
     session: string,
     reason: "turn" | "push" | "publish" | "force",
     recovery?: Recovery,
-    clean?: ToolTarget["clean"],
+    filter?: LinkFilter,
   ) {
     const { forges, fail } = this.#options;
     if (forges.stopped) return;
-    void this.#schedule(session, reason, recovery, clean).catch((error: unknown) => {
+    void this.#schedule(session, reason, recovery, filter).catch((error: unknown) => {
       if (!(error instanceof MethodError) && !forges.stopped) fail(error);
     });
   }
 
-  #schedule(session: string, reason: Reason, recovery?: Recovery, clean?: ToolTarget["clean"]) {
+  #schedule(session: string, reason: Reason, recovery?: Recovery, filter?: LinkFilter) {
     const current = this.#running.get(session);
     if (current?.next) {
       if (priority[reason] > priority[current.next.reason]) current.next.reason = reason;
-      if (reason === "publish" || clean) {
+      if (reason === "publish" || filter) {
         current.next.recovery = recovery;
-        current.next.clean = clean;
+        current.next.filter = filter;
       }
       return current.next.result;
     }
@@ -136,7 +137,7 @@ export class PullRequests {
     const refresh: Refresh = {
       reason,
       recovery,
-      clean,
+      filter,
       result: current ? current.result.then(run, run) : Promise.resolve().then(run),
     };
     if (current) current.next = refresh;
@@ -165,7 +166,8 @@ export class PullRequests {
     });
     const running = this.#running.get(session);
     if (running) running.replaced = true;
-    if (!request.signal.aborted) this.after(session, "force", undefined, params.clean);
+    if (!request.signal.aborted)
+      this.after(session, "force", undefined, { clean: params.clean, scrub: params.tool.scrub });
     return pullRequest;
   }
 
@@ -259,20 +261,20 @@ export class PullRequests {
 
     try {
       const read = forges.request(location.folders);
-      let link;
+      read.scrub = refresh.filter?.scrub;
+      let link: Parameters<Sessions["link"]>[1];
       if (stored && useNumber && !refresh.recovery) {
         const { forge, repository, linkedAt, pullRequest } = stored;
         const fresh = await forges
           .provider(forge)
           .readPullRequest(repository, pullRequest.number, read);
-        if (refresh.clean && fresh.number !== pullRequest.number)
+        if (refresh.filter && fresh.number !== pullRequest.number)
           throw new MethodError(errorCode.notFound, "Missing pull request.");
-        const found = refresh.clean ? refresh.clean(fresh) : fresh;
         link = {
           forge,
           repository,
           linkedAt,
-          pullRequest: { ...found, linkedBy: pullRequest.linkedBy, checkedAt: clock.now() },
+          pullRequest: { ...fresh, linkedBy: pullRequest.linkedBy, checkedAt: clock.now() },
         };
       } else {
         const lookup = refresh.recovery ?? (target && branch ? { ...target, head: branch } : null);
@@ -295,6 +297,10 @@ export class PullRequests {
       }
       if (refresh.replaced)
         return { ...result, pullRequest: sessions.pullRequest(session)?.pullRequest ?? null };
+      if (refresh.filter) {
+        const { linkedBy, checkedAt } = link.pullRequest;
+        link.pullRequest = { ...refresh.filter.clean(link.pullRequest), linkedBy, checkedAt };
+      }
       sessions.link(session, link);
       return { ...result, pullRequest: link.pullRequest };
     } finally {

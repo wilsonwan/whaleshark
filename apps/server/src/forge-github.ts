@@ -32,7 +32,7 @@ import { MethodError } from "./method-error.ts";
 const remotePattern =
   /^(?:https:\/\/(?:[^\s@/?#\\]+@)?github\.com\/|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/|git@github\.com:)([^/]+)\/([a-zA-Z0-9._-]+)\/?$/;
 
-function checkRun(value: unknown, path: string): Check {
+function checkRun(value: unknown, path: string, scrub?: ForgeRequest["scrub"]): Check {
   const { name, status, conclusion, html_url, app, details_url } = record(value);
   if (typeof status !== "string" || (status === "completed" && typeof conclusion !== "string"))
     throw unreadable();
@@ -45,25 +45,31 @@ function checkRun(value: unknown, path: string): Check {
           ? "skipped"
           : "failed";
   return {
-    name: text(name, 200),
+    name: text(name, 200, false, scrub),
     url: address(html_url),
     state,
     ...checkJob(path, app, html_url, details_url),
   };
 }
 
-function commitStatus(value: unknown): Check {
+function commitStatus(value: unknown, scrub?: ForgeRequest["scrub"]): Check {
   const { state, context, target_url } = record(value);
   if (state !== "success" && state !== "pending" && state !== "error" && state !== "failure")
     throw unreadable();
   return {
-    name: text(context, 200),
+    name: text(context, 200, false, scrub),
     url: address(target_url),
     state: state === "success" ? "passed" : state === "pending" ? "pending" : "failed",
   };
 }
 
-function checkPage(json: unknown, runs: boolean, page: number, path: string) {
+function checkPage(
+  json: unknown,
+  runs: boolean,
+  page: number,
+  path: string,
+  scrub?: ForgeRequest["scrub"],
+) {
   const data = record(json);
   const items = runs ? data.check_runs : data.statuses;
   const count = data.total_count;
@@ -76,7 +82,7 @@ function checkPage(json: unknown, runs: boolean, page: number, path: string) {
   )
     throw unreadable();
   return {
-    checks: items.map((item) => (runs ? checkRun(item, path) : commitStatus(item))),
+    checks: items.map((item) => (runs ? checkRun(item, path, scrub) : commitStatus(item, scrub))),
     more: items.length === 100 && count > page * 100,
   };
 }
@@ -231,7 +237,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
       request,
       "readPullRequest",
       `${path}/pulls/${number}`,
-      pullRequest,
+      (json) => pullRequest(json, request.scrub),
     );
     return this.#withChecks(request, path, pull);
   }
@@ -312,7 +318,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
               (base !== undefined && record(pull.base).ref !== base)
             )
               continue;
-            const parsed = pullRequest(item);
+            const parsed = pullRequest(item, request.scrub);
             if (pull.state === state) return parsed;
           }
           return null;
@@ -346,7 +352,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
         request,
         "createPullRequest",
         `${path}/pulls`,
-        pullRequest,
+        (json) => pullRequest(json, request.scrub),
         {
           head,
           base,
@@ -393,7 +399,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
           request,
           operation,
           `${endpoint}?per_page=100&page=${page}`,
-          (json) => checkPage(json, runs, page, path),
+          (json) => checkPage(json, runs, page, path, request.scrub),
         );
         for (const check of checks) {
           counts[check.state]++;
