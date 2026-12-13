@@ -2,7 +2,7 @@ import type { ParsedParams } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { Forges, UnlinkedPull } from "./forge.ts";
 import { linkedSessions } from "./forge-read.ts";
-import { writeResolver } from "./forge-write.ts";
+import { writeResolver, type ToolWrite } from "./forge-write.ts";
 import type { PullRequests } from "./pull-requests.ts";
 
 export function forgePullWrites(
@@ -24,7 +24,10 @@ export function forgePullWrites(
   async function item({
     number,
     ...destination
-  }: Pick<ParsedParams<"forge.merge">, "target" | "repository" | "login" | "number">) {
+  }: { tool?: ToolWrite } & Pick<
+    ParsedParams<"forge.merge">,
+    "target" | "repository" | "login" | "number"
+  >) {
     const { forge, repo, request } = await resolve(destination);
     function sessions(force: boolean) {
       const ids = links
@@ -59,10 +62,11 @@ export function forgePullWrites(
       target,
       repository,
       login,
+      tool,
       number,
       ...input
-    }: ParsedParams<"forge.review">) => {
-      const { forge, repo, request } = await resolve({ target, repository, login });
+    }: ParsedParams<"forge.review"> & { tool?: ToolWrite }) => {
+      const { forge, repo, request } = await resolve({ target, repository, login, tool });
       return { review: await forge.review(repo, number, input, request) };
     },
     "forge.resolveThread": async (params: ParsedParams<"forge.resolveThread">) => {
@@ -99,12 +103,19 @@ export function forgePullWrites(
       target,
       repository,
       login,
+      tool,
       number,
       ...input
-    }: ParsedParams<"forge.merge">) => {
-      const { forge, repo, request, sessions } = await item({ target, repository, login, number });
+    }: ParsedParams<"forge.merge"> & { tool?: ToolWrite }) => {
+      const { forge, repo, request, sessions } = await item({
+        target,
+        repository,
+        login,
+        tool,
+        number,
+      });
       const result = await forge.merge(repo, number, input, request);
-      sessions(true);
+      if (!request.signal.aborted) sessions(true);
       return result;
     },
     "forge.setAutoMerge": async ({

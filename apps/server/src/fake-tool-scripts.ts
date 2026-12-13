@@ -368,6 +368,62 @@ export const toolScripts: Record<string, ToolScript> = {
     );
   },
 
+  async "tools-forge-write"(player, tools) {
+    for (const query of ["issue", "pull_request", "ci_rerun"])
+      await tools.call("find_tools", { query });
+    await tools.call("issue_create", { title: "  Report ", body: "", parent: 7 });
+    await tools.call("issue_comment", { number: 42, body: "Report" });
+    await tools.call("issue_update", {
+      number: 42,
+      title: " Edited ",
+      body: "",
+      expectedUpdatedAt: Date.parse("2025-05-18T11:10:00Z"),
+      labels: ["bug"],
+      assignees: ["wave"],
+      milestone: 4,
+      state: "closed",
+      reason: "duplicate",
+      duplicateOf: 7,
+    });
+    await tools.call("pull_request_review", {
+      number: 42,
+      commit: "a".repeat(40),
+      event: "approve",
+      body: "",
+      comments: [{ path: "src/a", side: "new", line: 2, startLine: 1, body: "Review" }],
+    });
+    await tools.call("ci_rerun", { run: "97" });
+    await player.emit(done);
+  },
+
+  async "tools-forge-private"(player, tools) {
+    await findSecretTool(tools);
+    const value = await tools.call(secretTool, askArguments, { redacted: true });
+    if (value.kind !== "result" || value.isError) return player.emit(done);
+    await tools.call("find_tools", { query: "issue_comment pull_request_link" });
+    await tools.call("issue_comment", { number: 42, body: value.text }, { redacted: true });
+    await tools.call("pull_request_link", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-link"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_link" });
+    await tools.call("pull_request_link", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-create"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_create" });
+    await tools.call("pull_request_create", { title: "  Publish ", body: "", draft: true });
+    await player.emit(done);
+  },
+
+  async "tools-forge-merge"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_merge" });
+    await tools.call("pull_request_merge", { number: 42, method: "squash" });
+    await player.emit(done);
+  },
+
   async "tools-forge-boundaries"(player, tools) {
     await findSecretTool(tools);
     await tools.call(secretTool, askArguments, { redacted: true });
@@ -456,9 +512,10 @@ export const toolScripts: Record<string, ToolScript> = {
       )
         await tools.call(name, {});
     }
-    await tools.call("find_tools", { query: "forge" });
+    for (const query of ["forge", "pull_request", "issue", "ci_rerun"])
+      await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
-      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name === "ci_logs")
+      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name.startsWith("ci_"))
         await tools.call(name, { number: 0 });
     }
     await tools.call("find_tools", { query: "terminal" });

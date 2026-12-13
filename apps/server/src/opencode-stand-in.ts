@@ -78,6 +78,7 @@ if (args[0] === "--version") {
     setInterval(() => {}, 60000);
   } else {
     const reply = readFileSync(join(home, "limits-reply"), "utf8");
+    if (scenario === "binary-stderr") process.stderr.write(Buffer.of(255));
     if (scenario === "stderr" || scenario === "exact")
       process.stderr.write("x".repeat(65536 + Number(scenario === "stderr")));
     if (scenario === "stdout" || scenario === "exact")
