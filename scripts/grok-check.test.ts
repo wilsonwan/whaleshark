@@ -2,7 +2,7 @@ import { grok } from "../apps/server/src/grok.ts";
 import { runApprovalChecks } from "./acp-approvals-check.ts";
 import { CheckView, defaultTiming } from "./claude-code-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, onTestFinished } from "vite-plus/test";
@@ -15,6 +15,10 @@ test.each([
   [true, "new-auto"],
   [false, "new-plan"],
   [true, "new-plan"],
+  [true, "first-plan"],
+  [true, "second-plan"],
+  [true, "neither"],
+  [false, "neither"],
   [false, "default"],
   [false, "resume-plan"],
 ] as const)(
@@ -30,7 +34,8 @@ test.each([
     await executable("env", 'exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" /usr/bin/env "$@"');
     await executable(
       "grok",
-      `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${approvals ? "load" : "resume"},close,check,${script} "$@"`,
+      `if [ "$1" = agent ]; then echo run >> "$HOME/launches"; fi
+exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${script === "neither" ? "none" : approvals ? "load" : "resume"},close,check,${script} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
     const lines: string[] = [];
@@ -48,6 +53,25 @@ test.each([
     });
     const report = lines.join("\n");
     expect(exit, report).toBe(1);
+    const launches = (await readFile(join(home, "launches"), "utf8")).trim().split("\n").length;
+    if (script === "neither") {
+      expect(launches).toBe(1);
+      expect(report).toContain("FAIL  Grok Build opening evidence: missing");
+      expect(report).toContain("unverified  resume after restart: opening refused (missing)");
+      expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
+      return;
+    }
+    if (script === "second-plan") {
+      expect(launches).toBe(2);
+      expect(report).toContain("First session");
+      expect(report).toContain("Second session");
+      expect(report.split("Second session").at(-1)).toContain(
+        "FAIL  session/new: failed (mode-other)",
+      );
+      expect(report).toContain("unverified  stop the second session: opening refused (mode-other)");
+      expect(report).not.toContain("FAIL  stop the second session");
+      return;
+    }
     expect(report).toContain("not checked  Saved automatic policies:");
     expect(report).toContain(
       approvals ? "not checked  session/resume: not tried" : "not checked  session/load: not tried",
@@ -58,7 +82,9 @@ test.each([
       expect(report).toContain("unverified  tools after restart: opening refused (mode-other)");
       return;
     }
-    if (script === "new-plan") {
+    if (script === "new-plan" || script === "first-plan") {
+      expect(launches).toBe(1);
+      expect(report).not.toContain("pass  session/new");
       expect(report).toContain("session/new: failed (mode-other)");
       expect(report).toContain("unverified  resume after restart: opening refused (mode-other)");
       return;
@@ -178,6 +204,21 @@ test("an interrupted check distinguishes the reply, confirmed policy and prompt"
   expect(progress()).toMatchObject({ passed: true, reason: "prompted" });
 });
 
+test("a later prompt cannot turn a refused path into a pass", () => {
+  const entries = exchanges("session/load");
+  const report = grokReport(
+    [
+      ...entries.slice(0, 3),
+      { session: "one", direction: "from", message: { refusal: "mode-other", reopen: false } },
+      ...entries,
+    ],
+    "one",
+  );
+  expect(report.find((row) => row.name === "session/new")).toMatchObject({
+    passed: false,
+    reason: "failed (mode-other)",
+  });
+});
 test("a reopen needs a fresh handshake and the same private conversation", () => {
   const entries = exchanges("session/resume");
   entries.splice(3, 3, entries[4]!, {

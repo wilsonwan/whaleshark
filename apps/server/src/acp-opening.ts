@@ -40,7 +40,9 @@ export interface OpeningHooks {
   evidence(
     id: string,
     refused?: (reason: OpeningRefusal) => void,
-  ): (input: OpeningInput) => "accepted" | "refused" | "waiting" | "ignored" | "signed-out";
+  ): (
+    input: OpeningInput,
+  ) => "accepted" | "refused" | "waiting" | "wait-without-writing" | "ignored" | "signed-out";
 }
 
 export class AcpOpening {
@@ -55,6 +57,7 @@ export class AcpOpening {
   #state: "waiting" | "accepted" | "refused" | "signed-out" = "waiting";
 
   #reason?: OpeningRefusal;
+  #silent = false;
   #pending: string | undefined;
 
   constructor(hooks: OpeningHooks, clock: SessionClock) {
@@ -63,6 +66,10 @@ export class AcpOpening {
       if (!this.#reason || this.#reason === "mode-auto") this.#reason = reason;
     });
     this.#clock = clock;
+  }
+
+  get canWrite() {
+    return !this.#silent && this.#state !== "refused";
   }
 
   get reason() {
@@ -103,6 +110,8 @@ export class AcpOpening {
     ) {
       this.#reason = input.type === "notification" && input.early ? "mismatch" : "late";
       this.refuse();
+    } else if (verdict === "wait-without-writing") {
+      this.#silent = true;
     } else if (verdict !== "waiting") {
       this.#state = verdict;
       this.finish();

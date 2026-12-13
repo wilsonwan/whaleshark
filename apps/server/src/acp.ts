@@ -636,7 +636,7 @@ class AcpSession implements AdapterSession {
     } catch (error) {
       if (this.#deliberate) return undefined;
       const refused = this.#evidence?.reason || this.#reopening;
-      if (refused) this.#recordRefusal(false);
+      if (this.#evidence && this.#evidence.state !== "accepted") this.#recordRefusal(false);
       this.#tools.release(true);
       const failure = refused
         ? new AcpFailure(acpTexts.unconfirmed(this.#hooks.name))
@@ -751,7 +751,7 @@ class AcpSession implements AdapterSession {
       }),
       token: open.tools?.token,
       write: (text, written) => {
-        if (evidence?.state === "refused" || this.#outputEnded || this.#exit || !this.#agent)
+        if (evidence?.canWrite === false || this.#outputEnded || this.#exit || !this.#agent)
           written();
         else this.#agent.write(text, written);
       },

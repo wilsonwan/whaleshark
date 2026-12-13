@@ -87,11 +87,12 @@ export const grok: AcpHooks = {
           if (fingerprint && digest !== fingerprint) return reject("differing");
           fingerprint = digest;
           started = readId(sessionId);
+          if (policy !== "default" && policy !== "auto") return reject("mode-other");
+          if (policy === "auto" && !opened) return "wait-without-writing";
         }
         if (!opened || !started) return "waiting";
         if (started !== opened) return reject("mismatch");
-        if (policy !== "default") return reject(policy === "auto" ? "mode-auto" : "mode-other");
-        return "accepted";
+        return policy === "auto" ? reject("mode-auto") : "accepted";
       };
     },
   },

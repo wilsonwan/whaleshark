@@ -507,7 +507,7 @@ async function play(
 }
 
 async function replay(sessionId: string): Promise<void> {
-  const turns = turnsOf(sessionId) ?? 0;
+  const turns = grok && nextStart === "start-replay" ? 1 : (turnsOf(sessionId) ?? 0);
   if (conversation)
     for (const update of [
       {
@@ -543,7 +543,10 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
       ? nextStart
       : fresh && capabilities.has("new-auto")
         ? "start-auto"
-        : capabilities.has(fresh ? "new-plan" : "resume-plan")
+        : capabilities.has(fresh ? "new-plan" : "resume-plan") ||
+            (fresh &&
+              ((capabilities.has("first-plan") && sessionId === standInSessionId(1)) ||
+                (capabilities.has("second-plan") && sessionId === standInSessionId(2))))
           ? "start-plan"
           : startScript;
   if (script === "start-gone") return sessionNotFound(id);
@@ -596,6 +599,19 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
         permissionMode: script === "start-malformed" ? null : permissionMode,
       },
     });
+  if (script === "start-auto-trust") {
+    await writeLine(event("auto"));
+    await ask("session/request_permission", {
+      ...trustPermission(sessionId, process.cwd()),
+      _meta: { requestId: id },
+    });
+    return reply();
+  }
+  if (script === "start-plan-held" || script === "start-bypassPermissions-held") {
+    await writeLine(event(script === "start-plan-held" ? "plan" : "bypassPermissions"));
+    await write({ jsonrpc: "2.0", method: "_x.ai/mcp_initialized", params: {} });
+    return;
+  }
   if (script === "start-oversize" || script === "start-limit") {
     const line = event("default");
     const bytes = 16 * 1024 * 1024 + Number(script === "start-oversize");

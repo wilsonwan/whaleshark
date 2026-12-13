@@ -20,8 +20,13 @@ export function refusedOpening(entries: readonly AcpLogged[], session: string) {
   );
 }
 
-export function grokReport(entries: readonly AcpLogged[], session: string): Verdict[] {
+export function grokReport(
+  entries: readonly AcpLogged[],
+  session: string,
+  requireContinuation = true,
+): Verdict[] {
   const paths = new Map<string, string>();
+  const failed = new Map<string, OpeningRefusal>();
   let reopening = false;
   let reopened: string | undefined;
   let failure: OpeningRefusal | undefined;
@@ -58,7 +63,7 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Verd
         paths.set(opening.path, "request answered (mode-auto, reopening)");
       } else {
         failure = refusal;
-        if (opening) paths.set(opening.path, "failed (" + refusal + ")");
+        if (opening) failed.set(opening.path, refusal);
         valid = false;
       }
       opening = undefined;
@@ -167,8 +172,14 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Verd
       if (!active || params.sessionId !== active) valid = false;
     }
   }
-  if (opening && failure) paths.set(opening.path, "failed (" + failure + ")");
-  const passed = valid && !opening && !reopening && paths.has("session/new") && paths.size > 1;
+  if (opening && failure) failed.set(opening.path, failure);
+  for (const [path, reason] of failed) paths.set(path, "failed (" + reason + ")");
+  const passed =
+    valid &&
+    !opening &&
+    !reopening &&
+    paths.has("session/new") &&
+    (!requireContinuation || paths.size > 1);
   return [
     {
       name: "Grok Build opening evidence",
