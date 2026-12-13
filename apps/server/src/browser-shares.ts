@@ -2,6 +2,7 @@ import {
   BrowserReadError,
   errorCode,
   maxBrowserCalls,
+  type BrowserActInput,
   type BrowserReadParams,
   type BrowserReadResult,
   type ParsedParams,
@@ -14,7 +15,9 @@ import type { SessionClock } from "./timeline.ts";
 interface Share {
   requester: ClientRequester;
   generation: string;
-  reading?: AbortController;
+  actions: boolean;
+  document?: string;
+  pending?: AbortController;
 }
 
 const minute = 60_000;
@@ -32,10 +35,14 @@ export class BrowserShares {
   }
 
   announce(
-    { session, shared, generation }: ParsedParams<"browser.announce">,
+    { session, shared, generation, actions: control }: ParsedParams<"browser.announce">,
     requester?: ClientRequester,
   ) {
-    if (!requester?.features.includes("clientRequests"))
+    const actions = control === true;
+    if (
+      !requester?.features.includes("clientRequests") ||
+      (actions && (!requester.features.includes("browserActions") || !requester.act))
+    )
       throw new MethodError(errorCode.unsupported, "This connection cannot share a browser.");
     if (this.#closed)
       throw new MethodError(errorCode.browserUnavailable, "Browser sharing is unavailable.");
@@ -50,6 +57,8 @@ export class BrowserShares {
     const route = this.#routes.get(session);
     if (route?.requester === requester && route.generation === generation) {
       if (!shared) this.withdraw(session);
+      else if (route.actions !== actions)
+        throw new MethodError(errorCode.conflict, "A new share is required.");
     } else if (shared) {
       if (route)
         throw new MethodError(errorCode.conflict, "This session already shares a browser.");
@@ -60,10 +69,14 @@ export class BrowserShares {
           errorCode.limitReached,
           "At most four browsers can be shared per connection.",
         );
-      this.#routes.set(session, { requester, generation });
-      this.#notice(session, true);
+      this.#routes.set(session, { requester, generation, actions });
+      this.#notice(session, true, actions);
     }
     return {};
+  }
+
+  withdrawControl(session: string) {
+    if (this.#routes.get(session)?.actions) this.withdraw(session);
   }
 
   withdraw(
@@ -73,7 +86,7 @@ export class BrowserShares {
     const route = this.#routes.get(session);
     if (!route) return;
     this.#routes.delete(session);
-    route.reading?.abort(new BrowserReadError(reason));
+    route.pending?.abort(new BrowserReadError(reason));
     this.#notice(session, false);
   }
 
@@ -95,29 +108,71 @@ export class BrowserShares {
     input: Pick<BrowserReadParams, "part" | "from">,
     signal: AbortSignal,
   ): Promise<BrowserReadResult> {
-    signal.throwIfAborted();
-    const route = this.#routes.get(session);
-    if (!route) throw new BrowserReadError(errorCode.browserNotShared);
-    if (route.reading) throw new BrowserReadError(errorCode.limitReached);
-    const reading = new AbortController();
-    route.reading = reading;
-    const active = AbortSignal.any([reading.signal, signal]);
-    try {
-      const result = await route.requester.read(
+    return this.#withShare(session, signal, async (route, active) => {
+      if (input.part === "outline" && !route.actions)
+        throw new BrowserReadError("browser_not_shared");
+      const page = await route.requester.read(
         { ...input, session, generation: route.generation },
         active,
       );
+      if (route.actions !== !!page.document) throw new BrowserReadError();
+      route.document = page.document;
+      return page;
+    });
+  }
+
+  act(
+    session: string,
+    input: BrowserActInput,
+    signal: AbortSignal,
+    approve: (active: AbortSignal) => Promise<void>,
+    check: () => void,
+    dispatched: () => void,
+  ) {
+    return this.#withShare(session, signal, async (route, active) => {
+      if (!route.actions || !route.requester.act) throw new BrowserReadError("browser_not_shared");
+      if (route.document !== input.document) throw new BrowserReadError("not_found");
+      await approve(active);
+      active.throwIfAborted();
+      check();
+      const result = await route.requester.act(
+        { session, generation: route.generation, input },
+        active,
+        dispatched,
+      );
+      active.throwIfAborted();
+      check();
+      if (result.changed || ["navigate", "back", "forward", "reload"].includes(input.action))
+        route.document = undefined;
+      return result;
+    });
+  }
+
+  async #withShare<T>(
+    session: string,
+    signal: AbortSignal,
+    run: (route: Share, active: AbortSignal) => Promise<T>,
+  ) {
+    signal.throwIfAborted();
+    const route = this.#routes.get(session);
+    if (!route) throw new BrowserReadError(errorCode.browserNotShared);
+    if (route.pending) throw new BrowserReadError(errorCode.limitReached);
+    const pending = new AbortController();
+    route.pending = pending;
+    const active = AbortSignal.any([pending.signal, signal]);
+    try {
+      const result = await run(route, active);
       active.throwIfAborted();
       return result;
     } catch (error) {
       active.throwIfAborted();
       throw error;
     } finally {
-      route.reading = undefined;
+      route.pending = undefined;
     }
   }
 
-  #notice(session: string, shared: boolean) {
+  #notice(session: string, shared: boolean, actions = false) {
     if (this.#sessions.isArchived(session)) return;
     const times = this.#notices.get(session) ?? new Map<unknown, number>();
     const now = this.#clock.now();
@@ -136,7 +191,9 @@ export class BrowserShares {
     this.#sessions.addNotice(
       session,
       shared
-        ? "Shared the browser with the agent for reading."
+        ? actions
+          ? "Shared the browser with the agent for read and control."
+          : "Shared the browser with the agent (read-only)."
         : "Stopped sharing the browser with the agent.",
     );
   }
