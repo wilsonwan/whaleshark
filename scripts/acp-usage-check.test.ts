@@ -229,3 +229,44 @@ test("the usage check compares all 33 models through 32 folded rows", () => {
   models.rows[31].reportedCostMicros = 1;
   expect(judgeAcpUsage(log, hooks, session, report("session", 33), models)).toBe(false);
 });
+
+test("prompt token checks require matching counts, attribution and totals without reported cost", () => {
+  const tokenHooks = {
+    ...antigravity,
+    promptTokens: (result: unknown, id: string) =>
+      id === "ref" && result === entries.at(-2)!.message.result
+        ? { model: "one", input: 10, output: 2, cacheRead: 3, cacheWrite: 0, reasoning: 1 }
+        : undefined,
+  };
+  const sessions = report("session", 0);
+  const models = report("model", 0);
+  const rows = [sessions.totals, models.totals, sessions.rows[0], models.rows[0]];
+  for (const row of rows)
+    Object.assign(row, { input: 10, output: 2, cacheRead: 3, priced: "estimated" });
+  const judge = (log = entries) => judgeAcpUsage(log, tokenHooks, session, sessions, models);
+  expect(judge()).toBe(true);
+  const wrong = entry({ id: 2, result: { stopReason: "end_turn" } });
+  expect(judge([...entries.slice(0, -2), wrong, ...entries.slice(-2)])).toBe(false);
+  expect(judge([wrong, ...entries, wrong])).toBe(true);
+  for (const row of rows) {
+    const original = { ...row };
+    for (const change of [
+      { input: 11 },
+      { output: 1 },
+      { cacheRead: 4 },
+      { cacheWrite: 1 },
+      { turns: 2 },
+      { reportedCostMicros: 1 },
+      { priced: "reported" },
+    ]) {
+      Object.assign(row, change);
+      expect(judge()).toBe(false);
+      Object.assign(row, original);
+    }
+  }
+  Object.assign(models.rows[0], { model: "other" });
+  expect(judge()).toBe(false);
+  Object.assign(models.rows[0], { model: "one" });
+  Object.assign(sessions.rows[0], { session: "other" });
+  expect(judge()).toBe(false);
+});

@@ -416,7 +416,9 @@ async function play(
             ? "commands"
             : conversation && !message
               ? "look"
-              : standInScriptName(message);
+              : grok && capabilities.has("usage")
+                ? "grok-usage"
+                : standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };
@@ -496,7 +498,8 @@ async function play(
     if (!(error instanceof Cancelled)) throw error;
     outcome = { stopReason: "cancelled" };
   }
-  if (cancel.signal.aborted) outcome = { stopReason: "cancelled" };
+  if (cancel.signal.aborted && message !== "grok-usage after-cancel")
+    outcome = { stopReason: "cancelled" };
   if (name === "steer-keep" && cancel.signal.aborted && kept) await sayKept(sessionId);
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
