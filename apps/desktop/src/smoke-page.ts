@@ -56,24 +56,49 @@ export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 /** A session row from the web app's sample set, which the desktop app must not show. */
 export const sampleRowTitle = "Release checklist v0.0.1";
 
-function until(condition: () => boolean, what: string | (() => string), timeoutMs = 10_000) {
+function until(
+  condition: (remainingMs: number) => boolean,
+  what: string | (() => string),
+  timeoutMs = 10_000,
+) {
   return new Promise<void>((resolve, reject) => {
-    const started = performance.now();
+    const deadline = performance.now() + timeoutMs;
     function poll() {
       let met: boolean;
       try {
-        met = condition();
+        met = condition(deadline - performance.now());
       } catch (error) {
         reject(error);
         return;
       }
       if (met) resolve();
-      else if (performance.now() - started > timeoutMs)
+      else if (performance.now() > deadline)
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
       else setTimeout(poll, 10);
     }
     poll();
   });
+}
+
+export function waitForEmptyDownloads(read: () => string[]) {
+  let entries: string[] = [];
+  const failure = () => `Unexpected downloads: ${entries.join(", ")}`;
+  return until(
+    (remainingMs) => {
+      if (remainingMs < 0) return false;
+      entries = read();
+      if (entries.length === 0) return true;
+      if (
+        remainingMs === 0 ||
+        entries.length !== 1 ||
+        !/^\.org\.chromium\.Chromium\.[A-Za-z0-9]+$/.test(entries[0]!)
+      )
+        throw new Error(failure());
+      return false;
+    },
+    failure,
+    5000,
+  );
 }
 
 /** The shell's parts the smoke check waits for. */
