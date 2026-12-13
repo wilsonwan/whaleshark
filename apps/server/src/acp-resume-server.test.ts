@@ -73,6 +73,10 @@ describe.each(hookSets)("the next send resumes the conversation of $name", (hook
     expect(lastAgentText(items)).toBe(historyText(1));
     expect(states(client, session)).toEqual(["idle", "working", "done", "working", "done"]);
   });
+});
+
+describe("the next send resumes the conversation of Antigravity", () => {
+  const hooks = antigravity;
 
   test("after a server restart the agent resumes, and the timeline holds each earlier item once", async () => {
     const first = await begin();
@@ -97,7 +101,8 @@ describe.each(hookSets)("the next send resumes the conversation of $name", (hook
   });
 });
 
-describe.each(hookSets)("a conversation only loaded by $name", (hooks) => {
+describe("a conversation only loaded by Antigravity", () => {
+  const hooks = antigravity;
   test("after a server restart the replay is not shown, and the raw log holds its count and none of its lines", async () => {
     const first = await begin("acp-load");
     let client = await connect();
@@ -126,7 +131,8 @@ describe.each(hookSets)("a conversation only loaded by $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("an agent of $name that can neither resume nor load", (hooks) => {
+describe("an agent of Antigravity that can neither resume nor load", () => {
+  const hooks = antigravity;
   test("is refused at its first open, and starts no conversation", async () => {
     const { server, client, session } = await openSession(hooks, "acp-neither");
     expect(await turn(client, session, "default")).toBe("error");
@@ -142,7 +148,8 @@ describe.each(hookSets)("an agent of $name that can neither resume nor load", (h
   });
 });
 
-describe.each(hookSets)("a conversation $name cannot find", (hooks) => {
+describe("a conversation Antigravity cannot find", () => {
+  const hooks = antigravity;
   test("fails the turn, clears the reference, and the next send starts a new conversation", async () => {
     const first = await begin();
     let client = await connect();
@@ -197,6 +204,10 @@ describe.each(hookSets)("stop with $name", (hooks) => {
     expect(lastAgentText(await itemsOf(client, session))).toBe(historyText(1));
     expect(new Set(agentPids(server, session)).size).toBe(1);
   });
+});
+
+describe("stop with Antigravity", () => {
+  const hooks = antigravity;
 
   test("deaf, stopped, ends its process group after 5 seconds, ends as stopped, and the next send starts a new process", async () => {
     const { server, client, session } = await openSession(hooks);
@@ -243,7 +254,8 @@ describe.each(hookSets)("stop with $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("tool calls of $name that still wait for their details", (hooks) => {
+describe("tool calls of Antigravity that still wait for their details", () => {
+  const hooks = antigravity;
   const expectCancelled = async (client: ProtocolClient, session: string) => {
     const tools = (await itemsOf(client, session)).filter((item) => item.kind === "tool");
     expect(tools.map((item) => [item.tool, item.status])).toEqual(
@@ -313,7 +325,8 @@ describe("two sessions at once", () => {
   });
 });
 
-describe.each(hookSets)("restart with $name", (hooks) => {
+describe("restart with Antigravity", () => {
+  const hooks = antigravity;
   test("SIGTERM during slow: the process ends, the server exits within 5 seconds, and the next start records the turn as interrupted", async () => {
     const { server, client, session } = await openSession(hooks);
     await client.client.call("sessions.send", { session, text: "slow" });

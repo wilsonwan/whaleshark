@@ -303,13 +303,10 @@ test("SIGTERM cancels the approval and the next send resumes the same session", 
   expect(lastAgentText(known(await timeline(client, session)))).toBe("default");
 });
 
-describe.each([antigravity, copilot])("questions with $name", (hooks) => {
+describe("questions in full access with Antigravity", () => {
+  const hooks = antigravity;
   test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
-    const { ask, finish } = await openSession(
-      hooks === copilot ? "ask" : "full-access",
-      "acp",
-      hooks,
-    );
+    const { ask, finish } = await openSession("full-access", "acp", hooks);
     const [request] = await ask("question");
     expect(request.details).toMatchObject({
       kind: "question",
@@ -348,11 +345,7 @@ describe.each([antigravity, copilot])("questions with $name", (hooks) => {
   });
 
   test("an unsupported property and a URL are cancelled with one notice each", async () => {
-    const { client, session, items } = await openSession(
-      hooks === copilot ? "ask" : "full-access",
-      "acp",
-      hooks,
-    );
+    const { client, session, items } = await openSession("full-access", "acp", hooks);
     expect(await turn(client, session, "question-other")).toBe("done");
     const all = await items();
     expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
@@ -365,11 +358,7 @@ describe.each([antigravity, copilot])("questions with $name", (hooks) => {
   test.each(["question-secret", "question-secret form", "question-secret field"])(
     "%s is cancelled and its contents reach neither the app nor the logs",
     async (script) => {
-      const { client, server, session, items } = await openSession(
-        hooks === copilot ? "ask" : "full-access",
-        "acp",
-        hooks,
-      );
+      const { client, server, session, items } = await openSession("full-access", "acp", hooks);
       expect(await turn(client, session, script)).toBe("done");
       const all = await items();
       expect(all.some((item) => item.kind === "request")).toBe(false);

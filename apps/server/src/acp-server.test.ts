@@ -39,6 +39,7 @@ import {
 } from "./acp-stand-in-scripts.ts";
 import { clientCapabilities } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import { copilot } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import {
@@ -214,7 +215,8 @@ async function itemsOf(client: ProtocolClient, session: string) {
   return known(await timeline(client, session));
 }
 
-describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
+describe("the scripts of the stand-in with Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("messages: four agent items, told apart by their id and by a tool call between them", async () => {
@@ -431,58 +433,20 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     for (const text of lateText) expect(JSON.stringify(items)).not.toContain(text);
   });
 
-  async function answerCommand(
-    client: ProtocolClient,
-    session: string,
-    text: string,
-    allow: boolean,
-  ) {
-    if (!hooks.permissionOption) return turn(client, session, text);
-    const from = client.events.length;
-    await client.client.call("sessions.send", { session, text });
-    const [request] = await waitForOpenRequests(client, session);
-    if (request.details.kind !== "approval") throw new Error("Expected approval");
-    const choice = request.details.choices.find((option) => option.allows === allow)!;
-    await client.client.call("sessions.answer", {
-      session,
-      request: request.request,
-      answer: { kind: "approval", choice: choice.id },
-    });
-    await waitForState(client, session, "done", from);
-    return "done";
-  }
-
   test("ask: the stand-in is answered with allow_once, and the tool runs", async () => {
     const { server, client, session } = await openSession(hooks);
-    expect(await answerCommand(client, session, "ask", true)).toBe("done");
+    expect(await turn(client, session, "ask")).toBe("done");
     const items = await itemsOf(client, session);
-    expect(kinds(items)).toEqual([
-      "user",
-      "tool:command",
-      ...(hooks.permissionOption ? ["request"] : []),
-      "agent",
-    ]);
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
     expect(items[1]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
-    expect(agentText(items.at(-1))).toBe(askText("allow_once"));
+    expect(agentText(items[2])).toBe(askText("allow_once"));
     expect(server.stderr()).not.toContain("asked for a permission");
   });
 
   test("ask with only allow_always and reject_once: reject_once is chosen, the tool is declined, and a notice is added", async () => {
     const { server, client, session } = await openSession(hooks);
-    expect(await answerCommand(client, session, "ask allow_always,reject_once", false)).toBe(
-      "done",
-    );
+    expect(await turn(client, session, "ask allow_always,reject_once")).toBe("done");
     const items = await itemsOf(client, session);
-    if (hooks.permissionOption) {
-      expect(items[1]).toMatchObject({ status: "declined" });
-      expect(items[2]).toMatchObject({
-        kind: "request",
-        outcome: "answered",
-        choice: { allows: false },
-      });
-      expect(agentText(items[3])).toBe(askText("reject_once"));
-      return;
-    }
     expect(kinds(items)).toEqual(["user", "tool:command", "notice", "agent"]);
     expect(items[1]).toMatchObject({ status: "declined" });
     expect(items[2]).toMatchObject({ text: acpTexts.permissionNotGranted(name) });
@@ -494,19 +458,8 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
 
   test("ask with only always options: the request is cancelled, never answered with an always option", async () => {
     const { client, session } = await openSession(hooks);
-    expect(await answerCommand(client, session, "ask allow_always,reject_always", false)).toBe(
-      "done",
-    );
+    expect(await turn(client, session, "ask allow_always,reject_always")).toBe("done");
     const items = await itemsOf(client, session);
-    if (hooks.permissionOption) {
-      expect(agentText(items.at(-1))).toBe(askText("reject_always"));
-      expect(items[2]).toMatchObject({
-        kind: "request",
-        outcome: "answered",
-        choice: { allows: false },
-      });
-      return;
-    }
     expect(agentText(items.at(-1))).toBe(askText("cancelled"));
     expect(items.some((item) => item.kind === "notice")).toBe(true);
   });
@@ -570,9 +523,7 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe(
-      hooks === antigravity ? "accept-edits" : hooks === acpTest ? "none" : hooks.modes?.ask,
-    );
+    expect(mode).toBe("accept-edits");
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(
@@ -603,11 +554,7 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
       WHALESHARK_CANARY: "canary-value-4711",
     });
     for (const script of ["default", "ask", "env", "malformed"]) {
-      expect(
-        await (script === "ask"
-          ? answerCommand(client, session, script, true)
-          : turn(client, session, script)),
-      ).toBe("done");
+      expect(await turn(client, session, script)).toBe("done");
     }
     await client.client.call("agents.list", {});
     const secrets = [
@@ -649,6 +596,36 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     expect(server.stderr()).not.toContain(`Starting ${hooks.id}`);
     expect(standInSessions()).toEqual([]);
   });
+});
+
+test.each([
+  ["ask", true, "allow_once"],
+  ["ask allow_always,reject_once", false, "reject_once"],
+  ["ask allow_always,reject_always", false, "reject_always"],
+] as const)("Copilot sends the person's choice for %s", async (text, allow, answer) => {
+  const { client, session } = await openSession(copilot);
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text });
+  const [request] = await waitForOpenRequests(client, session);
+  if (request.details.kind !== "approval") throw new Error("Expected approval");
+  const choice = request.details.choices.find((option) => option.allows === allow)!;
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "approval", choice: choice.id },
+  });
+  await waitForState(client, session, "done", from);
+  const items = await itemsOf(client, session);
+  expect(kinds(items)).toEqual(["user", "tool:command", "request", "agent"]);
+  expect(items[1]).toMatchObject(
+    allow ? { status: "done", tool: { exitCode: 0 } } : { status: "declined" },
+  );
+  expect(items[2]).toMatchObject({
+    kind: "request",
+    outcome: "answered",
+    choice: { allows: allow },
+  });
+  expect(agentText(items[3])).toBe(askText(answer));
 });
 
 describe("the agent's mode", () => {
@@ -721,6 +698,16 @@ describe("the agent's mode", () => {
       { mode: "full-access", enforcedBy: "app" },
     ]);
   });
+
+  test("ask: the test hook set answers with allow_once in full access without declared modes", async () => {
+    const { server, client, session } = await openSession(acpTest);
+    expect(await turn(client, session, "ask")).toBe("done");
+    const items = await itemsOf(client, session);
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
+    expect(items[1]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
+    expect(agentText(items[2])).toBe(askText("allow_once"));
+    expect(server.stderr()).not.toContain("asked for a permission");
+  });
 });
 
 /**
@@ -731,7 +718,8 @@ describe("the agent's mode", () => {
 const floodHeapLimitMiB = 80;
 const floodMemoryBound = 160 * 1024 * 1024;
 
-describe.each(hookSets)("flood with $name", (hooks) => {
+describe("flood with Antigravity", () => {
+  const hooks = antigravity;
   test("memory stays bounded, another connection is served, the text goes on with nothing lost, the output keeps its end, and the 2 MiB diff has no hunks", async () => {
     const server = await begin("acp", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,

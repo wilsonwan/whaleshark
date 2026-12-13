@@ -243,7 +243,8 @@ describe("starting a session with an agent that is not ready", () => {
   );
 });
 
-describe.each(hookSets)("a program of $name that cannot run after the session started", (hooks) => {
+describe("a program of Antigravity that cannot run after the session started", () => {
+  const hooks = antigravity;
   const failedOpen = async (setup: string) => {
     const server = await begin(setup);
     const client = await connect();

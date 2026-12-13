@@ -386,6 +386,7 @@ export function mergedSource(
     }
     return {
       ...bind(scoped, id),
+      schedules: part?.source.schedules,
       currentMcp: (target, project) =>
         !!ownerTarget(target) && (project === undefined || !!localProject(project)),
       async scanMcp(target) {

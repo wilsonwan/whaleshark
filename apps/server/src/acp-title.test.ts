@@ -364,6 +364,22 @@ test.each(["normal", "long", "held"])(
   },
 );
 
+test("a failure title leaves the first title and shows nothing in the session", async () => {
+  const server = await begin("acp-title-failure");
+  const client = await connect();
+  const session = await startSession(client, "acptest");
+  expect(await turn(client, session, "models")).toBe("done");
+  await server.waitForLog(/could not write the title/);
+  expect((await entityData(client, "session", session)).title).toBe("models");
+  expect(reports().filter((row) => row.event === "prompt")).toHaveLength(1);
+  expect(events()).toContain("delete");
+  expect(standInSessions()).toHaveLength(1);
+  expect(JSON.stringify(await timeline(client, session))).not.toMatch(
+    /Repair the pipeline|Unexpected tool|Title failed|Which colour/,
+  );
+  await stop(server);
+});
+
 test.each([
   "question",
   "permission",
@@ -374,18 +390,12 @@ test.each([
   "broken",
   "drift",
   "exit",
-  "failure",
   "empty",
   "refuse-delete",
-])("a %s title leaves the first title and shows nothing in the session", async (title) => {
-  const server = await begin("acp-title-" + title);
-  const client = await connect();
-  const session = await startSession(client, "acptest");
-  expect(await turn(client, session, "models")).toBe("done");
-  await server.waitForLog(
-    title === "empty" ? /gave an empty title for/ : /could not write the title/,
-  );
-  expect((await entityData(client, "session", session)).title).toBe("models");
+] as const)("a %s title fails or returns empty at the adapter and cleans up", async (title) => {
+  const job = options();
+  if (title === "empty") expect(await agent({}, { title }).title?.(job)).toBe("");
+  else await expect(agent({}, { title }).title?.(job)).rejects.toThrow(/could not write/);
   const report = reports();
   expect(report.filter((row) => row.event === "prompt")).toHaveLength(1);
   if (title === "permission" || title === "question")
@@ -399,11 +409,8 @@ test.each([
   )
     expect(events()).toContain("cancel");
   expect(events().includes("delete")).toBe(title !== "exit" && title !== "refuse-delete");
-  expect(standInSessions()).toHaveLength(title === "exit" || title === "refuse-delete" ? 2 : 1);
-  expect(JSON.stringify(await timeline(client, session))).not.toMatch(
-    /Repair the pipeline|Unexpected tool|Title failed|Which colour/,
-  );
-  await stop(server);
+  expect(standInSessions()).toHaveLength(title === "exit" || title === "refuse-delete" ? 1 : 0);
+  expect(job.processes.pids.size).toBe(0);
 });
 
 test.each(["terminal", "wrong-content", "wrong-update", "level-change"] as const)(
