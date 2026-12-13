@@ -38,7 +38,7 @@ export function useRead() {
     setError(undefined);
   }
   function read<T>(
-    request: () => Promise<Outcome<T>>,
+    request: (active: () => boolean) => Promise<Outcome<T>>,
     accept: (value: T) => void,
     recover?: (failure: Failure) => boolean,
   ) {
@@ -50,7 +50,12 @@ export function useRead() {
       setError(undefined);
       function problem(message: string, auth: boolean) {
         setBusy(false);
-        setError({ message, retry: () => void attempt(auth) });
+        setError({
+          message,
+          retry: () => {
+            if (active() && !pending.current) void attempt(auth);
+          },
+        });
       }
       if (account) {
         const checked = await forge.account({ refresh: true });
@@ -58,7 +63,7 @@ export function useRead() {
         if (!checked.ok) return problem(checked.failure.message, true);
         if (checked.value.state !== "signed-in") return problem(checked.value.message, true);
       }
-      const result = await request();
+      const result = await request(active);
       if (!active()) return;
       setBusy(false);
       if (result.ok) return accept(result.value);

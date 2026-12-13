@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { draftFor, isCurrentDraft, newSessionKey } from "../composer/drafts";
 import { showView } from "../history/history";
 import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
@@ -7,7 +7,7 @@ import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { useForge, useRead } from "./reads";
 
-export function useProposal() {
+export function useProposal(head?: string) {
   const { view, forge, current } = useForge();
   const source = useSource();
   const prepare = useRead();
@@ -18,6 +18,11 @@ export function useProposal() {
     confirming.current = !!apply;
     showReplace(() => apply);
   }
+  useLayoutEffect(() => {
+    prepare.cancel();
+    setProblem(undefined);
+    setReplace(undefined);
+  }, [head]);
   const { machine, project } = view;
   function start() {
     if (prepare.pending() || confirming.current || !current()) return;

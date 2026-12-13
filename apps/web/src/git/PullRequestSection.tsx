@@ -1,3 +1,5 @@
+import { showView } from "../history/history";
+import type { Session } from "../sessions/model";
 import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { Badge } from "../ui/Badge";
@@ -89,7 +91,13 @@ function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
   );
 }
 
-export function PullRequestSection({ store, snapshot, repository, moment }: PullRequestProps) {
+export function PullRequestSection({
+  session,
+  store,
+  snapshot,
+  repository,
+  moment,
+}: PullRequestProps & { session: Session }) {
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const { reading, account, readError, form } = snapshot;
@@ -132,6 +140,20 @@ export function PullRequestSection({ store, snapshot, repository, moment }: Pull
           </p>
           <Checks checks={link.checks} />
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={() =>
+                showView({
+                  kind: "forge",
+                  machine: session.machine,
+                  project: session.project,
+                  tab: "pullRequests",
+                  item: String(link.number),
+                  origin: { session: session.id, url },
+                })
+              }
+            >
+              Open in Forge
+            </Button>
             {url ? (
               <a className="underline" target="_blank" rel="noreferrer" href={url}>
                 Open on GitHub

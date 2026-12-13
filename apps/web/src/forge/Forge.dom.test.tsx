@@ -16,7 +16,7 @@ import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import { filterFor } from "./Filters";
 import { accumulate } from "./List";
-import { appendComments } from "./Item";
+import { appendComments } from "./Comments";
 import type { Reply } from "./source";
 
 afterEach(() => {
@@ -88,9 +88,9 @@ test("the shell, scoped commands, overlays, summary, session link and history fo
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
   await click(row(100));
   expect(document.activeElement?.textContent).toContain("checks pending");
-  expect(detail).not.toHaveBeenCalled();
+  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
   expect(commandById("forge.external").available()).toBe(true);
-  expect(commandById("forge.start").available()).toBe(false);
+  expect(commandById("forge.start").available()).toBe(true);
   await click(button(/Linked to a session.*Session s/));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
   expect(retain).toHaveBeenLastCalledWith(["s"]);
@@ -371,20 +371,23 @@ test("only the exact wrong-kind message redirects, and the requested pull is rea
   expect(row(12)).toBeTruthy();
   expect(issue).toHaveBeenCalledTimes(2);
 });
-test("run summaries use the run id, reject unsafe links and fetch detail only on refresh", async () => {
+test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
   const { forge } = setup();
   const runs = await forge.runs({ limit: 1 });
   if (!runs.ok) throw Error();
   runs.value.items[0]!.url = "javascript:alert(1)";
   vi.spyOn(forge, "runs").mockResolvedValueOnce(runs);
-  const run = vi.spyOn(forge, "run");
+  const opened = await forge.run({ run: "1001" });
+  if (!opened.ok) throw Error();
+  opened.value.run.url = "javascript:alert(1)";
+  const run = vi.spyOn(forge, "run").mockResolvedValueOnce(opened);
   await command("runs");
   await click(row(1001));
-  expect(run).not.toHaveBeenCalled();
+  expect(run).toHaveBeenCalledExactlyOnceWith({ run: "1001" });
   expect(commandById("forge.external").available()).toBe(false);
   expect(within(region()).queryByRole("link")).toBeNull();
   await command("refresh");
-  expect(run).toHaveBeenCalledExactlyOnceWith({ run: "1001", refresh: true });
+  expect(run).toHaveBeenLastCalledWith({ run: "1001", refresh: true });
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   await command("external");
   expect(open).toHaveBeenCalledWith(
@@ -493,16 +496,16 @@ test("an empty directory makes no requests", async () => {
   expect(region().textContent).toContain("No projects");
   expect(bind).not.toHaveBeenCalled();
 });
-test("refreshing the pull summary does not expose its conversation or offer a proposal", async () => {
+test("refreshing the pull request keeps its conversation and offers an editable proposal", async () => {
   const { forge } = setup();
   const detail = vi.spyOn(forge, "pullRequest");
   await command("pullRequests");
   await click(row(100));
   await command("refresh");
-  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100, refresh: true });
-  expect(region().textContent).not.toContain("Send this now");
-  expect(region().textContent).not.toContain("Start session");
-  expect(commandById("forge.start").available()).toBe(false);
+  expect(detail).toHaveBeenLastCalledWith({ number: 100, refresh: true });
+  expect(region().textContent).toContain("Send this now");
+  expect(region().textContent).toContain("Start session");
+  expect(commandById("forge.start").available()).toBe(true);
 });
 test("a draft with uploaded files or a changed worktree target stays on its project", async () => {
   const { source } = await opened();
@@ -861,4 +864,15 @@ test("an unmounted reader discards replies even when its project is still curren
   unmount();
   await act(async () => held.resolve(failed("late", "not_on_forge")));
   expect(unavailable).not.toHaveBeenCalled();
+});
+test("two list refresh commands in the same turn start one read", async () => {
+  const { forge } = setup();
+  const list = vi.spyOn(forge, "pullRequests");
+  await command("pullRequests");
+  const refresh = forgeActions()!.refresh;
+  await act(async () => {
+    refresh();
+    refresh();
+  });
+  expect(list).toHaveBeenCalledTimes(2);
 });

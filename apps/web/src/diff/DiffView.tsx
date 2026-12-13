@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { plainText } from "../git/paths";
+import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   highlight,
   highlightedNow,
@@ -27,7 +28,10 @@ const blockSize = 20;
 /** How far outside the view a part starts to be highlighted. */
 const ahead = "400px";
 
+type Annotations = (oldLine: number | undefined, newLine: number | undefined) => ReactNode;
 interface Row {
+  oldLine?: number;
+  newLine?: number;
   kind: DiffLineKind;
   text: string;
   /** The new line number for context and added lines, the old one for removed lines. */
@@ -53,15 +57,11 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     const rows: Row[] = [];
     for (const line of hunk.lines) {
       if (shown >= limit) break;
-      let number: number;
-      if (line.kind === "removed") number = old++;
-      else if (line.kind === "added") number = next++;
-      else {
-        number = next++;
-        old++;
-      }
+      const oldLine = line.kind === "added" ? undefined : old++;
+      const newLine = line.kind === "removed" ? undefined : next++;
+      const number = newLine ?? oldLine!;
       widest = Math.max(widest, number);
-      rows.push({ kind: line.kind, text: line.text, number });
+      rows.push({ ...line, number, oldLine, newLine });
       shown++;
     }
     for (let start = 0; start < rows.length; start += blockSize) {
@@ -199,7 +199,9 @@ const DiffBlock = memo(function DiffBlock({
   block,
   lang,
   gutter,
+  annotations,
 }: {
+  annotations?: Annotations;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -218,24 +220,27 @@ const DiffBlock = memo(function DiffBlock({
       {block.rows.map((row, index) => {
         const line = drawnTokens(tokens?.[index], row.text);
         return (
-          <div key={index} data-line={row.kind} className={cx("flex", rowBackground[row.kind])}>
-            <span
-              className={cx("sticky left-0 flex shrink-0 select-none", rowBackground[row.kind])}
-            >
-              <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
-                {row.number}
+          <Fragment key={index}>
+            <div data-line={row.kind} className={cx("flex", rowBackground[row.kind])}>
+              <span
+                className={cx("sticky left-0 flex shrink-0 select-none", rowBackground[row.kind])}
+              >
+                <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
+                  {row.number}
+                </span>
+                <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
+                  {signs[row.kind].sign}
+                </span>
               </span>
-              <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
-                {signs[row.kind].sign}
+              {row.kind === "context" ? null : (
+                <span className="sr-only select-none">{row.kind} </span>
+              )}
+              <span className="pr-3 whitespace-pre">
+                {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
               </span>
-            </span>
-            {row.kind === "context" ? null : (
-              <span className="sr-only select-none">{row.kind} </span>
-            )}
-            <span className="pr-3 whitespace-pre">
-              {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
-            </span>
-          </div>
+            </div>
+            {annotations?.(row.oldLine, row.newLine)}
+          </Fragment>
         );
       })}
     </div>
@@ -250,7 +255,9 @@ export const DiffView = memo(function DiffView({
   hunks,
   linesOmitted = 0,
   full = false,
+  annotations,
 }: {
+  annotations?: Annotations;
   /** The file's path, which gives its language. */
   path: string;
   hunks: readonly Hunk[];
@@ -279,13 +286,19 @@ export const DiffView = memo(function DiffView({
       <div
         ref={scroller}
         role="region"
-        aria-label={`Diff of ${path}`}
+        aria-label={`Diff of ${plainText(path)}`}
         tabIndex={0}
         className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
       >
         <div className="w-max min-w-full">
           {blocks.map((block) => (
-            <DiffBlock key={block.key} block={block} lang={lang} gutter={gutter} />
+            <DiffBlock
+              key={block.key}
+              block={block}
+              lang={lang}
+              gutter={gutter}
+              annotations={annotations}
+            />
           ))}
         </div>
       </div>
