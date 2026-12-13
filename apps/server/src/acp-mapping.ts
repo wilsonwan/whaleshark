@@ -8,7 +8,8 @@ import {
   type ItemContent,
   type Tool,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { AcpUsage } from "./acp-usage.ts";
+import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { AcpCompactions } from "./acp-compactions.ts";
 import { readId } from "./acp-answers.ts";
 import { fileChange, ownString } from "./acp-diff.ts";
@@ -125,10 +126,17 @@ export class AcpMapping {
   #modelId?: string;
   #manual = false;
   #compactions: AcpCompactions;
+  #usage?: AcpUsage;
+
+  startUsage(session: string, open: AdapterOpenOptions) {
+    this.#usage ??= new AcpUsage(session, open);
+    this.#usage.start(this.#modelId);
+  }
 
   model(id?: string, name?: string) {
     const next = name ?? id ?? null;
     if (id !== this.#modelId || next !== this.#model) this.#finishText();
+    if (id !== this.#modelId) this.#usage?.change(id);
     this.#modelId = id;
     this.#model = next;
   }
@@ -139,7 +147,10 @@ export class AcpMapping {
       this.#compactions.update(update, this.#turn, this.#manual, maxToolCalls, () =>
         this.#finishText(),
       );
-    else if (update.sessionUpdate === "usage_update") this.#compactions.usage(update, context);
+    else if (update.sessionUpdate === "usage_update") {
+      this.#usage?.read(update.cost);
+      this.#compactions.usage(update, context);
+    }
   }
   #running = false;
   #late = 0;
@@ -247,6 +258,7 @@ export class AcpMapping {
    */
   endTurn(end: ReportedTurnEnd): void {
     if (!this.#running) return;
+    this.#usage?.flush();
     this.#compactions.flush();
     this.#addWaiting();
     this.#running = false;
@@ -260,6 +272,7 @@ export class AcpMapping {
 
   /** Adds the tool calls that still waited for their details. Call it before the exit is reported. */
   close(): void {
+    this.#usage?.flush();
     this.#compactions.flush();
     this.#addWaiting();
     this.#logLate();
@@ -829,13 +842,16 @@ function otherTool({ call, textCut, outputCut }: StoredCall): Tool {
 
 export function promptAnswerEnd(
   name: string,
-  answer: { stopReason: unknown } | { error: { code: number; message: string } },
+  answer:
+    | { stopReason: unknown }
+    | { error: { code: number; message: string }; limit?: { resetsAt: number | null } },
   log: (line: string) => void,
 ): ReportedTurnEnd {
   if ("error" in answer) {
     const { code, message } = answer.error;
     return {
       outcome: "failed",
+      ...(answer.limit && { limit: answer.limit }),
       error: code === -32000 ? acpTexts.signedOutTurn(name) : cutString(message, 2000),
     };
   }
