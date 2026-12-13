@@ -86,7 +86,10 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     !Array.isArray(hiddenCommands) ||
     hiddenCommands.length > 64 ||
     [...hiddenCommands].some(
-      (name) => !commandNameSchema.safeParse(name).success || Array.from(name).length > 64,
+      (name) =>
+        !commandNameSchema.safeParse(name).success ||
+        name.includes("/") ||
+        Array.from(name).length > 64,
     )
   )
     throw new Error("Invalid hidden ACP commands");

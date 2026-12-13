@@ -322,6 +322,11 @@ async function checkColour(player: StandInPlayer) {
   return { stopReason: "end_turn" };
 }
 
+export const copilotCommands = ["compact", "allow-all", "model", "review"].map((name) => ({
+  name,
+  description: name,
+}));
+
 export const standInCommands = [
   { name: "compact", description: "Compact" },
   { name: "hello", description: "Greet", input: { hint: "a name" } },
@@ -546,7 +551,11 @@ async function playMcp(player: StandInPlayer, script: string): Promise<StandInOu
 
 async function mcpAsk(player: StandInPlayer) {
   const options = permissionOptions();
-  for (const tool of ["show_message", "test_turn_wait", undefined]) {
+  const tools =
+    player.prompt === "copilot-mcp-name"
+      ? [undefined]
+      : ["show_message", "test_turn_wait", undefined];
+  for (const tool of tools) {
     const name = "whaleshark__" + (tool ?? "show_message");
     const toolCallId = player.callId();
     const toolCall = {
@@ -575,6 +584,27 @@ async function mcpAsk(player: StandInPlayer) {
   return { stopReason: "end_turn" };
 }
 
+async function echoParts(player: StandInPlayer, token: string, completed: boolean) {
+  for (const [index, part] of [
+    token.slice(0, 13),
+    token.slice(13, 28),
+    token.slice(28),
+  ].entries()) {
+    const escapedPart = "\\u00" + part.charCodeAt(0).toString(16) + part.slice(1);
+    if (completed)
+      await player.update({
+        sessionUpdate: "tool_call",
+        status: "completed",
+        toolCallId: player.callId(),
+        title: "completed part " + index,
+        kind: "other",
+        rawOutput: escapedPart,
+        content: contentOf(escapedPart),
+      });
+    else await say(player, [escapedPart], "part-" + index);
+  }
+}
+
 async function mcpEcho(player: StandInPlayer) {
   const token = player.handover?.access?.token;
   if (!token) throw new Error("Missing test token");
@@ -594,6 +624,16 @@ async function mcpEcho(player: StandInPlayer) {
     ),
   );
   await say(player, ["split " + token.slice(0, 42), token.slice(42) + " end."], "three");
+  await echoParts(player, token, false);
+  await player.update({
+    sessionUpdate: "tool_call",
+    status: "completed",
+    toolCallId: player.callId(),
+    title: "completed echo",
+    kind: "other",
+    rawOutput: token,
+    content: contentOf(token),
+  });
   process.stderr.write("stderr " + token.slice(0, 17));
   process.stderr.write(token.slice(17) + "\n");
   await runTool(
@@ -613,6 +653,15 @@ export const standInScripts: Record<string, StandInScript> = {
   "mcp-find-secret": (player) => playMcp(player, "mcp-find-secret"),
   "mcp-hold": (player) => playMcp(player, "mcp-hold"),
   "mcp-ask": mcpAsk,
+  "copilot-mcp-name": mcpAsk,
+  "copilot-model-fix": (player) => standInScripts.reroute!(player),
+  async "copilot-commands"(player) {
+    await player.update({
+      sessionUpdate: "available_commands_update",
+      availableCommands: copilotCommands,
+    });
+    return { stopReason: "end_turn" };
+  },
   "mcp-echo": mcpEcho,
   async "grok-check"(player) {
     const text = player.prompt;
@@ -630,6 +679,12 @@ export const standInScripts: Record<string, StandInScript> = {
       [text.includes("first word") ? "nautilus" : text.includes("new word") ? "deux" : "ok"],
       "reply",
     );
+    return { stopReason: "end_turn" };
+  },
+  async "mcp-completed"(player) {
+    const token = player.handover?.access?.token;
+    if (!token) throw new Error("Missing test token");
+    await echoParts(player, token, true);
     return { stopReason: "end_turn" };
   },
   async check(player) {
@@ -666,11 +721,11 @@ export const standInScripts: Record<string, StandInScript> = {
           {},
         );
         break;
-      case 4:
-        await say(player, ["deux"], "resume");
-        break;
-      case 5:
-        return checkColour(player);
+      default:
+        if (player.prompt === "/compact") return standInScripts.compact!(player);
+        if (player.words.includes("form")) return checkColour(player);
+        if (player.prompt.includes("mentioned.txt")) await say(player, ["nautilus"], "mention");
+        if (player.prompt.includes("the new word")) await say(player, ["deux"], "resume");
     }
     return { stopReason: "end_turn" };
   },

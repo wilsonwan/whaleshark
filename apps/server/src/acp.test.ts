@@ -149,8 +149,8 @@ describe("the adapter's members", () => {
       ]);
       expect(adapter.capabilities).toEqual({
         models: false,
-        compact: false,
-        contextUsage: hooks === antigravity,
+        compact: hooks === copilot,
+        contextUsage: hooks === antigravity || hooks === copilot,
         limits: false,
         limitStop: false,
         spendReset: false,
@@ -158,7 +158,7 @@ describe("the adapter's members", () => {
         stopSubagent: false,
         relayedServers: false,
         steer: false,
-        commands: false,
+        commands: hooks === copilot,
         images: hooks === antigravity,
         files: false,
       });
@@ -1222,6 +1222,137 @@ describe("GitHub Copilot CLI", () => {
   const program = (capabilities: AcpStandInCapability[] = ["resume", "close"]) =>
     acpStandIn({ version: minimumOf(copilot), capabilities });
 
+  test("blocked commands never reach a prompt or a steer, even without a listing", async () => {
+    const run = await openWith(
+      { ...copilot, steer: conversationHooks.steer },
+      {
+        program: program(["resume", "conversation"]),
+        startScript: "no-commands",
+      },
+    );
+    const blocked = [
+      "allow-all",
+      "yolo",
+      "permissions",
+      "model",
+      "plan",
+      "autopilot",
+      "remote",
+      "share",
+      "session",
+      "resume",
+      "continue",
+      "new",
+      "clear",
+      "fork",
+      "rewind",
+      "undo",
+      "rename",
+      "mcp",
+      "goal",
+      "models",
+      "sessions",
+      "reset",
+      "branch",
+      "export",
+      "sandbox",
+      "reset-allowed-tools",
+      "add-dir",
+      "cd",
+      "cwd",
+      "worktree",
+      "move",
+      "agent",
+      "agents",
+      "subagents",
+      "plugin",
+      "skills",
+      "extension",
+      "extensions",
+      "config",
+      "settings",
+      "collect-debug-logs",
+      "delegate",
+      "exit",
+      "quit",
+      "restart",
+    ].map((name) => " \t /" + name.toUpperCase() + "\nnow");
+    for (const text of blocked)
+      expect(await failure(run, text)).toBe(
+        "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
+      );
+    expect(sent(run, "session/prompt")).toEqual([]);
+    await run.session.startTurn("steer", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+    for (let index = 0; index < blocked.length; index += 10) {
+      for (const text of blocked.slice(index, index + 10)) run.session.steer(text, text, []);
+      const key = String(index);
+      run.session.steer(key, "refuse", []);
+      await vi.waitFor(
+        () => expect(run.events).toContainEqual({ type: "message-pending", key, pending: false }),
+        wait,
+      );
+    }
+    expect(
+      sent(run, "session/prompt")
+        .slice(1)
+        .every((line) => line.includes("refuse")),
+    ).toBe(true);
+    expect(run.events.filter((e) => e.type === "message-taken")).toEqual([]);
+    run.session.interrupt();
+  });
+
+  test("the simulated Copilot selectors include auto and preserve policy and context tier", async () => {
+    const hooks = { ...copilot, models: true, inspectLevels: true };
+    const options = { program: program(["conversation", "resume", "delete", "close", "image"]) };
+    const run = await openWith(hooks, options);
+    const models = await run.adapter.listModels({
+      env: env(),
+      signal: new AbortController().signal,
+    });
+    expect(models.map((row) => row.id)).toEqual(["one", "two", "three", "four", "auto"]);
+    expect(models.at(-1)?.thinkingLevels).toMatchObject([
+      { id: "low" },
+      { id: "medium" },
+      { id: "high" },
+    ]);
+    expect(readdirSync(join(home, ".acp-stand-in"))).toEqual([]);
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("auto", "high")).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run)).toEqual(["one low", "auto high"]);
+    expect(
+      sent(run, "session/set_config_option").map(
+        (line) => JSON.parse(line.slice(14)).params.configId,
+      ),
+    ).toEqual(["engine", "effort-auto"]);
+    const drift = await openWith(hooks, { ...options, startScript: "model-drift" });
+    await drift.session.startTurn("models", []);
+    await turnEnd(drift);
+    expect(await drift.session.setModel("auto", "high")).toMatchObject({ outcome: "failed" });
+    expect(sent(drift, "session/prompt")).toHaveLength(1);
+  });
+
+  test("Copilot needs a live compact command and live image support", async () => {
+    const run = await openWith(
+      { ...copilot, images: true },
+      { program: program(["resume", "conversation"]), startScript: "no-commands" },
+    );
+    await expect(run.session.compact()).rejects.toThrow(acpTexts.noCompact(copilot.name));
+    const path = join(run.folder, "a.png");
+    writeFileSync(path, "a");
+    await expect(
+      run.session.startTurn("", [
+        { path, kind: "image", name: "a.png", size: 1, mediaType: "image/png" },
+      ]),
+    ).rejects.toThrow("GitHub Copilot CLI cannot take images in this session.");
+    expect(sent(run, "session/prompt")).toEqual([]);
+    expect(itemsOf(run, "compaction")).toEqual([]);
+  });
+
   test("the default version check reads the first version from the CLI banner", async () => {
     const adapter = acpAdapter(copilot, {
       locate: () => acpStandIn({ version: "GitHub Copilot CLI 1.0.100. 9.0.0" }),
@@ -1516,7 +1647,9 @@ test("an image needs process support, and neither images nor private stored path
   expect(agentTexts(run)[0]).toContain("image/png 7\nfile:");
   expect(agentTexts(run)[0]).toContain("private%20%23%25.png");
   expect(sent(run, "session/prompt").join("")).not.toMatch(/private|cGljdHVyZQ/);
-  await expect(run.session.startTurn("/UnSaFe now", [])).rejects.toThrow(/cannot send/);
+  await expect(run.session.startTurn("/UnSaFe now", [])).rejects.toThrow(
+    /Use the session's controls instead/,
+  );
   expect(sent(run, "session/prompt")).toHaveLength(1);
 });
 
@@ -1629,6 +1762,34 @@ describe("the ACP tools handover", () => {
     );
     expect(reply.join("")).toBe("ok");
   });
+
+  test.each(["resume", "load"] as const)(
+    "Copilot receives no grant ahead of policy evidence on new or %s",
+    async (route) => {
+      let reference: string | undefined;
+      for (const method of ["new", route]) {
+        const tools = grant([offer("docs")]);
+        const run = await openWith(
+          { ...copilot, tools: true, relayedServers: true },
+          {
+            tools,
+            reference,
+            program: acpStandIn({
+              version: minimumOf(copilot),
+              capabilities: [route, "http", "close"],
+            }),
+          },
+        );
+        await inspect(run, "session/" + method);
+        expect(tools.confirmServers.mock.calls).toEqual([[[]]]);
+        expect(tools.release).toHaveBeenCalledOnce();
+        expect(itemsOf(run, "notice")).toHaveLength(1);
+        reference ??= run.events.find((e) => e.type === "reference")!.reference;
+        await run.session.close();
+        expect(tools.release).toHaveBeenCalledOnce();
+      }
+    },
+  );
 
   test("a grant cannot enable an undeclared handover", async () => {
     const tools = grant();

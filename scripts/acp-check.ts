@@ -50,6 +50,7 @@ import {
 import { checkTools, refined } from "./acp-tools-check.ts";
 import type { AnswerOptions } from "./acp-approvals-check.ts";
 import {
+  type Verdict,
   conversationChecks,
   conversationReport,
   judgement,
@@ -753,7 +754,7 @@ export async function runTurns(
   const results = [checkAgentsList(agents, hooks)];
   const { project } = await client.call("projects.add", { path: projectPath });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const conversation = hooks !== copilot && options.person;
+  const conversation = options.person;
   const models =
     conversation && hooks.models
       ? (await client.call("agents.models", { agent: hooks.id })).models.slice(0, maxListed)
@@ -1065,7 +1066,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           out(line);
       return results.every((check) => check.passed) ? 0 : 1;
     }
-    const results: CheckResult[] = [];
+    const results: Verdict[] = [];
     let words: string[];
     let session: string;
     let version: string | null = null;
@@ -1121,7 +1122,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
       }
-      if (!probe && turns.person)
+      if (turns.person)
         results.push(
           ...(await checkTools(
             connection.client,
@@ -1155,12 +1156,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const report = probe.copilotReport(reading.entries, session);
       results.push(...report.checks);
       out(`GitHub Copilot CLI version: ${version ?? "not reported"}`);
-      for (const check of results)
+      for (const check of results.slice(0, maxListed))
         out(
-          cut(
-            `${check.passed ? "pass" : "FAIL"}  ${check.name}${check.passed || report.checks.includes(check) ? ": " + check.reason : ""}`,
-            maxTextLength,
-          ),
+          check.status
+            ? conversationReport([check])[0]!
+            : cut(
+                `${check.passed ? "pass" : "FAIL"}  ${check.name}${check.passed || report.checks.includes(check) ? ": " + check.reason : ""}`,
+                maxTextLength,
+              ),
         );
       for (const note of report.notes) out(note);
       await reportSettings();
