@@ -80,8 +80,11 @@ class NoticeFeedTest {
         assertEquals(5, fake.calls.count { it.method == method })
     }
 
-    @Test
-    fun retryBusyWithoutHoldingCollectorThenFailOncePerConnection() = runTest {
+    @Test fun retryBusyWithoutHoldingCollectorThenFailOncePerConnection() = retryBusy(false)
+
+    @Test fun busyRetryRechecksElapsedTimeAfterEarlyWake() = retryBusy(true)
+
+    private fun retryBusy(early: Boolean) = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
         val link =
@@ -98,13 +101,24 @@ class NoticeFeedTest {
                 }
             }
         fake.failNext(method, "unknown_method", "private peer data")
-        val feed = NoticeFeed(backgroundScope, link, {}) { _, _ -> error("unexpected delivery") }
+        var elapsed = 0L
+        val feed =
+            NoticeFeed(backgroundScope, link, {}, { elapsed }) { _, _ ->
+                error("unexpected delivery")
+            }
         val connection = link.state.value as Connected
         feed.follow(connection)
         testScheduler.runCurrent()
         fake.notifySession(notice("1"))
         kotlinx.coroutines.delay(999)
         assertEquals(1, link.attempts)
+        if (early) {
+            elapsed = 999
+            kotlinx.coroutines.delay(1)
+            testScheduler.runCurrent()
+            assertEquals(1, link.attempts)
+        }
+        elapsed = 1000
         kotlinx.coroutines.delay(1)
         testScheduler.runCurrent()
         assertTrue(feed.failed)
@@ -115,5 +129,34 @@ class NoticeFeedTest {
             "subscription unsupported",
             ShadowLog.getLogsForTag("WhalesharkWatch").single().msg,
         )
+    }
+
+    @Test
+    fun droppedGrantSubscriptionDoesNotSilenceMissedFinish() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        val seen = mutableListOf<NoticeDelivery>()
+        lateinit var feed: NoticeFeed
+        feed =
+            NoticeFeed(backgroundScope, fake, { feed.drain(fake.directory.snapshot.value) }) {
+                _,
+                mode ->
+                seen.add(mode)
+                false
+            }
+        fake.connect()
+        feed.follow(fake.state.value as Connected)
+        testScheduler.runCurrent()
+        val reply = fake.hold(method)
+        feed.follow(fake.state.value as Connected, true)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.calls.count { it.method == method })
+        fake.drop()
+        feed.follow(null)
+        fake.notifySession(notice("2"))
+        fake.connect()
+        feed.follow(fake.state.value as Connected)
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf(NoticeDelivery.ALERT), seen)
     }
 }

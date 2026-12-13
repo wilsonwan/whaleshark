@@ -39,16 +39,21 @@ class NoticeHistory {
         last.keys.removeAll { directory.session(it) == null }
     }
 
-    /** Return true from deliver only when permission alone prevented a post. */
+    /**
+     * Returns newly handled stream events in arrival order, excluding snapshot entries. Return true
+     * from deliver only when permission alone prevented a post.
+     */
     fun receive(
         directory: DirectorySnapshot,
         reply: StandingNotifications?,
         events: List<SentNotification>,
         grant: Boolean,
+        freshStream: Boolean = false,
         deliver: (SessionNotice, NoticeDelivery) -> Boolean,
-    ) {
-        val current = directory.cursor?.epoch ?: return
-        if (reply != null && reply.epoch != current) return
+    ): List<SessionNotice> {
+        val current = directory.cursor?.epoch ?: return emptyList()
+        if (reply != null && reply.epoch != current) return emptyList()
+        val live = mutableListOf<SessionNotice>()
         reconcile(directory)
         val seen = mutableSetOf<String>()
         last.values.mapTo(seen) { it.id }
@@ -67,6 +72,7 @@ class NoticeHistory {
                         if (n.cause == "needs-you") NoticeDelivery.SILENT else NoticeDelivery.SKIP
                     else -> NoticeDelivery.ALERT
                 }
+            if (!standing) live.add(n)
             val missing = deliver(n, mode)
             if (
                 directory.session(n.session) != null &&
@@ -74,14 +80,27 @@ class NoticeHistory {
             )
                 last[n.session] = Seen(n.id, missing)
         }
-        val standing = reply?.notifications.orEmpty().associateBy { it.session }
-        reply?.notifications?.forEach { take(it, true) }
+        val standing = reply?.notifications.orEmpty()
+        // A repeat subscription may overlap the previous listener. Its snapshot supersedes
+        // events for that session through the matching id, regardless of the server clock.
+        val through = mutableMapOf<String, Int>()
+        for (n in standing) {
+            val overlap = events.indexOfLast { it.epoch == current && it.notification.id == n.id }
+            through[n.session] =
+                when {
+                    overlap >= 0 -> overlap
+                    freshStream || n.id in seen -> -1
+                    else -> events.lastIndex
+                }
+            take(n, true)
+        }
         if (reply != null) first = false
-        for (event in events) {
+        for ((index, event) in events.withIndex()) {
             if (event.epoch != current) continue
             val n = event.notification
-            if ((standing[n.session]?.at ?: -1) > n.at) continue
+            if (index <= (through[n.session] ?: -1)) continue
             take(n, false)
         }
+        return live
     }
 }

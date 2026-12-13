@@ -252,4 +252,40 @@ class NoticesTest {
         notices.reconcile("m", snapshot("s2", row.copy(archivedAt = 10)))
         assertTrue(active.isEmpty())
     }
+
+    @Test
+    fun oldSummaryCannotDismissReplacement() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fun deletion() =
+            shadowOf(active.single { it.id == 3 }.notification.deleteIntent).savedIntent
+        post("s")
+        val old = deletion()
+        notices.retain(emptySet())
+        post("s", "failed")
+        NoticeDismissed().onReceive(app, old)
+        assertEquals("failed-s", active.single { it.id == 1 }.notification.extras.getString("id"))
+        post("other")
+        val overlapping = deletion()
+        post("s", "finished")
+        NoticeDismissed().onReceive(app, overlapping)
+        assertEquals("finished-s", active.single { it.id == 1 }.notification.extras.getString("id"))
+        NoticeDismissed().onReceive(app, deletion())
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun thirtyThreeValidRestartRecordsAreRejectedOnRead() {
+        val file = File(storage.root, "watch-links")
+        java.io.DataOutputStream(file.outputStream()).use { data ->
+            data.writeInt(33)
+            repeat(33) {
+                val id = "machine-$it"
+                data.writeInt(id.length)
+                data.writeChars(id)
+                data.writeLong(-1)
+            }
+        }
+        assertTrue(WatchFiles(storage.root, 1).restore(0).isEmpty())
+        assertFalse(file.exists())
+    }
 }

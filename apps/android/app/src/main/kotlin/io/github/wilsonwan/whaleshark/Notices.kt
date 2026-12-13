@@ -240,7 +240,8 @@ internal class Notices(private val context: Context) {
     fun opened(target: NoticeDestination) = remove { key, _ -> key == target }
 
     fun dismiss(token: String?) {
-        remove { _, child -> token == child.token || token == GROUP }
+        val dismissed = token?.split(',')?.toSet() ?: return
+        remove { _, child -> child.token in dismissed }
     }
 
     private fun remove(test: (NoticeDestination, Child) -> Boolean) {
@@ -340,7 +341,7 @@ internal class Notices(private val context: Context) {
                 .setGroup(GROUP)
                 .setGroupSummary(true)
                 .setContentIntent(tap())
-                .setDeleteIntent(delete(GROUP))
+                .setDeleteIntent(delete(children.values.joinToString(",") { it.token }))
                 .setStyle(inbox)
                 .build(),
         )

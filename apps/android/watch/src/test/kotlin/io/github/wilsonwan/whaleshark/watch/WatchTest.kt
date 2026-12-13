@@ -171,4 +171,39 @@ class WatchTest {
         }
         assertEquals(listOf("f"), ids)
     }
+
+    @Test
+    fun matchingRequestStillRequiresNeedsYouState() {
+        assertFalse(needs.matches(asking.copy(state = SessionState.WORKING)))
+    }
+
+    @Test fun snapshotSupersedesEqualTimeEvents() = overlappingBatch(10)
+
+    @Test fun snapshotSupersedesEventsAfterClockRollback() = overlappingBatch(5)
+
+    private fun overlappingBatch(latestTime: Long) {
+        val history = NoticeHistory()
+        val old = finished.copy(id = "old", at = 10)
+        val latest = finished.copy(id = "new", at = latestTime)
+        val seen = mutableListOf<String>()
+        fun subscribe(list: List<SessionNotice>, vararg events: SessionNotice) {
+            history.receive(
+                directory(done),
+                StandingNotifications("e", list),
+                events.map { SentNotification("e", it) },
+                false,
+            ) { n, _ ->
+                seen.add(n.id)
+                false
+            }
+        }
+        subscribe(emptyList())
+        subscribe(listOf(latest), old, latest)
+        subscribe(listOf(latest))
+        assertEquals(listOf("new"), seen)
+        val next = finished.copy(id = "next", at = 1)
+        subscribe(listOf(latest), old, latest, next)
+        subscribe(listOf(next))
+        assertEquals(listOf("new", "next"), seen)
+    }
 }

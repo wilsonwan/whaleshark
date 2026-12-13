@@ -75,6 +75,9 @@ internal class WatchOwner(
     private var info = Ongoing(0, emptyList())
     private var flags: WatchFlags? = null
     private val loadedFlags = CompletableDeferred<Unit>()
+    val settingsLoaded
+        get() = loadedFlags.isCompleted
+
     private var saved: Map<String, Long?>? = null
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val files =
@@ -109,11 +112,9 @@ internal class WatchOwner(
         var closes = connections().hiddenCloses(id)
         var previous: MachineState? = null
         val feed =
-            NoticeFeed(own, stream, ::refresh) { n, mode ->
+            NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
                 val directory = stream.directory.snapshot.value
-                val missing = notices.show(id, machine.entry.name, directory, n, mode, onScreen)
-                watch.delivered(n, directory)
-                missing
+                notices.show(id, machine.entry.name, directory, n, mode, onScreen)
             }
 
         fun observe() {
@@ -153,7 +154,7 @@ internal class WatchOwner(
                     notices.reconcile(id, snapshot)
                     if (!feed.failed)
                         watch.update(snapshot, wall(), now, running && allowed && !paused)
-                    feed.drain(snapshot)
+                    for (event in feed.drain(snapshot)) watch.delivered(event, snapshot)
                 }
                 return
             }

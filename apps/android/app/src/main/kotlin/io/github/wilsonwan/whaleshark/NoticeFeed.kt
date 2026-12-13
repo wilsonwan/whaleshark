@@ -11,6 +11,7 @@ internal class NoticeFeed(
     private val scope: CoroutineScope,
     private val link: MachineLink,
     private val changed: () -> Unit,
+    private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val deliver: (SessionNotice, NoticeDelivery) -> Boolean,
 ) {
     private val history = NoticeHistory()
@@ -20,15 +21,17 @@ internal class NoticeFeed(
     private var result: StandingNotifications? = null
     private var subscribed = false
     private var grant = false
+    private var freshStream = false
     var failed = false
         private set
 
     fun closed() = history.closed()
 
     fun follow(connection: Connected?, reconcileGrant: Boolean = false) {
-        if (reconcileGrant) grant = true
         if (connection === source && (!reconcileGrant || failed)) return
         subscription?.cancel()
+        grant = reconcileGrant
+        freshStream = connection !== source
         source = connection
         failed = false
         subscribed = false
@@ -64,7 +67,12 @@ internal class NoticeFeed(
                     if (!isActive || link.state.value !== connection) return@launch
                     val failure = (e as? CallException)?.failure
                     if (failure == CallFailure.TooManyWaiting) {
-                        delay(1000)
+                        val deadline = elapsed() + 1000
+                        while (isActive && link.state.value === connection) {
+                            val remaining = deadline - elapsed()
+                            if (remaining <= 0) break
+                            delay(remaining)
+                        }
                         continue
                     }
                     collector.cancel()
@@ -80,14 +88,15 @@ internal class NoticeFeed(
         }
     }
 
-    fun drain(snapshot: DirectorySnapshot) {
+    fun drain(snapshot: DirectorySnapshot): List<SessionNotice> {
         if (!subscribed || link.state.value !== source || !link.directory.activity.value.current)
-            return
+            return emptyList()
         val reply = result
         result = null
         val events = batch.drain()
-        if (reply == null && events.isEmpty()) return
-        history.receive(snapshot, reply, events, grant, deliver)
+        if (reply == null && events.isEmpty()) return emptyList()
+        val reconcileGrant = grant
         grant = false
+        return history.receive(snapshot, reply, events, reconcileGrant, freshStream, deliver)
     }
 }

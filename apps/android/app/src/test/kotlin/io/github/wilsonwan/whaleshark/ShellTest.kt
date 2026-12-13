@@ -52,12 +52,25 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    fun restartWith(previous: ScriptedApp) {
+        attachBaseContext(previous.baseContext)
+        sessions = previous.sessions
+        onCreate()
+    }
+
+    var watchWall: Long? = null
     var watchStarts = 0
     var elapsed = 0L
     var refuse = false
 
     override fun createWatch(scope: kotlinx.coroutines.CoroutineScope) =
-        WatchOwner(this, scope, { engine.connections }, { elapsed }) {
+        WatchOwner(
+            this,
+            scope,
+            { engine.connections },
+            { elapsed },
+            { watchWall ?: System.currentTimeMillis() },
+        ) {
             watchStarts++
             if (refuse) throw android.app.ForegroundServiceStartNotAllowedException("test")
         }

@@ -368,4 +368,154 @@ class WatchServiceTest : ShellFixture() {
         owner.refresh()
         assertFalse(owner.running)
     }
+
+    private suspend fun TestScope.workingWithHeldReply(
+        failure: Boolean
+    ): Pair<FakeMachine, CompletableDeferred<Unit>> {
+        grant()
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.connect()
+        fake.standing.add(notice("1", session = "s1"))
+        val reply = fake.hold("notifications.subscribe")
+        if (failure) fake.failNext("notifications.subscribe", "unknown_method", "unsupported")
+        supply(fake)
+        openSavedMachine()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.calls.count { it.method == "notifications.subscribe" })
+        fake.setState("working")
+        promote()
+        assertTrue(owner.running)
+        return fake to reply
+    }
+
+    @Test
+    fun previousStandingFinishCannotReleaseTheCurrentTurn() = runTest {
+        val (fake, reply) = workingWithHeldReply(false)
+        fake.setState("done")
+        assertTrue(owner.running)
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertTrue(owner.running)
+        assertFalse(active.any { it.id == 1 })
+        fake.notifySession(notice("2", session = "s1"))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertEquals("2", active.single { it.id == 1 }.notification.extras.getString("id"))
+        assertEquals(1, stops)
+    }
+
+    @Test
+    fun failedSubscriptionReleasesHoldUntilFreshConnection() = runTest {
+        val (fake, reply) = workingWithHeldReply(true)
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertFalse(owner.running)
+        assertEquals(1, stops)
+        fake.setState("working")
+        assertEquals(1, app.watchStarts)
+        fake.drop()
+        fake.connect()
+        owner.refresh()
+        assertEquals(2, app.watchStarts)
+    }
+
+    @Test
+    fun passingSnoozeJoinsAtMinuteCheck() = runTest {
+        grant()
+        val fake = openList()
+        app.watchWall = 1000
+        val base = FakeMachine.session("s1")
+        val data =
+            base.getValue("data").jsonObject +
+                mapOf("state" to JsonPrimitive("working"), "snoozedUntil" to JsonPrimitive(61000))
+        fake.change(JsonObject(base + ("data" to JsonObject(data))))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        owner.refresh()
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        app.elapsed = 59999
+        app.watchWall = 60999
+        main.idleFor(java.time.Duration.ofMillis(59999))
+        assertEquals(0, app.watchStarts)
+        app.elapsed++
+        app.watchWall = 61000
+        main.idleFor(java.time.Duration.ofMillis(1))
+        assertEquals(1, app.watchStarts)
+    }
+
+    @Test
+    fun readWhileAwayClearsNoticeOnReconnect() = runTest {
+        grant()
+        val fake = openList()
+        fake.setState("done")
+        fake.notifySession(notice("1", session = "s1"))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertEquals(1, active.count { it.id == 1 })
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        fake.drop()
+        fake.change(FakeMachine.session("s1"))
+        testScheduler.runCurrent()
+        assertEquals(1, active.count { it.id == 1 })
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        fake.connect()
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun coveredConversationAlertsUntilUncovered() = runTest {
+        grant()
+        val fake = openList()
+        tap("session-s1")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        tap("menu-New session")
+        tap("menu-Files")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        awaitTag("entry-0")
+        fake.setState("done")
+        fake.notifySession(notice("1", session = "s1"))
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        assertEquals(1, active.count { it.id == 1 })
+        tap("back")
+        awaitTag("conversation")
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun permissionPromptStaysDismissedAcrossProcessRecreation() = runTest {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val fake = openList()
+        fake.setState("working")
+        awaitTag("skip-notifications")
+        tap("skip-notifications")
+        val settings = java.io.File(app.noBackupFilesDir, "watch-settings")
+        compose.waitUntil(10000) { settings.exists() }
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        val fresh = ScriptedApp()
+        fresh.restartWith(app)
+        try {
+            fresh.watch.visibility(true)
+            compose.waitUntil(10000) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                fresh.watch.settingsLoaded && fresh.shell.machines.value != null
+            }
+            assertEquals(1, fresh.shell.machines.value!!.size)
+            assertFalse(fresh.watch.explain.value)
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            fresh.watch.refresh()
+            assertEquals(1, fresh.watchStarts)
+        } finally {
+            fresh.onTerminate()
+        }
+    }
 }
