@@ -1,10 +1,14 @@
-import { defineRule, type ESTree } from "vite-plus/lint/plugins";
-import { initializer, property } from "./syntax.ts";
-function base(node: ESTree.Node): string {
-  if (node.type === "MemberExpression") return base(node.object);
-  if (node.type === "CallExpression") return base(node.callee);
-  if (node.type === "TaggedTemplateExpression") return base(node.tag);
-  return node.type === "Identifier" ? node.name : "";
+import { defineRule, type ESTree, type SourceCode } from "vite-plus/lint/plugins";
+import { initializer, property, runnerName, numericValue } from "./syntax.ts";
+const factories = new Set(["each", "for", "skipIf", "runIf"]);
+function base(source: SourceCode, node: ESTree.Node): string {
+  const name = runnerName(source, node);
+  if (name) return name;
+  if (node.type === "MemberExpression") return base(source, node.object);
+  if (node.type === "CallExpression" && factories.has(property(node.callee) ?? ""))
+    return base(source, node.callee);
+  if (node.type === "TaggedTemplateExpression") return base(source, node.tag);
+  return "";
 }
 const tests = new Set(["test", "it", "describe", "suite"]);
 const hooks = new Set([
@@ -51,13 +55,13 @@ export default defineRule({
     }
     return {
       MemberExpression(node) {
-        if (!tests.has(base(node))) return;
+        if (!tests.has(base(context.sourceCode, node))) return;
         const key = property(node);
         if (key === "only" || ((key === "skip" || key === "todo") && !quarantine(node)))
           context.report({ node, messageId: "violation" });
       },
       CallExpression(node) {
-        const name = base(node.callee);
+        const name = base(context.sourceCode, node.callee);
         const method = property(node.callee);
         if (["vi", "vitest", "jest"].includes(name)) {
           if (
@@ -76,7 +80,7 @@ export default defineRule({
           return;
         }
         if (!tests.has(name) && !hooks.has(name)) return;
-        if (["each", "for", "skipIf", "runIf"].includes(method ?? "")) return;
+        if (factories.has(method ?? "")) return;
         if (
           node.arguments
             .slice(1)
@@ -84,7 +88,7 @@ export default defineRule({
             .some(
               (a) =>
                 options(a, ["timeout", "retry"]) ||
-                (a.type === "Literal" && typeof a.value === "number"),
+                numericValue(context.sourceCode, a) !== undefined,
             )
         )
           context.report({ node, messageId: "violation" });

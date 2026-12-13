@@ -1,5 +1,10 @@
 export default {
   valid: [
+    'function test(a,b){}test("x",2)',
+    'it("x",fn).then(done,2)',
+    "import {test} from 'other';test('x',2)",
+    "const vi={setConfig(){}};vi.setConfig({testTimeout:4})",
+    "function f(beforeEach){beforeEach(fn,20)}",
     "test.skipIf(flag)('a',fn)",
     "describe.runIf(ok)('a',fn)",
     "run({timeout:1})",
@@ -10,6 +15,13 @@ export default {
     "obj.only()",
   ],
   invalid: [
+    'test("x",fn,30*1000)',
+    'const t=30*1000;test("x",fn,t)',
+    "import {it as spec} from 'vite-plus/test';spec('x',fn,42)",
+    "import {vi as runner} from 'vitest';runner.setConfig({testTimeout:3})",
+    "import * as v from 'vite-plus/test';v.test.skip('x',fn)",
+    "import {beforeEach as before} from 'vitest';before(fn,3)",
+    "import {describe as group} from 'vitest';group.only('x',fn)",
     "test('a',fn,2000)",
     "const limit=20;test('a',fn,limit)",
     "const options={retry:2};it('a',options,fn)",
