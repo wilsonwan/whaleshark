@@ -9,12 +9,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useMachinesStore } from "../machines/context";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useDraft } from "../composer/drafts";
 import { PathText } from "../git/PathText";
 import { hasHiddenCharacters } from "../git/paths";
 import { showView } from "../history/history";
-import { newSessionKey, remember, useMemory } from "../new-session/memory";
+import { ready as connected } from "../sessions/merged-source";
+import { chooseTarget } from "../new-session/start";
+import { memoryFor, newSessionKey, remember, useMemory } from "../new-session/memory";
 import { checkClone, unknownClone, type Clone, type CloneInput } from "../sessions/clones";
 import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
 import type { Failure } from "../sessions/project-actions";
@@ -53,8 +56,9 @@ function Problem({ id, message }: { id: string; message?: string | null }) {
   ) : null;
 }
 
-function openSession(project: string) {
-  remember({ project });
+function openSession(project: string, machine?: string) {
+  if (machine) chooseTarget(machine, project);
+  else remember({ project });
   showView({ kind: "new" });
   closeForNewSession(() => composerOf(newSessionKey));
   focusComposer(newSessionKey);
@@ -85,11 +89,14 @@ export function CloneForm({
 }) {
   const source = useSource();
   const connection = useConnection();
+  const sample = useMachinesStore()?.sample;
   const machine = useMachineName();
   const directory = useSourceState();
   const snapshot = useClones();
-  const memory = useMemory();
-  const { chips } = useDraft(newSessionKey);
+  const current = useMemory();
+  const memory = source.machineId ? memoryFor(source.machineId) : current;
+  const { draft } = useDraft(newSessionKey);
+  const [opening] = useState(getOverlays().addOpening);
   const id = useId();
   const browse = useRef<HTMLButtonElement>(null);
   const [choosing, setChoosing] = useState(false);
@@ -123,21 +130,19 @@ export function CloneForm({
   const nameError =
     error("name") ?? (edited !== undefined || !validation.urlError ? validation.nameError : null);
   const destinationError = error("parent") ?? (parent ? validation.parentError : homeFailure);
-  const live =
-    connection.source === "sample" || (connection.state.state === "connected" && connection.live);
+  const live = connected(connection);
   const ready = live && snapshot.current && !!validation.input && !busy;
   const project =
     job?.state === "done" && snapshot.current && live
       ? directory?.projects.find((item) => item.id === job.project)
       : undefined;
   const confirm =
-    session &&
-    project &&
-    memory.project !== project.id &&
-    (memory.draft !== "" || chips.length > 0);
+    session && project && memory.project !== project.id && (memory.draft !== "" || draft.occupied);
   useLayoutEffect(() => lock(busy || choosing), [lock, busy, choosing]);
+  const wasActive = useRef(active);
   useLayoutEffect(() => {
-    if (active) field.current?.focus();
+    if (active && !wasActive.current) field.current?.focus();
+    wasActive.current = active;
   }, [active, field]);
   useEffect(() => {
     if (
@@ -145,12 +150,14 @@ export function CloneForm({
       !project ||
       confirm ||
       getOverlays().addProject === null ||
+      opening !== getOverlays().addOpening ||
+      !connected(source.getConnection()) ||
       snapshot.target !== source.getClones().target
     )
       return;
-    if (session) openSession(project.id);
-    else showAddedProject(project.id);
-  }, [active, project, confirm, session, source, snapshot.target]);
+    if (session) openSession(project.id, source.machineId);
+    else showAddedProject(project.id, source);
+  }, [active, project, confirm, session, source, snapshot.target, opening]);
 
   function edit() {
     setFailure(undefined);
@@ -198,7 +205,7 @@ export function CloneForm({
         Git uses the existing access on <PathText text={machine} />, without prompts, hooks or
         submodules.
       </p>
-      {connection.source === "sample" && (
+      {(sample || connection.source === "sample") && (
         <p className="text-small text-muted">
           Try host:demo for success, host:restricted for an access failure, host:failed-add for a
           checkout to add by hand or host:wait to stop a clone.
@@ -254,7 +261,7 @@ export function CloneForm({
         <Button
           ref={browse}
           aria-label="Browse for the folder to clone into"
-          disabled={busy}
+          disabled={!live || busy}
           aria-describedby={destinationError ? id + "-parent" : undefined}
           onClick={() => setChoosing(true)}
         >
@@ -286,8 +293,12 @@ export function CloneForm({
             <PathText text={project.name} />?
           </p>
           <div className="flex gap-2">
-            <Button onClick={() => showAddedProject(project.id)}>Keep current project</Button>
-            <Button onClick={() => openSession(project.id)}>Change project</Button>
+            <Button onClick={() => showAddedProject(project.id, source)}>
+              Keep current project
+            </Button>
+            <Button onClick={() => openSession(project.id, source.machineId)}>
+              Change project
+            </Button>
           </div>
         </div>
       )}

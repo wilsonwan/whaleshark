@@ -179,12 +179,34 @@ class SessionExamplesTest {
                 )
             "agents.list" -> listAgents()
             "sessions.commands" -> listCommands(session())
+            "files.list",
+            "files.read",
+            "files.search",
             "files.find" -> {
                 val t = p.obj("target")
                 val target =
                     if ("session" in t) FileTarget.Session(t.str("session"))
                     else FileTarget.Project(t.str("project"))
-                findFiles(target, p.str("query"))
+                val path = p["path"]?.jsonPrimitive?.content.orEmpty()
+                when (name) {
+                    "files.list" -> listFiles(target, path)
+                    "files.read" ->
+                        readFile(
+                            target,
+                            path,
+                            p["offset"]?.jsonPrimitive?.long,
+                            p["known"]?.jsonPrimitive?.content,
+                        )
+                    "files.search" ->
+                        searchFiles(
+                            target,
+                            p.str("query"),
+                            path,
+                            p["regex"]?.jsonPrimitive?.boolean,
+                            p["caseSensitive"]?.jsonPrimitive?.boolean,
+                        )
+                    else -> findFiles(target, p.str("query"))
+                }
             }
             "pages.list" -> listPages(session())
             "pages.read" -> readPage(session(), p.str("page"))
@@ -288,6 +310,9 @@ class SessionExamplesTest {
                 "projects.rename",
                 "agents.list",
                 "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
@@ -354,6 +379,9 @@ class SessionExamplesTest {
                         )
                     }
                     is SessionCommands,
+                    is FileListing,
+                    is FilePage,
+                    is FileSearch,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
                     is List<*> -> {
@@ -422,6 +450,9 @@ class SessionExamplesTest {
                 "projects.rename",
                 "agents.list",
                 "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
                 "files.find",
                 "agents.models",
                 "pages.list",
