@@ -6,19 +6,49 @@ const announce = {
   params: [
     { ...share, shared: true },
     { ...share, shared: false },
+    { ...share, shared: true, actions: true },
   ],
-  result: [{}, {}],
+  result: [{}, {}, {}],
 };
 const cancel = [{ id: 2 }];
+const documentHandle = "a".repeat(32);
+const elementHandle = "b".repeat(32);
 export const clientMethodExamples = {
+  "browser.act": {
+    params: [
+      { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
+    ],
+    result: [{ url: "http://127.0.0.1/", title: "Demo", changed: false }],
+  },
   "browser.read": {
-    params: [{ ...share, part: "text", from: 0 }],
+    params: [
+      { ...share, part: "text", from: 0 },
+      { ...share, part: "outline", from: 0 },
+    ],
     result: [
       {
         part: "text",
         url: "http://127.0.0.1/",
         title: "Demo",
         text: "Example",
+        next: null,
+        truncated: false,
+      },
+      {
+        part: "outline",
+        url: "http://127.0.0.1/",
+        title: "Demo",
+        document: documentHandle,
+        items: [
+          { ref: elementHandle, role: "heading", name: "Demo", level: 1 },
+          {
+            ref: "c".repeat(32),
+            role: "checkbox",
+            name: "Visible",
+            checked: true,
+            disabled: false,
+          },
+        ],
         next: null,
         truncated: false,
       },
@@ -4080,7 +4110,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
-      features: ["clientRequests"],
+      features: ["clientRequests", "browserActions"],
       app: { name: "desktop", version: "1" },
     },
     {
@@ -4109,6 +4139,18 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       method: "browser.read",
       id: 1,
       params: clientMethodExamples["browser.read"].params[0],
+    },
+    {
+      type: "request",
+      method: "browser.read",
+      id: 2,
+      params: clientMethodExamples["browser.read"].params[1],
+    },
+    {
+      type: "request",
+      method: "browser.act",
+      id: 3,
+      params: clientMethodExamples["browser.act"].params[0],
     },
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1500 + index * 10, examples.params),
@@ -4222,6 +4264,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   reply: [
     ...replies(3400, announce.result),
+    ...replies(3, clientMethodExamples["browser.act"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
     refusal(3, "browser_unavailable", "The browser is unavailable."),

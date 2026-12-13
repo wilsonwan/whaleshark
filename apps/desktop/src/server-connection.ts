@@ -287,6 +287,7 @@ export class ServerConnection {
         agent: string,
         read: BrowserShares["read"],
         update: (state: "shared" | "failed" | "stopped") => void,
+        act?: BrowserShares["act"],
       ]
     ) => attempt.browser.offer(attempt.client, this.directory, session, ...args);
   }
@@ -642,6 +643,7 @@ export class ServerConnection {
       client: new ClientConnection({
         app: this.#options.app,
         browserRead: browser.read,
+        browserAct: browser.act,
         portForwardStreams: this.#options.portForwardStreams
           ? { schedule: (work) => setImmediate(work) }
           : undefined,

@@ -1,3 +1,4 @@
+import { Repository } from "../mcp/Repository";
 import { machineDescription } from "../connection/status";
 import { useMachinesStore } from "../machines/context";
 import { Clones } from "../projects/Clones";
@@ -185,6 +186,7 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
         )}
       </div>
       <ProjectWorktrees project={project.id} nameId={nameId} />
+      <Repository project={project} machine={machine?.name ?? project.machine} />
       {trustFailure ? (
         <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">
           {trustFailure}
