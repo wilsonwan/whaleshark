@@ -5,10 +5,6 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "./theme/tokens.css";
 
-/*
-  Tailwind's default colour palette, font sizes and fonts are removed.
-  Utilities reach only the tokens and type roles below.
-*/
 @theme {
   --color-*: initial;
   --text-*: initial;
@@ -20,7 +16,6 @@
   --animate-*: initial;
 }
 
-/* A spinner's turn. The reduced-motion rule at the end stops it. */
 @theme {
   --animate-spin: spin 1s linear infinite;
 
@@ -32,7 +27,6 @@
 }
 
 @theme inline {
-  /* Surfaces */
   --color-canvas: var(--bg-canvas);
   --color-surface: var(--bg-surface);
   --color-surface-2: var(--bg-surface-2);
@@ -40,16 +34,13 @@
   --color-hover: var(--bg-hover);
   --color-active: var(--bg-active);
 
-  /* Borders */
   --color-line: var(--border-subtle);
   --color-line-strong: var(--border-strong);
 
-  /* Text */
   --color-primary: var(--text-primary);
   --color-muted: var(--text-muted);
   --color-subtle: var(--text-subtle);
 
-  /* Accent */
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-fg: var(--accent-fg);
@@ -59,7 +50,6 @@
   --color-btn-primary-hover: var(--btn-primary-bg-hover);
   --color-btn-primary-fg: var(--btn-primary-fg);
 
-  /* Status */
   --color-appr: var(--status-appr-bg);
   --color-appr-border: var(--status-appr-border);
   --color-appr-badge: var(--status-appr-badge-bg);
@@ -68,7 +58,6 @@
   --color-done: var(--status-done);
   --color-error: var(--status-error);
 
-  /* Diffs, user messages and code */
   --color-diff-add: var(--diff-add-bg);
   --color-diff-add-fg: var(--diff-add-fg);
   --color-diff-del: var(--diff-del-bg);
@@ -84,7 +73,6 @@
   --color-syn-type: var(--syn-type);
   --color-syn-num: var(--syn-num);
 
-  /* Fonts: font-ui and font-code */
   --font-ui: var(--font-sans);
   --font-code: var(--font-mono);
   --font-code--font-feature-settings: "liga" 0, "calt" 0;
@@ -92,10 +80,8 @@
   --default-mono-font-family: var(--font-mono);
   --default-mono-font-feature-settings: "liga" 0, "calt" 0;
 
-  /* Spacing: a 4px step, multiplied by the UI scale */
   --spacing: calc(4px * var(--ui-scale));
 
-  /* Type roles */
   --text-title: calc(15px * var(--ui-scale));
   --text-title--line-height: 1.35;
   --text-title--font-weight: 600;
@@ -114,7 +100,6 @@
   --text-micro--font-weight: 700;
   --text-micro--letter-spacing: 0.05em;
 
-  /* Motion */
   --default-transition-duration: var(--motion-fast);
   --default-transition-timing-function: ease-out;
 }
@@ -127,7 +112,6 @@
     background-color: var(--bg-canvas);
   }
 
-  /* The page default is the UI role. */
   body {
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
@@ -151,15 +135,10 @@
   isolation: isolate;
 }
 
-/* Mono text never uses ligatures. */
 .font-code {
   font-variant-ligatures: none;
 }
 
-/*
-  A floating layer: menus, select lists, tooltips and dialogs. It fades and scales in
-  and out on the state attributes Base UI sets.
-*/
 @utility floating-layer {
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-elevated);
@@ -182,7 +161,6 @@
   }
 }
 
-/* The command palette: 620px wide and 140px from the top, keeping 24px from every edge. */
 @utility palette-layer {
   --palette-top: min(140px, max(24px, 25dvh - 60px));
   top: var(--palette-top);
@@ -192,7 +170,6 @@
   max-height: calc(100dvh - var(--palette-top) - 24px);
 }
 
-/* The settings window: 1140 by 860, centred, keeping 24px from every edge. */
 @utility settings-layer {
   top: 50%;
   left: 50%;
@@ -201,10 +178,6 @@
   height: min(860px, 100dvh - 48px);
 }
 
-/*
-  In the desktop app, the empty parts of a top bar move the window. Its controls do not.
-  The attribute is set only when the desktop interface is present.
-*/
 [data-drag-region] {
   -webkit-app-region: drag;
 }
@@ -213,7 +186,6 @@
   -webkit-app-region: no-drag;
 }
 
-/* While a pane is dragged, the resize cursor shows everywhere and no text is selected. */
 :root[data-resizing="vertical"] * {
   cursor: col-resize !important;
   user-select: none;
@@ -227,7 +199,6 @@
 /*
   Base UI's inline style element for hiding native scrollbars is turned off by
   CSPProvider, because the content security policy allows no inline styles.
-  These are the same rules.
 */
 .base-ui-disable-scrollbar {
   scrollbar-width: none;

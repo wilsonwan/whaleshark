@@ -1,9 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
-  The bidirectional control and zero-width characters that could make text read as other text,
-  as ranges of code points.
-*/
 export const hiddenRanges = [
   [0x061c, 0x061c],
   [0x200b, 0x200f],

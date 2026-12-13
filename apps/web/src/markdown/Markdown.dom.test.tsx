@@ -114,7 +114,6 @@ describe("Markdown", () => {
       '<script>alert(1)</script> <img src=x onerror="alert(1)"> <b>bold</b>\n\n<div>\nblock\n</div>',
     );
     expect(root.querySelector("script, img, b")).toBeNull();
-    // The only element that is not a paragraph is the Markdown's own wrapper.
     expect([...root.querySelectorAll("*")].map((element) => element.tagName)).toEqual([
       "DIV",
       "P",

@@ -66,7 +66,6 @@ interface PendingRequest {
   resolve: (outcome: RequestOutcome) => void;
 }
 
-/** A `server` part as the web app sees it once read: the test drives states, events and replies. */
 export function fakeServer(
   initial: ServerState = { state: "connecting", ...onLocal },
   controlClones = false,
@@ -112,7 +111,6 @@ export function fakeServer(
     server,
     upload,
     requests,
-    /** Called on each "Try again". */
     retry,
     setState(next: ServerState) {
       state = next;
@@ -124,7 +122,6 @@ export function fakeServer(
     emit(event: ServerEventMessage) {
       for (const listener of eventListeners) listener(event);
     },
-    /** A `directory.changed` event. */
     changed(
       connection: number,
       epoch: string,
@@ -167,7 +164,6 @@ export function fakeServer(
 
 export type FakeServer = ReturnType<typeof fakeServer>;
 
-/** Lets the replies and events given so far reach the source. */
 export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export const agent = (id: string, name: string) => ({
@@ -199,7 +195,6 @@ export async function liveSource({
   return { fake, source };
 }
 
-/** Connects again to a server that started over, whose directory is a reset. */
 export async function restart(
   fake: FakeServer,
   entities: Entity[] = [],

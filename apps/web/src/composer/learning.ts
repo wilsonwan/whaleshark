@@ -155,7 +155,6 @@ export function learn(
   if (!fixes.length || !current()) return;
   const previous = pendingReads.get(source);
   const lists = Promise.all([read(source, null), read(source, target.project)]);
-  // Keep successful sends in order even when the second project replies first.
   const completed = Promise.all([previous, lists]).then(([, [personal, project]]) => {
     if (personal && project && current()) countFixes(target, fixes, personal, project, sentAt);
   });

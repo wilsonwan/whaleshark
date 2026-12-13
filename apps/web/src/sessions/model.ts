@@ -8,15 +8,13 @@ import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
 /*
-  Projects and sessions as the UI sees them, and the pure rules for where a session is shown
-  and in what order. Times are milliseconds since the epoch.
+  Times are milliseconds since the epoch.
 */
 
 export interface Project {
   machine: string;
   id: string;
   name: string;
-  /** The project's folder. */
   path: string;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
@@ -45,9 +43,7 @@ interface SessionFields {
   limitWait?: SessionEntity["data"]["limitWait"];
   schedule?: string;
   startedBy?: string | null;
-  /** The id of its project. */
   project: string;
-  /** The id of its agent. */
   agent: string;
   /** The agent's name from the agents list, or its id while the list has no name for it. */
   agentName: string;
@@ -55,7 +51,6 @@ interface SessionFields {
   mode: string | null;
   /** Empty while the session has no title yet. */
   title: string;
-  /** Whether there is something the user has not seen. */
   unread: boolean;
   pinnedAt: number | null;
   snoozedUntil: number | null;
@@ -139,7 +134,6 @@ const orders: Record<Section, (a: Session, b: Session) => number> = {
   archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(b, a),
 };
 
-/** Puts each session in its one list, each list in its order. */
 export function arrange(sessions: readonly Session[], now: number): Arranged {
   const arranged: Arranged = { "needs-you": [], sessions: [], snoozed: [], archived: [] };
   for (const session of sessions) arranged[sectionOf(session, now)].push(session);

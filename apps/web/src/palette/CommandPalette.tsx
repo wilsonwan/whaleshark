@@ -92,7 +92,6 @@ function ItemContent({ item }: { item: PaletteItem }) {
   );
 }
 
-/** Makes the source hold the archived sessions that match. They arrive in its state. */
 function useArchivedSearch(
   source: SessionSource,
   open: boolean,
@@ -115,9 +114,8 @@ interface Highlight {
 }
 
 /**
-  Keeps the highlight on its item while the items change under the same text, as when results
-  arrive. Base UI keeps the highlight at its index instead, and offers no way to set it: moving
-  the pointer over an item is the one way it takes, so the item is given that event.
+  Base UI keeps the highlight at its index instead, and offers no way to set it: moving the
+  pointer over an item is the one way it takes, so the item is given that event.
 */
 function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: string) {
   const wanted = useRef<Highlight>({ query, key: null });
@@ -152,7 +150,6 @@ export function CommandPalette() {
     if (palette && fileMode) input.current?.focus();
   }, [palette, fileMode]);
   const highlighted = useKeptHighlight(list, query);
-  // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
   const [sameStopTarget, setStopTarget] = useState<() => boolean>();
@@ -169,7 +166,6 @@ export function CommandPalette() {
     }
   }
   const groups: PaletteGroup[] = [];
-  // Sessions show only while the field has text, above the commands.
   const sessions = !fileMode && query.trim() ? matchingSessions(state, query, Date.now()) : [];
   if (sessions.length > 0) {
     groups.push({
@@ -214,7 +210,6 @@ export function CommandPalette() {
     } else {
       const id = item.session.id;
       openSession(source, item.session);
-      // A session opened from the palette takes focus in its composer.
       focusComposer(id);
       closePalette({ focus: () => composerOf(id) });
     }

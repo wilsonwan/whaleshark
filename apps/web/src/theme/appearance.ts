@@ -1,12 +1,5 @@
 import { useSyncExternalStore } from "react";
 
-/*
-  The one owner of the appearance: the colour mode, the font preset and the UI scale.
-  A choice is kept per client in local storage and applied as attributes on the document
-  root, which the token stylesheet reads. Nothing else changes, so no component re-renders
-  for it. Later code changes the appearance only through setAppearance.
-*/
-
 export const modes = ["system", "light", "dark"] as const;
 export const fontPresets = ["geist", "inter", "system"] as const;
 export const uiScales = ["compact", "default", "comfortable"] as const;
@@ -87,9 +80,7 @@ export function loadAppearance(): Appearance {
 function save(appearance: Appearance) {
   try {
     storage()?.setItem(storageKey, JSON.stringify(appearance));
-  } catch {
-    // Storage is full or blocked. The choice still applies for this run.
-  }
+  } catch {}
 }
 
 /** Writes the appearance to the document root. This is the only state it changes. */
@@ -133,7 +124,6 @@ export function subscribeAppearance(listener: () => void) {
   };
 }
 
-/** For the controls that change the appearance. Other components never need it. */
 export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribeAppearance, getAppearance, getAppearance);
 }

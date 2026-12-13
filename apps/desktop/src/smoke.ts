@@ -15,7 +15,6 @@ export function isLocalRequest(url: string) {
 }
 
 export interface SmokeOptions {
-  /** The folder the page adds as a project. */
   project: string;
   clientVersion?: string;
   label: string;
@@ -23,7 +22,6 @@ export interface SmokeOptions {
   pass: () => void;
 }
 
-/** Wires the main process's side of the smoke check. */
 export function installSmokeChecks(
   window: BrowserWindow,
   { project, clientVersion, label, fail, pass }: SmokeOptions,

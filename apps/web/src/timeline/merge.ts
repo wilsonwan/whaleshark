@@ -1,10 +1,9 @@
 import type { TimelineItem } from "./model";
 
 /*
-  How the UI holds a timeline it reads from pages and from the live stream. For each item it
-  keeps the version with the highest `rev`. It shows the items placed at or after the oldest
-  loaded page, in `seq` order. A version of an item older than that is held, and shows once
-  its page loads.
+  For each item it keeps the version with the highest `rev`. It shows the items placed at or
+  after the oldest loaded page, in `seq` order. A version of an item older than that is held,
+  and shows once its page loads.
 */
 
 export interface HeldTimeline {
@@ -14,9 +13,7 @@ export interface HeldTimeline {
   items: readonly TimelineItem[];
   /** Items placed at or after this `seq` are loaded. Infinity before the first page. */
   from: number;
-  /** Whether items older than the loaded pages exist. */
   hasOlder: boolean;
-  /** Whether the first page has arrived. */
   loaded: boolean;
 }
 
@@ -28,14 +25,12 @@ export const emptyTimeline: HeldTimeline = {
   loaded: false,
 };
 
-/** What a page says about the items before it. */
 export interface PageBounds {
   hasOlder: boolean;
 }
 
 const bySeq = (a: TimelineItem, b: TimelineItem) => a.seq - b.seq;
 
-/** The index of the first item placed at or after `seq`. */
 function lowerBound(items: readonly TimelineItem[], seq: number) {
   let low = 0;
   let high = items.length;
@@ -83,7 +78,6 @@ export function mergeTimeline(
     items = [...all.values()].filter((item) => item.seq >= from).sort(bySeq);
   } else {
     const next = [...held.items];
-    // The newest version of each changed item, once.
     const latest = new Map(changed.map((item) => [item.id, all.get(item.id)!]));
     for (const item of latest.values()) {
       if (item.seq < from) continue;

@@ -17,13 +17,6 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 
-/*
-  The `server` part of the desktop interface: the only way the page reaches the server. The
-  main process owns the socket. Everything that comes back through the bridge is checked here,
-  against the protocol package's schemas and the page's own, and anything malformed is a
-  failure, never data.
-*/
-
 export interface ServerApp {
   name: string;
   version: string;
@@ -59,7 +52,6 @@ export type RequestOutcome<M extends MethodName = MethodName> =
       reason: "not_connected" | "connection_lost" | "timeout" | "invalid";
     };
 
-/** An event from the server, or one the page could not read. */
 export type ServerEventMessage =
   | ({ kind: "event"; connection: number } & KnownEvent)
   | { kind: "invalid" };
@@ -98,7 +90,6 @@ export interface DesktopServer {
     bytes: Uint8Array,
     signal: AbortSignal,
   ): Promise<RequestOutcome<"attachments.upload">>;
-  /** Asks for an attempt now. */
   retry(): void;
   /** Calls the listener with each change of state. Returns an unsubscribe. */
   onStateChange(listener: (state: ServerState) => void): () => void;
@@ -109,7 +100,6 @@ export interface DesktopServer {
 
 export const localMachine = "local";
 
-/** The state that stands for one the page could not read. */
 export const unreadableState: MachineState = {
   state: "unavailable",
   message: "The desktop app reported a connection state that this page cannot read",
@@ -311,7 +301,6 @@ export function readOutcome<M extends MethodName>(method: M, value: unknown): Re
 }
 
 /**
-  Reads an event from the bridge, checking its data against the protocol's event table.
   Undefined for an event of a name the page does not know, which is ignored.
 */
 export function readEvent(value: unknown): ServerEventMessage | undefined {

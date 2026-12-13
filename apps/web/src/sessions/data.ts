@@ -30,13 +30,6 @@ import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
-/*
-  The one data interface the UI reads projects, sessions and timelines through. A source fills
-  it: the server source in the desktop app, and the mock source in a plain browser and in tests.
-  The UI never changes its own copy of the data. After an action it shows what the source
-  reports.
-*/
-
 export interface MachineSettings {
   agentSettingsAccess?: "default" | "widened";
   agentAnswerScope?: "started" | "any";
@@ -92,9 +85,7 @@ export interface ArchivedList {
   searchRevision?: number;
   /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
   sessions: readonly Session[];
-  /** Whether a page has been loaded since the last reset. */
   loaded: boolean;
-  /** Whether more archived sessions may follow the last one. */
   more: boolean;
   /** Whether more may follow but the list is at its most, so no more are loaded. */
   full: boolean;
@@ -137,14 +128,11 @@ export interface SourceState {
   archived: ArchivedList;
 }
 
-/** A change, as whole entities. */
 export interface SourceChange {
   mcp?: Directory | null;
   machines?: readonly SourceMachine[];
   retired?: readonly string[];
-  /** Projects added or changed. */
   projects: readonly Project[];
-  /** Sessions added or changed. */
   sessions: readonly Session[];
   removedProjects: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
@@ -155,7 +143,6 @@ export interface SourceChange {
   archived?: ArchivedList;
 }
 
-/** The row actions, named by the words a failure notice uses. */
 export type RowAction =
   | "pin"
   | "unpin"
@@ -167,13 +154,10 @@ export type RowAction =
   | "mark as read"
   | "mark as unread";
 
-/** Where the data comes from, and the state of its connection. */
 export type ConnectionStatus =
-  /** Sample data, with no server: the mock source. */
   | { source: "sample" }
   | {
       source: "server";
-      /** The state the main process reports. */
       state: ServerState;
       /** The machine's name, once the directory has given it. */
       machine: string | null;
@@ -249,7 +233,6 @@ export interface Agent {
   name: string;
   state: AgentState;
   version: string | null;
-  /** For any state but `ready`, what is wrong and what the user can do. */
   message: string | null;
   /** The modes it offers now, in ladder order. Null when the source does not say. */
   modes: readonly OfferedMode[] | null;
@@ -258,8 +241,8 @@ export interface Agent {
 }
 
 /**
-  How a send is delivered. With no turn running, each starts one. While a turn runs, `start`
-  fails as busy, `steer` hands the message to the running turn, and `queue` adds a follow-up.
+  With no turn running, each starts one. While a turn runs, `start` fails as busy, `steer` hands
+  the message to the running turn, and `queue` adds a follow-up.
 */
 export type Delivery = "start" | "steer" | "queue";
 
@@ -307,8 +290,8 @@ export interface StartRequest {
 }
 
 /**
-  How a start ended. `not-started` created no session. `not-sent` created the session but its
-  first message was not sent.
+  `not-started` created no session. `not-sent` created the session but its first message was not
+  sent.
 */
 export type StartOutcome =
   | { outcome: "started"; session: string; copied?: Copied }
@@ -362,14 +345,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
-  /** The state of the connection behind the data. */
   getConnection: () => ConnectionStatus;
   /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
   subscribeConnection: (listener: () => void) => () => void;
   subscribeNotifications(
     listener: (notification: Notification, first: boolean) => void,
   ): () => void;
-  /** Asks for a connection attempt now. */
   retryConnection: (...args: T) => void;
 
   /*
@@ -385,7 +366,6 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   wake: (id: string) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
-  /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;
   markUnread: (id: string) => Promise<Outcome<void>>;
   /**
@@ -435,18 +415,18 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setModel: (session: string, model: string | null, level: string | null) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
-  /** Stops the reply that is running. The mock source ignores it unless one is running. */
+  /** The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
   stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
   /**
-    Answers one of the session's open requests. Only a person answers a request, so only the UI
-    calls this, on the user's action. Fails with `requestClosedText` for a request that is no
-    longer open. The closed request reaches the UI through a change.
+    Only a person answers a request, so only the UI calls this, on the user's action. Fails with
+    `requestClosedText` for a request that is no longer open. The closed request reaches the UI
+    through a change.
   */
   answer: (session: string, request: string, answer: Answer) => Promise<Outcome<void>>;
   /** An open request of the session with its details. Fails when it is missing or closed. */
   requestDetails: (session: string, request: string) => Promise<Outcome<Request>>;
-  /** Switches the session's permission mode. The new mode reaches the UI through a change. */
+  /** The new mode reaches the UI through a change. */
   setMode: (session: string, mode: PermissionMode) => Promise<Outcome<void>>;
 
   listPages: (session: string) => Promise<Outcome<Page[]>>;
@@ -467,15 +447,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     The project actions. None changes the source's projects itself: a new or renamed project
     reaches the UI through a change, as every change does.
   */
-  /** Lists the folders inside a folder of the server's machine, for the folder browser. */
   listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
-  /** Adds a folder as a project. */
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
-  /** Changes a project's name. */
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
 
-  /** Changes the machine's default settings. The new values reach the UI through a change. */
+  /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
 
   usageReport: (
@@ -543,7 +520,6 @@ export function useSessionReference(id: string | null | undefined) {
   return { source, state };
 }
 
-/** The state of the connection behind the source's data. */
 export function useConnection(): ConnectionStatus {
   const source = useSource();
   return useSyncExternalStore(

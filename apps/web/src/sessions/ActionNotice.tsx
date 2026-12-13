@@ -14,7 +14,6 @@ const titleLimit = 60;
 const messageLimit = 300;
 
 export interface ActionFailure {
-  /** Which action, in the order they were asked. */
   key: number;
   action: RowAction;
   title: string;

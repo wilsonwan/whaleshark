@@ -35,7 +35,6 @@ export function showsHeader(previous: TimelineItem | undefined, item: AgentMessa
   return !previous || previous.kind !== "agent" || previous.author !== item.author;
 }
 
-/** A tool call drawn as a line, not as edit cards. */
 export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
   item?.kind === "tool" && item.tool.kind !== "edit";
 
@@ -161,7 +160,6 @@ function UnknownLine() {
   );
 }
 
-/** One item of the timeline. It is drawn again only when its version or its header changes. */
 export const TimelineEntry = memo(function TimelineEntry({
   item,
   header,
@@ -169,9 +167,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   now,
 }: {
   item: TimelineItem;
-  /** For an agent message, whether it shows its header. */
   header: boolean;
-  /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
@@ -229,14 +225,12 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
   }
   return (
-    // Items sit 16px apart, and consecutive lines 4px.
     <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
       {content}
     </div>
   );
 });
 
-/** Shown below the last item while the session is working. */
 export function WorkingIndicator({ hold, now }: { hold: SessionHold | null; now: number }) {
   return (
     <p className="flex items-center gap-1.5 text-meta text-muted wrap-anywhere">

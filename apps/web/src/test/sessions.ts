@@ -4,11 +4,6 @@ import type { ItemDraft } from "../sessions/mock";
 import type { Project, RequestKind, Session, SessionState } from "../sessions/model";
 import { requestOf } from "./requests";
 
-/*
-  Sessions and projects for tests, and a fixed clock. T0 is Wednesday 18 March 2026, 12:00,
-  local time.
-*/
-
 export const minute = 60_000;
 export const hour = 60 * minute;
 export const day = 24 * hour;

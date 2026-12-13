@@ -88,13 +88,6 @@ import {
 } from "./project-actions";
 import { sessionMatches } from "./search";
 
-/*
-  A source held in memory. It starts from a sample set and keeps its changes until the page
-  reloads. Nothing is stored. Tests make their own, and change entities in it to drive the UI.
-  A scripted agent answers each message the user sends. The folder browser lists a folder tree
-  held in memory, by the server's rules.
-*/
-
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** An item as the mock writes it. The mock gives it its sequence numbers. */
@@ -104,19 +97,17 @@ export type ItemDraft = DistributiveOmit<TimelineItem, "seq" | "rev">;
 export type ScriptItem = DistributiveOmit<ItemDraft, "time">;
 
 /**
-  A change to a tool call. A status other than running with no duration given takes the time
-  since the call was added.
+  A status other than running with no duration given takes the time since the call was added.
 */
 export interface ToolUpdate {
   id: string;
   status?: ToolStatus;
-  /** For a command only. */
   exitCode?: number | null;
   duration?: number | null;
 }
 
 /**
-  One timed step of a script. `delay` is the time after the step before it, in milliseconds.
+  `delay` is the time after the step before it, in milliseconds.
   `append` adds text to an agent message or thinking, or output to a tool call. `finish` ends
   the streaming of either, and `tool` changes a tool call. `ask` asks a person a request: the
   session needs the user, the request is added to the timeline, and the script waits for the
@@ -132,7 +123,6 @@ export type ScriptStep = { delay: number } & (
   | { ask: Request; after?: (record: ClosedRecord) => readonly ScriptStep[] }
 );
 
-/** Data that lists timed steps for one session. */
 export interface Script {
   session: string;
   steps: readonly ScriptStep[];
@@ -168,7 +158,6 @@ export interface MockSource extends SessionSource {
     repository: import("../git/source").PullRequestReading["repository"],
   ): void;
   setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
-  /** Removes entities by id. */
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
   /**
     Writes an item into a session's timeline as one row: a new item, or a new version of the
@@ -343,26 +332,20 @@ export function emptyFolderTree(): FolderTree {
   return { home: "/home/user", root: folder({ home: folder({ user: folder() }) }) };
 }
 
-/** The mock source shows sample data, and is connected to no server. */
 const sampleConnection: ConnectionStatus = { source: "sample" };
 
 /** The author of a reply when the session has no agent message. */
 export const defaultAuthor = { author: "Mock agent", model: null } as const;
 
-/** The delay of a page older than the first, so the loading state can be seen. */
 export const olderPageDelay = 300;
 
 interface StoredTimeline {
-  /** The last sequence number given. */
   last: number;
-  /** The latest version of each item, in `seq` order. */
   items: TimelineItem[];
-  /** Each item's index in `items`. */
   index: Map<string, number>;
   listeners: Set<TimelineListener>;
 }
 
-/** A tool call with text added to its output. A tool with no output field is left as it is. */
 function withOutput(call: ToolCall, text: string): ToolCall {
   const { tool } = call;
   if (tool.kind === "edit" || tool.kind === "read") return call;
@@ -382,11 +365,8 @@ function updateTool(call: ToolCall, update: ToolUpdate): ToolCall {
   return { ...call, tool, status, duration };
 }
 
-/** A script playing in a session. */
 interface Player {
-  /** Stops its timer, and drops what it waits for. */
   stop(): void;
-  /** Goes on after an answer, when it waits on that request. Returns whether it did. */
   resume(request: string, record: ClosedRecord): boolean;
 }
 
@@ -429,7 +409,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   };
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
-  /** The script each session plays. */
   const players = new Map<string, Player>();
   const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
@@ -439,9 +418,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   const compacting = new Map<string, number | null>();
   let queued = 0;
-  /** The number of messages sent so far, which keeps the ids of replies apart. */
   let sent = 0;
-  /** The number of projects added so far, which keeps their ids apart. */
   let added = 0;
   let started = 0;
   const folders = mockFolders(
@@ -449,10 +426,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     (realPath) => state.projects.find((project) => project.path === realPath)?.id,
   );
 
-  /**
-    Reports a change. A changed session that is archived and not given out stays in memory
-    unreported, unless `give` names it.
-  */
   function publish(change: Partial<SourceChange>, give: readonly string[] = []) {
     const shown: Session[] = [];
     for (const session of (change.sessions ?? []).map(named)) {
@@ -539,7 +512,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return { ...session, queue: { count: entries.length, version: session.queue.version + 1 } };
   }
 
-  /** Sets a session's state other than needs you, which clears its request. */
   function setState(id: string, next: Exclude<SessionState, "needs-you">) {
     const entry = find(id);
     if (!entry) return;
@@ -657,7 +629,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return position === undefined ? undefined : stored!.items[position];
   }
 
-  /** Asks a request: the request item is added open, and the session needs the user. */
   function ask(session: string, request: Request) {
     const { id, ...details } = request;
     const at = Date.now();
@@ -781,7 +752,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return () => player.stop();
   }
 
-  /** Who writes a reply in a session, a fresh prefix for its ids, and its project's folder. */
   function replyContext(session: string): ReplyContext {
     const items = timelines.get(session)?.items ?? [];
     const last = items.findLast((item) => item.kind === "agent" || item.kind === "agent-switch");
@@ -799,7 +769,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     };
   }
 
-  /** A prefix that no item id in the session starts with. */
   function freshPrefix(session: string) {
     const ids = [...(timelines.get(session)?.index.keys() ?? [])];
     let prefix: string;
@@ -1378,7 +1347,6 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (entry?.state !== "needs-you" || entry.request.id !== request || !item) {
       return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
     }
-    // The record never holds a secret's value, and nothing here keeps the answer.
     const record = closeRecord(item.details, given);
     if (!record) {
       return Promise.resolve(

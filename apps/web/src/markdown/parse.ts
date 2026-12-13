@@ -2,19 +2,16 @@ import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 
 /*
-  Markdown parsed into a small syntax tree, which the UI draws as React elements. It follows
-  CommonMark with the GitHub extensions for tables, strikethrough, task lists and autolinks.
-  Raw HTML stays text, and no HTML string is ever made.
+  It follows CommonMark with the GitHub extensions for tables, strikethrough, task lists and
+  autolinks. Raw HTML stays text, and no HTML string is ever made.
 */
 
 export type Inline =
   | { type: "text"; value: string }
   | { type: "break" }
-  /** A line ending inside a paragraph. */
   | { type: "softbreak" }
   | { type: "emphasis" | "strong" | "delete"; children: Inline[] }
   | { type: "code"; value: string }
-  /** A link to an address that may leave the app. */
   | { type: "link"; href: string; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
   | { type: "image"; href: string | null; text: string };
@@ -39,9 +36,8 @@ export type Block =
   | { type: "code"; lang: string | null; text: string; closed: boolean };
 
 const parser = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
-// GitHub links bare `www.` addresses. Other bare domains are turned back into text below.
+// GitHub links bare `www.` addresses.
 parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
-// Every address is parsed as a link. Which ones may leave the app is decided when drawing.
 parser.validateLink = () => true;
 
 const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
@@ -51,7 +47,6 @@ export function linkTarget(href: string): string | null {
   try {
     return allowedProtocols.has(new URL(href).protocol) ? href : null;
   } catch {
-    // A relative address, or no address at all.
     return null;
   }
 }
@@ -66,10 +61,8 @@ function attr(token: Token, name: string): string {
   return String(token.attrGet(name) ?? "");
 }
 
-/** Inline tokens to inline nodes. */
 function inlines(tokens: readonly Token[]): Inline[] {
   const root: Inline[] = [];
-  /** Open containers. Each one, once closed, hands its children to `done`. */
   const stack: Array<{ children: Inline[]; done: (children: Inline[]) => void }> = [];
   const push = (node: Inline) => {
     const list = stack.at(-1)?.children ?? root;
@@ -110,14 +103,13 @@ function inlines(tokens: readonly Token[]): Inline[] {
         break;
       case "link_open": {
         const href = attr(token, "href");
-        // A bare domain found by linkify stays text. GitHub links only `www.` and addresses.
+        // GitHub links only `www.` and addresses.
         const text = tokens[index + 1]?.content ?? "";
         const bare =
           token.markup === "linkify" &&
           !href.startsWith("mailto:") &&
           !/^(?:[a-z][a-z0-9+.-]*:|www\.)/i.test(text);
         const target = bare ? null : linkTarget(href);
-        // A link that may not leave the app is drawn as its text.
         open((children) =>
           target ? push({ type: "link", href: target, children }) : children.forEach(push),
         );
@@ -152,7 +144,6 @@ function alignOf(token: Token): Align {
 
 const fenceLine = /^[ \t>]*([`~]{3,})[ \t]*$/;
 
-/** Whether a fenced block's closing fence is in the source. */
 function fenceClosed(token: Token, lines: readonly string[]): boolean {
   const [start, end] = token.map ?? [0, 0];
   if (end - start < 2) return false;
@@ -167,7 +158,6 @@ interface Cursor {
   lines: readonly string[];
 }
 
-/** Block tokens to block nodes, up to the token that closes the container, which is consumed. */
 function blocks(cursor: Cursor, close: string | null): Block[] {
   const out: Block[] = [];
   while (cursor.index < cursor.tokens.length) {
@@ -176,7 +166,7 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
     switch (token.type) {
       case "paragraph_open": {
         const inline = cursor.tokens[cursor.index++]!;
-        cursor.index++; // paragraph_close
+        cursor.index++;
         out.push({
           type: "paragraph",
           tight: token.hidden,
@@ -228,7 +218,7 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
         out.push({ type: "code", lang: null, text: token.content, closed: true });
         break;
       default:
-        // html_block never appears with raw HTML off. Any other text stays text.
+        // html_block never appears with raw HTML off.
         if (token.content)
           out.push({
             type: "paragraph",
@@ -242,7 +232,6 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
 
 const taskMarker = /^\[([ xX])\](?=[ \t]|$)[ \t]?/;
 
-/** A list item whose first paragraph starts with `[ ]` or `[x]` is a task. */
 function taskItem(children: Block[]): ListItem {
   const first = children[0];
   const text = first?.type === "paragraph" ? first.children[0] : undefined;
@@ -284,7 +273,6 @@ function table(cursor: Cursor): Block {
   return { type: "table", align, head, rows };
 }
 
-/** Parses Markdown into blocks. */
 export function parseMarkdown(text: string): Block[] {
   const tokens = parser.parse(text, {});
   // The parser reads any line ending as a new line, and so do the fence checks.

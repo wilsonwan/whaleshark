@@ -122,7 +122,6 @@ afterEach(async () => {
   await remove();
 });
 
-/** What the process does as it exits, for the listeners the app added. */
 function endProcess() {
   for (const listener of exitListeners()) if (!before.has(listener)) listener(0);
 }

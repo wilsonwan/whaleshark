@@ -6,7 +6,6 @@ import { agentItem, turnEndItem, userItem, version } from "../test/timeline";
 import { announcements, openFeed } from "./feed";
 import type { TimelineItem, TimelinePage } from "./model";
 
-/** Frames that run only when the test says so. */
 function manualFrames() {
   const pending: Array<() => void> = [];
   return {
@@ -38,7 +37,6 @@ describe("a feed", () => {
       },
       fetchTimeline: (id, before) => {
         order.push("fetch");
-        // A row written after the subscription began, before the page is read.
         written = source.write("a", {
           id: "a1",
           kind: "agent",

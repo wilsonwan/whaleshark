@@ -4,8 +4,6 @@ import {
 } from "../../../../packages/ssh-identity/windows";
 import type { EntryField, MachineEntryInput } from "./interface";
 
-// The desktop app's `checkEntry` has the same rules and messages.
-
 export const maxEntries = 32;
 export const maxNameCharacters = 64;
 export const maxHostBytes = 253;

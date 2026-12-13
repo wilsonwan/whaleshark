@@ -168,11 +168,6 @@ function MachineRow({
 
 type DialogState = { kind: "add" } | { kind: "edit" | "remove"; id: string };
 
-/**
-  The connections: in the desktop app, a row for each machine, with its state and what is known
-  about it, and the dialog that adds a connection. In a plain browser, a note that the window
-  shows sample data.
-*/
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
   const source = useSource();

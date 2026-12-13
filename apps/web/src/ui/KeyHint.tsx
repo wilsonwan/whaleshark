@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { cx } from "./classes";
 
-/** A keyboard shortcut. Monospaced at the Micro size, without its weight or case. */
 export function KeyHint({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <kbd

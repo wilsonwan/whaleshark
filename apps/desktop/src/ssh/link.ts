@@ -27,7 +27,6 @@ export interface SshLinkOptions {
   log: (line: string) => void;
   random?: () => number;
   nextConnection?: () => number;
-  /** Tests only, such as `-F <config>`. */
   extraArgs?: readonly string[];
   spawn?: Spawn;
   home?: string;

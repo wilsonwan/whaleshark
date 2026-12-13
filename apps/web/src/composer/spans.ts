@@ -43,7 +43,6 @@ export function editSpans(spans: readonly Span[], before: string, after: string)
     newEnd--;
   }
   if (start === newEnd) {
-    // A deletion between identical copies can match more than one range.
     let earliest = start;
     while (earliest > 0 && before[oldEnd - start + earliest - 1] === after[earliest - 1])
       earliest--;
@@ -91,7 +90,7 @@ function close(heard: string, fixed: string) {
   return row[b.length]! * 2 <= Math.max(a.length, b.length);
 }
 
-// Word offsets are in NFC. Count decomposed units to recover the exact input at each boundary.
+// Word offsets are in NFC.
 function typedSpelling(text: string, normalized: string, start: number, length: number) {
   const from = normalized.slice(0, start).normalize("NFD").length;
   const to = from + normalized.slice(start, start + length).normalize("NFD").length;
@@ -121,7 +120,6 @@ function compare(original: string, edited: string, fixes: Fix[]) {
   }
   if (i === a.length || j === b.length) return;
 
-  // Align unchanged words within one bounded piece. Gaps between matches are replacements.
   const stride = b.length - j + 1;
   const offset = i;
   const cell = (x: number, y: number) => (x - offset) * stride + y - offset;

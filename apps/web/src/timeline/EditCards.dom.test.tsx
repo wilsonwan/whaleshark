@@ -126,7 +126,6 @@ describe("edit cards", () => {
     const rename = cards(container)[4]!;
     expect(rename.children).toHaveLength(1);
     expect(rename.querySelector("button")).toBeNull();
-    // Named once, by words only a screen reader reads.
     expect(rename.querySelector(".sr-only")!.textContent).toBe(
       "Renamed docs/a.md to docs/b.md, done",
     );

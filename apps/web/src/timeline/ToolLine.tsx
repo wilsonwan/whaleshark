@@ -16,7 +16,6 @@ import {
   type ToolDetails,
 } from "./tools";
 
-/** A tool call drawn as a tool line: every tool kind but an edit. */
 export type LineCall = ToolCall & { tool: Exclude<Tool, { kind: "edit" }> };
 
 const icons: Record<ToolStatus, React.ReactNode> = {
@@ -27,7 +26,6 @@ const icons: Record<ToolStatus, React.ReactNode> = {
   cancelled: <CircleMinus data-status="cancelled" className="text-muted" />,
 };
 
-/** A tool call's status as an icon. With reduced motion the spinner does not turn. */
 export function StatusIcon({ status }: { status: ToolStatus }) {
   return (
     <span
@@ -39,7 +37,6 @@ export function StatusIcon({ status }: { status: ToolStatus }) {
   );
 }
 
-/** "Declined" or "Cancelled", for a call that never finished. */
 export function EndedWord({ status }: { status: ToolStatus }) {
   const word = endedWords[status];
   return word ? <span className="text-muted">{word}</span> : null;
@@ -49,11 +46,6 @@ const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 const intentWindow = 250;
 
-/**
-  A tool line's details: its input, then its output. The box follows the end of growing output
-  as the timeline does, for as long as the user has not scrolled it up. Its own scrolling is
-  kept from the timeline, so scrolling inside the box does not stop the timeline following.
-*/
 function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(follow);
@@ -149,7 +141,6 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
   );
 }
 
-/** What a tool line shows at its right end. */
 function LineEnd({ call }: { call: LineCall }) {
   const parts = toolLineEnd(call);
   if (parts.length === 0) return null;
@@ -170,10 +161,6 @@ function LineEnd({ call }: { call: LineCall }) {
   );
 }
 
-/**
-  A tool call as one line: a status icon, a verb, the subject and details at the right end. A
-  line with input or output to show is a disclosure button that opens them below it.
-*/
 export function ToolLine({ call }: { call: LineCall }) {
   const { tool, status } = call;
   const details = useMemo(() => toolDetails(tool), [tool]);
@@ -208,8 +195,6 @@ export function ToolLine({ call }: { call: LineCall }) {
   const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
 
   return (
-    // Wider than the column by the row's padding, so the icon lines up with messages.
-    // The line is named once: by its button, or by words only a screen reader reads.
     <article className="-mx-1.5 min-w-0">
       {details ? (
         <>

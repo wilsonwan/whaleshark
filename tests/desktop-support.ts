@@ -10,12 +10,6 @@ import { readDesktop } from "../apps/web/src/desktop/desktop";
 import type { RequestOutcome } from "../apps/web/src/desktop/server";
 import { createServerSource } from "../apps/web/src/sessions/server-source";
 
-/*
-  The desktop app against a real server, with no Electron: the main process's connection code on
-  the real socket, and the web app's server source on it through an in-memory stand-in for the
-  bridge that passes the same plain data the preload passes.
-*/
-
 const plain = <T>(value: T): T => structuredClone(value);
 
 export function pageBridge(connection: MachineServers | ServerConnection, machines?: Machines) {

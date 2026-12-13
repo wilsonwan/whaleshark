@@ -178,9 +178,7 @@ export function processesWith(text: string): number[] {
       const line = readFileSync(`/proc/${name}/cmdline`, "utf8");
       const environ = readFileSync(`/proc/${name}/environ`, "utf8");
       if (line.includes(text) || environ.includes(text)) found.push(Number(name));
-    } catch {
-      // Gone, or not ours to read.
-    }
+    } catch {}
   }
   return found;
 }

@@ -64,7 +64,6 @@ describe("shortcuts", () => {
     const { user } = renderApp();
     await user.keyboard(palette);
     await screen.findByRole("dialog", { name: "Command palette" });
-    // The palette command is not available while the palette is open.
     expect(press("k").defaultPrevented).toBe(true);
   });
 

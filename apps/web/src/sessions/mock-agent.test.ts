@@ -29,13 +29,11 @@ function setUp(
   return { source, entry, timeline };
 }
 
-/** Plays every timer, so a script runs until it ends or waits on a request. */
 const playOut = () => vi.runAllTimersAsync();
 
 const kinds = (items: readonly TimelineItem[]) => items.map((item) => item.kind);
 const last = <T>(list: readonly T[]) => list.at(-1)!;
 
-/** Sends a message to an idle session and plays the reply until it ends or asks. */
 async function reply(text: string, sessions?: Session[]) {
   const context = setUp(sessions);
   await context.source.send("a", text, "start");
@@ -153,7 +151,6 @@ describe("stop", () => {
     expect(items[2]).toMatchObject({ status: "cancelled" });
     expect(items[3]).toMatchObject({ outcome: "stopped" });
     expect(entry()?.state).toBe("stopped");
-    // The script plays no more.
     await playOut();
     expect(entry()?.state).toBe("stopped");
     expect(await timeline()).toHaveLength(4);

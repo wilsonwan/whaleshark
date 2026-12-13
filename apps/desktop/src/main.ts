@@ -212,7 +212,6 @@ app.on("will-quit", () => {
 });
 process.on("exit", killRunningSsh);
 
-/** The data folder from the command line. A switch with no path ends the app with code 2. */
 function dataDirOrQuit(): string {
   try {
     return dataDirFromArgs(process.argv, process.cwd(), home);

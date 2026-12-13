@@ -70,7 +70,6 @@ interface Receiver {
   wait(state: string, issuer: string): Promise<Return | undefined>;
 }
 
-// Count the whole request on the wire, including whitespace and CRLF, before parsing it.
 export function listen(signal: AbortSignal): Promise<Receiver> {
   return new Promise((resolve, reject) => {
     const sockets = new Set<Socket>();

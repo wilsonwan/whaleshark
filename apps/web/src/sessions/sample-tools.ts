@@ -2,11 +2,6 @@ import type { FileChange, Hunk } from "../diff/model";
 import type { Tool, ToolStatus } from "../timeline/model";
 import type { ItemDraft, ScriptItem } from "./mock";
 
-/*
-  Tool calls for the sample set's timelines and scripts.
-*/
-
-/** A tool call as the sample set writes it. */
 export function toolCall(
   id: string,
   time: number,
@@ -17,7 +12,6 @@ export function toolCall(
   return { id, kind: "tool", tool, status, duration, time };
 }
 
-/** A tool call as a script adds it, running. */
 export function runningTool(id: string, tool: Tool): ScriptItem {
   return { id, kind: "tool", tool, status: "running", duration: null };
 }
@@ -37,7 +31,6 @@ export function hunk(oldStart: number, newStart: number, lines: readonly string[
   };
 }
 
-/** A file added with the given lines. */
 export function addedFile(path: string, lines: readonly string[]): FileChange {
   return {
     change: "added",
@@ -61,7 +54,6 @@ const green = (text: string) => `${esc}[32m${text}${esc}[39m`;
 const dim = (text: string) => `${esc}[2m${text}${esc}[22m`;
 const bold = (text: string) => `${esc}[1m${text}${esc}[22m`;
 
-/** A test run's output, with terminal colour codes. */
 export const colouredTestOutput = [
   `${esc}[?25l${bold(" RUN ")} ${dim("v5.1.2")} /home/dev/whaleshark/packages/ssh`,
   "",
@@ -75,7 +67,6 @@ export const colouredTestOutput = [
   `${esc}[?25h`,
 ].join("\n");
 
-/** A build log longer than a tool line shows. */
 export function longBuildOutput(lines = 2600): string {
   const out: string[] = ["> @whaleshark/desktop@0.0.1 build", "> vp build", ""];
   for (let index = 1; out.length < lines - 3; index++) {
@@ -87,7 +78,6 @@ export function longBuildOutput(lines = 2600): string {
   return out.join("\n");
 }
 
-/** A progress bar drawn with carriage returns and backspaces, then a last line. */
 export function progressOutput(): string {
   let out = "Writing lines\n";
   for (let percent = 0; percent <= 60; percent += 10) {
@@ -98,7 +88,6 @@ export function progressOutput(): string {
   return out;
 }
 
-/** The lines of a lockfile, for an added file of more than 2,000 lines. */
 export function lockfileLines(count = 3240): string[] {
   const lines = ["lockfileVersion: '9.0'", "", "packages:", ""];
   for (let index = 0; lines.length < count; index++) {
@@ -113,7 +102,6 @@ export function lockfileLines(count = 3240): string[] {
   return lines.slice(0, count);
 }
 
-/** A change of more than 20 lines to a file in a known language. */
 export function sidebarChange(): FileChange {
   const removed = [
     "export function SessionLists({ sessions }: { sessions: readonly Session[] }) {",
@@ -176,7 +164,6 @@ export function sidebarChange(): FileChange {
   };
 }
 
-/** The edit of several files in the SSH tunnel session. */
 export const tunnelEdit: Tool = {
   kind: "edit",
   changes: [
@@ -284,7 +271,6 @@ export const tunnelEdit: Tool = {
   ],
 };
 
-/** The edit the working sessions' script plays. */
 export const scriptedEdit: Tool = {
   kind: "edit",
   changes: [

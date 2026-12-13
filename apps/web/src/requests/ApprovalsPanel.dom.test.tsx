@@ -15,7 +15,6 @@ import type { Outcome } from "../sessions/project-actions";
 import { hiddenRanges } from "../ui/Revealed";
 import { approvalChoices, requestClosedText, type Request } from "./model";
 
-/** An agent that answers nothing, so a test decides what the session does next. */
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
 const requests = new WeakMap<Session, Request>();
@@ -61,7 +60,6 @@ const buttonNames = (element: HTMLElement) =>
     .getAllByRole("button")
     .map((button) => button.textContent);
 
-/** Makes the source's answer wait until the test lets it go. */
 function holdAnswers(source: ReturnType<typeof start>["source"]) {
   const real = source.answer.bind(source);
   const held: Array<() => Promise<void>> = [];
@@ -708,7 +706,6 @@ describe("answering", () => {
     }
     expect(choices[0]!.querySelector("[data-spinner]")).not.toBeNull();
     expect(choices[1]!.querySelector("[data-spinner]")).toBeNull();
-    // The panel stays until the source reports the request gone.
     expect(queryPanel()).not.toBeNull();
     await release();
     expect(queryPanel()).toBeNull();

@@ -7,8 +7,7 @@
   missing, so it holds whether zod has loaded yet or not, as long as it comes before the first
   schema is built. main.tsx imports this module before anything else.
 
-  The global is not in zod's type declarations. Zod is pinned to an exact version, and the smoke
-  check fails on the policy violation if this stops working.
+  The global is not in zod's type declarations.
 */
 const holder = globalThis as { __zod_globalConfig?: Record<string, unknown> };
 holder.__zod_globalConfig ??= {};

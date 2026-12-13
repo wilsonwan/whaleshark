@@ -35,14 +35,11 @@ export interface AnchoredMenuProps {
   open: boolean;
   /** Called when the menu asks to close: on Escape, a click outside or a chosen item. */
   onClose: () => void;
-  /** What the menu sits against: an element, or a point such as the pointer. */
   anchor: Element | { getBoundingClientRect: () => DOMRect } | null;
-  /** Where focus goes when the menu closes. */
   finalFocus: () => HTMLElement | boolean;
   children: ReactNode;
 }
 
-/** A menu with no trigger of its own, opened against an anchor, as on right-click. */
 export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: AnchoredMenuProps) {
   return (
     <BaseMenu.Root
@@ -98,7 +95,6 @@ function ItemBody({
 
 export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "children"> {
   icon?: ReactNode;
-  /** A keyboard shortcut shown at the end of the item. */
   hint?: string;
   children: ReactNode;
 }
@@ -153,7 +149,6 @@ export function MenuSeparator() {
   return <BaseMenu.Separator className="-mx-1 my-1 h-px bg-line" />;
 }
 
-/** An item that opens a nested menu. */
 export function MenuSubmenu({
   label,
   icon,

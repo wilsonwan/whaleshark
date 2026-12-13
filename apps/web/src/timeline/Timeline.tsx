@@ -22,13 +22,10 @@ import { isLine, isTurnPart, showsHeader, TimelineEntry, WorkingIndicator } from
 import type { SubagentItem, TimelineItem } from "./model";
 import { emptyTimeline } from "./merge";
 
-/** How long after a wheel, key or touch a scroll counts as the user's own. */
 const intentWindow = 250;
 
-/** How many announcements the live region keeps, so the same words can be said again. */
 const announcementsKept = 3;
 
-/** Reads the open session's timeline through a feed, for as long as the view shows it. */
 function useFeed(session: string) {
   const source = useSource();
   const [held, setHeld] = useState<{
@@ -105,16 +102,11 @@ function useToday() {
   return today;
 }
 
-/**
-  The part of an item that holds its text. An agent message's header can come or go when the
-  item before it loads, so what the user reads is kept in place by its text, not its top.
-*/
 const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-body]") ?? entry;
 
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-/** Each item with how it is drawn after the items before it. */
 function drawnItems(items: readonly TimelineItem[]) {
   let speaker: TimelineItem | undefined;
   return items.map((item, index) => {
@@ -125,13 +117,11 @@ function drawnItems(items: readonly TimelineItem[]) {
   });
 }
 
-/** What the session view can ask of its timeline. */
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
 }
 
-/** The open session's conversation. It fills the session view's body and scrolls on its own. */
 export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
   const { view, feed, said, loadOlder } = useFeed(session.id);
   const stop = useSubagentStop(session, feed, view.reloads);
@@ -141,7 +131,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
-  /** The scroller, once drawn, for parts that need to know what is on screen. */
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -150,11 +139,9 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
-  /** The newest item's `seq` when following stopped. */
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = items.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
-  /** The first item on screen and its distance from the top of the view. */
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
   const lastTop = useRef(0);
   const intentUntil = useRef(0);
@@ -196,7 +183,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (fromTop > -element.clientHeight) loadOlder();
   }, [loadOlder]);
 
-  /** Scrolls so the anchor is where it was taken. */
   const restoreAnchor = useCallback((element: HTMLElement) => {
     if (!anchor.current) return;
     const { seq, offset } = anchor.current;
@@ -207,7 +193,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
   }, []);
 
-  /** After any change of size: keep the end in view, or keep what the user reads in place. */
   const settle = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -215,7 +200,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       element.scrollTop = element.scrollHeight;
     } else if (element.scrollTop !== lastTop.current) {
       // The view scrolled since the anchor was taken, and its scroll event has not run yet.
-      // Where the user scrolled to is what they read, so the anchor is taken again there.
       recordAnchor();
     } else {
       restoreAnchor(element);
@@ -225,10 +209,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     loadIfNearTop();
   }, [recordAnchor, restoreAnchor, loadIfNearTop]);
 
-  /**
-    Opens or closes something in an item, such as a tool line's details, keeping what is above
-    it in place. When following, the end is kept in view only while that moves nothing.
-  */
   const keepInPlace = useCallback(
     (change: () => void) => {
       const element = scroller.current;
@@ -266,10 +246,8 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     observer.observe(element);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
-    // The column is a new element whenever the session stops or starts being empty.
   }, [settle, empty]);
 
-  // The user's own scrolling: the wheel, the scrollbar, a touch or a key.
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;

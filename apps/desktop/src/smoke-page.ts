@@ -1,35 +1,9 @@
-/*
-  The smoke check's side in the page. It runs in the preload's isolated world, in an app
-  connected to a real server on a temporary data folder. It rejects when the shell does not
-  render with its window controls, a bundled font does not load, the canvas does not follow the
-  system colour scheme, or the Connections button does not reach "Connected to" a machine name.
-  Then it starts the smoke run's `smoke-session` project's first session through the New session
-  view with the model "Fake large" at the thinking level "High", and rejects unless the reply
-  names both. It sends `steps`, steers it with "left" and rejects unless a "Steering:" row shows,
-  the message and its "Steered: left" reply follow, and the row goes. It follows the session
-  through the default turn. It renames the session with F2, pins it, archives it and finds it in
-  the Archived drawer with the count 1, and unarchives it, from the row menu. It follows the
-  session through an approval and the mode switch. It sends `slow`, queues `default`
-  with Alt+Enter, stops the reply, and rejects unless the "Follow-up:" row and the waiting line
-  show and Send now runs `default`. It opens the context meter, presses Compact and rejects
-  unless a "Compacted the conversation" line shows. It opens the Add project dialog from the
-  sidebar, types the path of the smoke run's `smoke-project` folder, adds it, and rejects unless
-  the Projects page then shows a row named `smoke-project`. It opens the Dictation page of the
-  settings window and rejects unless it lists the server's models. Last, it saves a connection,
-  which the run's stand-in `ssh` answers, and rejects unless the picker and the sidebar show that
-  machine and then this computer again. The preload fails the run on any content security policy
-  violation, which is the check that none of this caused one.
-*/
-
 export interface SmokeChannel {
   step: (name: string) => void;
-  /** Asks the main process to switch the system colour scheme. */
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
-  /** The path of the folder to add as a project. */
   projectFolder(): Promise<string>;
 }
 
-/** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
 export const smokeSessionName = "smoke-session";
@@ -45,7 +19,6 @@ const sessionRowLabel = new RegExp(
   `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
-/** The canvas colour the app must show in each system scheme. */
 export const expectedCanvas = {
   light: "rgb(255, 255, 255)",
   dark: "rgb(16, 18, 22)",
@@ -53,7 +26,6 @@ export const expectedCanvas = {
 
 export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 
-/** A session row from the web app's sample set, which the desktop app must not show. */
 export const sampleRowTitle = "Release checklist v0.0.1";
 
 function until(
@@ -101,7 +73,6 @@ export function waitForEmptyDownloads(read: () => string[]) {
   );
 }
 
-/** The shell's parts the smoke check waits for. */
 export function shellRendered(root: ParentNode, client = false) {
   const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
   return (
@@ -123,7 +94,6 @@ export function connectionText(root: ParentNode): string | null {
   return label ? label.slice("Connections: ".length) : null;
 }
 
-/** Whether the Connections button says it is connected to a machine by name. */
 export function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
 }
@@ -143,7 +113,6 @@ export function pickerText(root: ParentNode, label: "Project" | "Agent"): string
 
 export type View = "new-session" | "session";
 
-/** A picker of the agent line, or of the New session view's row, by its label. */
 export function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(
     `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="${label}"]`,
@@ -331,7 +300,6 @@ export function stopButton(root: ParentNode): HTMLButtonElement | null {
 
 const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
 
-/** What the fake agent's `model` script says when the session runs "Fake large" at "High". */
 export const modelReply = "Running the model fake-large at the thinking level high.";
 
 /** The first row of the queue list above the composer whose text starts with the label. */
@@ -346,13 +314,11 @@ export function queueRowCount(root: ParentNode): number {
   return root.querySelectorAll(`${sessionViewSelector} ul[aria-label="Queued messages"] li`).length;
 }
 
-/** The line above the queue that says queued messages wait for a reply to finish. */
 export function waitingLineShown(root: ParentNode): boolean {
   const lines = root.querySelectorAll<HTMLElement>(`${sessionViewSelector} p`);
   return [...lines].some((line) => line.textContent?.startsWith("Queued messages wait."));
 }
 
-/** The button of a queue row with this name, if the row has it. */
 export function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
   return row.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 }
@@ -370,7 +336,6 @@ export function agentReplyShown(root: ParentNode, text: string): boolean {
   );
 }
 
-/** The context meter, once the session's agent offers it. */
 export function contextMeter(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     `${sessionViewSelector} button[aria-label^="Context: "]`,
@@ -383,7 +348,6 @@ export function contextPercentShown(root: ParentNode): string | null {
   return name ? (/^Context: (\d+%) used$/.exec(name)?.[1] ?? null) : null;
 }
 
-/** The meter's open popover. */
 export function contextPopover(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>('[role="dialog"][aria-label="Context"]');
 }
@@ -393,7 +357,6 @@ export function popoverButton(popover: ParentNode, name: string): HTMLButtonElem
   return [...buttons].find((button) => button.textContent === name) ?? null;
 }
 
-/** Whether the popover says how much of the context is used, as a percentage. */
 export function popoverPercentShown(popover: ParentNode): boolean {
   return [...popover.querySelectorAll("p")].some((line) =>
     /^\d+% of the context used$/.test(line.textContent ?? ""),
@@ -405,7 +368,6 @@ export function compactionShown(root: ParentNode, words: string): boolean {
   return conversationParts(root, "[data-words]").some((line) => line.textContent === words);
 }
 
-/** The open dialog whose title is the given text, if any. */
 export function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
   for (const dialog of root.querySelectorAll<HTMLElement>('[role="dialog"]')) {
     const label = dialog.getAttribute("aria-labelledby");
@@ -415,14 +377,12 @@ export function dialogTitled(root: ParentNode, title: string): HTMLElement | nul
   return null;
 }
 
-/** The sidebar's Add project button, if it shows. */
 export function addProjectButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     'aside[aria-label="Sidebar"] button[aria-label="Add project"]',
   );
 }
 
-/** The Add project dialog's own Add project button, if the dialog is open. */
 export function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
   return (
     [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -431,7 +391,6 @@ export function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
   );
 }
 
-/** Whether the settings window shows the Projects page with a row of the given name. */
 export function projectRowShown(root: ParentNode, name: string): boolean {
   const page = dialogTitled(root, "Projects");
   if (!page) return false;
@@ -675,8 +634,8 @@ async function checkMachines(packaged: boolean) {
 }
 
 /**
-  Types text into a field of the page. The check runs in the preload's isolated world, so the
-  page's own handlers see the change as they see typing: an input event on a new value.
+  The check runs in the preload's isolated world, so the page's own handlers see the change as
+  they see typing: an input event on a new value.
 */
 function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
   field.focus();
@@ -684,7 +643,6 @@ function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** Presses Enter in a field, with Alt held when `alt` is true. */
 function pressEnter(field: HTMLInputElement | HTMLTextAreaElement, alt: boolean) {
   field.focus();
   field.dispatchEvent(
@@ -692,7 +650,6 @@ function pressEnter(field: HTMLInputElement | HTMLTextAreaElement, alt: boolean)
   );
 }
 
-/** Adds the smoke run's folder as a project through the Add project dialog. */
 export async function checkAddProject(channel: SmokeChannel) {
   const folder = await channel.projectFolder();
   if (!folder.endsWith(`/${smokeProjectName}`)) {
@@ -758,7 +715,6 @@ async function chooseMode(view: View, label: string) {
   );
 }
 
-/** Chooses an option of a picker of a view once the picker has listed its options. */
 async function choosePicker(view: View, picker: string, label: string) {
   await until(
     () => viewPickerText(document, view, picker) !== null,
@@ -791,12 +747,10 @@ async function sendFromComposer(text: string) {
   sendButton(document)!.click();
 }
 
-/** Waits for the smoke session to be done, after a reply that leaves it so. */
 async function untilDone(what: string) {
   await until(() => smokeSessionState(document) === "Done", what, turnTimeoutMs);
 }
 
-/** Starts the session with the model "Fake large" at the level "High", and checks the reply. */
 async function checkModelStart() {
   await choosePicker("new-session", "Model", "Fake large");
   await choosePicker("new-session", "Thinking", "High");
@@ -811,7 +765,6 @@ async function checkModelStart() {
   );
 }
 
-/** Steers `steps` with "left", and checks the row, the message, the reply and the row going. */
 function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: number) {
   return new Promise<void>((resolve, reject) => {
     const check = () => {
@@ -981,7 +934,7 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   await Promise.resolve();
   const pending = field();
   if (!pending?.disabled) throw new Error("Expected a pending secret answer");
-  // Chromium only runs editing commands on an enabled field. Try them before the reply arrives.
+  // Chromium only runs editing commands on an enabled field.
   pending.disabled = false;
   pending.focus();
   document.execCommand("undo");
@@ -1061,7 +1014,6 @@ async function checkSteering() {
   await untilDone("the steps to end");
 }
 
-/** Queues `default` behind `slow`, stops, and sends the queued message now. */
 async function checkQueue() {
   const defaults = userMessageCount(document, "default");
   await sendFromComposer("slow");
@@ -1087,7 +1039,6 @@ async function checkQueue() {
   await untilDone("the queued `default` turn to end");
 }
 
-/** Opens the context meter, checks its percentage, and compacts. */
 async function checkCompaction() {
   await until(
     () => contextPercentShown(document) !== null,
@@ -1349,7 +1300,6 @@ export async function checkSession(step: SmokeChannel["step"]) {
     () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
     turnTimeoutMs,
   );
-  // The fake waits for tool discovery once per process. Archiving closes this agent.
   step("Decline secret");
   await checkSecretAnswer("Decline");
   step("Session list");
@@ -1428,7 +1378,6 @@ function instanceBadge() {
 }
 
 export async function checkShell(channel: SmokeChannel, packaged = false, clientVersion?: string) {
-  // The window controls show only when the web app accepts the preload's desktop interface.
   await until(
     () => shellRendered(document, clientVersion !== undefined),
     "the shell and its window controls to render",

@@ -128,7 +128,6 @@ describe("settings window", () => {
     const hints = [...group.querySelectorAll("kbd")].map((hint) => hint.textContent);
     expect(hints).toEqual(withShortcut.map((command) => command.shortcut));
     for (const command of withShortcut) {
-      // The row is the nearest element around the title that holds a key hint.
       let row: HTMLElement | null = within(group).getByText(command.title);
       while (row && !row.querySelector("kbd")) row = row.parentElement;
       expect(row?.querySelector("kbd")?.textContent).toBe(command.shortcut);

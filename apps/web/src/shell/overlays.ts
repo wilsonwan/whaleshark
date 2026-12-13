@@ -4,9 +4,8 @@ import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
 
 /*
-  The layers that open over the window: the command palette, the settings window and the Add
-  project dialog. At most one is open. Each remembers the element that had focus before it opened, so
-  focus goes back there when it closes, even when the palette hands over to settings.
+  At most one is open. Each remembers the element that had focus before it opened, so focus goes
+  back there when it closes, even when the palette hands over to settings.
 */
 
 export type SettingsPage =
@@ -22,7 +21,6 @@ export type SettingsPage =
   | "mcp"
   | "agents";
 
-/** Where the Add project dialog was opened from: the Projects page, or anywhere else. */
 export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
@@ -33,7 +31,6 @@ export interface Overlays {
   cloneReview?: { source: SessionSource; input: CloneInput };
   palette: boolean;
   fileMode: boolean;
-  /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
@@ -175,7 +172,6 @@ export function openAddProject(from: AddProjectFrom = "elsewhere", machine?: str
   publish({ ...closed, addProject: from, addMachine: machine, addOpening: ++opening });
 }
 
-/** Closes the Add project dialog with nothing added. */
 export function closeAddProject() {
   if (current.addProject === null) return;
   publish(
@@ -191,7 +187,6 @@ export function showAddedProject(id: string, source: SessionSource) {
   publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
-/** Called once the Projects page has brought the project into view. */
 export function revealed() {
   if (current.reveal !== null) publish({ ...current, reveal: null, revealSource: undefined });
 }
@@ -206,7 +201,6 @@ export function focusAfterClose(): HTMLElement | boolean {
   return returnFocus?.isConnected ? returnFocus : true;
 }
 
-/** For tests: closes every layer. */
 export function resetOverlays() {
   returnFocus = null;
   focusNext = null;

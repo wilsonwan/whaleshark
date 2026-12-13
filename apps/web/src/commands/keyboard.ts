@@ -66,10 +66,8 @@ export function handleShortcut(event: KeyboardEvent) {
   runCommand(command);
 }
 
-/** Listens for shortcuts on the window while the component is mounted. */
 export function useGlobalShortcuts() {
   useEffect(() => {
-    // The capture phase sees the key before any control does.
     window.addEventListener("keydown", handleShortcut, { capture: true });
     return () => window.removeEventListener("keydown", handleShortcut, { capture: true });
   }, []);

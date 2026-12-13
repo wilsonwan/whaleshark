@@ -1,4 +1,3 @@
-/** The colour tokens the gallery shows, by group. Their values live only in theme/tokens.css. */
 export const colourTokenGroups: ReadonlyArray<{
   group: string;
   tokens: ReadonlyArray<readonly [name: string, usage: string]>;

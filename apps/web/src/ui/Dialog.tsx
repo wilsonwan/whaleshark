@@ -15,7 +15,6 @@ export interface DialogFrameProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Where the floating layer sits and how large it is. */
   className: string;
   /** Names the dialog when it has no title. */
   "aria-label"?: string;
@@ -25,10 +24,6 @@ export interface DialogFrameProps {
   children?: ReactNode;
 }
 
-/**
-  A modal floating layer over the backdrop, with no layout of its own. The Dialog below and
-  larger windows, such as settings and the command palette, are built on it.
-*/
 export function DialogFrame({
   trigger,
   open,
@@ -69,7 +64,6 @@ export function DialogTitle({ className, children }: { className?: string; child
   return <BaseDialog.Title className={className}>{children}</BaseDialog.Title>;
 }
 
-/** The close icon button in a dialog's header. */
 export function DialogCloseButton() {
   return <BaseDialog.Close render={<IconButton label="Close" icon={<X />} />} />;
 }
@@ -81,7 +75,6 @@ export interface DialogProps {
   showClose?: boolean;
   description?: ReactNode;
   children?: ReactNode;
-  /** Actions shown at the bottom, such as buttons. */
   footer?: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
@@ -90,7 +83,6 @@ export interface DialogProps {
   initialFocus?: FocusTarget;
   /** Where focus goes when the dialog closes. Back to the trigger when missing. */
   finalFocus?: FocusTarget;
-  /** Large is wider, for a dialog that holds a list to browse. */
   size?: "default" | "large";
 }
 
@@ -113,8 +105,6 @@ export function Dialog({
 }: DialogProps) {
   const popup = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  // Focus starts on the first control in the body, so the close button's tooltip stays shut.
-  // A dialog with no control in its body takes focus itself.
   const initialFocus =
     givenFocus ??
     (() => body.current?.querySelector<HTMLElement>(tabbable) ?? popup.current ?? true);
@@ -149,7 +139,6 @@ export function Dialog({
   );
 }
 
-/** Closes the dialog it is in, such as a Cancel or Save button in the footer. */
 export function DialogClose({ children }: { children: ReactElement }) {
   return <BaseDialog.Close render={children} />;
 }

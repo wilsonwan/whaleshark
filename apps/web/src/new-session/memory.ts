@@ -23,7 +23,6 @@ export interface NewSessionMemory {
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
-  /** The project last chosen, or of the session last opened. */
   project: string | null;
   agent: string | null;
   starting: boolean;

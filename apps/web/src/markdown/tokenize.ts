@@ -27,17 +27,6 @@ import yaml from "shiki/langs/yaml.mjs";
 
 import type { HighlightedCode } from "./highlight";
 
-/*
-  Code highlighting with shiki's core and its JavaScript regular expression engine, which
-  needs no WebAssembly. Each token gets a class, not a colour, so switching between light and
-  dark recolours code without highlighting it again. Common languages are bundled into this
-  module, which loads with the first code block. Others load the first time a block needs them.
-*/
-
-/*
-  The theme names a token for each kind of code token. Each one stands for a class, which
-  colours the text with that token from tokens.css.
-*/
 const kinds = {
   "var(--text-primary)": "",
   "var(--syn-kw)": "text-syn-kw",
@@ -170,7 +159,6 @@ function getHighlighter() {
   return highlighter;
 }
 
-/** Loads a language the highlighter knows. False for one it does not. */
 async function loadLanguage(core: HighlighterCore, lang: string): Promise<boolean> {
   if (core.getLoadedLanguages().includes(lang)) return true;
   const load = (
@@ -181,7 +169,6 @@ async function loadLanguage(core: HighlighterCore, lang: string): Promise<boolea
   return true;
 }
 
-/** Lines tokenised before the highlighter lets the window draw again. */
 const linesPerChunk = 400;
 
 const yieldToWindow = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -193,7 +180,7 @@ export const languageNames: ReadonlyMap<string, string> = new Map(
   ),
 );
 
-/** Highlights code. Resolves null for a language the highlighter does not know. */
+/** Resolves null for a language the highlighter does not know. */
 export async function tokenize(lang: string, text: string): Promise<HighlightedCode | null> {
   const core = await getHighlighter();
   const id = lang.toLowerCase();

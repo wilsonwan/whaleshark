@@ -37,7 +37,6 @@ afterAll(removeIsolatedEnvironment);
 
 describe("the desktop app and a real server", () => {
   test("connects, keeps its data across a stop and a kill, and catches up after a lost connection", async () => {
-    // The app starts before the server.
     desktop = connectDesktop(socketPath);
     await until(() => status(desktop!).state.state === "not-running", "not-running");
 
@@ -70,7 +69,6 @@ describe("the desktop app and a real server", () => {
     });
     const firstEpoch = desktop.source.cursor?.epoch;
 
-    // The server stops with SIGTERM: not running, with the data kept.
     server.child.kill("SIGTERM");
     expect((await server.exited).code).toBe(0);
     await until(() => status(desktop!).state.state === "not-running", "not-running after a stop");
@@ -102,7 +100,6 @@ describe("the desktop app and a real server", () => {
       archived: noArchived,
     });
 
-    // A new server on the same folder: connected again, with a reset of a new epoch.
     server = await startListening(dataDir);
     const second = await live(desktop, first);
     expect(desktop.outcomesOf("directory.subscribe").at(-1)).toMatchObject({
@@ -120,7 +117,6 @@ describe("the desktop app and a real server", () => {
     server = await startListening(dataDir);
     const third = await live(desktop, second);
 
-    // A lost connection to a server that keeps running: a catch-up, not a reset.
     const epoch = desktop.source.cursor?.epoch;
     desktop.dropSocket();
     await live(desktop, third);
@@ -132,7 +128,6 @@ describe("the desktop app and a real server", () => {
 });
 
 describe("projects through a real server", () => {
-  /** Starts the server with its own home folder, and waits until it listens. */
   async function startWithHome(home: string) {
     const started = startServer(["run", "--data-dir", dataDir], { env: { HOME: home } });
     await started.waitForLog(/^Listening on /m);
@@ -188,7 +183,6 @@ describe("projects through a real server", () => {
       "the new name in the source",
     );
 
-    // A restart keeps the project and its new name, and the source sees it again on a reset.
     server.child.kill("SIGTERM");
     expect((await server.exited).code).toBe(0);
     await until(() => status(desktop!).state.state === "not-running", "not-running after a stop");

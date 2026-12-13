@@ -5,8 +5,6 @@ import { createServer } from "vite-plus";
 import { devDataDirOrExit } from "./dev-instance.ts";
 import { runElectron } from "./electron-process.ts";
 
-// The app connects to this checkout's development instance, which `pnpm dev:server` runs. It
-// does not start it.
 const dataDir = devDataDirOrExit(fileURLToPath(new URL("..", import.meta.url)), homedir());
 
 const build = spawnSync("pnpm", ["--filter", "@whaleshark/desktop", "build"], {

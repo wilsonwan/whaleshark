@@ -4,7 +4,6 @@ import { cx } from "../ui/classes";
 
 export interface ResizeHandleProps {
   label: string;
-  /** The orientation of the line the handle sits on. */
   orientation: "vertical" | "horizontal";
   value: number;
   min: number;
@@ -14,7 +13,6 @@ export interface ResizeHandleProps {
     which is when the size is stored.
   */
   onResize: (value: number, done: boolean) => void;
-  /** Resets the pane to its default size. */
   onReset: () => void;
 }
 
@@ -37,7 +35,6 @@ export function ResizeHandle({
   onResize,
   onReset,
 }: ResizeHandleProps) {
-  // The limits can change during a drag, when the window is resized. The drag reads the latest.
   const latest = useRef({ min, max, onResize });
   useLayoutEffect(() => {
     latest.current = { min, max, onResize };
@@ -52,7 +49,6 @@ export function ResizeHandle({
   const vertical = orientation === "vertical";
   const position = (event: PointerEvent) => (vertical ? event.clientX : event.clientY);
 
-  // A pane hidden during a drag unmounts its handle. The drag ends with it.
   useEffect(
     () => () => {
       if (!drag.current) return;
@@ -67,8 +63,6 @@ export function ResizeHandle({
     if (!current) return;
     drag.current = null;
     delete document.documentElement.dataset.resizing;
-    // A press that never changed the size stores nothing, so the stored size is kept even
-    // while the window shows it clamped.
     if (current.moved) latest.current.onResize(current.last, true);
   }
 

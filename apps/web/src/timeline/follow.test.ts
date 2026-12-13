@@ -13,7 +13,6 @@ describe("following the end", () => {
   test("the user's scroll away from the end stops following", () => {
     expect(nextFollowing(true, { kind: "user-away" })).toBe(false);
     expect(nextFollowing(true, scroll(1000, 900, 100))).toBe(false);
-    // Even a small step towards the start stops it.
     expect(nextFollowing(true, scroll(1000, 990, 10))).toBe(false);
   });
 

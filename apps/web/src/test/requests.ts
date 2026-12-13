@@ -1,9 +1,5 @@
 import { approvalChoices, type Request, type RequestKind } from "../requests/model";
 
-/*
-  Requests for tests, one of each kind.
-*/
-
 export const choices = approvalChoices([
   { id: "once", label: "Approve once", allows: true },
   { id: "session", label: "Approve for session", allows: true },

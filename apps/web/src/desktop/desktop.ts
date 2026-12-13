@@ -10,16 +10,8 @@ import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
 
-/*
-  The one place the web app reads the desktop interface. The desktop preload exposes it on
-  window as `whaleshark`. In a plain browser it is missing, and so is any part the web app
-  cannot use: every part is checked here, once, at start.
-*/
-
-/** The desktop window's own controls. */
 export interface DesktopWindow {
   minimise(): void;
-  /** Maximises the window, or restores it when it is maximised. */
   toggleMaximise(): void;
   close(): void;
   isMaximised(): Promise<boolean>;
@@ -39,7 +31,6 @@ export interface Desktop {
   carriedServer?: { version: string };
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
-  /** Speaks to this computer’s server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
   browser?: DesktopBrowser;
@@ -185,7 +176,6 @@ export function readDesktop(source: unknown): Desktop {
   };
 }
 
-/** The desktop interface, read once when the app starts. */
 export const startupDesktop: Desktop = readDesktop(
   (globalThis as { whaleshark?: unknown }).whaleshark,
 );

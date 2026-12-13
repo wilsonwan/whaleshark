@@ -7,7 +7,6 @@ import { cx } from "../ui/classes";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import type { RequestItem } from "./model";
 
-/** What a request line shows at its right end. */
 export function requestLineEnd(record: RequestRecord): string {
   switch (record.outcome) {
     case "open":
@@ -26,7 +25,6 @@ export function requestLineEnd(record: RequestRecord): string {
   return record.details.kind === "secret" ? "Provided" : "Answered";
 }
 
-/** How a request line's icon reads: waiting, answered, or refused in some way. */
 export function requestLineMark(record: RequestRecord): "open" | "answered" | "refused" {
   if (record.outcome === "open") return "open";
   if (record.outcome !== "answered") return "refused";
@@ -46,7 +44,6 @@ export function answerText(answer: QuestionAnswer | undefined): string {
   return parts.length > 0 ? parts.join(", ") : "No answer";
 }
 
-/** Each question of a closed question request, with its answer. */
 function Answers({ record }: { record: RequestRecord & { details: { kind: "question" } } }) {
   const answers = "answers" in record ? record.answers : [];
   return (
@@ -61,10 +58,6 @@ function Answers({ record }: { record: RequestRecord & { details: { kind: "quest
   );
 }
 
-/**
-  A request the agent made, as one line: a mark, its title, and at the right end how it stands.
-  An answered or dismissed question opens to show its answers.
-*/
 export function RequestLine({ item }: { item: RequestItem }) {
   const keepInPlace = useKeepInPlace();
   const [open, setOpen] = useState(false);

@@ -5,7 +5,6 @@ export const defaultSize = { width: 1440, height: 900 } as const;
 export const minimumSize = { width: 720, height: 480 } as const;
 
 /**
-  The main window: frameless, since the web app draws its own top bars and window controls.
   It opens at its default size, or at the size of the screen's work area when that is smaller.
 */
 export function windowOptions(
