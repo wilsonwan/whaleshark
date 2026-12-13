@@ -89,7 +89,9 @@ test("folder removal waits for the last server write and closes inherited pipes"
     if (!closed) {
       try {
         process.kill(pid, "SIGKILL");
-      } catch {}
+      } catch (error) {
+        expect(error).toMatchObject({ code: "ESRCH" });
+      }
     }
   }
 });
