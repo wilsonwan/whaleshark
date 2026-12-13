@@ -13,7 +13,7 @@ internal val EntityData.Session.running
     get() = state == SessionState.WORKING || state == SessionState.NEEDS_YOU
 
 internal val EntityData.Session.canCompact
-    get() = !running && state != SessionState.IDLE && hold == null
+    get() = archivedAt == null && !running && state != SessionState.IDLE && hold == null
 
 internal fun Agent.offers() =
     permissionModes
@@ -102,7 +102,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
     private fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
         if (snapshot.cursor?.epoch != epoch) return null
-        return snapshot.entities[EntityKey("session", id)]?.data as? EntityData.Session
+        return snapshot.session(id)?.data as? EntityData.Session
     }
 
     fun send(connection: Connected, sent: Draft, agent: String, action: SendAction) {
@@ -229,8 +229,11 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     operation == Operation.COMPACT && dialog != null && contextFor == dialog
                 if (inDialog && result is SessionResult.Success) showContext(null)
                 if (result is SessionResult.Failure) {
-                    if (!result.replyLost && agent != null && session()?.agent != agent)
-                        return@launch
+                    if (!result.replyLost && agent != null) {
+                        val current = session()
+                        if (current?.agent != agent && (sent == null || current != null))
+                            return@launch
+                    }
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
                         failure =

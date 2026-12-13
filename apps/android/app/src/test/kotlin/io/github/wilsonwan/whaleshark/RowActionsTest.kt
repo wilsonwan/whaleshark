@@ -46,7 +46,7 @@ class RowActionsTest {
             machine.connection!!,
             directory.cursor!!.epoch,
             row,
-            row.session.section(System.currentTimeMillis())!!,
+            row.session.section(System.currentTimeMillis()),
         )
     }
 
@@ -167,7 +167,8 @@ class RowActionsTest {
         fake.restart()
         testScheduler.runCurrent()
         assertNull(machine.composer)
-        assertFalse(directory.entities.containsKey(EntityKey("session", "s")))
+        assertNull(directory.session("s"))
+        assertNotNull(machine.archives.lookupFailure)
     }
 
     @Test
@@ -181,6 +182,9 @@ class RowActionsTest {
                 RowAction.PIN to "session_archived",
                 RowAction.UNREAD to "not_found",
                 RowAction.RENAME to "unknown_method",
+                RowAction.ARCHIVE to "session_busy",
+                RowAction.ARCHIVE to "not_found",
+                RowAction.ARCHIVE to "unknown_method",
             )) {
             val method = if (action == RowAction.UNREAD) "markUnread" else action.name.lowercase()
             fake.failNext("sessions.$method", code, code + "\n" + "x".repeat(400))
@@ -413,5 +417,90 @@ class RowActionsTest {
         testScheduler.runCurrent()
         assertEquals(List(2) { markRead("s").params }, fake.params("sessions.markRead"))
         assertFalse(target().row.session.unread)
+    }
+
+    @Test
+    fun archiveRequiresAnIdleRowOnTheSameConnectionAtDispatch() = runTest {
+        start()
+        for (change in listOf("working", "hold", "reconnect")) {
+            worker.paused = true
+            actions.choose(target(), RowAction.ARCHIVE)
+            testScheduler.runCurrent()
+            if (change == "reconnect") {
+                fake.drop()
+                fake.connect()
+            } else
+                backgroundScope.launch {
+                    fake.change(
+                        FakeMachine.session("s").sessionData {
+                            put("state", "working")
+                            if (change == "hold")
+                                putJsonObject("hold") {
+                                    put("until", 99)
+                                    put("reason", "busy")
+                                }
+                        }
+                    )
+                }
+            testScheduler.runCurrent()
+            worker.resume()
+            testScheduler.runCurrent()
+            assertTrue(fake.params("sessions.archive").isEmpty())
+            fake.change(FakeMachine.session("s"))
+            testScheduler.runCurrent()
+        }
+        val old = target()
+        val replacement =
+            MachineSessions(fake, "other", backgroundScope, MutableStateFlow(null), worker)
+        replacement.rowActions.choose(old, RowAction.ARCHIVE)
+        fake.drop()
+        actions.choose(old, RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.archive").isEmpty())
+    }
+
+    @Test
+    fun archiveWaitsForEventsAndUnarchiveWaitsForRoom() = runTest {
+        start()
+        fake.change(
+            FakeMachine.session("s").sessionData {
+                put("pinnedAt", 1)
+                put("snoozedUntil", MAX_SAFE_INTEGER)
+            }
+        )
+        testScheduler.runCurrent()
+        fake.holdDirectory = true
+        actions.choose(target(), RowAction.ARCHIVE)
+        actions.choose(target(), RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        assertEquals(archiveSession("s", true).params, fake.params("sessions.archive").single())
+        assertEquals(2, directory.sessionList(null).chosen.count)
+        fake.flushDirectory()
+        testScheduler.runCurrent()
+        val archived = target()
+        assertNull(archived.row.session.pinnedAt)
+        assertNull(archived.row.session.snoozedUntil)
+        assertEquals(1, directory.sessionList(null).chosen.count)
+        assertEquals(
+            listOf(RowAction.RENAME, RowAction.UNREAD, RowAction.UNARCHIVE),
+            archived.row.session.choices(archived.section),
+        )
+        fake.sessionLimit = 1
+        actions.choose(archived, RowAction.UNARCHIVE)
+        testScheduler.runCurrent()
+        assertNotNull(actions.failure)
+        assertEquals(Section.ARCHIVED, target().section)
+        fake.sessionLimit = 2
+        val held = fake.hold("sessions.archive")
+        actions.choose(target(), RowAction.UNARCHIVE)
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        assertEquals(2, directory.sessionList(null).chosen.count)
+        fake.drop()
+        held.complete(Unit)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(actions.failure!!.contains("outcome is unknown"))
+        assertEquals(3, fake.params("sessions.archive").size)
     }
 }

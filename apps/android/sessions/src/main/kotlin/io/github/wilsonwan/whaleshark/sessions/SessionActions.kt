@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
@@ -12,8 +13,11 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
+import io.github.wilsonwan.whaleshark.protocol.archiveSession
+import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
+import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listCommands
 import io.github.wilsonwan.whaleshark.protocol.listFiles
@@ -97,6 +101,14 @@ class SessionActions(
         }
 
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
+
+    suspend fun archived(connection: Connected, before: ArchivePlace?, query: String?) =
+        withContext(dispatcher) {
+            client.call(archivedSessions(before, query), writeOn = connection)
+        }
+
+    suspend fun get(connection: Connected, ids: List<String>) =
+        withContext(dispatcher) { client.call(getSessions(ids), writeOn = connection) }
 
     suspend fun pages(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listPages(session), writeOn = connection) }
@@ -313,6 +325,9 @@ class SessionActions(
 
         suspend fun pin(session: String, pinned: Boolean) =
             client.call(pinSession(session, pinned), writeOn = connection)
+
+        suspend fun archive(session: String, archived: Boolean) =
+            client.call(archiveSession(session, archived), writeOn = connection)
 
         suspend fun snooze(session: String, until: Long?) =
             client.call(snoozeSession(session, until), writeOn = connection)

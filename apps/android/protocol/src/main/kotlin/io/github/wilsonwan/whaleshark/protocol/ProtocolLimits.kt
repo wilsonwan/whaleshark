@@ -34,6 +34,9 @@ object ProtocolLimits {
     const val MAX_NOTICE_LENGTH = 4000
     const val MAX_TITLE_LENGTH = 100
     const val MAX_TITLE_INPUT_LENGTH = 1000
+    const val MAX_ARCHIVED_PAGE_SESSIONS = 50
+    const val MAX_ARCHIVED_QUERY_LENGTH = 200
+    const val MAX_GET_SESSIONS = 100
     const val MAX_SNOOZE_MS = 366L * 24 * 60 * 60 * 1000
     const val MAX_HOLD_REASON_LENGTH = 80
     const val MAX_REQUEST_TITLE_LENGTH = 200
