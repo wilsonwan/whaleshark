@@ -392,4 +392,60 @@ class SecretSheetTest : ConversationFixture() {
         tag("provide-secret").assertDoesNotExist()
         assertClean(machine)
     }
+
+    @Test
+    fun lateKeyboardEditsCannotRefillABusyField() = runTest {
+        val machine = start()
+        val field = enter()
+        val keyboard = compose.runOnIdle {
+            checkNotNull(field.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        }
+        machine.failNext("sessions.answer", "internal", "test refusal")
+        val gate = machine.hold("sessions.answer")
+        tap("provide-secret")
+        settle()
+        assertFalse(field.isEnabled)
+        compose.runOnIdle { keyboard.commitText("late input", 1) }
+        assertErased(field)
+        gate.complete(Unit)
+        settle()
+        tag("provide-secret").assertIsNotEnabled()
+        assertEquals(1, machine.params("sessions.answer").size)
+    }
+
+    @Test
+    fun discardedFieldsIgnoreEditsThroughAnExistingKeyboardConnection() = runTest {
+        val machine = start()
+        val field = enter()
+        val keyboard = compose.runOnIdle {
+            checkNotNull(field.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        }
+        tap("cancel-secret")
+        compose.runOnIdle { keyboard.commitText("later input", 1) }
+        assertErased(field)
+        assertTrue(machine.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun maximumLengthSecretReachesIdleAndCanBeProvided() = runTest {
+        val machine = start()
+        tap("give-secret")
+        val field = field()
+        val maximum = "x".repeat(ProtocolLimits.MAX_SECRET_BYTES)
+        var matched = false
+        machine.inspectSecret = { matched = it == JsonPrimitive(maximum) }
+        compose.runOnIdle {
+            assertTrue(field.requestFocus())
+            val keyboard =
+                checkNotNull(field.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+            keyboard.commitText(maximum, 1)
+        }
+        tag("provide-secret").assertIsEnabled()
+        tap("show-secret")
+        tap("provide-secret")
+        settle()
+        assertTrue(matched)
+        assertErased(field)
+        await(hasText("Registry token\nProvided"))
+    }
 }

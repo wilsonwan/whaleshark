@@ -117,4 +117,15 @@ class SecretTest {
             )
         }
     }
+
+    @Test
+    fun builderCountsThreeBytesForEachUnpairedSurrogate() {
+        for (unit in listOf('\ud800', '\udfff')) {
+            val maximum = "a".repeat(8189) + unit
+            assertTrue(validSecret(maximum))
+            for (extra in listOf("b", "bc")) assertThrows(IllegalArgumentException::class.java) {
+                answerSecret("s", "r", secret, maximum + extra)
+            }
+        }
+    }
 }

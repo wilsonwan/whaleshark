@@ -36,7 +36,7 @@ internal fun SecretSheet(
     val dispatch = remember(request) { SecretDispatch() }
     fun cancel() {
         dispatch.dispose()
-        field.erase()
+        field.discard()
         request.dismiss()
     }
     val ready = connection != null && request.confirmed(connection) == details && !request.busy
@@ -44,7 +44,9 @@ internal fun SecretSheet(
         if (connection == null || !ready || !field.valid || request.busy) return
         val value = field.text.toString()
         field.erase()
+        field.isEnabled = false
         request.secret(connection, details, dispatch, value)
+        if (!request.busy) field.isEnabled = true
     }
     DisposableEffect(activity, request) {
         val window = activity.window
@@ -57,8 +59,7 @@ internal fun SecretSheet(
         onDispose {
             lifecycle.removeObserver(observer)
             dispatch.dispose()
-            field.submit = {}
-            field.erase()
+            field.discard()
             if (!activity.isChangingConfigurations) request.disposeSheet()
             if (!protected) window.clearFlags(FLAG_SECURE)
         }

@@ -860,4 +860,31 @@ class ComposerRulesTest {
         assertNull(form.pending)
         assertTrue(fake.params("sessions.start").isEmpty())
     }
+
+    @Test
+    fun aDisposedDispatchCannotStartAnAnswer() = runTest {
+        open()
+        machine.play("s", Turn.SECRET)
+        testScheduler.runCurrent()
+        val dispatch = SecretDispatch()
+        dispatch.dispose()
+        request.secret(connection, checkNotNull(request.confirmed(connection)), dispatch, null)
+        assertFalse(request.busy)
+        testScheduler.runCurrent()
+        assertTrue(machine.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun declineCannotAnswerWhileTheSheetIsOpen() = runTest {
+        open()
+        machine.play("s", Turn.SECRET)
+        testScheduler.runCurrent()
+        val details = checkNotNull(request.confirmed(connection))
+        request.show(connection, details)
+        request.secret(connection, details, SecretDispatch(), null)
+        assertFalse(request.busy)
+        testScheduler.runCurrent()
+        assertTrue(machine.params("sessions.answer").isEmpty())
+        assertEquals(details, request.sheet)
+    }
 }

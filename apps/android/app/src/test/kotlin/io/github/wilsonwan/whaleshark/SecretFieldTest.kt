@@ -178,4 +178,121 @@ class SecretFieldTest {
         )
         assertTrue(field.text.isEmpty())
     }
+
+    @Test
+    fun nonTextAndEmptyClipboardsBlockThePreviousValue() {
+        val field = SecretField(context)
+        field.text.append("made-up")
+        for (clip in
+            listOf(
+                ClipData.newRawUri("test", android.net.Uri.parse("content://invalid/item")),
+                null,
+            )) {
+            if (clip == null) clipboard.clearPrimaryClip() else clipboard.setPrimaryClip(clip)
+            assertFalse(field.onTextContextMenuItem(android.R.id.paste))
+            assertFalse(field.valid)
+            assertNotNull(field.feedback)
+            assertTrue(field.text.toString() == "made-up")
+            field.text.replace(0, field.length(), "made-up")
+            assertTrue(field.valid)
+            assertNull(field.feedback)
+        }
+    }
+
+    @Test
+    fun multipleClipboardItemsCannotReplaceASelection() {
+        val field = SecretField(context)
+        field.text.append("made-up")
+        field.selectAll()
+        val clip = ClipData.newPlainText("test", "first")
+        clip.addItem(ClipData.Item("second"))
+        clipboard.setPrimaryClip(clip)
+        assertFalse(field.onTextContextMenuItem(android.R.id.pasteAsPlainText))
+        assertFalse(field.valid)
+        assertEquals("Paste one item at a time.", field.feedback)
+        assertTrue(field.text.toString() == "made-up")
+        field.paste("fresh")
+        assertTrue(field.valid)
+        assertNull(field.feedback)
+    }
+
+    @Test
+    fun oversizedInsertionsAreRefusedBeforeCopying() {
+        val field = SecretField(context)
+        field.text.append("made-up")
+        val source =
+            object : CharSequence {
+                override val length = 8194
+
+                override fun get(index: Int) = 'x'
+
+                override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+                    error("Copied an oversized edit")
+            }
+        field.text.replace(0, field.length(), source)
+        assertFalse(field.valid)
+        assertEquals("The secret is too long", field.feedback)
+        assertTrue(field.text.toString() == "made-up")
+    }
+
+    @Test
+    fun accessibilityReplacementsPreserveThePreviousTextOnRefusal() {
+        val field = SecretField(context)
+        field.text.append("made-up")
+        fun replace(value: String) =
+            field.performAccessibilityAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                android.os.Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        value,
+                    )
+                },
+            )
+        for (bad in listOf("two\nlines", "x".repeat(8194))) {
+            replace(bad)
+            assertTrue(field.text.toString() == "made-up")
+            assertNotNull(field.feedback)
+            assertFalse(field.valid)
+        }
+        assertTrue(replace(" fresh \r\n"))
+        assertTrue(field.text.toString() == " fresh ")
+        assertTrue(field.valid)
+    }
+
+    @Test
+    fun unpairedSurrogatesCountTowardSubmissionAndRetentionLimits() {
+        for (unit in listOf('\ud800', '\udfff')) {
+            val field = SecretField(context)
+            val maximum = "a".repeat(8189) + unit
+            field.text.append(maximum)
+            assertTrue(field.valid)
+            field.text.append("b")
+            assertFalse(field.valid)
+            assertEquals("The secret is too long", field.feedback)
+            assertTrue(field.text.toString() == maximum + "b")
+            field.text.append("c")
+            assertTrue(field.text.toString() == maximum + "b")
+        }
+    }
+
+    @Test
+    fun aDisabledFieldDropsEditsWithoutChangingFeedback() {
+        val field = SecretField(context)
+        field.isEnabled = false
+        field.text.append("invented")
+        assertTrue(field.text.isEmpty())
+        field.performAccessibilityAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            android.os.Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    "invented",
+                )
+            },
+        )
+        assertTrue(field.text.isEmpty())
+        assertFalse(field.valid)
+        assertNull(field.feedback)
+    }
 }

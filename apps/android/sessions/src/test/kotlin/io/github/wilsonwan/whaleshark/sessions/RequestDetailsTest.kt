@@ -276,4 +276,29 @@ class RequestDetailsTest {
         )
         assertEquals(2, (request.details as RequestDetails.Approval).choices.size)
     }
+
+    @Test
+    fun aSecretSummaryOutsideNeedsYouCannotBeReadOrAnswered() = runTest {
+        val machine = fake()
+        machine.play("s", Turn.SECRET)
+        val actions = testActions(machine)
+        val summary = machine.summary()
+        val details = actions.requestDetails("s", summary).success()
+        val row = entity(summary.seq, "secret")
+        val data = row.getValue("data").jsonObject
+        val same =
+            data
+                .getValue("request")
+                .jsonObject
+                .with("id", JsonPrimitive(summary.id))
+                .with("at", JsonPrimitive(summary.at))
+        machine.change(
+            row.with("data", data.with("request", same).with("state", JsonPrimitive("working")))
+        )
+        assertEquals(summary, machine.summary())
+        assertEquals(missing, actions.requestDetails("s", summary))
+        val connection = machine.state.value as MachineState.Connected
+        assertTrue(actions.write(connection) { secret("s", summary, details, null) } is Failure)
+        assertTrue(machine.calls("sessions.answer").isEmpty())
+    }
 }

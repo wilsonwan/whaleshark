@@ -327,7 +327,7 @@ fun validSecret(value: String) =
     value.length <= Limits.MAX_SECRET_BYTES &&
         '\u0000' !in value &&
         value.codePointCount(0, value.length) >= Limits.MIN_SECRET_LENGTH &&
-        value.encodeToByteArray().size <= Limits.MAX_SECRET_BYTES
+        value.setupBytes() <= Limits.MAX_SECRET_BYTES
 
 fun answerSecret(session: String, request: String, details: RequestDetails, value: String?) =
     SessionCall(

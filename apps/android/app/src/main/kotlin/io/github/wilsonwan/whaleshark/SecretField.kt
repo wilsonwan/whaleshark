@@ -17,6 +17,7 @@ import android.view.textclassifier.TextClassifier
 import android.widget.EditText
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits.MAX_SECRET_BYTES
+import io.github.wilsonwan.whaleshark.protocol.setupBytes
 import io.github.wilsonwan.whaleshark.protocol.validSecret
 
 private const val TOO_LONG = "The secret is too long"
@@ -68,9 +69,9 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
             arrayOf(
                 InputFilter { source, start, end, dest, from, to ->
                     if (redisplaying) return@InputFilter null
+                    if (!isEnabled) return@InputFilter dest.subSequence(from, to)
                     fun reject(message: String): CharSequence {
-                        feedback = message
-                        valid = false
+                        refuse(message)
                         return dest.subSequence(from, to)
                     }
                     var limit = end
@@ -80,7 +81,7 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
                     val insertion = source.subSequence(start, limit).toString()
                     if ('\n' in insertion || '\r' in insertion) return@InputFilter reject(MULTILINE)
                     val candidate = dest.replaceRange(from, to, insertion).toString()
-                    val bytes = candidate.encodeToByteArray().size
+                    val bytes = candidate.setupBytes()
                     if (bytes > MAX_SECRET_BYTES + 1) return@InputFilter reject(TOO_LONG)
                     valid = validSecret(candidate)
                     feedback =
@@ -97,6 +98,12 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
             if (event == null && action == EditorInfo.IME_ACTION_DONE) confirm()
             true
         }
+    }
+
+    private fun refuse(message: String): Boolean {
+        feedback = message
+        valid = false
+        return false
     }
 
     private fun confirm() {
@@ -125,6 +132,12 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
         redisplaying = false
     }
 
+    fun discard() {
+        submit = {}
+        erase()
+        isEnabled = false
+    }
+
     fun erase() {
         BaseInputConnection.removeComposingSpans(text)
         text.clear()
@@ -141,14 +154,10 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
         if (id == android.R.id.selectAll) return super.onTextContextMenuItem(id)
         if (!isEnabled || id != android.R.id.paste && id != android.R.id.pasteAsPlainText)
             return false
-        val clip =
-            context.getSystemService(ClipboardManager::class.java).primaryClip ?: return false
-        if (clip.itemCount != 1) {
-            valid = false
-            feedback = MULTILINE
-            return false
-        }
-        val pasted = clip.getItemAt(0).text ?: return false
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+        if (clip != null && clip.itemCount > 1) return refuse("Paste one item at a time.")
+        val pasted = clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
+        if (pasted.isNullOrEmpty()) return refuse("There is no text to paste.")
         val start = selectionStart.coerceAtLeast(0)
         val end = selectionEnd.coerceAtLeast(0)
         text.replace(minOf(start, end), maxOf(start, end), pasted.toString())
@@ -160,6 +169,18 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
             AccessibilityNodeInfo.ACTION_COPY,
             AccessibilityNodeInfo.ACTION_CUT -> false
             AccessibilityNodeInfo.ACTION_PASTE -> onTextContextMenuItem(android.R.id.paste)
+            AccessibilityNodeInfo.ACTION_SET_TEXT -> {
+                if (!isEnabled) false
+                else {
+                    val replacement =
+                        arguments?.getCharSequence(
+                            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+                        )
+                    text.replace(0, length(), replacement?.toString().orEmpty())
+                    setSelection(length())
+                    true
+                }
+            }
             else -> super.performAccessibilityAction(action, arguments)
         }
 
