@@ -44,6 +44,7 @@ export interface MachineSettings {
   worktreeSweep?: boolean;
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
+  allowPortForwardStreams?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -60,6 +61,7 @@ export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 export type SettingsChange =
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
+  | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }

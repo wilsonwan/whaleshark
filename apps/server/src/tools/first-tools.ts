@@ -67,6 +67,11 @@ const keepWorking = defineTool({
     try {
       sessions.setHold(session, { reason: input.reason.replace(/\p{Cc}/gu, " "), until });
     } catch (error) {
+      if (error instanceof MethodError && error.code === errorCode.sessionBusy)
+        return {
+          error: "session_busy: Work is moving into a worktree",
+          code: errorCode.sessionBusy,
+        };
       if (!(error instanceof MethodError) || error.code !== errorCode.limitReached) throw error;
       return { error: `${error.code}: ${error.message}`, code: errorCode.limitReached };
     }

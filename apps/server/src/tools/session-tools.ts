@@ -90,6 +90,7 @@ export interface ConversationMethods {
 export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
 
 function toolMessage(name: string, error: MethodError): string {
+  if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
   if (
     error instanceof ActionError ||
     error instanceof CopyError ||
@@ -149,6 +150,7 @@ function tool<Input, Output>(entry: {
   input: z.ZodType<Input>;
   area?: "subagents";
   askFirst?: boolean;
+  needsTurn?: boolean;
   run: (
     server: Conversation,
     caller: string,
@@ -166,7 +168,7 @@ function tool<Input, Output>(entry: {
     }),
     core: false,
     askFirst: entry.askFirst ?? false,
-    needsTurn: false,
+    needsTurn: entry.needsTurn ?? false,
     async run({ conversation: server, session, input, signal, logDetail, started }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       let target: string | undefined;
@@ -213,6 +215,8 @@ function tool<Input, Output>(entry: {
         const { code, message } = failure(server, session, target, entry.name, error);
         if (
           target ||
+          entry.name === "session_move_to_worktree" ||
+          entry.name === "worktree_list" ||
           entry.area === "subagents" ||
           error instanceof CopyError ||
           code === errorCode.limitReached ||
@@ -960,6 +964,70 @@ export const sessionTools = [
         ...action(server, caller, session, signal),
       });
       return { outcome: answers === null ? "dismissed" : "answered" };
+    },
+  }),
+  tool({
+    name: "session_move_to_worktree",
+    title: "Move work into a worktree",
+    description:
+      "Request a new branch and worktree for this session’s uncommitted work. Finish this turn normally and check the notice before relying on the move. A new request replaces the previous one.",
+    askFirst: true,
+    needsTurn: true,
+    input: z.strictObject({
+      branch: branchName(maxBranchNameBytes).optional(),
+      hint: textInput(500, 0).optional(),
+    }),
+    run(server, caller, { branch, hint }, signal, _log, started) {
+      checkValues(server, caller, [branch]);
+      return server.requestMove(
+        {
+          session: caller,
+          branch,
+          hint: hint === undefined ? undefined : server.scrub(caller, hint),
+        },
+        signal,
+        started,
+      );
+    },
+  }),
+  tool({
+    name: "worktree_list",
+    title: "List a project’s worktrees",
+    description:
+      "List worktrees made by Whaleshark, including archived sessions and missing or removed worktrees. Defaults to your project. Pass next as cursor to continue.",
+    askFirst: false,
+    needsTurn: false,
+    input: z.strictObject({ project: id.optional(), cursor: textInput(200).optional() }),
+    run(server, caller, { project = server.session(caller).data.project, cursor }) {
+      if (!server.projects.get(project))
+        throw new ActionError(errorCode.notFound, "No project has that id");
+      const before = cursor === undefined ? undefined : decode(cursor);
+      if (typeof before === "number" || (before && !z.uuid().safeParse(before.id).success))
+        throw new ActionError("invalid_input", "The worktree cursor is invalid");
+      const rows = server.listWorktrees(project, before);
+      const worktrees = [];
+      let next: string | null = null;
+      for (const { id, session, title, branch, state, folder, created } of rows) {
+        if (worktrees.length === 20) break;
+        const clean = (text: string) =>
+          scrub(server, caller, session, text).replace(/\p{Cc}/gu, " ");
+        const path = clean(folder);
+        const short = cutString(path, 200);
+        const entry = {
+          session,
+          title: cutString(clean(title), 100),
+          branch: cutString(clean(branch), 255),
+          state,
+          folder: short,
+          ...(short !== path && { folderCut: true }),
+          created,
+        };
+        const after = encode({ at: created, id });
+        if (encodedBytes({ worktrees: [...worktrees, entry], next: after }) > maxResultBytes) break;
+        next = after;
+        worktrees.push(entry);
+      }
+      return { worktrees, next: worktrees.length === rows.length ? null : next };
     },
   }),
 ];

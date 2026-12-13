@@ -54,6 +54,7 @@ describe("approvals and permissions through a real server", () => {
       worktreeSweep: false,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      allowPortForwardStreams: true,
     });
 
     const started = await source.startSession({
@@ -157,6 +158,7 @@ describe("approvals and permissions through a real server", () => {
       worktreeSweep: false,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      allowPortForwardStreams: true,
     });
   }, 60_000);
 });

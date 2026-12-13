@@ -6,6 +6,7 @@ import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { Setup } from "./setup/actions";
 import {
+  browserChannels,
   pairingChannels,
   microphoneDeniedChannel,
   mcpSignInChannels,
@@ -345,4 +346,19 @@ export function installMcpSignInBridge(
     if (valid(event, args)) attempts.cancel(...args);
   });
   return close;
+}
+
+export function installBrowserBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  request: (input: unknown) => Promise<unknown>,
+) {
+  const live = () => !window.isDestroyed() && !window.webContents.isDestroyed();
+  ipc.handle(browserChannels.request, (event, ...args) =>
+    live() && fromOwnPage(window, event) && args.length === 1 ? request(args[0]) : undefined,
+  );
+  return (revision: number) => {
+    if (live() && Number.isSafeInteger(revision) && revision > 0)
+      window.webContents.send(browserChannels.changed, revision);
+  };
 }

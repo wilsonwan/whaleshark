@@ -216,6 +216,7 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
 };
 
 export const sampleSettings: MachineSettings = {
+  allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   worktreeFolder: null,
@@ -1369,7 +1370,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
-    if (!state.settings) {
+    if (
+      !state.settings ||
+      ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
+    ) {
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     }
     const error = machineSettingsError(change);

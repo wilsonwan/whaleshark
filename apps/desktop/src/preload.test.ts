@@ -378,3 +378,21 @@ test("MCP sign-in exposes only a start, cancellation and progress for the page",
   off();
   expect(ipcRenderer.off).toHaveBeenCalledExactlyOnceWith(mcpSignInChannels.progress, forward);
 });
+
+test("browser IPC carries a command or a revision and exposes no stream operations", async () => {
+  const { browserChannels } = await import("./server-channels");
+  const browser = exposed.browser!;
+  expect(Object.keys(browser).sort()).toEqual(["onChange", "request"]);
+  await browser.request!({ action: "list" });
+  expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(browserChannels.request, {
+    action: "list",
+  });
+  const receive = vi.fn();
+  const off = browser.onChange!(receive) as () => void;
+  const [channel, handler] = ipcRenderer.on.mock.calls.at(-1)!;
+  expect(channel).toBe(browserChannels.changed);
+  handler({}, 42);
+  expect(receive).toHaveBeenCalledExactlyOnceWith(42);
+  off();
+  expect(ipcRenderer.off).toHaveBeenCalledWith(channel, handler);
+});

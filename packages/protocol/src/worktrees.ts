@@ -201,6 +201,12 @@ export const sessionWorktreeStartSchema = z.object({
   hint: codePointsUpTo(maxBranchHintCharacters).optional(),
 });
 
+export const moveToWorktreeParamsSchema = z.object({
+  session: entityIdSchema,
+  branch: bytesBetween(1, maxBranchNameBytes).optional(),
+  hint: codePointsUpTo(maxBranchHintCharacters).optional(),
+});
+
 export const maxListedSkips = 20;
 
 /** What was copied of the project's listed ignored files into a new worktree. */
@@ -223,7 +229,7 @@ export const maxCheckPaths = 20;
 export const maxUnpushedCounted = 1000;
 export const maxUnpushedListed = 10;
 
-const listedPathsSchema = z.object({
+export const listedPathsSchema = z.object({
   count: safeCount(),
   /** At most 20, relative to the worktree's top folder. */
   paths: z.array(z.string().max(maxPathLength)).max(maxCheckPaths),
