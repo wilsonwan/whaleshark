@@ -154,7 +154,7 @@ internal fun MenuWatch(row: SessionRow, target: RowTarget?, enabled: Boolean) {
             matches &&
             repository != null &&
             actions?.busy(row.id) == false &&
-            link?.current() == true &&
+            link.current() &&
             check != null,
     ) {
         if (actions != null && link != null && repository != null && matches && check != null)
