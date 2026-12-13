@@ -521,9 +521,7 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe(
-      hooks === antigravity ? "accept-edits" : hooks === acpTest ? "none" : "interactive",
-    );
+    expect(mode).toBe("accept-edits");
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(
@@ -667,6 +665,16 @@ describe("the agent's mode", () => {
     expect(agents.find((agent) => agent.id === acpTest.id)?.permissionModes).toEqual([
       { mode: "full-access", enforcedBy: "app" },
     ]);
+  });
+
+  test("ask: the test hook set answers with allow_once in full access without declared modes", async () => {
+    const { server, client, session } = await openSession(acpTest);
+    expect(await turn(client, session, "ask")).toBe("done");
+    const items = await itemsOf(client, session);
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
+    expect(items[1]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
+    expect(agentText(items[2])).toBe(askText("allow_once"));
+    expect(server.stderr()).not.toContain("asked for a permission");
   });
 });
 

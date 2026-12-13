@@ -123,8 +123,12 @@ describe("the configuration file", () => {
   });
 
   test("an unchanged file passes, and any difference fails and names both values", () => {
-    expect(checkConfigUnchanged("/c", "abc", "abc").passed).toBe(true);
-    expect(checkConfigUnchanged("/c", "absent", "absent").passed).toBe(true);
+    const unchanged = checkConfigUnchanged("/c", "abc", "abc");
+    expect(unchanged.passed).toBe(true);
+    expect(unchanged.reason).toContain("held the same bytes before and after (abc)");
+    const absent = checkConfigUnchanged("/c", "absent", "absent");
+    expect(absent.passed).toBe(true);
+    expect(absent.reason).toContain("held nothing before and after (absent)");
     const changed = checkConfigUnchanged("/c", "absent", "abc");
     expect(changed.passed).toBe(false);
     expect(changed.reason).toContain("CHANGED");
@@ -1123,6 +1127,24 @@ describe("a whole run against a scripted codex", () => {
       ["  FAIL  Codex's configuration file is unchanged"],
     );
     expect(readdirSync(run.base)).toEqual([]);
+    await noProcessesLeft(run.home);
+  }, 300_000);
+
+  test("stops a turn that hangs, fails its check, and goes on with the others", async () => {
+    const run = setup();
+    writeFileSync(join(run.home, "hang-reply"), "");
+    const lines: string[] = [];
+    const code = await runCodexCheck({
+      env: run.env,
+      root: run.base,
+      out: (text) => lines.push(text),
+      timing: { turnMs: 4_000, stopMs: 20_000 },
+    });
+    expect(code).toBe(1);
+    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
+      ["  FAIL  turn 1"],
+    );
+    expect(lines.filter((one) => one.startsWith("  pass  turn"))).toHaveLength(5);
     await noProcessesLeft(run.home);
   }, 300_000);
 

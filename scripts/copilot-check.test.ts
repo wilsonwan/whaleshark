@@ -47,17 +47,26 @@ test.each([
   "normal",
   "no-commands",
   "interrupted",
+  "preauthorised",
   "other home",
   "approvals",
   "approvals no-config",
+  "approvals denied",
 ])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
     const approvals = scenario.startsWith("approvals");
     const noConfig = scenario === "approvals no-config";
     const noCommands = scenario === "no-commands";
+    const denied = scenario === "approvals denied";
     const interrupted = scenario === "interrupted";
-    const extra = scenario === "other home" ? 'COPILOT_HOME="$HOME/alternate"' : "";
+    const preauthorised = scenario === "preauthorised";
+    const extra =
+      scenario === "other home"
+        ? 'COPILOT_HOME="$HOME/alternate"'
+        : preauthorised
+          ? "STAND_IN_PREAUTHORISED=1"
+          : "";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
     const home = await temporary();
     await mkdir(join(home, ".copilot"));
@@ -108,6 +117,8 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           expect(config.mcpServers.probe.args[2]).toBe(marker);
           expect(await readFile(join(folder, "AGENTS.md"), "utf8")).toContain("brindlefluke");
           await writeFile(marker, "started", { flag: "wx" });
+          if (denied)
+            return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
         }
         if (details.kind === "approval")
           return { kind: "approval", choice: details.choices.find((c) => c.allows)!.id };
@@ -119,7 +130,9 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const report = output.join("\n");
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
-    expect(code, report).toBe(interrupted ? 130 : noConfig || noCommands ? 1 : 0);
+    expect(code, report).toBe(
+      interrupted ? 130 : preauthorised || noConfig || denied || noCommands ? 1 : 0,
+    );
     if (noConfig) {
       expect(report).toContain("skip  question: full-access was refused at launch");
       expect(report).toContain("skip  untrusted: full-access is unavailable");
@@ -130,7 +143,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     if (approvals) {
       expect(requests).toEqual(["approval", "question", "approval"]);
       expect(report).toContain("pass  question");
-      expect(report).toContain("pass  trusted");
+      expect(report).toContain(denied ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
       expect(report).toContain("sandbox off");
@@ -151,7 +164,11 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(requests).toEqual(interrupted ? ["approval"] : ["approval", "approval", "question"]);
     if (!interrupted) {
       expect(report).toContain("Folder trust request: observed");
-      expect(report).toContain("pass  command permission");
+      if (preauthorised) {
+        expect(report).toContain("pass  turn 2");
+        expect(report).toContain("FAIL  command permission");
+        expect(report).toContain("pre-authorisation is inconclusive");
+      } else expect(report).toContain("pass  command permission");
       expect(report).toContain("pass  turn 6");
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);

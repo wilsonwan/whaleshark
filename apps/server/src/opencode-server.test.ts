@@ -865,6 +865,27 @@ test("a pending mode switch is busy, times out, and on late success closes the p
   expect((await entityData(client, "session", session)).mode).toBe("ask");
 });
 
+test("a live switch from accept-edits to full-access during a slow turn can stop and switch back", async () => {
+  const { client, session } = await conversation("accept-edits");
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "slow" });
+  await waitForState(client, session, "working", from);
+  await vi.waitFor(
+    async () =>
+      expect((await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "agent",
+        streaming: true,
+        text: "Working…",
+      }),
+    { timeout: 10000 },
+  );
+  await client.client.call("sessions.setMode", { session, mode: "full-access" });
+  await client.client.call("sessions.stop", { session });
+  expect(states(client, session).at(-1)).toBe("stopped");
+  await client.client.call("sessions.setMode", { session, mode: "accept-edits" });
+  expect((await entityData(client, "session", session)).mode).toBe("accept-edits");
+});
+
 test("the server times out a silent OpenCode prompt in each mode", async () => {
   await launch();
   const client = await connect();

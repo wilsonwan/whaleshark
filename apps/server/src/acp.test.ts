@@ -522,11 +522,11 @@ describe("the client's offer to Antigravity", () => {
     expect(text).toContain(`args: ${hooks.args.join(" ")}\n`);
   });
 
-  test("the mode is the hook set's full-access base, or none when it has none", async () => {
+  test("the mode is the hook set's full-access base", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("env", []);
     await turnEnd(run);
-    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase ?? "none"}`);
+    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase}`);
   });
 
   test("the agent's mode is set through its modes when it reports no config option", async () => {
@@ -535,7 +535,7 @@ describe("the client's offer to Antigravity", () => {
     });
     await run.session.startTurn("env", []);
     await turnEnd(run);
-    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase ?? "none"}`);
+    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase}`);
   });
 });
 
@@ -1020,26 +1020,17 @@ describe("setting the mode of Antigravity", () => {
     await run.session.startTurn("default", []);
     await turnEnd(run);
     expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
-    expect(sent(run, "session/set_config_option")).toHaveLength(
-      hooks.fullAccessBase === undefined ? 0 : 1,
-    );
+    expect(sent(run, "session/set_config_option")).toHaveLength(1);
   });
 
   test("a mode the agent refuses is refused with its text, and after a close the switch fails", async () => {
     const run = await openWith(hooks, { startScript: "mode-refused" });
-    if (hooks.fullAccessBase === undefined) {
-      await run.session.startTurn("default", []);
-      await turnEnd(run);
-      expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
-    } else {
-      expect(await failure(run, "default")).toBe("This agent refuses to change its mode.");
-    }
+    expect(await failure(run, "default")).toBe("This agent refuses to change its mode.");
     await run.session.close();
     expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
   });
 
   test("the mode refused while opening is reported, and the agent's text fails the turn", async () => {
-    if (hooks.fullAccessBase === undefined) return;
     const run = await openWith(hooks, { startScript: "mode-refused" });
     expect(await failure(run, "default")).toBe("This agent refuses to change its mode.");
     expect(run.events.filter((event) => event.type === "mode-refused")).toEqual([
@@ -1171,6 +1162,18 @@ test("ACP test agent opens a session, runs a turn, stops and resumes", async () 
   await turnEnd(resumed);
   expect(agentTexts(resumed)).toEqual(["Earlier turns in this session: 2."]);
   expect(sent(resumed, "session/resume")).toHaveLength(1);
+});
+
+test("ACP test agent switches full access before and while running, ignores mode-refused, and fails after close", async () => {
+  const run = await openWith(acpTest, { startScript: "mode-refused" });
+  expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+  await run.session.startTurn("default", []);
+  await turnEnd(run);
+  expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+  expect(sent(run, "session/set_config_option")).toEqual([]);
+  expect(sent(run, "session/set_mode")).toEqual([]);
+  await run.session.close();
+  expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
 });
 
 test.each(["resume", "load"] as const)(
@@ -1466,13 +1469,14 @@ describe("GitHub Copilot CLI", () => {
     for (const run of [first, second]) {
       const [text] = agentTexts(run);
       expect(text).toContain("\nargs: --acp\n");
-      const params: unknown = JSON.parse(text.split("\ninitialize: ")[1].split("\nmode: ")[0]);
-      expect(params).toMatchObject({
-        clientInfo: { name: "whaleshark" },
-        clientCapabilities: {
-          ...clientCapabilities,
-          _meta: { "github.com/copilot": { interactive: true } },
-        },
+      const params = JSON.parse(text.split("\ninitialize: ")[1].split("\nmode: ")[0]) as {
+        clientInfo: { name: string };
+        clientCapabilities: unknown;
+      };
+      expect(params.clientInfo).toMatchObject({ name: "whaleshark" });
+      expect(params.clientCapabilities).toEqual({
+        ...clientCapabilities,
+        _meta: { "github.com/copilot": { interactive: true } },
       });
       expect(sent(run, "session/set_config_option")).toEqual([]);
     }
