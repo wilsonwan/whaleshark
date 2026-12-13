@@ -35,7 +35,6 @@ const absent: ConnectionStatus = {
 type Receive = (item: Notification, first: boolean) => void;
 interface Part extends ArchivePart {
   directory?: { raw: Directory; qualified: Directory };
-  route?: number;
   stop: () => void;
   stopNotifications?: () => void;
 }
@@ -67,6 +66,7 @@ export function mergedSource(
     }
     return part.directory.qualified;
   }
+  let nextView = 0;
   const views = new Map<string, SessionSource>();
   let rows: readonly MachineSummary[] = [];
   let filter: string | null = null;
@@ -225,7 +225,6 @@ export function mergedSource(
       source,
       translate,
       name: row.name,
-      route: row.route,
       retired: controller.signal,
       ready: () => !controller.signal.aborted && ready(source.getConnection()),
       stop() {
@@ -252,7 +251,7 @@ export function mergedSource(
       next.some((row, i) => row.id !== rows[i]?.id);
     for (const row of rows) {
       const replacement = next.find((m) => m.id === row.id);
-      if (!replacement || replacement.route !== row.route || row.active !== replacement.active) {
+      if (!replacement || replacement.route !== row.route || (row.active && !replacement.active)) {
         retired.add(row.id);
         parts.get(row.id)?.stop();
         parts.delete(row.id);
@@ -268,8 +267,9 @@ export function mergedSource(
       const part = parts.get(row.id);
       if (part) part.name = row.name;
       else if (row.active) {
-        views.delete(row.id);
         activate(row);
+        const inactive = views.get(row.id);
+        if (inactive) views.set(row.id, createView(row.id, inactive.routeKey));
         if (!selected || selected === row.id) reset = true;
         now = true;
       }
@@ -315,6 +315,11 @@ export function mergedSource(
   function forMachine(id: string): SessionSource {
     const existing = views.get(id);
     if (existing) return existing;
+    const view = createView(id);
+    if (known(id) || id === "local") views.set(id, view);
+    return view;
+  }
+  function createView(id: string, routeKey = id + "/" + ++nextView): SessionSource {
     const part = parts.get(id);
     let previous: SourceState | undefined;
     let snapshot: SourceState | undefined;
@@ -333,12 +338,13 @@ export function mergedSource(
       {
         ...directory,
         getState,
-        getConnection: () => (part?.retired.aborted ? absent : connection(id)),
+        getConnection: () =>
+          part?.retired.aborted ? absent : (part?.source.getConnection() ?? connection(id)),
       },
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
-    const view: SessionSource = {
+    return {
       ...bind(scoped, id),
       canSignInMcp: part?.source.canSignInMcp,
       async changeMcp(target, action) {
@@ -376,10 +382,9 @@ export function mergedSource(
         });
       },
       forMachine,
-      routeKey: id + "/" + (part?.route ?? "off"),
+      machineId: id,
+      routeKey,
     };
-    if (known(id) || id === "local") views.set(id, view);
-    return view;
   }
   const root = { ...bind(merged, ""), forMachine };
   const stop = store.subscribe(sync);

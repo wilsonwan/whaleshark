@@ -21,7 +21,7 @@ function scratch(): Record<string, TreeEntry> {
   return entries;
 }
 
-export function sampleFolderTree(): FolderTree {
+export function sampleFolderTree(machine?: string): FolderTree {
   return {
     home: sampleHome,
     root: folder({
@@ -52,6 +52,7 @@ export function sampleFolderTree(): FolderTree {
           scratch: folder(scratch()),
           Documents: folder({ invoices: folder() }),
           Downloads: folder(),
+          ...(machine && { [machine]: folder() }),
           gone: link("/home/dev/removed"),
           "notes.txt": file(),
         }),

@@ -304,6 +304,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   changeMcp?: Dispatch;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;
+  machineId?: string;
   routeKey?: string;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
