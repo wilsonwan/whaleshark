@@ -30,6 +30,7 @@ test.each([
   [true, "new-plan"],
   [true, "first-plan"],
   [true, "second-plan"],
+  [false, "second-plan"],
   [true, "neither"],
   [false, "neither"],
   [false, "default"],
@@ -64,7 +65,7 @@ ${script === "unasked" || script === "other" ? "export STAND_IN_UNASKED=1" : ""}
 ${script === "other" ? "export STAND_IN_OTHER=1" : ""}
 ${script === "mixed" ? "export STAND_IN_MIXED=1" : ""}
 ${script === "ignores-denial" ? "export STAND_IN_IGNORES_DENIAL=1" : ""}
-${script === "command-edit" || script === "unchanged" ? "export STAND_IN_COMMAND_EDIT=1" : ""}
+${script === "command-edit" || script === "unchanged" || (script === "second-plan" && !approvals) ? "export STAND_IN_COMMAND_EDIT=1" : ""}
 ${script === "unchanged" ? "export STAND_IN_UNCHANGED=1" : ""}
 ${script === "later-failure" ? "export STAND_IN_LATER_FAILURE=1" : ""}
 ${script === "failed-edit" ? "export STAND_IN_FAILED_EDIT=1" : ""}
@@ -222,12 +223,17 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       return;
     }
     if (script === "second-plan") {
-      expect(launches).toBe(2);
+      expect(launches).toBe(approvals ? 2 : 3);
       expect(report).toContain("First session");
       expect(report).toContain("Second session");
       expect(report.split("Second session").at(-1)).toContain(
         "FAIL  session/new: failed (mode-other)",
       );
+      if (!approvals) {
+        expect(report).toContain("pass  turn 4: an edit");
+        expect(report).toContain("note  the agent used a command, not its file editing tool");
+        return;
+      }
       expect(report).toContain("unverified  stop the second session: opening refused (mode-other)");
       expect(report).not.toContain("FAIL  stop the second session");
       return;

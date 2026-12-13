@@ -1048,6 +1048,12 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         return;
       }
       if (startScript === "held-model") await untilReleased();
+      const replay = agy && (startScript === "late-level" || startScript === "late-model");
+      if (replay && params?.configId === (startScript === "late-level" ? "thought_level" : "model"))
+        await notify(sessionId, {
+          sessionUpdate: "config_option_update",
+          configOptions: modeState().configOptions,
+        });
       const value = String(params?.value);
       if (params?.configId === (agy ? "model" : "engine") && ids.includes(value)) {
         if (value === "one" && startScript === "restore-fails")
@@ -1068,12 +1074,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       );
       const wrongLevel = () =>
         configOptions.map((row) =>
-          row.id === "thought_level" ? { ...row, currentValue: "high" } : row,
+          row.id === "thought_level" && value === "medium" ? { ...row, currentValue: "low" } : row,
         );
-      await notify(sessionId, {
-        sessionUpdate: "config_option_update",
-        configOptions: startScript === "wrong-level-update" ? wrongLevel() : configOptions,
-      });
+      if (!replay)
+        await notify(sessionId, {
+          sessionUpdate: "config_option_update",
+          configOptions: startScript === "wrong-level-update" ? wrongLevel() : configOptions,
+        });
       if (startScript === "reply-policy")
         configOptions.push({ id: "toolPermission", currentValue: "strict" });
       await respond(id, {
@@ -1111,7 +1118,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         await respond(id, {});
         return update({ sessionUpdate: "config_option_update", configOptions });
       }
-      if (confirmationScript !== "reply-only")
+      if (confirmationScript !== "reply-only" && startScript !== "late-model")
         await update({ sessionUpdate: "config_option_update", configOptions });
       if (copilot && startScript === "mode-error" && allowAll === "auto")
         return fail(id, -32603, startupErrorText);

@@ -327,6 +327,9 @@ interface Opened {
 }
 
 interface OpenOptions {
+  mode?: "auto" | "accept-edits";
+  model?: string;
+  thinkingLevel?: string;
   tools?: AdapterTools;
   reference?: string;
   trusted?: boolean;
@@ -363,9 +366,9 @@ async function openWith(
   const session = await adapter.open({
     sessionId: `s${sessions.length}`,
     folder,
-    mode: hooks.opening ? "auto" : hooks.permissionOption ? "ask" : "full-access",
-    model: null,
-    thinkingLevel: null,
+    mode: options.mode ?? (hooks.opening ? "auto" : hooks.permissionOption ? "ask" : "full-access"),
+    model: options.model ?? null,
+    thinkingLevel: options.thinkingLevel ?? null,
     trusted: options.trusted ?? true,
     tools: options.tools,
     reference: options.reference,
@@ -1162,6 +1165,24 @@ test.each([
     expect(existsSync(args)).toBe(!["bad-id", "upper-id", "compact-id"].includes(listing));
   }
 });
+
+test.each([
+  ["late-level", "accept-edits", "medium", ["claude-sonnet-5-5", "medium"]],
+  ["late-model", "auto", "high", ["auto", "claude-sonnet-5-5"]],
+] as const)(
+  "Antigravity opens and prompts after %s",
+  async (startScript, mode, thinkingLevel, writes) => {
+    const model = "claude-sonnet-5-5";
+    const run = await openWith(antigravity, { startScript, mode, model, thinkingLevel });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(
+      sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
+    ).toEqual(writes);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+    expect(agentTexts(run).at(-1)).toBe(model + " " + thinkingLevel);
+  },
+);
 
 test("Antigravity lists, confirms and keeps the selected model and level across mode changes", async () => {
   const run = await openWith(antigravity, {
