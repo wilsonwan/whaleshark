@@ -1,0 +1,114 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ComposerMethodsTest {
+    private val row = buildJsonObject {
+        put("name", "🐋")
+        put("hint", JsonNull)
+        put("description", JsonNull)
+        put("future", true)
+    }
+
+    private fun commands(command: JsonObject, count: Int = 1) = buildJsonObject {
+        put("commands", JsonArray(List(count) { command }))
+        put("known", true)
+    }
+
+    private fun files(path: String, count: Int = 1) = buildJsonObject {
+        put("paths", JsonArray(List(count) { JsonPrimitive(path) }))
+        put("complete", false)
+    }
+
+    @Test
+    fun requiredNullableCommandFieldsAndNameRules() {
+        fun read(raw: JsonObject) = SessionMethods.commands.result(commands(raw)).commands.single()
+        assertEquals(AgentCommand("🐋", null, null), read(row))
+        assertEquals("a/b\u202e", read(row.with("name", "a/b\u202e")).name)
+        for (name in
+            listOf("/a", "a b", "a\u00a0", "a\ufeff", "\t", "\u0000", "a\u009f")) assertThrows(
+            JsonReadException::class.java
+        ) {
+            read(row.with("name", name))
+        }
+        for ((key, max) in mapOf("name" to 100, "hint" to 200, "description" to 1000)) {
+            assertThrows(JsonReadException::class.java) { read(JsonObject(row - key)) }
+            for (size in listOf(0, 1, max, max + 1)) {
+                val raw = row.with(key, "🐋".repeat(size))
+                if (size in 1..max) read(raw)
+                else assertThrows(JsonReadException::class.java) { read(raw) }
+            }
+        }
+        assertThrows(JsonReadException::class.java) { read(row.with("name", JsonNull)) }
+    }
+
+    @Test
+    fun relativePathsMatchGitRules() {
+        fun read(path: String) = SessionMethods.findFiles.result(files(path)).paths.single()
+        for (path in
+            listOf(
+                "",
+                "a\u0000",
+                "/a",
+                "a/",
+                "a//b",
+                "./x",
+                "a/../b",
+                ".git",
+                "a/.GiT/b",
+                "🐋".repeat(4097),
+            )) assertThrows(JsonReadException::class.java) { read(path) }
+        for (path in listOf("a", ".github/a b", "a\\b", "🐋".repeat(4096))) assertEquals(
+            path,
+            read(path),
+        )
+    }
+
+    @Test
+    fun maximumListsFitTheirEnvelopes() {
+        val command =
+            row.with("name", "x".repeat(100))
+                .with("hint", "\u0001".repeat(200))
+                .with("description", "\u0001".repeat(1000))
+        val list = commands(command, 500)
+        val paths = files("\u0001".repeat(4096), 50)
+        val bytes =
+            encodeMessage(Reply.Success(MAX_SAFE_INTEGER, list))
+                .decodeToString()
+                .replace("x", "\\u0078")
+                .encodeToByteArray()
+        assertTrue(bytes.size < 4 * 1024 * 1024)
+        assertTrue(encodeMessage(Reply.Success(MAX_SAFE_INTEGER, paths)).size < 2 * 1024 * 1024)
+        assertEquals(500, SessionMethods.commands.result(list).commands.size)
+        assertEquals(50, SessionMethods.findFiles.result(paths).paths.size)
+        assertThrows(JsonReadException::class.java) {
+            SessionMethods.commands.result(commands(row, 501))
+        }
+        assertThrows(JsonReadException::class.java) {
+            SessionMethods.findFiles.result(files("a", 51))
+        }
+    }
+
+    @Test
+    fun targetsAndQueriesCountCodePoints() {
+        for (id in listOf("", "a", "🐋".repeat(200), "🐋".repeat(201))) {
+            val calls =
+                listOf(
+                    { listCommands(id) },
+                    { findFiles(FileTarget.Project(id), "") },
+                    { findFiles(FileTarget.Session(id), "") },
+                )
+            for (call in calls) {
+                if (id.isEmpty() || id.codePointCount(0, id.length) > 200)
+                    assertThrows(IllegalArgumentException::class.java) { assertNotNull(call()) }
+                else assertNotNull(call())
+            }
+        }
+        val target = FileTarget.Session("s")
+        val query = "🐋".repeat(200)
+        assertEquals(query, findFiles(target, query).params.str("query"))
+        assertThrows(IllegalArgumentException::class.java) { findFiles(target, query + "x") }
+    }
+}
