@@ -31,6 +31,7 @@ export function newer(version: string, running: string) {
 export interface Offer {
   version: string;
   digest: string;
+  serverDigest?: string;
 }
 
 export class Unsigned extends Error {}
@@ -68,15 +69,20 @@ export function releaseFeed(
           const manifest = readSums(sums);
           if (manifest.version !== version) throw new Unreadable();
           const { digest } = manifest.entries.find((file) => file.group === platform)!;
-          return { version, digest };
+          if (platform === "linux") return { version, digest };
+          return {
+            version,
+            digest,
+            serverDigest: manifest.entries.find((file) => file.group === "list")!.digest,
+          };
         } catch {
           throw new Unreadable();
         }
       });
     },
     image(offer: Offer, signal: AbortSignal, receive: Receive) {
-      if (platform !== "linux" || !newer(offer.version, running)) throw new Unreadable();
-      const { name, limit } = payload(offer.version)[0];
+      if (!newer(offer.version, running)) throw new Unreadable();
+      const { name, limit } = payload(offer.version).find((file) => file.group === platform)!;
       return timed(signal, 1800000, (stop) =>
         requests.file(download(offer.version, name), stop, limit, receive),
       );

@@ -97,3 +97,34 @@ test("a failed flush removes the temporary file and keeps the last saved setting
   expect(readdirSync(store.folder)).toEqual(["update.json"]);
   expect(readFileSync(store.path)).toEqual(previous);
 });
+
+test("only a bounded Windows attempt with a newer release and matching identity fields can be read", () => {
+  const windows = {
+    source: "1.0.0",
+    version: "2.0.0",
+    token: randomUUID(),
+    root: "1:2:3",
+    folder: "2:3:4",
+    installer: "3:4:5",
+    inventory: "a".repeat(64),
+  };
+  store.save({ windows });
+  expect(store.read().windows).toEqual(windows);
+  for (const change of [
+    { version: "1.0.0" },
+    { source: "../other" },
+    { token: "../stage" },
+    { root: 1 },
+    { folder: "other" },
+    { installer: undefined },
+    { inventory: "a".repeat(65) },
+    { extra: true },
+    { folder: undefined, installer: undefined },
+  ]) {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ automatic: true, windows: { ...windows, ...change } }),
+    );
+    expect(() => store.read()).toThrow();
+  }
+});
