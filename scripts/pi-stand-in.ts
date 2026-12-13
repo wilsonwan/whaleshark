@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { fstatSync } from "node:fs";
 
 const argv = process.argv.slice(2);
@@ -5,7 +6,8 @@ const argv = process.argv.slice(2);
 function hasExtensionPipe(): boolean {
   try {
     return fstatSync(3).isSocket();
-  } catch {
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code !== "EBADF") throw caught;
     return false;
   }
 }
@@ -37,7 +39,8 @@ if (!answerFast(argv)) {
   const { runStandIn } = await import("./pi-scripts.ts");
   try {
     await runStandIn(argv);
-  } catch {
+  } catch (caught) {
+    reportFailure("Running the Pi stand-in", caught);
     console.error("The Pi stand-in failed.");
     process.exitCode = 1;
   }

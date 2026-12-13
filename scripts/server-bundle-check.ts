@@ -178,9 +178,11 @@ export async function helloThroughAttach(attach: ChildProcess, ms: number): Prom
       if (split.line !== attachOkLine) {
         const wrote = `attach wrote ${quote(split.line, 100)}, not ${attachOkLine}`;
         stdout.destroy();
-        void within(errorsEnded, ms, "attach's standard error to end")
-          .catch(() => {})
-          .then(() => reject(failed(wrote)));
+        void within(errorsEnded, ms, "attach's standard error to end").then(
+          () => reject(failed(wrote)),
+          (cause: unknown) => reject(new Error(failed(wrote).message, { cause })),
+        );
+
         return;
       }
       before = undefined;

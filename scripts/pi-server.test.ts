@@ -1,3 +1,4 @@
+import { CallError } from "../packages/protocol/src/index.ts";
 import { piExtension } from "../apps/server/src/pi-grant.ts";
 import { redPng } from "./claude-code-conversation-check.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -793,7 +794,9 @@ test("server shutdown removes a running listing and its temporary folder even if
   const server = await start("pi");
   const client = await connect();
   writeFileSync(join(home, "hold-listing"), "");
-  const listing = client.client.call("agents.models", { agent: "pi" }).catch(() => {});
+  const listing = client.client.call("agents.models", { agent: "pi" }).catch((error: unknown) => {
+    expect(error).toBeInstanceOf(CallError);
+  });
   const trace = await vi.waitFor(
     () =>
       JSON.parse(readFileSync(join(home, "pi-listings"), "utf8")) as {

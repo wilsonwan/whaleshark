@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
@@ -130,15 +131,17 @@ export async function runSetupCheck(args: string[]) {
     const { run } = await client.call("agents.setupStart", choice);
     view.id = run.id;
     terminal.on("line", (text) => {
-      void client
-        .call("agents.setupInput", { run: run.id, text })
-        .catch(() => console.error("Line refused."));
+      void client.call("agents.setupInput", { run: run.id, text }).catch((caught: unknown) => {
+        reportFailure("Sending setup input", caught);
+        console.error("Line refused.");
+      });
     });
     const ended = await Promise.race([completed, stopped, client.ended.then(() => undefined)]);
     if (!ended) return 1;
     console.log(`\nExit ${ended.exitCode}, check ${ended.check}`);
     return ended.state === "succeeded" ? 0 : 1;
-  } catch {
+  } catch (caught) {
+    reportFailure("Agent setup", caught);
     console.error("The setup check could not finish.");
     return 1;
   } finally {

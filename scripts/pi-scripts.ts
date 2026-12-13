@@ -290,7 +290,8 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   let pipe = false;
   try {
     pipe = fstatSync(3).isSocket();
-  } catch {
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code !== "EBADF") throw caught;
     pipe = false;
   }
   if (pipe !== !!path || (pipe && (args.includes("--no-session") || !args.includes("--mode"))))

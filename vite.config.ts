@@ -90,6 +90,11 @@ export default defineConfig({
       "react-hooks/exhaustive-deps": "error",
     },
     overrides: [
+      { files: ["{scripts,tests}/**"], rules: { "workspace/dropped-error": "error" } },
+      {
+        files: ["{scripts,tests}/**/*.test.{ts,tsx}"],
+        rules: { "workspace/real-sleep": "error", "workspace/polling": "error" },
+      },
       { files: ["packages/**"], rules: { "workspace/dropped-error": "error" } },
       {
         files: ["packages/**/*.test.{ts,tsx}"],

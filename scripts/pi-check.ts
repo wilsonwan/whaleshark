@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { dialog } from "../apps/server/src/pi-rpc.ts";
 import {
   ReportedPiFailure,
@@ -430,7 +431,8 @@ export async function exercisePiConversation(
         if (entry.text === blue)
           await client.call("sessions.unqueue", { session, entry: entry.id });
       requireResult(view.state === "done" || view.state === "stopped", "Pi did not recover.");
-    } catch {
+    } catch (caught) {
+      reportFailure("Recovering after steering", caught);
       if (view.aborted) throw error;
       out("Continuing in a new Pi session after the failed steer.");
       session = await open(second?.id ?? first.id);

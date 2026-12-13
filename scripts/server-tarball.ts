@@ -18,7 +18,12 @@ export async function commitTime(checkout: string): Promise<number> {
     maxBuffer: 1024,
   }).then(
     ({ stdout }) => stdout.trim(),
-    () => "",
+    (cause: unknown) => {
+      throw new Error(
+        "The build needs the time of the checkout's last commit, and git cannot tell",
+        { cause },
+      );
+    },
   );
   const time = Number(printed);
   if (!/^[0-9]+$/.test(printed) || !Number.isSafeInteger(time)) {

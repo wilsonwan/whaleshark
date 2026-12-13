@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { lstat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -47,7 +48,10 @@ export async function loginSettings(home: string, env: NodeJS.ProcessEnv) {
     shell: userShell(env, () => userInfo().shell ?? undefined),
     folder: home,
     clock: systemSessionClock,
-  }).catch(() => undefined);
+  }).catch((caught: unknown) => {
+    reportFailure("Reading the login environment", caught);
+    return undefined;
+  });
   return copilotSettings(home, agent?.HOME === home ? agent.COPILOT_HOME : null);
 }
 

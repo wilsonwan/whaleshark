@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
@@ -13,7 +14,8 @@ function makeWritable(path: string): void {
     } else {
       chmodSync(path, 0o600);
     }
-  } catch {
+  } catch (caught) {
+    reportFailure("Restoring cache permissions", caught);
     return;
   }
 }
@@ -22,11 +24,13 @@ function makeWritable(path: string): void {
 export function removeTree(path: string): void {
   try {
     rmSync(path, { recursive: true, force: true });
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     makeWritable(path);
     try {
       rmSync(path, { recursive: true, force: true });
-    } catch {
+    } catch (caught) {
+      reportFailure("Removing the compile cache", caught);
       return;
     }
   }

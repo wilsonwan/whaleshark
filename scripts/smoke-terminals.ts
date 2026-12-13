@@ -15,7 +15,8 @@ export function terminalProcesses(dataDir: string, shell: string) {
           args[4] === path) ||
         (args.length === 3 && args[0] === "/bin/sh" && args[1] === shell)
       );
-    } catch {
+    } catch (caught) {
+      if (!(caught instanceof Error && "code" in caught)) throw caught;
       return false;
     }
   }

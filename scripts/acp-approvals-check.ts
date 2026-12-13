@@ -117,7 +117,8 @@ function targets(tool: ApprovalSubject | Tool, matches: (path: unknown) => boole
   if ((tool.kind !== "tool" && tool.kind !== "other") || !tool.input) return false;
   try {
     return editTargets({ rawInput: JSON.parse(tool.input) }, matches);
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof SyntaxError)) throw caught;
     return false;
   }
 }

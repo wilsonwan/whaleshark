@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { randomBytes } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -138,7 +139,10 @@ export async function countSessionFiles(
       truncated = true;
       continue;
     }
-    const entries = await readdir(next.folder, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(next.folder, { withFileTypes: true }).catch((caught: unknown) => {
+      reportFailure("Reading the conversation folder", caught);
+      return [];
+    });
     for (const entry of entries) {
       if (++seen > maxEntries) return { count, truncated: true };
       if (entry.isDirectory())

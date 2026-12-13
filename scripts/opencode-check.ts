@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { checkModel, requireModel, startCheckSession } from "./claude-code-check.ts";
 import { redPng } from "./claude-code-conversation-check.ts";
 import { loginShellReader } from "../apps/server/src/agent-environment.ts";
@@ -303,7 +304,10 @@ export function privateListeners(starts: number, listeners: number) {
 async function agentLog(dataDir: string) {
   const files = await Promise.all(
     ["agents.log.1", "agents.log"].map((name) =>
-      readFile(join(dataDir, "logs", name), "utf8").catch(() => ""),
+      readFile(join(dataDir, "logs", name), "utf8").catch((caught: unknown) => {
+        reportFailure("Reading agent logs", caught);
+        return "";
+      }),
     ),
   );
   return files.join("\n");
@@ -349,8 +353,15 @@ async function approvals(
               (item.details.kind === "approval" ? " " + JSON.stringify(item.details.title) : "")
             : ""),
       );
-    const file = await readFile(join(project, "approved.txt"), "utf8").catch(() => "");
-    const plugin = (await readFile(marker, "utf8").catch(() => "")) === "loaded";
+    const file = await readFile(join(project, "approved.txt"), "utf8").catch((caught: unknown) => {
+      reportFailure("Reading the approval marker", caught);
+      return "";
+    });
+    const plugin =
+      (await readFile(marker, "utf8").catch((caught: unknown) => {
+        reportFailure("Reading the plugin marker", caught);
+        return "";
+      })) === "loaded";
     if (index >= 5 && !plugin) console.log(pluginStatus(await agentLog(dataDir), session));
     const passed = approvalResult(index, items, file, plugin);
     if (index !== 5 || !passed) checkTurn(items);

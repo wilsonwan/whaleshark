@@ -95,7 +95,7 @@ export async function addSmokeProject(
   other than 0, in which case it reports the server's log.
 */
 export async function runSmoke(
-  check: (folders: SmokeFolders) => Promise<number>,
+  check: (folders: SmokeFolders, exited: Promise<unknown>) => Promise<number>,
   options: SmokeOptions = {},
 ): Promise<number> {
   const report = options.report ?? ((text) => process.stderr.write(text));
@@ -208,7 +208,7 @@ export async function runSmoke(
       return fail(`Adding the smoke project failed: ${String(error)}`);
     }
     if (interrupted) return interruptedCode();
-    const result = await check({ dataDir, userData, home, project, session });
+    const result = await check({ dataDir, userData, home, project, session }, exited);
     if (running) server.kill("SIGTERM");
     const { code, signal } = await exited;
     if (interrupted) return interruptedCode();
