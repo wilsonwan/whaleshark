@@ -50,4 +50,24 @@ class FileWindowTest : ConversationFixture() {
         settle()
         await(hasText("No file matches."))
     }
+
+    @Test
+    fun clippedViewerShowsTheFileSizeAndLimitNotice() = runTest {
+        val fake = open(0)
+        val data = "a".repeat(1048576)
+        fake.files.read = { params ->
+            val start = params["offset"]?.toString()?.toLong() ?: 0L
+            fake.files.page(data, start, start + 1048576, size = 5242880)
+        }
+        val files = SessionFiles(sessions, "s")
+        files.observe(true, sessions.connection)
+        files.open("long", 2)
+        testScheduler.runCurrent()
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent { WhalesharkTheme { FilesScreen(files, "Session") {} } }
+        }
+        text("The rest of this file (5 MB) is not shown on the phone.").assertIsDisplayed()
+        text("This line is beyond what can be shown on the phone.").assertIsDisplayed()
+    }
 }

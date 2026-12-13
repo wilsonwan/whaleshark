@@ -55,7 +55,13 @@ class FileMethodsTest {
 
     @Test
     fun listingKindsCountsAndLinks() {
-        bad { SessionMethods.listFiles.result(listing(listOf(entry, entry))) }
+        assertEquals(2, SessionMethods.listFiles.result(listing(listOf(entry, entry))).entries.size)
+        bad {
+            SessionMethods.listFiles.result(
+                listing(listOf(entry.with("ignored", JsonPrimitive(false))))
+                    .with("ignored", "marked")
+            )
+        }
         val files = List(5001) { entry.with("name", "n$it") }
         assertEquals(5000, SessionMethods.listFiles.result(listing(files.take(5000))).entries.size)
         bad { SessionMethods.listFiles.result(listing(files)) }
@@ -154,11 +160,14 @@ class FileMethodsTest {
     @Test
     fun encodedArrayBudgetsIncludeDelimitersAndUnknownFields() {
         fun check(row: JsonObject, read: (JsonObject) -> Unit) {
-            val left = 8388608 - 2 - row.with("future", "").compactBytes().size
+            val left =
+                8388608 - 3 - row.compactBytes().size - row.with("future", "").compactBytes().size
             read(row.with("future", "x".repeat(left)))
             bad { read(row.with("future", "x".repeat(left + 1))) }
         }
-        check(entry) { list(it) }
-        check(file()) { SessionMethods.searchFiles.result(search(listOf(it))) }
+        check(entry) {
+            SessionMethods.listFiles.result(listing(listOf(entry.with("name", "y"), it)))
+        }
+        check(file()) { SessionMethods.searchFiles.result(search(listOf(file(), it))) }
     }
 }

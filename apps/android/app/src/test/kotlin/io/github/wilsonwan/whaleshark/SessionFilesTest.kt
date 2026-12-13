@@ -191,6 +191,7 @@ class SessionFilesTest {
         assertEquals(FoundFiles(listOf("new", "best"), false), files.found)
         files.change("skip")
         delay(149)
+        testScheduler.runCurrent()
         assertEquals(2, queries("find").size)
         files.change("🐋".repeat(201))
         delay(1)
@@ -418,5 +419,159 @@ class SessionFilesTest {
         worker.resume()
         testScheduler.runCurrent()
         assertTrue(reads().isEmpty())
+    }
+
+    private fun TestScope.reopen() {
+        files.observe(false, machine.connection)
+        files = SessionFiles(machine, "s")
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun reopeningWaitsForALiveListing() = runTest {
+        start()
+        val gate = fake.hold("files.list")
+        files.browse("", true)
+        testScheduler.runCurrent()
+        reopen()
+        assertEquals(2, listings().size)
+        assertNull(files.listing)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, listings().size)
+        assertNotNull(files.listing)
+    }
+
+    @Test
+    fun reopeningFindKeepsTheOutstandingCallAndStartInterval() = runTest {
+        start()
+        val gate = fake.hold("files.find")
+        files.show(FileView.FIND)
+        testScheduler.runCurrent()
+        reopen()
+        files.show(FileView.FIND)
+        testScheduler.runCurrent()
+        assertEquals(1, queries("find").size)
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(1, queries("find").size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, queries("find").size)
+        reopen()
+        files.show(FileView.FIND)
+        delay(149)
+        testScheduler.runCurrent()
+        assertEquals(2, queries("find").size)
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(3, queries("find").size)
+    }
+
+    @Test
+    fun refusedFolderKeepsTheSearchRoot() = runTest {
+        start()
+        val root = files.listing
+        fake.failNext("files.list", "outside_folder", "Outside")
+        files.enter(entry("docs"))
+        testScheduler.runCurrent()
+        assertEquals("Outside", files.message(files.failure!!))
+        assertEquals("", files.path)
+        assertSame(root, files.listing)
+        files.show(FileView.SEARCH)
+        files.change("x")
+        files.submit()
+        testScheduler.runCurrent()
+        assertFalse("path" in fake.params("files.search").single())
+        files.back()
+        fake.failNext("files.list", "not_found", "Missing child")
+        files.enter(entry("docs"))
+        testScheduler.runCurrent()
+        assertEquals("Missing child", files.message(files.failure!!))
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals("docs", files.path)
+    }
+
+    @Test
+    fun refusedFilesKeepTheListingAndResultsUntilRetrySucceeds() = runTest {
+        start()
+        val root = files.listing
+        for (code in listOf("not_a_file", "outside_folder")) {
+            fake.failNext("files.read", code, "Refused")
+            files.enter(entry("alias"))
+            testScheduler.runCurrent()
+            assertNull(files.book)
+            assertSame(root, files.listing)
+            assertEquals(code, files.failure?.code)
+        }
+        fake.foundFiles = fileReply("alias")
+        files.show(FileView.FIND)
+        testScheduler.runCurrent()
+        val found = files.found!!
+        fake.failNext("files.read", "worktree_missing", "Missing")
+        files.open(found.paths.single())
+        testScheduler.runCurrent()
+        assertNull(files.book)
+        assertSame(found, files.found)
+        assertEquals(FileView.FIND, files.view)
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals("alias", files.book!!.path)
+        files.back()
+        assertSame(found, files.found)
+    }
+
+    @Test
+    fun overlongRetryChecksTheSameChild() = runTest {
+        start()
+        files.browse("a".repeat(4092))
+        testScheduler.runCurrent()
+        files.enter(entry("note"))
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals("invalid_params", files.failure?.code)
+        assertEquals(2, listings().size)
+        assertTrue(reads().isEmpty())
+    }
+
+    @Test
+    fun twoPointsStartAfterExactlyFourHundredMilliseconds() = runTest {
+        start()
+        files.show(FileView.SEARCH)
+        files.change("x🐋")
+        delay(399)
+        testScheduler.runCurrent()
+        assertTrue(queries("search").isEmpty())
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(listOf("x🐋"), queries("search"))
+    }
+
+    @Test
+    fun hiddenAndPreviousEpochViewsCannotRequestListings() = runTest {
+        start()
+        files.observe(false, machine.connection)
+        files.browse("docs")
+        testScheduler.runCurrent()
+        assertEquals(1, listings().size)
+        fake.restart()
+        testScheduler.runCurrent()
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertEquals(1, listings().size)
+    }
+
+    @Test
+    fun mismatchedListingLeavesTheCurrentFolderInPlace() = runTest {
+        start()
+        val root = files.listing
+        fake.files.list = { fake.files.listing("other") }
+        files.enter(entry("docs"))
+        testScheduler.runCurrent()
+        assertEquals("The server returned a different folder.", files.failure?.message)
+        assertSame(root, files.listing)
+        assertEquals("", files.path)
     }
 }

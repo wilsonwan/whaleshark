@@ -39,6 +39,7 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    val fileRequests = FileRequests(clock)
     val agents = AgentList(this, clock)
     val projects = MachineProjects(this)
     val models = ModelLists(this)

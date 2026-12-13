@@ -240,4 +240,67 @@ class FilesScreenTest : ShellFixture() {
             fake.timelineCalls(),
         )
     }
+
+    @Test
+    fun rotationKeepsSubmittedSingleCharactersAndSearchFailures() = runTest {
+        val fake = openList()
+        enter()
+        tap("files-search")
+        for (query in listOf("x", "🐋")) {
+            val gate = fake.hold("files.search")
+            tag("file-query").performTextReplacement(query)
+            tag("file-query").performImeAction()
+            settle()
+            tag("files-loading").assertExists()
+            compose.activityRule.scenario.recreate()
+            awaitTag("file-query")
+            gate.complete(Unit)
+            settle()
+            tag("file-query").assertTextContains(query)
+            tag("match-0-0").assertExists()
+        }
+        fake.failNext("files.search", "git_busy", "Busy")
+        tag("file-query").performTextReplacement("z")
+        tag("file-query").performImeAction()
+        settle()
+        compose.activityRule.scenario.recreate()
+        awaitTag("file-query")
+        settle()
+        compose.onNodeWithText("Busy").assertExists()
+        tap("files-retry")
+        settle()
+        tag("match-0-0").assertExists()
+    }
+
+    @Test
+    fun rotationKeepsFailedRefreshAndRetry() = runTest {
+        val fake = openList()
+        enter()
+        fake.failNext("files.list", "worktree_removed", "Removed")
+        tap("files-refresh")
+        settle()
+        compose.activityRule.scenario.recreate()
+        awaitTag("file-entries")
+        settle()
+        compose.onNodeWithText("Removed").assertExists()
+        tag("entry-0").assertExists()
+        tap("files-retry")
+        settle()
+        assertEquals(3, fake.params("files.list").size)
+        tag("files-retry").assertDoesNotExist()
+    }
+
+    @Test
+    fun repeatedNamesStayVisibleAndRefreshable() = runTest {
+        val fake = openList()
+        enter()
+        fake.files.list = { fake.files.listing("", listOf("same", "same", "other")) }
+        tap("files-refresh")
+        settle()
+        compose.onAllNodesWithText("same").assertCountEquals(2)
+        tap("files-refresh")
+        settle()
+        assertEquals(3, fake.params("files.list").size)
+        tag("entry-2").assertTextContains("other")
+    }
 }

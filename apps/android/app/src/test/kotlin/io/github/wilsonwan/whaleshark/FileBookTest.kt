@@ -95,6 +95,8 @@ class FileBookTest {
         b.accept(page("first", next = 5), 0, false)
         val unchanged = FilePage("v", 10, 0, null, FileContent(ContentKind.UNCHANGED))
         assertFalse(b.accept(unchanged, 0, false))
+        assertFalse(b.accept(unchanged.copy(start = 1), 0, true))
+        assertFalse(b.accept(page("first"), 0, true))
         assertTrue(b.accept(unchanged, 0, true))
         assertEquals(5L, b.next)
         b.accept(page("new", 5, 8, "v2"), 5, false)
@@ -143,5 +145,15 @@ class FileBookTest {
         assertFalse("No results" in FileSearch(emptyList(), false, 0).summary())
         assertFalse("No results" in FileSearch(emptyList(), true, 1).summary())
         assertEquals("12 KB", fileSize(12288))
+    }
+
+    @Test
+    fun onlyCarriageReturnsBeforeLineFeedsAreRemoved() {
+        val book = FileBook("x")
+        book.accept(page("ab\r", next = 3), 0, false)
+        assertEquals("ab\r", book.line(0))
+        book.accept(page("\ncd\r", 3), 3, false)
+        assertEquals("ab", book.line(0))
+        assertEquals("cd\r", book.line(1))
     }
 }

@@ -155,6 +155,15 @@ private fun Breadcrumbs(files: SessionFiles) {
 @Composable
 private fun Browser(files: SessionFiles, state: LazyListState) {
     val listing = files.listing
+    val keys =
+        remember(listing) {
+            val counts = mutableMapOf<String, Int>()
+            listing?.entries.orEmpty().map { entry ->
+                val occurrence = counts.getOrDefault(entry.name, 0)
+                counts[entry.name] = occurrence + 1
+                if (occurrence == 0) entry.name else "${entry.name}\u0000$occurrence"
+            }
+        }
     PullToRefreshBox(files.loading, { files.browse(files.path, true) }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("file-entries"), state) {
             if (listing != null) {
@@ -164,7 +173,7 @@ private fun Browser(files: SessionFiles, state: LazyListState) {
                         if (listing.entries.isEmpty()) Text("This folder is empty.")
                     }
                 }
-                itemsIndexed(listing.entries, key = { _, entry -> entry.name }) { index, entry ->
+                itemsIndexed(listing.entries, key = { index, _ -> keys[index] }) { index, entry ->
                     Entry(entry, index) { files.enter(entry) }
                 }
             }

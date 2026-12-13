@@ -78,7 +78,7 @@ internal class FileBook(val path: String, val target: Long? = null, val mark: Bo
     fun line(index: Int): String {
         val from = start(index)
         var to = if (index < breaks) start(index + 1) - 1 else text.length
-        if (to > from && text[to - 1] == '\r') to--
+        if (index < breaks && to > from && text[to - 1] == '\r') to--
         val shown =
             text
                 .substring(from, minOf(from + 2 * DRAWN_CHARACTERS, to))

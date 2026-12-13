@@ -180,12 +180,10 @@ private fun readLink(f: Fields): FileLink {
 
 internal fun readFileListing(f: Fields): FileListing {
     val ignored = f.enum<Ignored>("ignored")
-    val names = mutableSetOf<String>()
     val entries =
         f.boundedList("entries", Limits.MAX_FILES_LISTED, Limits.MAX_FILES_LISTED_BYTES) { row ->
             val name = row.string("name").checked(row.at("name"))
-            if ('/' in name || !names.add(name))
-                invalid(row.at("name"), "expected a unique entry name")
+            if ('/' in name) invalid(row.at("name"), "expected one entry name")
             val kind = row.enum<EntryKind>("kind")
             val mark =
                 row.optional("ignored") { _, path ->
