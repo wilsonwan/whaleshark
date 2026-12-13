@@ -1,9 +1,23 @@
 import { createHash } from "node:crypto";
+import { modelIdSchema } from "@whaleshark/protocol";
+import { z } from "zod";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { currentMode } from "./acp-modes.ts";
 import { advertised, type OpeningRefusal } from "./acp-opening.ts";
 import { isObject } from "./acp-updates.ts";
+
+const count = z.number().int().nonnegative();
+const singleCall = z.object({
+  numTurns: z.literal(1),
+  modelCalls: z.literal(1),
+  cacheCreationTokens: z.literal(0),
+  cachedReadTokens: count,
+  inputTokens: count,
+  outputTokens: count,
+  reasoningTokens: count,
+  totalTokens: count,
+});
 
 export const grok: AcpHooks = {
   id: "grok",
@@ -12,6 +26,29 @@ export const grok: AcpHooks = {
   minimumVersion: "grok",
   args: ["agent", "--no-leader", "stdio"],
   modes: { ask: "default" },
+  promptTokens(result, sessionId) {
+    if (!isObject(result) || result.stopReason !== "end_turn" || !isObject(result._meta)) return;
+    const meta = result._meta;
+    if ("sessionId" in meta && meta.sessionId !== sessionId) return;
+    const parsed = singleCall.safeParse(meta.usage);
+    if (!parsed.success) return;
+    const { inputTokens, outputTokens, cachedReadTokens, reasoningTokens, totalTokens } =
+      parsed.data;
+    if (
+      inputTokens + outputTokens !== totalTokens ||
+      cachedReadTokens > inputTokens ||
+      reasoningTokens > outputTokens
+    )
+      return;
+    return {
+      model: modelIdSchema.safeParse(meta.modelId).data ?? null,
+      input: inputTokens - cachedReadTokens,
+      cacheRead: cachedReadTokens,
+      cacheWrite: 0,
+      output: outputTokens,
+      reasoning: reasoningTokens,
+    };
+  },
   hiddenCommands: ["always-approve", "yolo", "auto", "permissions", "permission-mode"],
   untrusted: "refuse",
   modeAllowed: (mode, _options, confirmed) => mode === "ask" && confirmed === true,

@@ -654,7 +654,12 @@ interface TurnOptions {
   person?: AnswerOptions;
 }
 
-function checkedTurns(client: Client, view: CheckView, session: string, options: TurnOptions) {
+export function checkedTurns(
+  client: Client,
+  view: CheckView,
+  session: string,
+  options: TurnOptions,
+) {
   const tools = turnTools(client, view, session, options.timing ?? defaultTiming, options.announce);
   const { person } = options;
   const wait = async (since: number, settled: () => boolean) => {
@@ -877,8 +882,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     out(`Unknown agent. Known: ${Object.keys(checkedAgents).join(", ")}`);
     return 1;
   }
-  if (options.usage && (options.approvals || checked.hooks !== antigravity)) {
-    out("Choose antigravity --usage on its own.");
+  if (
+    options.usage &&
+    (options.approvals || ![antigravity, copilot, grok].includes(checked.hooks))
+  ) {
+    out("Choose antigravity --usage, copilot --usage or grok --usage on its own.");
     return 1;
   }
   const isCopilot = checked.hooks === copilot;
@@ -890,7 +898,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     );
     return 1;
   }
-  const probe = isCopilot ? await import("./copilot-check.ts") : undefined;
+  const probe = isCopilot && !options.usage ? await import("./copilot-check.ts") : undefined;
   const signals = options.signals ?? process;
   const env: NodeJS.ProcessEnv = {
     ...(options.env ?? process.env),
@@ -965,6 +973,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         options.timing ?? defaultTiming,
         controller.signal,
         out,
+        options.env,
       );
       connection.close();
       connection = undefined;

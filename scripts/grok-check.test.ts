@@ -11,6 +11,8 @@ import { runAcpCheck, checkedAgents } from "./acp-check.ts";
 import { grokReport } from "./grok-check.ts";
 
 test.each([
+  [false, "usage"],
+  [false, "usage-reopen"],
   [false, "new-auto"],
   [true, "new-auto"],
   [false, "new-plan"],
@@ -24,6 +26,12 @@ test.each([
 ] as const)(
   "the Grok Build check uses only the isolated stand-in, approvals %s, %s",
   async (approvals, script) => {
+    const usage = script === "usage" || script === "usage-reopen";
+    const capabilities = usage
+      ? script === "usage-reopen"
+        ? "resume,close,usage,new-auto"
+        : "resume,close,usage"
+      : `${script === "neither" ? "none" : approvals ? "load" : "resume"},close,check,${script}`;
     const home = await mkdtemp(join(tmpdir(), "g-"));
     onTestFinished(() => rm(home, { recursive: true, force: true }));
     const bin = join(home, "bin");
@@ -34,14 +42,15 @@ test.each([
     await executable("env", 'exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" /usr/bin/env "$@"');
     await executable(
       "grok",
-      `if [ "$1" = agent ]; then echo run >> "$HOME/launches"; fi
-exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${script === "neither" ? "none" : approvals ? "load" : "resume"},close,check,${script} "$@"`,
+      `echo "$*" >> "$HOME/commands"
+exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
     const lines: string[] = [];
     const exit = await runAcpCheck({
       agent: "grok",
       approvals,
+      usage,
       env: { HOME: home, PATH: bin, SHELL: join(bin, "shell"), TMPDIR: home },
       root: home,
       out: (l) => lines.push(l),
@@ -52,8 +61,22 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       },
     });
     const report = lines.join("\n");
+    const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (usage) {
+      expect(exit, report).toBe(0);
+      expect(commands.filter((command) => command !== "--version")).toEqual(
+        Array(script === "usage-reopen" ? 2 : 1).fill("agent --no-leader stdio"),
+      );
+      expect(report).toContain("pass  Session and model reports");
+      expect(report).toContain("Skipped the plan read");
+      expect(report).not.toMatch(
+        /private-request|private-prompt|jsonrpc|Prompt token counts|stand-in-session|[a-f0-9]{48}|option-[a-z]|@example/u,
+      );
+      expect(lines.every((l) => l.length <= 600)).toBe(true);
+      return;
+    }
     expect(exit, report).toBe(1);
-    const launches = (await readFile(join(home, "launches"), "utf8")).trim().split("\n").length;
+    const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
       expect(launches).toBe(1);
       expect(report).toContain("FAIL  Grok Build opening evidence: missing");

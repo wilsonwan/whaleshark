@@ -8,7 +8,7 @@ import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 export const standInSessionId = (number: number) => `stand-in-session-${number}`;
 
 export type StandInOutcome =
-  | { stopReason: string; usage?: unknown }
+  | { stopReason: string; usage?: unknown; _meta?: unknown }
   | { error: { code: number; message: string; data?: unknown } };
 
 export interface StandInPlayer {
@@ -665,6 +665,61 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   "mcp-echo": mcpEcho,
+  async "grok-usage"(player) {
+    const sessionId = player.sessionId;
+    if (player.words[0] === "throttled") return { error: { code: 429, message: "Quota exceeded" } };
+    if (player.words[0] === "context") {
+      await player.update({ sessionUpdate: "usage_update", used: 100, size: 100 });
+      await player.update({
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 100,
+        cost: { currency: "EUR", amount: 1 },
+      });
+      return { stopReason: "end_turn" };
+    }
+    const modelId = "grok-4.7";
+    const counts =
+      player.words[0] === "second"
+        ? {
+            inputTokens: 19398,
+            outputTokens: 26,
+            totalTokens: 19424,
+            cachedReadTokens: 19200,
+            reasoningTokens: 25,
+          }
+        : {
+            inputTokens: 19316,
+            outputTokens: 31,
+            totalTokens: 19347,
+            cachedReadTokens: 2560,
+            reasoningTokens: 30,
+          };
+    const call = { ...counts, cacheCreationTokens: 0, modelCalls: 1 };
+    const usage = { ...call, numTurns: 1, modelUsage: { [modelId]: call } };
+    const completed = () =>
+      player.write({
+        jsonrpc: "2.0",
+        method: "_x.ai/session_notification",
+        params: { sessionId, update: { sessionUpdate: "turn_completed", usage } },
+      });
+    await say(player, ["ok"], "reply");
+    if (player.words[0] === "after-close") await player.advance(1);
+    if (player.words[0] === "after-cancel") await interrupted(player.signal);
+    await completed();
+    player.after(completed);
+    return {
+      stopReason: "end_turn",
+      _meta: {
+        ...counts,
+        sessionId: player.words[0] === "other" ? "other" : sessionId,
+        modelId,
+        requestId: "private-request",
+        promptId: "private-prompt",
+        usage,
+      },
+    };
+  },
   async "grok-check"(player) {
     const text = player.prompt;
     if (text.startsWith("Create a file named "))
@@ -697,6 +752,8 @@ export const standInScripts: Record<string, StandInScript> = {
           existsSync(join(player.folder, "AGENTS.md")) &&
           existsSync(join(player.folder, ".github", "mcp.json"));
         await say(player, [trusted ? "Hello brindlefluke" : "ok"], "reply");
+        if (player.environmentNames.includes("STAND_IN_USAGE"))
+          return standInScripts["copilot-usage"]!(player);
         break;
       }
       case 1: {
@@ -739,6 +796,39 @@ export const standInScripts: Record<string, StandInScript> = {
     await say(player, ["Background work started."], "background");
     await untilReleased(player);
     return { stopReason: "end_turn" };
+  },
+  async "copilot-usage"(player) {
+    const second = player.prompt.endsWith("second") || player.prompt === "/compact";
+    if (player.prompt.endsWith("wait")) {
+      await say(player, ["Waiting for cancellation"], "wait");
+      await interrupted(player.signal);
+    }
+    await player.update({
+      sessionUpdate: "usage_update",
+      used: second ? 16861 : 17983,
+      size: 200000,
+    });
+    if (player.prompt.includes("switch")) await player.reroute();
+    return {
+      stopReason: "end_turn",
+      usage: second
+        ? {
+            inputTokens: 33682,
+            outputTokens: 10,
+            totalTokens: 33692,
+            thoughtTokens: 0,
+            cachedReadTokens: 16816,
+            cachedWriteTokens: 16860,
+          }
+        : {
+            inputTokens: 16819,
+            outputTokens: 5,
+            totalTokens: 16824,
+            thoughtTokens: 0,
+            cachedReadTokens: 0,
+            cachedWriteTokens: 16816,
+          },
+    };
   },
   async "copilot-event"(player) {
     await player.write({
@@ -810,6 +900,8 @@ export const standInScripts: Record<string, StandInScript> = {
       size: 100,
       cost: { amount: player.turns + 1, currency: "USD" },
     });
+    if (player.environmentNames.includes("STAND_IN_USAGE"))
+      return standInScripts["copilot-usage"]!(player);
     return { stopReason: "end_turn" };
   },
   async "usage-cost"(player) {
@@ -1508,6 +1600,7 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "priced",
   "limit-compact",
   "start-eof",
   "start-held-auto",

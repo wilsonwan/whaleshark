@@ -1,0 +1,102 @@
+import { z } from "zod";
+import type { AcpHooks } from "./acp-hooks.ts";
+import { isObject } from "./acp-updates.ts";
+import { compareVersions, formatVersion, minimumVersions, parseVersion } from "./agent-versions.ts";
+
+const count = z.int().nonnegative();
+const snapshot = z.object({
+  inputTokens: count,
+  outputTokens: count,
+  totalTokens: count,
+  thoughtTokens: count,
+  cachedReadTokens: count,
+  cachedWriteTokens: count,
+});
+
+export const copilotUsage: NonNullable<AcpHooks["promptUsage"]> = (result, model) => {
+  if (!isObject(result)) return;
+  const usage = snapshot.safeParse(result.usage).data;
+  if (!usage) return;
+  const {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    thoughtTokens,
+    cachedReadTokens,
+    cachedWriteTokens,
+  } = usage;
+  const input = inputTokens - cachedReadTokens - cachedWriteTokens;
+  if (input < 0 || thoughtTokens > outputTokens || inputTokens + outputTokens !== totalTokens)
+    return;
+  return {
+    model: model?.toLowerCase() === "auto" ? null : model,
+    input,
+    output: outputTokens,
+    reasoning: thoughtTokens,
+    cacheRead: cachedReadTokens,
+    cacheWrite: cachedWriteTokens,
+  };
+};
+
+const names = {
+  chat: "Chat",
+  completions: "Completions",
+  premium_interactions: "Premium interactions",
+};
+
+function percentage(value: unknown) {
+  if (!isObject(value) || value.hasQuota !== true || value.isUnlimitedEntitlement !== false)
+    return null;
+  const { entitlementRequests: limit, remainingPercentage: remaining, usedRequests: used } = value;
+  if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) return null;
+  if (typeof remaining === "number" && remaining >= 0 && remaining <= 100) return 100 - remaining;
+  if (typeof used !== "number" || used < 0) return null;
+  const percent = (used / limit) * 100;
+  return Number.isFinite(percent) ? percent : null;
+}
+
+function reset(value: unknown) {
+  const iso = z.iso.datetime({ offset: true }).safeParse(value).data;
+  const time = iso ? Date.parse(iso) : NaN;
+  return Number.isSafeInteger(time) && time >= 0 ? time : null;
+}
+
+export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) => {
+  const raw = await run(["--headless", "--stdio"], {
+    start: { method: "connect", params: { supportedTaskKinds: ["agent", "client", "shell"] } },
+    query: { method: "account.getQuota", params: {} },
+    notification: "account.authChanged",
+    accepts(result) {
+      if (
+        !isObject(result) ||
+        result.ok !== true ||
+        result.protocolVersion !== 4 ||
+        typeof result.version !== "string"
+      )
+        return false;
+      const version = parseVersion(result.version);
+      return (
+        !!version &&
+        formatVersion(version) === result.version &&
+        compareVersions(version, minimumVersions.copilot) >= 0
+      );
+    },
+  });
+  const reply: unknown = JSON.parse(raw);
+  const quotas = isObject(reply) && isObject(reply.result) ? reply.result.quotaSnapshots : null;
+  const windows = [];
+  if (isObject(quotas))
+    for (const [id, label] of Object.entries(names)) {
+      if (!Object.hasOwn(quotas, id)) continue;
+      const value = quotas[id];
+      windows.push({
+        id,
+        label,
+        scope: null,
+        lengthMs: null,
+        percentUsed: percentage(value),
+        resetsAt: isObject(value) ? reset(value.resetDate) : null,
+      });
+    }
+  return { plan: null, banked: null, windows };
+};

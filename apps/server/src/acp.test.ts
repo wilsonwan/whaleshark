@@ -152,7 +152,7 @@ describe("the adapter's members", () => {
         models: false,
         compact: hooks === copilot,
         contextUsage: hooks === antigravity || hooks === copilot,
-        limits: false,
+        limits: hooks === copilot,
         limitStop: false,
         spendReset: false,
         subagents: false,
@@ -165,7 +165,8 @@ describe("the adapter's members", () => {
       });
       expect(adapter.tools).toBeUndefined();
       expect(adapter).not.toHaveProperty("title");
-      expect(adapter).not.toHaveProperty("readLimits");
+      if (hooks === copilot) expect(adapter).toHaveProperty("readLimits", expect.any(Function));
+      else expect(adapter).not.toHaveProperty("readLimits");
       expect(adapter).not.toHaveProperty("spendReset");
       expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual(
         [],
@@ -2014,6 +2015,44 @@ describe("Grok Build", () => {
     run.raw
       .filter((line) => line.startsWith("to the agent: "))
       .map((line) => (JSON.parse(line.slice(14)) as { method: string }).method);
+  function expectUnusedReply(run: Opened) {
+    const prompt = run.raw.find(
+      (line) => line.startsWith("to the agent: ") && line.includes('"session/prompt"'),
+    )!;
+    const { id, params } = JSON.parse(prompt.slice(14)) as {
+      id: number;
+      params: { sessionId: string };
+    };
+    const reply = run.raw.find((line) => line.includes('"stopReason":"end_turn"'))!;
+    const response = JSON.parse(reply) as { id: number; result: unknown };
+    expect(response.id).toBe(id);
+    expect(grok.promptTokens!(response.result, params.sessionId)).toMatchObject({ input: 16756 });
+    expect(run.events.filter((event) => event.type === "usage")).toEqual([]);
+  }
+
+  test("a successful Grok prompt reply after session close records no usage", async () => {
+    const run = await open(undefined, undefined, ["resume", "deaf-close"]);
+    await run.session.startTurn("grok-usage after-close", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toEqual(["ok"]), wait);
+    const closing = run.session.close();
+    await vi.waitFor(() => expect(sent(run)).toContain("session/close"), wait);
+    writeFileSync(join(run.folder, "step-1"), "");
+    await vi.waitFor(() => expect(run.raw.join("")).toContain("stopReason"), wait);
+    run.clock.advance(2000);
+    await closing;
+    expectUnusedReply(run);
+  });
+
+  test("a successful Grok prompt reply after cancellation records no usage", async () => {
+    const run = await open();
+    await run.session.startTurn("grok-usage after-cancel", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toEqual(["ok"]), wait);
+    run.session.interrupt();
+    await turnEnd(run);
+    expect(sent(run)).toContain("session/cancel");
+    expectUnusedReply(run);
+  });
+
   const refusals = (run: Opened) => run.raw.filter((line) => line.includes('"refusal"'));
   async function waitForMethod(run: Opened, method: string, result: Promise<unknown>) {
     let finished = false;
@@ -2109,6 +2148,39 @@ describe("Grok Build", () => {
       writeFileSync(join(run.folder, "release"), "");
     }
   }
+  test.each(["resume", "load"] as const)(
+    "only the Grok process kept after %s reports prompt usage",
+    async (path) => {
+      const run = await open("start-controlled-auto start-default", undefined, [path]);
+      const usage = () => run.events.filter((event) => event.type === "usage");
+      const opening = run.session.startTurn("grok-usage", []);
+      await releaseFirst(run);
+      expect(usage()).toEqual([]);
+      await opening;
+      await turnEnd(run);
+      expect(sent(run)).toEqual([
+        "initialize",
+        "session/new",
+        "initialize",
+        "session/" + path,
+        "session/prompt",
+      ]);
+      expect(usage()).toEqual([
+        {
+          type: "usage",
+          model: "grok-4.7",
+          input: 16756,
+          output: 31,
+          cacheRead: 2560,
+          cacheWrite: 0,
+          reasoning: 30,
+          cost: null,
+        },
+      ]);
+    },
+    30000,
+  );
+
   test.each(["resume", "load"] as const)(
     "reopen once by %s after the first process exits",
     async (path) => {
