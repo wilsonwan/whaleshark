@@ -7,6 +7,7 @@ import { acpTexts } from "./acp-texts.ts";
 import { begin, hookSets } from "./acp-server-support.ts";
 import { checkTimedOutMessage } from "./agent-checks.ts";
 import { antigravity } from "./antigravity.ts";
+import { grok } from "./grok.ts";
 import { copilot } from "./copilot.ts";
 import { formatVersion, type Version } from "./agent-versions.ts";
 import { acpTest } from "./test-acp-hooks.ts";
@@ -349,6 +350,24 @@ async function production(install?: AcpHooks) {
 }
 
 describe("the production server", () => {
+  test("Grok Build in ~/.local/bin offers only ask and starts idle", async () => {
+    const { server, client, agents } = await production(grok);
+    expect(agents.slice(0, -1).every((a) => a.state === "missing")).toBe(true);
+    expect(agents.at(-1)).toEqual({
+      ...listing(grok, "ready", "2.0.13"),
+      permissionModes: [{ mode: "ask", enforcedBy: "agent" }],
+    });
+    const project = await addProject(client);
+    const { session } = await client.client.call("sessions.start", {
+      project,
+      agent: "grok",
+      mode: "ask",
+    });
+    expect(session.data).toMatchObject({ agent: "grok", state: "idle" });
+    expect(await timeline(client, session.id)).toEqual([]);
+    expect(server.stderr()).not.toContain("Started the agent process");
+  });
+
   test("only the stand-in in ~/.local/bin is available as Copilot and starts idle", async () => {
     const { server, client, agents } = await production(copilot);
     expect(agents.map((a) => a.id)).toEqual([
@@ -358,9 +377,10 @@ describe("the production server", () => {
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
-    expect(agents.slice(0, -1).every((a) => a.state === "missing")).toBe(true);
-    expect(agents.at(-1)).toEqual(listing(copilot, "ready", "1.0.125"));
+    expect(agents.filter((a) => a.id !== "copilot").every((a) => a.state === "missing")).toBe(true);
+    expect(agents.at(-2)).toEqual(listing(copilot, "ready", "1.0.125"));
     const project = await addProject(client);
     const { session } = await client.client.call("sessions.start", { project, agent: "copilot" });
     expect(session.data).toMatchObject({ agent: "copilot", state: "idle" });
@@ -377,6 +397,7 @@ describe("the production server", () => {
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
     expect(agents[0]).toMatchObject({ state: "missing" });
     expect(agents[1]).toMatchObject({ state: "missing" });
@@ -400,6 +421,7 @@ describe("the production server", () => {
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
     expect(agents[2]).toEqual(
       listing(antigravity, "missing", null, acpTexts.missing(antigravity.name)),

@@ -19,6 +19,7 @@ import {
   type AgentCommand,
 } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "./adapter.ts";
+import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
 import { sensitive } from "./acp-forms.ts";
@@ -49,6 +50,16 @@ export function checkedArguments(args: readonly string[]): string[] {
 }
 
 export function checkedHooks(hooks: AcpHooks): AcpHooks {
+  if (hooks.authMeta !== undefined) {
+    const authMeta = fixedJson(hooks.authMeta);
+    if (
+      !readId(hooks.authMethod) ||
+      !isObject(authMeta) ||
+      Buffer.byteLength(JSON.stringify(authMeta)) > 1024
+    )
+      throw new Error("Invalid ACP authentication metadata");
+    hooks = { ...hooks, authMeta };
+  }
   const { compactCommand, forget, steer, hiddenCommands = [] } = hooks;
   for (const flag of [
     hooks.tools,

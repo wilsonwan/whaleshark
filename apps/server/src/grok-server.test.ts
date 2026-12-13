@@ -1,0 +1,148 @@
+import { expect, test, vi } from "vite-plus/test";
+import {
+  begin,
+  chooseStartScript,
+  lastAgentText,
+  rawEntries,
+  releaseStartScript,
+  sentMethods,
+  storedReference,
+} from "./acp-server-support.ts";
+import { askText, secretCanary } from "./acp-stand-in-scripts.ts";
+import {
+  addProject,
+  agentPids,
+  connect,
+  known,
+  refusal,
+  startSession,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForOpenRequests,
+  waitForState,
+  type RequestItem,
+} from "./test-session-server.ts";
+import { AcpOpening } from "./acp-opening.ts";
+import { grok } from "./grok.ts";
+import { TestClock } from "./test-sessions.ts";
+
+vi.setConfig({ testTimeout: 60000 });
+useSessionServers();
+
+test("the start deadline includes its last tick and each opening has its own callback", async () => {
+  const clock = new TestClock();
+  const ids = new Set<string>();
+  for (const elapsed of [30000, 30001]) {
+    const opening = new AcpOpening(grok.opening!, clock);
+    expect(opening.id).toMatch(/^[a-f0-9]{48}$/u);
+    ids.add(opening.id);
+    expect(opening.metadata).toEqual({
+      autoMode: false,
+      yoloMode: false,
+      "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [opening.id] }] },
+    });
+    const expired = vi.fn();
+    opening.begin(30000, expired);
+    opening.observe({ type: "reply", sessionId: "s", result: {} });
+    clock.advance(elapsed);
+    opening.observe({
+      type: "notification",
+      early: false,
+      method: "_x.ai/hooks/event",
+      params: {
+        hookEventName: "session_start",
+        sessionId: "s",
+        hookCallbackId: opening.id,
+        permissionMode: "default",
+      },
+    });
+    await opening.wait();
+    expect(opening.state).toBe(elapsed === 30000 ? "accepted" : "refused");
+    expect(expired).toHaveBeenCalledTimes(Number(elapsed > 30000));
+    expect(clock.pending).toBe(0);
+  }
+  expect(ids.size).toBe(2);
+});
+
+async function setup() {
+  const server = await begin("grok");
+  const client = await connect();
+  const project = await addProject(client);
+  const start = () => startSession(client, "grok", project, "ask");
+  const session = await start();
+  const ask = async (text: string, id = session, count = 1) => {
+    await client.client.call("sessions.send", { session: id, text });
+    return waitForOpenRequests(client, id, count);
+  };
+  const answer = async (item: RequestItem, id = session) => {
+    if (item.details.kind !== "approval") throw new Error("Missing approval");
+    expect(item.details.choices.map((c) => c.allows)).toEqual([true, false]);
+    await client.client.call("sessions.answer", {
+      session: id,
+      request: item.request,
+      answer: { kind: "approval", choice: item.details.choices[0]!.id },
+    });
+  };
+  return { server, client, project, start, session, ask, answer };
+}
+
+test("only ask is available, trust waits at opening and in the turn, lasting grants are cancelled", async () => {
+  const { client, project, session, ask, answer } = await setup();
+  for (const mode of ["auto", "full-access", "accept-edits"] as const) {
+    expect(
+      await refusal(client.client.call("sessions.start", { project, agent: "grok", mode })),
+    ).toMatchObject({ code: "mode_unavailable" });
+  }
+  chooseStartScript("trust-ask");
+  const [first] = await ask("trust-ask");
+  expect(sentMethods(session)).toEqual(["initialize", "session/new"]);
+  await answer(first);
+  const [second] = await waitForOpenRequests(client, session);
+  await answer(second);
+  await waitForState(client, session, "done");
+  expect(await turn(client, session, "ask-always-only")).toBe("done");
+  expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("cancelled"));
+  expect(await turn(client, session, "question-secret")).toBe("done");
+  expect(rawEntries(session).join("")).not.toContain(secretCanary);
+  expect(sentMethods(session)).not.toContain("session/set_mode");
+});
+
+test("stopping one process leaves the other approval and conversation intact across restart", async () => {
+  const { server, client, session, ask, answer, start } = await setup();
+  const other = await start();
+  await ask("question");
+  const [request] = await ask("ask", other);
+  expect(agentPids(server, session)[0]).not.toBe(agentPids(server, other)[0]);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect(await waitForOpenRequests(client, other)).toEqual([request]);
+  await answer(request, other);
+  await waitForState(client, other, "done");
+  const reference = storedReference(other);
+  expect(reference).toBeTruthy();
+  client.close();
+  await stop(server);
+  await begin("grok");
+  const next = await connect();
+  chooseStartScript("start-auto");
+  expect(await turn(next, other, "never")).toBe("error");
+  expect(storedReference(other)).toBe(reference);
+  chooseStartScript("start-after");
+  expect(await turn(next, other, "mode")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, other)))).toBe("default");
+  expect(sentMethods(other).filter((m) => m === "session/resume")).toHaveLength(2);
+});
+
+test("stdout ending withdraws an approval and a question", async () => {
+  const { client, session, ask } = await setup();
+  await ask("ask-ending eof", session, 2);
+  releaseStartScript();
+  await waitForState(client, session, "error");
+  expect(
+    known(await timeline(client, session))
+      .filter((i) => i.kind === "request")
+      .map((i) => i.outcome),
+  ).toEqual(["cancelled", "cancelled"]);
+});

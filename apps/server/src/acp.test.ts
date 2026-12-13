@@ -19,6 +19,7 @@ import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
+import { grok } from "./grok.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
 import { conversationHooks, acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -27,6 +28,7 @@ import {
   acpStandIn,
   acpStandInVersion,
   acpVersions,
+  grokStandInVersion,
   toolsHooks,
   type AcpStandInCapability,
 } from "./test-setups.ts";
@@ -351,7 +353,7 @@ async function openWith(
   const session = await adapter.open({
     sessionId: `s${sessions.length}`,
     folder,
-    mode: "full-access",
+    mode: hooks.opening ? "ask" : "full-access",
     model: null,
     thinkingLevel: null,
     trusted: options.trusted ?? true,
@@ -1784,5 +1786,201 @@ describe("the ACP tools handover", () => {
       expect(() => adapter({ [key]: 1 })).toThrow();
     expect(() => adapter({ toolArgs: ["é".repeat(2046)] })).not.toThrow();
     expect(() => adapter({ toolArgs: ["é".repeat(2046) + "a"] })).toThrow();
+  });
+});
+
+describe("Grok Build", () => {
+  const program = (capabilities: AcpStandInCapability[] = ["resume", "close"]) =>
+    acpStandIn({ version: grokStandInVersion, capabilities });
+  const open = (startScript?: string, reference?: string, capabilities?: AcpStandInCapability[]) =>
+    openWith(grok, { program: program(capabilities), startScript, reference });
+  const sent = (run: Opened) =>
+    run.raw
+      .filter((line) => line.startsWith("to the agent: "))
+      .map((line) => (JSON.parse(line.slice(14)) as { method: string }).method);
+  test("version, availability and trust are checked afresh", async () => {
+    const clock = new TestClock();
+    let current: AcpProgram | undefined;
+    const adapter = acpAdapter(grok, { locate: () => current, clock });
+    const check = () => adapter.check({ env: env(), signal: new AbortController().signal });
+    expect(await check()).toMatchObject({ state: "missing", message: acpTexts.missing(grok.name) });
+    current = program();
+    expect(await check()).toEqual({ state: "ready", version: "2.0.13" });
+    current = acpStandIn({ version: "grok 2.0.12 (abc123, public 1.0.110)" });
+    expect(await check()).toEqual({
+      state: "outdated",
+      version: "2.0.12",
+      message: acpTexts.outdated(grok.name, "2.0.12", "2.0.13"),
+    });
+    await expect(openWith(grok, { program: current })).rejects.toThrow(
+      acpTexts.tooOld(grok.name, "2.0.12", "2.0.13"),
+    );
+    current = acpStandIn({ version: "unreadable" });
+    expect(await check()).toMatchObject({ state: "unknown" });
+    current = acpStandIn({ version: "hang" });
+    const hanging = check();
+    clock.advance(10000);
+    expect(await hanging).toMatchObject({ state: "unknown" });
+    for (const reference of [undefined, "old"]) {
+      await expect(openWith(grok, { program: current, trusted: false, reference })).rejects.toThrow(
+        acpTexts.untrusted(grok.name),
+      );
+    }
+  });
+
+  test("only a person can answer forms at opening and during a turn", async () => {
+    const run = await open("start-question");
+    const started = failure(run, "question");
+    for (const n of [0, 1]) {
+      const pending = () => run.events.filter((e) => e.type === "request")[n];
+      await vi.waitFor(
+        () => expect(pending()).toMatchObject({ personOnly: true, details: { kind: "question" } }),
+        wait,
+      );
+      if (n === 0) expect(sent(run)).not.toContain("session/prompt");
+      run.session.answer(pending()!.key, {
+        kind: "question",
+        answers: null,
+      });
+    }
+    expect(await started).toBeUndefined();
+    await turnEnd(run);
+    expect(run.raw.join("")).not.toContain("personOnly");
+  }, 30000);
+
+  test("a start line fits at 16 MiB but fails one byte over", async () => {
+    const exact = await open("start-limit");
+    expect(await failure(exact, "mode")).toBeUndefined();
+    await turnEnd(exact);
+    const over = await open("start-oversize");
+    expect(await failure(over, "never")).toBe(acpTexts.unconfirmed(grok.name));
+    expect(sent(over)).toEqual(["initialize", "session/new"]);
+  }, 30000);
+
+  test("a prompt cannot toggle the permission policy", async () => {
+    const run = await open();
+    for (const command of ["always-approve", "auto", "yolo", "permissions", "permission-mode"])
+      expect(await failure(run, "/" + command + " on")).toBe(acpTexts.hidden(grok.name));
+    expect(sent(run)).toEqual(["initialize", "session/new"]);
+  });
+  for (const path of ["new", "resume", "load"] as const) {
+    test(
+      path + " requires the matching start, in either order",
+      async () => {
+        let reference: string | undefined;
+        if (path !== "new") {
+          const first = await open();
+          await first.session.startTurn("default", []);
+          await turnEnd(first);
+          reference = first.events.find((e) => e.type === "reference")?.reference;
+          expect(reference).toBeDefined();
+          await first.session.close();
+        }
+        const attempt = (script: string) =>
+          open(script, reference, path === "load" ? ["load"] : ["resume", "load", "close"]);
+        for (const script of ["default", "start-after"]) {
+          const run = await attempt(script);
+          expect(await failure(run, "env")).toBeUndefined();
+          await turnEnd(run);
+          expect(sent(run)).toEqual(["initialize", "session/" + path, "session/prompt"]);
+          expect(agentTexts(run).join("")).toContain("args: agent --no-leader stdio");
+          expect(agentTexts(run).join("")).not.toContain("Earlier");
+          expect(run.raw.join("")).not.toMatch(/[a-f0-9]{48}|github.com\/copilot/u);
+          expect(run.raw.join("")).toContain('"hookCallbackIds":["[private]"]');
+          await run.session.close();
+        }
+        for (const script of [
+          "auto",
+          "plan",
+          "bypassPermissions",
+          "session",
+          "callback",
+          "differing",
+          "malformed",
+          "early",
+          "unadvertised",
+          "no-auto",
+          "no-yolo",
+          "missing",
+          "late",
+        ]) {
+          const run = await attempt("start-" + script);
+          const result = failure(run, "never");
+          if (script === "missing" || script === "late") {
+            await vi.waitFor(() => expect(sent(run)).toContain("session/" + path), wait);
+            run.clock.advance(30001);
+          }
+          expect(await result, script).toBe(acpTexts.unconfirmed(grok.name));
+          await run.session.close();
+          expect(sent(run), script).toEqual(
+            ["early", "unadvertised"].includes(script)
+              ? ["initialize"]
+              : ["initialize", "session/" + path],
+          );
+          expect(run.events.some((e) => e.type === "conversation-gone")).toBe(false);
+        }
+      },
+      60000,
+    );
+  }
+  test("a missing resume path or a gone reference never creates a replacement", async () => {
+    const run = await open("default", "missing", []);
+    expect(await failure(run, "never")).toBe(acpTexts.noResume(grok.name));
+    const gone = await open("default", "missing");
+    expect(await failure(gone, "never")).toBe(acpTexts.conversationGone(grok.name));
+    expect(sent(gone)).toEqual(["initialize", "session/resume"]);
+  });
+  test.each(["auth-other", "auth-duplicate", "auth-missing", "auth-terminal"])(
+    "%s prevents silent startup",
+    async (script) => {
+      const run = await open(script);
+      expect(await failure(run, "never")).toBe(acpTexts.signedOutTurn(grok.name));
+      expect(sent(run)).toEqual(["initialize"]);
+    },
+  );
+});
+
+describe("ACP authentication metadata", () => {
+  const hooks = { ...antigravity, authMethod: "silent", authMeta: { headless: true } };
+  test("only a fixed JSON object with a method and at most 1 KiB is accepted", () => {
+    const x = "é".repeat(508);
+    expect(() => acpAdapter({ ...hooks, authMeta: { x } })).not.toThrow();
+    for (const authMeta of [
+      { x: x + "a" },
+      null,
+      [],
+      1,
+      "value",
+      { x: undefined },
+      { x: NaN },
+      { x: () => 1 },
+      new Date(),
+    ]) {
+      expect(() => acpAdapter({ ...hooks, authMeta: authMeta as AcpHooks["authMeta"] })).toThrow();
+    }
+    for (const authMethod of [undefined, "", "x".repeat(1025)])
+      expect(() => acpAdapter({ ...hooks, authMethod })).toThrow();
+    expect(() => acpAdapter({ ...hooks, authMethod: "x".repeat(1024) })).not.toThrow();
+  });
+  test.each([
+    "auth-meta",
+    "auth-terminal",
+    "auth-duplicate",
+    "auth-missing",
+    "auth-required",
+    "auth-refused",
+  ])("%s", async (startScript) => {
+    const run = await openWith(hooks, { startScript });
+    const result = await failure(run, "default");
+    if (startScript === "auth-meta") expect(result).toBeUndefined();
+    else
+      expect(result).toBe(
+        startScript === "auth-refused" ? "Refused" : acpTexts.signedOutTurn(hooks.name),
+      );
+    const sent = run.raw.filter((l) => l.startsWith("to the agent: "));
+    expect(sent[0]).not.toContain("headless");
+    if (["auth-terminal", "auth-duplicate", "auth-missing"].includes(startScript))
+      expect(sent).toHaveLength(1);
+    else expect(sent[1]).toContain('"methodId":"silent","_meta":{"headless":true}');
   });
 });

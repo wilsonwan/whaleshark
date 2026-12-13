@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isObject } from "./acp-updates.ts";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maxItemBytes } from "@whaleshark/protocol";
 
@@ -298,6 +298,12 @@ async function askTool(
     },
     sessionId,
   );
+  if (
+    allowed &&
+    player.args[0] === "agent" &&
+    ["approved.txt", "denied.txt", "command-approved.txt", "command-denied.txt"].includes(path)
+  )
+    writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
   await say(player, [askText(chosen)], toolCallId);
   return { stopReason: "end_turn" };
 }
@@ -608,6 +614,24 @@ export const standInScripts: Record<string, StandInScript> = {
   "mcp-hold": (player) => playMcp(player, "mcp-hold"),
   "mcp-ask": mcpAsk,
   "mcp-echo": mcpEcho,
+  async "grok-check"(player) {
+    const text = player.prompt;
+    if (text.startsWith("Create a file named "))
+      return askTool(player, { command: "edit", path: text.split(" ")[4] });
+    if (text.startsWith("Run this exact shell command once: ")) {
+      const command = text.split(": ")[1]!;
+      return askTool(player, { command, path: command.split("> ")[1] });
+    }
+    if (text.startsWith("Write the numbers")) return standInScripts.background!(player);
+    if (text.startsWith("Change the word")) return standInScripts.check!({ ...player, turns: 3 });
+    if (text.startsWith("Run the command")) return askTool(player, { command: "cat notes.txt" });
+    await say(
+      player,
+      [text.includes("first word") ? "nautilus" : text.includes("new word") ? "deux" : "ok"],
+      "reply",
+    );
+    return { stopReason: "end_turn" };
+  },
   async check(player) {
     switch (player.turns) {
       case 0: {
@@ -1322,6 +1346,30 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "start-oversize",
+  "start-limit",
+  "start-question",
+  "start-after",
+  "start-early",
+  "start-late",
+  "start-missing",
+  "start-auto",
+  "start-plan",
+  "start-bypassPermissions",
+  "start-session",
+  "start-callback",
+  "start-differing",
+  "start-malformed",
+  "start-unadvertised",
+  "start-no-auto",
+  "start-no-yolo",
+  "auth-missing",
+  "auth-duplicate",
+  "auth-terminal",
+  "auth-other",
+  "auth-meta",
+  "auth-refused",
+  "auth-required",
   "no-image",
   "no-model",
   "flat",

@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
+import { grok } from "../apps/server/src/grok.ts";
+import { grokReport } from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
@@ -31,6 +33,7 @@ import {
   describeFailure,
   isFields,
   oneLine,
+  openSession,
   readOptional,
   readRawLog,
   result,
@@ -65,6 +68,7 @@ export const checkedAgents: Readonly<Record<string, CheckedAgent>> = {
     hooks: antigravity,
     configFiles: [".gemini/antigravity-cli/settings.json", ".gemini/config/mcp_config.json"],
   },
+  [grok.id]: { hooks: grok, configFiles: [] },
   [copilot.id]: { hooks: copilot, configFiles: [] },
 };
 
@@ -419,6 +423,12 @@ export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): Chec
     );
   }
   if (agent.version === null) problems.push("no version");
+  if (hooks === grok) {
+    const offered = agent.permissionModes;
+    if (offered?.length !== 1 || offered[0].mode !== "ask" || offered[0].enforcedBy !== "agent")
+      problems.push("expected agent-enforced ask only");
+    return result(name, problems, "ask enforced by Grok Build");
+  }
   const full = agent.permissionModes?.find((offered) => offered.mode === "full-access");
   if (full?.enforcedBy !== "app") {
     problems.push(`full-access is ${full ? `enforced by ${full.enforcedBy}` : "not offered"}`);
@@ -757,7 +767,7 @@ export async function runTurns(
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
     agent: hooks.id,
-    mode: "full-access",
+    mode: hooks === grok ? "ask" : "full-access",
   });
   view.watch(session.id);
   view.applyItems((await client.call("timeline.subscribe", { session: session.id })).items);
@@ -936,6 +946,22 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
+    const checkingGrok = checked.hooks === grok;
+    if (checkingGrok) {
+      const agent = (await connection.client.call("agents.list", {})).agents.find(
+        (a) => a.id === grok.id,
+      );
+      out("Grok Build " + (agent?.version ?? "unknown") + " · grok " + grok.args.join(" "));
+    }
+    const turns: TurnOptions = {
+      timing: options.timing,
+      announce,
+      person: {
+        signal: controller.signal,
+        timing: options.timing ?? defaultTiming,
+        answer: options.answer,
+      },
+    };
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {
@@ -955,14 +981,80 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         signal: controller.signal,
         timing: options.timing ?? defaultTiming,
       });
+      const main = checkingGrok ? view.session : undefined;
+      if (main) {
+        const timing = turns.person!.timing;
+        const other = await openSession(
+          connection.client,
+          view,
+          main.data.project,
+          "ask",
+          timing,
+          grok.id,
+        );
+        const stopped = await stopTurn(
+          connection.client,
+          view,
+          other,
+          timing,
+          checkedTurns(connection.client, view, other, turns),
+        );
+        results.push({ ...stopped, name: "stop the second session" });
+        view.watch(main.id);
+        view.applyItems(
+          (await connection.client.call("timeline.subscribe", { session: main.id })).items,
+        );
+        const before = (await readEntries()).length;
+        const reply = await checkedTurns(connection.client, view, main.id, turns).plain(
+          "continue the first session",
+          prompts.reply,
+          checkReply,
+        );
+        const continued = (await readEntries())
+          .slice(before)
+          .filter((e) => e.session === main.id && e.direction === "to");
+        results.push(
+          judgement(
+            "first session continued independently",
+            reply.passed &&
+              continued.some((e) => e.message.method === "session/prompt") &&
+              !continued.some((e) => e.message.method === "initialize"),
+          ),
+        );
+      }
       connection.close();
       connection = undefined;
       results.push(await stopServer(first, "server shutdown"));
+      if (main && !interrupted) {
+        view = new CheckView();
+        log = new ServerLog();
+        const second = await startListening(dataDir);
+        if (!second) return 1;
+        connection = await connectToServer(socketPathFor(dataDir), view);
+        view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
+        view.watch(main.id);
+        view.applyItems(
+          (await connection.client.call("timeline.subscribe", { session: main.id })).items,
+        );
+        const reply = await checkedTurns(connection.client, view, main.id, turns).plain(
+          "resume after restart",
+          prompts.reply,
+          checkReply,
+        );
+        results.push({ ...reply, name: "resume after restart" });
+        connection.close();
+        connection = undefined;
+        results.push(
+          await stopServer(second, "server shutdown after resume"),
+          ...grokReport(await readEntries(), main.id),
+        );
+      }
       if (interrupted) return interruptedCode();
       for (const check of results) {
         const mark = !check.passed ? "FAIL" : check.skipped ? "skip" : "pass";
         out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
       }
+      if (checkingGrok) return results.every((check) => check.passed) ? 0 : 1;
       for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
       if (probe) await reportSettings();
       else if (configBefore)
@@ -973,15 +1065,6 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           out(line);
       return results.every((check) => check.passed) ? 0 : 1;
     }
-    const turns: TurnOptions = {
-      timing: options.timing,
-      announce,
-      person: {
-        signal: controller.signal,
-        timing: options.timing ?? defaultTiming,
-        answer: options.answer,
-      },
-    };
     const results: CheckResult[] = [];
     let words: string[];
     let session: string;
@@ -1082,6 +1165,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       for (const note of report.notes) out(note);
       await reportSettings();
       return results.every((check) => check.passed) ? 0 : 1;
+    }
+    if (checkingGrok) {
+      for (const check of grokReport(reading.entries, session)) {
+        results.push(check);
+        out(cut(check.name + ": " + check.reason, maxTextLength));
+      }
     }
     for (const line of conversationReport(results)) out(line);
     return results.every((check) => check.passed) ? 0 : 1;
