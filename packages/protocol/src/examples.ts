@@ -778,6 +778,7 @@ const scheduleDirectory = [
   },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
 const childDirectory = [
   {
     epoch,
@@ -804,6 +805,13 @@ const childDirectory = [
     ],
   },
 ];
+const accessSettings = settings(37, "ask", "trusted");
+const accessChange = {
+  epoch,
+  previous: 36,
+  seq: 37,
+  entities: [{ ...accessSettings, data: { ...accessSettings.data, ...agentAccess } }],
+};
 
 /** Example params and results of `folders.list`. */
 const foldersList = {
@@ -4091,6 +4099,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -4301,6 +4310,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(3200 + index * 10, examples.result),
     ),
     refusal(3260, "busy", "A run is starting"),
+    ...replies(3280, settingsUpdate.result),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -4322,6 +4332,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
     ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
     {
@@ -5054,7 +5065,7 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, forwardSetting],
+    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
   "mcp.add": {
@@ -5150,6 +5161,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    accessChange,
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,

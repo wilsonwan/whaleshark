@@ -156,7 +156,7 @@ export function MessageField({
     ) {
       event.preventDefault();
       restore.current = insertion;
-      onChange(insertion.original);
+      draft.update({ text: insertion.original, spans: insertion.originalSpans, failure: null });
       return;
     }
     if (suggestions.keyDown(event)) return;

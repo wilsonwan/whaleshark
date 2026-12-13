@@ -508,12 +508,12 @@ class QueueStateTest {
             act(QueueAction.EDIT)
             testScheduler.runCurrent()
             val original = controls.draft
-            val image = original.attachments.first()
+            val image = original.chips.first()
             assertTrue(original.sendable)
             controls.draft = original.edit("abc", 2)
             assertFalse(controls.draft.sendable)
             controls.draft = controls.draft.edit("typed", 10)
-            controls.removeAttachment(original, image)
+            controls.input.remove(original, image)
             val draft = controls.draft
             assertEquals(original.attachments, draft.attachments)
             fake.failNext("sessions.send", "queue_full", "full")
@@ -527,7 +527,7 @@ class QueueStateTest {
             val held = fake.hold("sessions.send")
             repeat(2) { send(delivery) }
             testScheduler.runCurrent()
-            controls.removeAttachment(draft, image)
+            controls.input.remove(draft, image)
             assertSame(draft, controls.draft)
             controls.draft = draft.edit("more", 10)
             held.complete(Unit)
@@ -557,10 +557,10 @@ class QueueStateTest {
             assertFalse(controls.busy(Operation.SEND))
             assertTrue(sends.isEmpty())
             val unsupported =
-                controls.draft.attachments.first {
+                controls.draft.chips.first {
                     (it.kind == AttachmentKind.IMAGE) != (cap == "images")
                 }
-            controls.removeAttachment(controls.draft, unsupported)
+            controls.input.remove(controls.draft, unsupported)
             send()
             testScheduler.runCurrent()
             assertEquals(1, sends.single()["attachments"]!!.jsonArray.size)
@@ -880,7 +880,7 @@ class QueueStateTest {
         assertNotNull(controls.draft.attachmentProblem(machine.agents.agent(connection, "fake")))
         send()
         assertFalse(controls.busy(Operation.SEND))
-        controls.removeAttachment(controls.draft, controls.draft.attachments.first())
+        controls.input.remove(controls.draft, controls.draft.chips.first())
         send()
         testScheduler.runCurrent()
         assertEquals(listOf(sendMessage("s", "next", attachments = listOf("A")).params), sends)

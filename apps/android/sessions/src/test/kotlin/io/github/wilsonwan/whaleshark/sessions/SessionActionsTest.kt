@@ -140,6 +140,15 @@ class SessionActionsTest {
         val actions = testActions(machine)
         val source = machine.state.value as MachineState.Connected
         val image = Attachment("i", AttachmentKind.IMAGE, "test", 0, "image/png")
+        assertTrue(
+            actions.start("p", "fake", "", attachments = listOf(image, image))
+                is StartResult.Refused
+        )
+        assertTrue(
+            actions.start("p", "fake", "🌊".repeat(100001), attachments = listOf(image))
+                is StartResult.Refused
+        )
+        assertTrue(machine.calls("sessions.start").isEmpty())
         actions.write(source) {
             assertTrue(send("s", "", Delivery.QUEUE, listOf(image, image)) is Failure)
             assertTrue(send("s", "🌊".repeat(100001), Delivery.STEER, listOf(image)) is Failure)

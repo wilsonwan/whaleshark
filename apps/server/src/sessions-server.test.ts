@@ -728,6 +728,7 @@ describe("the production entry", () => {
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
@@ -766,6 +767,7 @@ describe("the production entry", () => {
     expect(seen.has("acp.ts")).toBe(true);
     expect(seen.has("antigravity.ts")).toBe(true);
     expect(seen.has("copilot.ts")).toBe(true);
+    expect(seen.has("grok.ts")).toBe(true);
     for (const file of [
       "fake-agent.ts",
       "fake-scripts.ts",
