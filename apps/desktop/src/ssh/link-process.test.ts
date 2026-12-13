@@ -25,7 +25,6 @@ import {
   isAlive,
   processesWith,
   serverMain,
-  restartBeforeReconnect,
   startServer,
   trackedSpawn,
   temporaryFolder,
@@ -204,7 +203,9 @@ describe("a link over the stand-in ssh to a real server", () => {
     const { connection } = link();
     connection.start();
     await untilState(connection, (s) => s.state === "connected", "connected");
-    server = await restartBeforeReconnect(connection, server, dataDir, home);
+    await server.stop();
+    await untilState(connection, (s) => s.state === "not-running", "not-running");
+    server = await startServer(dataDir, home);
     const again = await untilState(connection, (s) => s.state === "connected", "connected again");
     expect(again).toMatchObject({ connection: 2, machine: entry.id });
     expect(await connection.request("ping", {})).toMatchObject({

@@ -16,7 +16,6 @@ import {
   entry,
   helper,
   serverMain,
-  restartBeforeReconnect,
   startServer,
   temporaryFolder,
   trackedSpawn,
@@ -344,7 +343,9 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     whaleshark = await startServer(dataDir, home);
     const { connection } = connect();
     await untilState(connection, (s) => s.state === "connected", "connected");
-    whaleshark = await restartBeforeReconnect(connection, whaleshark, dataDir, home);
+    await whaleshark.stop();
+    await untilState(connection, (s) => s.state === "not-running", "not-running");
+    whaleshark = await startServer(dataDir, home);
     await untilState(
       connection,
       (s) => s.state === "connected" && s.connection === 2,
