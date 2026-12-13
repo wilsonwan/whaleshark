@@ -106,9 +106,10 @@ test.each([true, false])(
   async (success) => {
     const original = Date.UTC(2025, 0, 1);
     vi.useFakeTimers({ now: original });
-    let expectedStart = original + 30000;
+    const starts: Array<number | undefined> = [];
+    const firstStart = original + 30000;
     feed.check.mockImplementation(async () => {
-      expect(store.read().started).toBe(expectedStart);
+      starts.push(store.read().started);
       if (!success) throw Error();
       return offer;
     });
@@ -116,13 +117,14 @@ test.each([true, false])(
     await vi.advanceTimersByTimeAsync(29999);
     expect(feed.check).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
+    expect(starts).toEqual([firstStart]);
     expect(updates.snapshot().kind).toBe(success ? "available" : "failed");
     updates.stop();
     const second = await launch();
     await vi.advanceTimersByTimeAsync(86400000 - 1);
     expect(feed.check).toHaveBeenCalledTimes(1);
-    expectedStart += 86400000 + 30000;
     await vi.advanceTimersByTimeAsync(30001);
+    expect(starts).toEqual([firstStart, firstStart + 86400000 + 30000]);
     expect(feed.check).toHaveBeenCalledTimes(2);
     second.updates.stop();
     vi.setSystemTime(original);
