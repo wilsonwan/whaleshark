@@ -122,6 +122,7 @@ beforeEach(async () => {
       onStop: (stop) => stops.push(stop),
       machine: { start: vi.fn(), setArchivedSessions: vi.fn() },
       tools: {
+        containsToken: (text) => endpoint.containsToken(text),
         serve: (options) => {
           service = endpoint.serve(options);
           return {

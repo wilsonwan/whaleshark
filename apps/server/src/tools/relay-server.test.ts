@@ -8,6 +8,7 @@ import {
   addProject,
   connect,
   dataDir,
+  entityData,
   folder,
   home,
   root,
@@ -18,7 +19,7 @@ import {
   useSessionServers,
 } from "../test-session-server.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
-import { httpDocs } from "../mcp/http-docs.ts";
+import { httpDocs, reply, serveDocs } from "../mcp/http-docs.ts";
 import { FakeSink } from "./test-sink.ts";
 import { agentRecordsFolder } from "../agent-records.ts";
 
@@ -31,6 +32,11 @@ test("the fake reaches each offered server in its worktree and credentials stay 
   commitAll(env, folder);
   const sink = await FakeSink.open(join(root, "sink.sock"));
   const docs = await httpDocs();
+  docs.handle = (request, response) => {
+    if (request.body?.method === "tools/call")
+      return reply(response, request.body.id, { content: [{ type: "text", text: "OK" }] });
+    serveDocs(request, response);
+  };
   try {
     const server = await start("sessions", {
       WHALESHARK_TERMINAL_HOST: "detached",
@@ -91,6 +97,11 @@ test("the fake reaches each offered server in its worktree and credentials stay 
       session: session.id,
     });
     expect(await turn(client, session.id, "tools-relay")).toBe("done");
+    expect(docs.received.some(({ body }) => body?.method === "tools/call")).toBe(true);
+    expect(await entityData(client, "settings", "machine")).toMatchObject({
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
+    });
     const items = await timeline(client, session.id);
     expect(items).toContainEqual(
       expect.objectContaining({

@@ -92,6 +92,15 @@ export class TokenStore {
     return grant !== undefined && timingSafeEqual(grant.hash, hash) ? grant : undefined;
   }
 
+  contains(text: string): boolean {
+    for (const [run] of text.matchAll(/[A-Za-z0-9_-]{43,}/g)) {
+      for (let end = 43; end <= run.length; end++) {
+        if (this.find(run.slice(end - 43, end))) return true;
+      }
+    }
+    return false;
+  }
+
   ofSession(session: string): Grant | undefined {
     return this.#bySession.get(session);
   }
