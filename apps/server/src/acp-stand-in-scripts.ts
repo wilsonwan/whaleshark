@@ -767,8 +767,21 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async check(player) {
-    if (player.prompt.startsWith("Create a file named "))
-      return askTool(player, { command: "edit", path: player.prompt.split(" ")[4] });
+    const byCommand = player.environmentNames.includes("STAND_IN_COMMAND_EDIT");
+    if (player.prompt.startsWith("Create a file named ")) {
+      const path = player.prompt.split(" ")[4]!;
+      const command = "touch " + path;
+      if (byCommand && path === "full-access.txt") {
+        await runTool(
+          player,
+          { title: command, kind: "execute", rawInput: { command } },
+          { rawOutput: { exitCode: 0 } },
+        );
+        writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
+        return { stopReason: "end_turn" };
+      }
+      return askTool(player, { command: byCommand ? command : "edit", path });
+    }
     if (player.prompt.startsWith("List the names")) {
       await say(player, ["notes.txt"], "reply");
       return { stopReason: "end_turn" };
@@ -798,6 +811,16 @@ export const standInScripts: Record<string, StandInScript> = {
       case 2:
         return standInScripts.background!(player);
       case 3:
+        if (byCommand) {
+          const command = "sed -i s/two/deux/ notes.txt";
+          await runTool(
+            player,
+            { title: command, kind: "execute", rawInput: { command } },
+            { rawOutput: { exitCode: 0 } },
+          );
+          writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
+          break;
+        }
         await runTool(
           player,
           {

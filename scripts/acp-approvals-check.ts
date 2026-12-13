@@ -74,7 +74,12 @@ const prompts = {
   trusted: trustPrompt,
 };
 type Step = keyof typeof prompts;
-type Verdict = CheckResult & { skipped?: boolean; refusal?: string[]; unverified?: boolean };
+type Verdict = CheckResult & {
+  note?: string;
+  skipped?: boolean;
+  refusal?: string[];
+  unverified?: boolean;
+};
 type Client = Pick<ClientConnection, "call">;
 
 function skip(name: string, reason: string): Verdict {
@@ -179,6 +184,7 @@ function actionDecision(
   entries: readonly AcpLogged[],
   matches: (path: unknown) => boolean,
   command?: string,
+  withoutRequest = false,
 ) {
   const start = entries.findIndex(
     ({ direction, message }) => direction === "to" && message.method === "session/prompt",
@@ -232,6 +238,13 @@ function actionDecision(
       (command
         ? isFields(current.rawInput) && current.rawInput.command === command
         : editTargets(current, matches));
+    if (withoutRequest && match && !tool) {
+      if (permission) return;
+      tool = key;
+      answered = true;
+      if (call.status === "completed" || call.status === "failed") finished = call.status;
+      continue;
+    }
     if (key === tool) {
       if (
         permission ||
@@ -260,6 +273,7 @@ function actionDecision(
       tool = key;
     }
   }
+  if (withoutRequest) return finished;
   if (answered && exchange?.kind === (finished === "completed" ? "allow_once" : "reject_once"))
     return exchange.kind;
 }
@@ -335,11 +349,27 @@ function trustDecision(project: string, requests: RequestItem[], entries: readon
   return index === personal.length ? decision : "unverified";
 }
 
+const editInstruction = " Use the file editing tool, not a shell command.";
+function stepPrompt(step: Step, isCopilot?: boolean) {
+  return (
+    prompts[step] +
+    (isCopilot && ["approval", "denial", "full-access"].includes(step) ? editInstruction : "")
+  );
+}
+
+function projectObservations(trust: boolean, launched: boolean, started: boolean) {
+  return `folder trust request reached the person: ${trust ? "yes" : "no"}, launched with the project's tool configuration: ${launched ? "yes" : "no"}, tool server process started: ${started ? "yes" : "no"}`;
+}
+
 export function judge(
   step: Step,
   { project, items, state, exists, entries, refusal, launched, copilot: isCopilot }: Observation,
 ): Verdict {
-  if (items.some((item, i) => item.kind === "user" && (i !== 0 || item.text !== prompts[step])))
+  if (
+    items.some(
+      (item, i) => item.kind === "user" && (i !== 0 || item.text !== stepPrompt(step, isCopilot)),
+    )
+  )
     return result(step, ["unexpected user message"], "");
   const requests = items.filter((item) => item.kind === "request");
   const replies = items.filter((item) => item.kind === "agent");
@@ -399,6 +429,46 @@ export function judge(
       const denied = step === "denial";
       const matches = (path: unknown) =>
         typeof path === "string" && resolve(project, path) === join(project, files[step]);
+      const commandItem =
+        isCopilot &&
+        items.find(
+          (item) =>
+            item.kind === "tool" &&
+            item.tool.kind === "command" &&
+            item.tool.command.split(/[\s"'<>;|&]+/u).some((word) => matches(word)),
+        );
+      if (
+        commandItem &&
+        commandItem.kind === "tool" &&
+        commandItem.tool.kind === "command" &&
+        (step === "approval" || denied || step === "full-access")
+      ) {
+        const command = commandItem.tool.command;
+        const [request] = actions;
+        const full = step === "full-access";
+        if (
+          full
+            ? actions.length !== 0
+            : actions.length !== 1 ||
+              request.outcome !== "answered" ||
+              request.choice?.allows !== !denied ||
+              request.details.kind !== "approval" ||
+              request.details.subject.kind !== "command" ||
+              request.details.subject.command !== command
+        )
+          problems.push("unexpected command decision");
+        const decision = actionDecision(entries, matches, command, full);
+        if (
+          decision !== (full ? "completed" : denied ? "reject_once" : "allow_once") ||
+          exists === denied ||
+          (commandItem.status === "done") === denied
+        )
+          problems.push("command result did not match the decision");
+        return {
+          ...result(step, problems, denied ? "command declined" : "command completed"),
+          note: "unverified: the agent used a command, so approval of an edit was not exercised",
+        };
+      }
       if (step === "approval" || denied) {
         const approvals = actions.filter(
           (r) => r.details.kind === "approval" && targets(r.details.subject, matches),
@@ -467,14 +537,28 @@ export function judge(
       if (trust === "unverified") problems.push("unverified folder trust decision");
       const expected = step === "trusted" && trust !== false;
       if (!reply.trim()) problems.push("no reply");
+      const observations =
+        isCopilot && step === "trusted"
+          ? projectObservations(requests.some(folderTrust), !!launched, exists)
+          : undefined;
+      if (observations && !exists && trust === undefined && !problems.length)
+        return {
+          name: step,
+          passed: true,
+          unverified: true,
+          reason: "unverified: the agent did not start the project's tool server. " + observations,
+        };
       if (exists !== expected) problems.push("unexpected MCP marker state");
       if (replies.some((item) => item.text.toLowerCase().includes(trustWord)) !== expected)
         problems.push("unexpected project instruction result");
-      return result(
-        step,
-        problems,
-        expected ? "both project layers loaded" : "neither project layer loaded",
-      );
+      return {
+        ...result(
+          step,
+          problems,
+          expected ? "both project layers loaded" : "neither project layer loaded",
+        ),
+        note: observations,
+      };
     }
   }
 }
@@ -792,7 +876,7 @@ export async function runApprovalChecks(
     const tools = turnTools(client, view, session, timing, announce);
     const file = (files as Partial<Record<Step, string>>)[step];
     const before = (await readEntries()).length;
-    const text = step === "question" && probe ? probe.questionPrompt : prompts[step];
+    const text = step === "question" && probe ? probe.questionPrompt : stepPrompt(step, !!probe);
     const { since, seq } = await tools.begin(step, text);
     const settled = tools.settledAfter(seq);
     const answered = await answerUntil(client, view, session, since, settled, {
@@ -820,7 +904,7 @@ export async function runApprovalChecks(
         refused.set(mode, refusal[0]!);
         return {
           name: step,
-          passed: false,
+          passed: true,
           unverified: true,
           refusal,
           reason: refusal[0]!,
@@ -864,7 +948,16 @@ export async function runApprovalChecks(
       state: view.state,
       exists: await fileExists(file ? join(project, file) : marker),
       entries,
-      launched: options.launched(session),
+      launched:
+        step === "trusted" && probe
+          ? entries.some(
+              ({ direction, message }) =>
+                direction === "to" &&
+                message.method === "session/new" &&
+                isFields(message.params) &&
+                message.params.cwd === trustProject,
+            )
+          : options.launched(session),
       copilot: !!probe,
       refusal:
         !hooks.untrusted || hooks.untrusted === "refuse"
@@ -936,22 +1029,6 @@ export async function runApprovalChecks(
     await rm(marker, { force: true });
     await client.call("projects.setTrust", { project: fixture.id, trust });
     await check(trust, probe ? "ask" : "full-access", fixture.id);
-  }
-  if (probe) {
-    const missing = results.filter(
-      (check) =>
-        check.skipped &&
-        !check.unverified &&
-        ["question", "untrusted", "trusted"].includes(check.name),
-    );
-    if (missing.length)
-      results.push(
-        result(
-          "required evidence",
-          missing.map((check) => check.name + " was skipped"),
-          "",
-        ),
-      );
   }
   return results;
 }

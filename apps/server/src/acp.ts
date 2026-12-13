@@ -334,7 +334,7 @@ class AcpSession implements AdapterSession {
     this.#hooks = hooks;
     this.#clock = clock;
     this.#answersBetween = !hooks.opening;
-    this.#modes = new AcpModes(hooks, open.mode, clock);
+    this.#modes = new AcpModes(hooks, open.mode, clock, (line) => open.log(line));
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
       report: (event) => open.report(event),
