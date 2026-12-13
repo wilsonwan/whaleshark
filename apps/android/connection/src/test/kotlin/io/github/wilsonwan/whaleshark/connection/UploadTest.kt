@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
@@ -59,7 +60,7 @@ class UploadTest {
         fun upload(size: Int = bytes.size) = Upload("file", size.toLong(), { this }, progress::add)
     }
 
-    private class Peer(val scope: CoroutineScope) {
+    private class Peer(val scope: CoroutineScope, lastTransfer: Long = 0) {
         val server = ScriptedServer()
         val link = FakeSshLink(server)
         val uploads
@@ -68,6 +69,8 @@ class UploadTest {
         val frames = mutableListOf<ByteArray>()
         val order = mutableListOf<String>()
         var gate: CompletableDeferred<Unit>? = null
+        var requestGate: CompletableDeferred<Unit>? = null
+        var writingRequest = false
 
         private val command =
             object : SshCommand by link {
@@ -76,11 +79,17 @@ class UploadTest {
                         order.add("data")
                         frames.add(bytes)
                         gate?.await()
-                    } else link.write(bytes)
+                    } else {
+                        requestGate?.let {
+                            writingRequest = true
+                            it.await()
+                        }
+                        link.write(bytes)
+                    }
                 }
             }
         val carrier = AttachCarrier(scope, link, command, "Demo", AttachLimits()) {}
-        val session = ProtocolSession(carrier, "Demo", "1")
+        val session = ProtocolSession(carrier, "Demo", "1", lastTransfer)
 
         suspend fun start() {
             server.answer = {
@@ -202,31 +211,31 @@ class UploadTest {
         assertEquals(1, peer.frames.size)
         assertEquals(chunk, first.consumed)
         peer.stored(0)
-        peer.stored(1)
-        for (i in 2..3) {
+        assertEquals(1, peer.uploads.size)
+        for (i in 1..2) {
             peer.gate = CompletableDeferred()
             val file = Source(ByteArray(chunk + 1))
             val upload = async { runCatching { peer.session.upload(file.upload()) } }
             testScheduler.runCurrent()
             val error = ReplyError("storage_full", "Full")
-            if (i == 2) peer.link.server.send(Reply.Failure(peer.uploads[i].id, error))
+            if (i == 1) peer.link.server.send(Reply.Failure(peer.uploads[i].id, error))
             else peer.stored(i)
             testScheduler.runCurrent()
             assertTrue(upload.isCompleted)
             val failure = upload.await().exceptionOrNull()
-            if (i == 2) assertEquals(CallFailure.Server(error), (failure as CallException).failure)
+            if (i == 1) assertEquals(CallFailure.Server(error), (failure as CallException).failure)
             else assertTrue(failure is IOException)
             assertTrue(file.closed)
             peer.gate!!.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(chunk, file.consumed)
-            assertEquals(i, peer.frames.size)
+            assertEquals(i + 1, peer.frames.size)
         }
         val retry = async { peer.session.upload(Source(byteArrayOf(1)).upload()) }
         testScheduler.runCurrent()
-        assertEquals(5, peer.uploads.indices.map(peer::transfer).distinct().size)
-        peer.stored(4)
-        assertEquals("id-4", SessionMethods.upload.result(retry.await()).id)
+        assertEquals(4, peer.uploads.indices.map(peer::transfer).distinct().size)
+        peer.stored(3)
+        assertEquals("id-3", SessionMethods.upload.result(retry.await()).id)
     }
 
     @Test
@@ -247,5 +256,121 @@ class UploadTest {
         assertTrue(blocked.await().exceptionOrNull() is ConnectionEndedException)
         assertEquals(chunk, source.consumed)
         assertTrue(source.closed)
+    }
+
+    @Test
+    fun cancellationSkipsOnlyRequestsThatHaveNotStartedWriting() = runTest {
+        val peer = Peer(backgroundScope)
+        peer.start()
+        peer.gate = CompletableDeferred()
+        val first = async { peer.session.upload(Source(byteArrayOf(1)).upload()) }
+        testScheduler.runCurrent()
+        assertEquals(1, peer.frames.size)
+        val queued = async { peer.session.upload(Source(byteArrayOf()).upload()) }
+        testScheduler.runCurrent()
+        queued.cancelAndJoin()
+        peer.gate!!.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(1, peer.uploads.size)
+        peer.stored(0)
+        first.await()
+        peer.requestGate = CompletableDeferred()
+        val writing = async { peer.session.upload(Source(byteArrayOf()).upload()) }
+        testScheduler.runCurrent()
+        assertTrue(peer.writingRequest)
+        writing.cancelAndJoin()
+        peer.requestGate!!.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, peer.uploads.size)
+        peer.stored(1)
+        assertEquals(empty, peer.session.call("ping", empty))
+    }
+
+    @Test
+    fun lastTransferSucceedsAndExhaustionDoesNotOpenAnotherSource() = runTest {
+        val max = ProtocolLimits.MAX_UPLOAD_TRANSFER
+        val peer = Peer(backgroundScope, max - 1L)
+        peer.start()
+        val last = async { peer.session.upload(Source(byteArrayOf()).upload()) }
+        testScheduler.runCurrent()
+        assertEquals(max, peer.transfer(0))
+        peer.stored(0)
+        last.await()
+        val failure = runCatching { peer.session.upload(Upload("file", 0, { error("opened") }) {}) }
+        assertEquals(
+            CallFailure.TooManyWaiting,
+            (failure.exceptionOrNull() as CallException).failure,
+        )
+        assertEquals(1, peer.uploads.size)
+    }
+
+    @Test
+    fun cancellationDuringOpenOrReadStopsBeforeTheNextReadOrWrite() = runTest {
+        for (stop in listOf("open empty", "open", "partial", "last", "excess")) {
+            val steps = mutableListOf<String>()
+            val job = launch {
+                val owner = coroutineContext.job
+                val source =
+                    object : ByteArrayInputStream(byteArrayOf(1, 2)) {
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                            steps.add("read")
+                            if (stop != "excess") owner.cancel()
+                            return super.read(buffer, offset, 1)
+                        }
+
+                        override fun read(): Int {
+                            steps.add("excess")
+                            owner.cancel()
+                            return -1
+                        }
+
+                        override fun close() {
+                            steps.add("close")
+                        }
+                    }
+                val size =
+                    when (stop) {
+                        "open empty" -> 0L
+                        "partial" -> 2L
+                        else -> 1L
+                    }
+                val upload =
+                    Upload(
+                        "file",
+                        size,
+                        {
+                            if (stop.startsWith("open")) owner.cancel()
+                            source
+                        },
+                    ) {}
+                if (stop.startsWith("open")) upload.withSource { steps.add("submit") }
+                else upload.stream(source, 1) { _, _ -> steps.add("write") }
+            }
+            job.join()
+            assertTrue(job.isCancelled)
+            val expected =
+                when (stop) {
+                    "open empty",
+                    "open" -> listOf("close")
+                    "excess" -> listOf("read", "excess")
+                    else -> listOf("read")
+                }
+            assertEquals(stop, expected, steps)
+        }
+    }
+
+    @Test
+    fun zeroLengthReadFailsWithoutRetryingOrWriting() = runTest {
+        var reads = 0
+        val source =
+            object : ByteArrayInputStream(byteArrayOf(1)) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    if (++reads == 1) 0 else super.read(buffer, offset, length)
+            }
+        val failure = runCatching {
+            Upload("file", 1, { source }) {}.stream(source, 1) { _, _ -> error("wrote") }
+        }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(1, reads)
     }
 }

@@ -35,7 +35,7 @@ class UploadControlsTest : ConversationFixture() {
                 hasText("File · ahidden character U+202E · 1 bytes") and
                     hasText("Uploading 1 of 1 bytes")
             )
-            .assertExists()
+            .assert(polite)
         gate.complete(Unit)
         settle()
         text("Too many uploads at once. Try again when one finishes.").assert(polite)

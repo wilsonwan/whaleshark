@@ -36,7 +36,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         get() = machine.agents
 
     val input =
-        MessageInput(machine, key, { pending == null }) {
+        MessageInput(machine, key, { pending == null }, { agentId }) {
             val project = projectId
             val snapshot = directory
             val epoch = snapshot.cursor?.epoch
@@ -217,7 +217,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             val read = agents.current(connection) as? SessionResult.Success ?: return false
             return machine.connection === connection &&
                 sent.draft === machine.drafts[key] &&
-                sent.attachmentProblem == null &&
+                sent.draft.attachmentProblem(agents.agent(connection, agent.id)) == null &&
                 projectId == project &&
                 EntityKey("project", project) in snapshot.entities &&
                 agentId == agent.id &&

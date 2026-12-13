@@ -47,9 +47,11 @@ class Upload(
                 }
             }
         try {
+            val context = coroutineContext
             val source = runInterruptible {
                 openSource().also {
                     opened.set(it)
+                    context.ensureActive()
                     if (size == 0L && it.read() != -1) throw IOException()
                 }
             }

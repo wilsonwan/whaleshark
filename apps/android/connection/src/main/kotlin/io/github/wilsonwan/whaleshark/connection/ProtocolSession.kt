@@ -25,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -52,6 +53,7 @@ internal class ProtocolSession(
     private val carrier: AttachCarrier,
     private val name: String,
     appVersion: String,
+    lastTransfer: Long = 0,
 ) {
     private val client = ClientConnection(carrier::write, appVersion)
     private val closedBecause = CompletableDeferred<SessionEnd>()
@@ -59,7 +61,7 @@ internal class ProtocolSession(
     private val undelivered = ArrayDeque<Event>()
     private val delivery = Mutex()
     private val freeCalls = Semaphore(MAX_CALLS)
-    private val transfers = AtomicLong()
+    private val transfers = AtomicLong(lastTransfer)
 
     init {
         client.addEventMessageListener { undelivered.add(it) }
@@ -143,7 +145,10 @@ internal class ProtocolSession(
                     val lastStarted = AtomicBoolean(upload.size == 0L)
                     val result =
                         async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-                            val received = client.call(call.method.name, call.params)
+                            val received =
+                                client.call(call.method.name, call.params) {
+                                    carrier.writeRequest(it, coroutineContext.job)
+                                }
                             if (!lastStarted.get()) throw IOException()
                             received
                         }

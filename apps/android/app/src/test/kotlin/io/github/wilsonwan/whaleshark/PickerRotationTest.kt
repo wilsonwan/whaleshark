@@ -89,4 +89,32 @@ class PickerRotationTest : ConversationFixture() {
             parcel.recycle()
         }
     }
+
+    @Test
+    fun staleDocumentResultIsConsumedWithoutSavingItsUri() = runTest {
+        val fake = open(0) { capabilities("files") }
+        val provider = PickProvider()
+        provider.install(compose.activity.application)
+        for (tag in listOf("attach", "attach-file")) {
+            await(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performClick()
+        }
+        val request = shadowOf(compose.activity).nextStartedActivityForResult
+        sessions.composer!!.input.edit("new draft")
+        settle()
+        val saved = Bundle()
+        compose.runOnIdle {
+            val registry = compose.activity.activityResultRegistry
+            registry.dispatchResult(
+                request.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(provider.uri),
+            )
+            registry.onSaveInstanceState(saved)
+        }
+        settle()
+        assertTrue(provider.queries.isEmpty())
+        assertTrue(fake.params("attachments.upload").isEmpty())
+        assertFalse(saved.containsText(provider.uri.toString()))
+    }
 }

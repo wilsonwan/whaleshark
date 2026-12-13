@@ -673,4 +673,29 @@ class NewSessionTest {
         assertEquals("", drafts[keys.last()].text)
         assertEquals("extra", drafts[extra].text)
     }
+
+    @Test
+    fun firstSendRechecksCapabilitiesAfterCreation() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("images", "files")
+        val machine = owner(fake)
+        val input = machine.newSession.input
+        input.add(picked("report"))
+        testScheduler.runCurrent()
+        val submitted = input.draft
+        val gate = fake.hold("sessions.start")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        fake.capabilities("images")
+        machine.agents.refresh(machine.connection!!)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        val id = checkNotNull(machine.newSession.destination)
+        assertSame(submitted, machine.drafts[DraftKey(machine.machineId, id)])
+        assertTrue(input.draft.empty)
+    }
 }

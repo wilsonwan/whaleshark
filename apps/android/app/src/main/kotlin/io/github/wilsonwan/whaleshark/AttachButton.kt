@@ -71,6 +71,45 @@ private class Picker(private val context: Context) {
     }
 }
 
+private typealias LaunchSelection = (Picker, Boolean) -> Unit
+
+private val LocalSelection = staticCompositionLocalOf<LaunchSelection?> { null }
+
+@Composable
+internal fun AttachmentPickers(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalSelection provides rememberSelection(), content = content)
+}
+
+@Composable
+private fun rememberSelection(): LaunchSelection {
+    var owner by retain { mutableStateOf<Picker?>(null) }
+    fun receive(expected: Pick, uris: List<Uri>) {
+        val picker = owner ?: return
+        owner = null
+        if (picker.pending == expected)
+            picker.pending =
+                if (uris.isEmpty()) null else Pick.Reading(Selection(uris, expected == Pick.Photo))
+    }
+    val photo =
+        rememberLauncherForActivityResult(PickVisualMedia()) {
+            receive(Pick.Photo, listOfNotNull(it))
+        }
+    val documents =
+        rememberLauncherForActivityResult(OpenMultipleDocuments()) { receive(Pick.Documents, it) }
+    return { picker, files ->
+        check(owner == null)
+        owner = picker
+        try {
+            if (picker.pending == Pick.Photo)
+                photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            else documents.launch(arrayOf(if (files) "*/*" else "image/*"))
+        } catch (e: Exception) {
+            owner = null
+            throw e
+        }
+    }
+}
+
 @Composable
 internal fun AttachButton(
     images: Boolean,
@@ -79,6 +118,7 @@ internal fun AttachButton(
     current: () -> Boolean,
     add: (List<PickedFile>, List<String>) -> Unit,
 ) {
+    val select = LocalSelection.current ?: rememberSelection()
     if (!images && !files) return
     key(token, images, files) {
         val context = LocalContext.current.applicationContext
@@ -90,20 +130,6 @@ internal fun AttachButton(
             if (current()) add(emptyList(), listOf(message))
         }
 
-        val photo =
-            rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-                if (picker.pending == Pick.Photo)
-                    picker.pending =
-                        if (uri != null && current()) Pick.Reading(Selection(listOf(uri), true))
-                        else null
-            }
-        val documents =
-            rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
-                if (picker.pending == Pick.Documents)
-                    picker.pending =
-                        if (uris.isNotEmpty() && current()) Pick.Reading(Selection(uris, false))
-                        else null
-            }
         val permission =
             rememberLauncherForActivityResult(RequestPermission()) { granted ->
                 if (picker.pending == Pick.Permission) {
@@ -177,6 +203,10 @@ internal fun AttachButton(
                 }
             is Pick.Reading ->
                 LaunchedEffect(request) {
+                    if (!current()) {
+                        picker.discard()
+                        return@LaunchedEffect
+                    }
                     val (picked, errors) =
                         withContext(Dispatchers.IO) { request.selection.read(context) }
                     picker.pending = null
@@ -207,7 +237,7 @@ internal fun AttachButton(
                         modifier = Modifier.testTag("attach-photo"),
                         onClick = {
                             open(Pick.Photo) {
-                                photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                                select(picker, files)
                             }
                         },
                     )
@@ -216,7 +246,7 @@ internal fun AttachButton(
                     modifier = Modifier.testTag("attach-file"),
                     onClick = {
                         open(Pick.Documents) {
-                            documents.launch(arrayOf(if (files) "*/*" else "image/*"))
+                            select(picker, files)
                         }
                     },
                 )

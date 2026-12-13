@@ -47,7 +47,8 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(
                         Modifier.weight(1f).semantics(mergeDescendants = true) {
-                            if (state is ChipState.Ready) liveRegion = LiveRegionMode.Polite
+                            if (state is ChipState.Ready || state is ChipState.Uploading)
+                                liveRegion = LiveRegionMode.Polite
                         }
                     ) {
                         Revealed(description)

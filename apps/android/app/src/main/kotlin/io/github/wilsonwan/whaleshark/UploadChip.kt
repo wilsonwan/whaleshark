@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.UploadRefused
 import kotlinx.coroutines.*
 
 internal const val INCOMPATIBLE = "Choose an agent that takes these attachments or remove them."
@@ -61,7 +62,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
             else -> null
         }
 
-    fun upload(machine: MachineSessions, connection: Connected) {
+    fun upload(machine: MachineSessions, connection: Connected, agent: () -> String?) {
         val file = source ?: return
         if (job != null) return
         val retry = state is ChipState.Failed
@@ -74,7 +75,12 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
                             connection,
                             file.name,
                             file.size,
-                            { file.open(retry) },
+                            {
+                                val current = agent()?.let { machine.agents.agent(connection, it) }
+                                if (!current.takes(localKind))
+                                    throw UploadRefused(SessionResult.Failure(INCOMPATIBLE))
+                                file.open(retry)
+                            },
                         ) { bytes ->
                             state = ChipState.Uploading(bytes)
                         }

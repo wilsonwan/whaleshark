@@ -42,6 +42,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 
+class UploadRefused(val failure: Failure) : Exception()
+
 sealed interface StartResult {
     data class Started(val id: String, val sendFailure: Failure?) : StartResult
 
@@ -77,6 +79,8 @@ class SessionActions(
             if (client.online !== connection) return@withContext client.disconnected()
             try {
                 client.upload(connection, Upload(name, size, open, progress))
+            } catch (e: UploadRefused) {
+                e.failure
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -167,9 +171,14 @@ class SessionActions(
                         val id = result.value.id
                         onCreated(id)
                         val sent =
-                            if (connection === client.online)
-                                Writes(connection).send(id, text, attachments = attachments)
-                            else client.disconnected()
+                            when {
+                                connection !== client.online -> client.disconnected()
+                                !eligible() ->
+                                    Failure(
+                                        "Check the session choices before sending the first message."
+                                    )
+                                else -> Writes(connection).send(id, text, attachments = attachments)
+                            }
                         StartResult.Started(id, sent as? Failure)
                     }
                 }

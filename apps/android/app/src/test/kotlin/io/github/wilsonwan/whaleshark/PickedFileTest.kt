@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.ProviderInfo
@@ -21,12 +22,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
 
 internal class PickProvider : ContentProvider() {
     var name: String? = "report.pdf"
     var size: Long? = 3
     var type: String? = null
+    var cursor: (() -> MatrixCursor)? = null
     var refused = false
     val queries = CopyOnWriteArrayList<Uri>()
     val uri = Uri.parse("content://picks/1")
@@ -49,6 +53,9 @@ internal class PickProvider : ContentProvider() {
     ): MatrixCursor {
         assertNotSame(Looper.getMainLooper(), Looper.myLooper())
         queries.add(uri)
+        cursor?.let {
+            return it()
+        }
         if (refused) throw SecurityException("Private failure detail")
         if (projection.contentEquals(arrayOf(OpenableColumns.SIZE))) {
             return MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf(size)) }
@@ -127,6 +134,10 @@ class PickedFileTest {
     fun readsOnlyTheFirstTenEvenIfASelectionIsInvalid() {
         val uris = (1..12).map { Uri.parse("content://picks/$it") }
         assertTrue(read(uris.take(10)).second.isEmpty())
+        assertEquals(
+            listOf("Only the first 10 attachments were selected."),
+            read(uris.take(11)).second,
+        )
         provider.queries.clear()
         val result = read(listOf(Uri.EMPTY) + uris)
         assertEquals(9, result.first.size)
@@ -195,5 +206,83 @@ class PickedFileTest {
         prepareCaptures(app.cacheDir)
         assertFalse(previous.exists())
         assertTrue(outside.exists())
+    }
+
+    @Test
+    fun rejectsLocalProvidersAndNonContentAddressesBeforeQuerying() {
+        val own = app.packageName
+        for (address in
+            listOf(
+                "file://picks/1",
+                "content://%20/1",
+                "content:///1",
+                "content://$own.captures/1",
+                "content://$own.androidx-startup/1",
+                "content://0@$own.captures/1",
+                "content://10@$own.androidx-startup/1",
+                "content://$own.CAPTURES/1",
+                "content://$own.ANDROIDX-STARTUP/1",
+            )) {
+            assertEquals(
+                address,
+                "Choose a file from another app.",
+                read(listOf(Uri.parse(address))).second.single(),
+            )
+        }
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    @Test
+    fun checksBothNameLengthsAndAddressPrefixesWithoutSlashes() {
+        for (name in listOf("a".repeat(256), "a".repeat(511))) {
+            provider.name = name
+            assertTrue(read().second.single().startsWith("Attachment names can have at most 255"))
+        }
+        for (name in listOf("ConTent:private", "FiLe:private")) {
+            provider.name = name
+            assertTrue(read().second.single().startsWith("Choose a file with a name"))
+        }
+    }
+
+    @Test
+    fun emptyOrIncompleteMetadataAndInvalidRetrySizesNeverOpenAStream() {
+        val picked = read().first.single()
+        val name = OpenableColumns.DISPLAY_NAME
+        val size = OpenableColumns.SIZE
+        var opens = 0
+        shadowOf(app.contentResolver).registerInputStreamSupplier(provider.uri) {
+            opens++
+            "pdf".byteInputStream()
+        }
+        fun invalidRetry() =
+            runBlocking(Dispatchers.IO) {
+                assertThrows(java.io.IOException::class.java) { picked.open(true) }
+            }
+        provider.cursor = { MatrixCursor(arrayOf(name, size)) }
+        assertEquals("The attachment has no name.", read().second.single())
+        invalidRetry()
+        provider.cursor = { MatrixCursor(arrayOf(size)).apply { addRow(arrayOf(3)) } }
+        assertEquals("The attachment has no name.", read().second.single())
+        provider.cursor = { MatrixCursor(arrayOf(name)).apply { addRow(arrayOf("report.pdf")) } }
+        assertEquals("Could not read the attachment size. · report.pdf", read().second.single())
+        invalidRetry()
+        provider.cursor = {
+            MatrixCursor(arrayOf(name, size)).apply { addRow(arrayOf("report.pdf", "3")) }
+        }
+        assertEquals("Could not read the attachment size. · report.pdf", read().second.single())
+        invalidRetry()
+        assertEquals(0, opens)
+    }
+
+    @Implements(ContentResolver::class)
+    class NullStreamResolver : ShadowContentResolver() {
+        @Implementation override fun openInputStream(uri: Uri): java.io.InputStream? = null
+    }
+
+    @Test
+    @Config(shadows = [NullStreamResolver::class])
+    fun providerReturningNoStreamFailsAtOpen() {
+        val picked = read().first.single()
+        assertThrows(IllegalStateException::class.java) { picked.open() }
     }
 }

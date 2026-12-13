@@ -106,6 +106,7 @@ internal class MessageInput(
     private val machine: MachineSessions,
     private val key: DraftKey,
     private val editable: () -> Boolean,
+    private val uploadAgent: () -> String?,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -154,7 +155,8 @@ internal class MessageInput(
             dismiss()
             val updated = draft.withChips(accepted)
             machine.drafts[key] = updated
-            if (draft === updated) added.forEach { it.upload(machine, shown.connection) }
+            if (draft === updated)
+                added.forEach { it.upload(machine, shown.connection, uploadAgent) }
             else {
                 added.forEach(UploadChip::discard)
                 messages.add("All draft slots are busy. Try again.")
@@ -168,7 +170,7 @@ internal class MessageInput(
         val problem = chip.rejection(draft.chips - chip, shown.agent)
         attachmentErrors =
             if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))
-        if (problem == null) chip.upload(machine, shown.connection)
+        if (problem == null) chip.upload(machine, shown.connection, uploadAgent)
     }
 
     fun remove(shown: Draft, chip: UploadChip) {

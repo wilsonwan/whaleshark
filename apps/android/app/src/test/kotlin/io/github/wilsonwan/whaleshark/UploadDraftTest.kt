@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -250,5 +251,149 @@ class UploadDraftTest {
             assertTrue(input.draft.empty)
             assertEquals(2, uploads.size)
         }
+    }
+
+    @Test
+    fun waitingSourceChecksTheCurrentAgentBeforeOpening() = runTest {
+        open()
+        val gates = List(2) { fake.hold("attachments.upload") }
+        var opened = false
+        input.add(
+            picked("one"),
+            picked("two"),
+            PickedFile("third", 1, false) {
+                opened = true
+                byteArrayOf(1).inputStream()
+            },
+        )
+        testScheduler.runCurrent()
+        assertSame(ChipState.Waiting, input.draft.chips.last().state)
+        fake.capabilities("images")
+        machine.agents.refresh(connection)
+        testScheduler.runCurrent()
+        gates.forEach { it.complete(Unit) }
+        testScheduler.runCurrent()
+        assertFalse(opened)
+        assertEquals(2, uploads.size)
+        assertEquals(INCOMPATIBLE, (input.draft.chips.last().state as ChipState.Failed).message)
+    }
+
+    @Test
+    fun activeAndCompletedChipsDoNotRestartAndUseTheStoredMetadata() = runTest {
+        open()
+        fake.uploadName = "stored.pdf"
+        fake.uploadSize = 42
+        val hold = fake.hold("attachments.upload")
+        input.add(picked("original"))
+        testScheduler.runCurrent()
+        val chip = input.draft.chips.single()
+        chip.upload(machine, connection) { "fake" }
+        testScheduler.runCurrent()
+        assertEquals(1, uploads.size)
+        hold.complete(Unit)
+        testScheduler.runCurrent()
+        val ready = chip.state
+        assertTrue(ready is ChipState.Ready)
+        assertEquals("stored.pdf", chip.name)
+        assertEquals(42L, chip.size)
+        chip.upload(machine, connection) { "fake" }
+        testScheduler.runCurrent()
+        assertSame(ready, chip.state)
+        assertEquals(1, uploads.size)
+    }
+
+    @Test
+    fun waitingAndDuplicateAttachmentsBlockTextMessages() = runTest {
+        open()
+        val waiting = Draft("hello", chips = listOf(UploadChip(picked("file"))))
+        assertFalse(waiting.sendable)
+        assertEquals("Waiting for uploads", waiting.attachmentProblem(agent))
+        val file = Attachment("id", AttachmentKind.FILE, "file", 1, null)
+        assertTrue(Draft("hello", attachments = listOf(file)).sendable)
+        assertFalse(Draft("hello", attachments = listOf(file, file)).sendable)
+    }
+
+    @Test
+    fun reservationsAreUniqueAndSendingDraftsSurviveEviction() {
+        val drafts = Drafts()
+        val oldest = DraftKey("test", "oldest")
+        assertTrue(drafts.reserve(oldest))
+        assertFalse(drafts.reserve(oldest))
+        drafts.release(oldest, Draft("sending"))
+        drafts.beginSend(oldest)
+        repeat(32) { drafts[DraftKey("test", "$it")] = Draft("other") }
+        assertEquals("sending", drafts[oldest].text)
+        assertTrue(drafts[DraftKey("test", "0")].empty)
+        assertEquals("other", drafts[DraftKey("test", "31")].text)
+    }
+
+    @Test
+    fun pickerRequiresAnActiveEditableDraftAndTheExactConnection() = runTest {
+        open()
+        val target = input.attachmentTarget()!!
+        assertFalse(input.current(target.copy(connection = connection.copy())))
+        val key = DraftKey(machine.machineId, composer.id)
+        assertTrue(machine.drafts.reserve(key))
+        assertNull(input.attachmentTarget())
+        machine.drafts.release(key, null)
+        machine.drafts.beginSend(key)
+        assertNull(input.attachmentTarget())
+        machine.drafts.finishSend(key)
+        fake.capabilities("steer")
+        machine.agents.refresh(connection)
+        testScheduler.runCurrent()
+        assertNull(input.attachmentTarget())
+        fake.capabilities("images")
+        machine.agents.refresh(connection)
+        testScheduler.runCurrent()
+        assertNotNull(input.attachmentTarget())
+        machine.scope.cancel()
+        assertNull(input.attachmentTarget())
+    }
+
+    @Test
+    fun fullDraftStoreReleasesSelectionsWithoutUploading() = runTest {
+        open()
+        repeat(32) { assertTrue(machine.drafts.reserve(DraftKey("other", "$it"))) }
+        var released = 0
+        input.add(picked("file") { released++ })
+        testScheduler.runCurrent()
+        assertEquals(1, released)
+        assertTrue(input.draft.empty)
+        assertTrue(uploads.isEmpty())
+        assertEquals(listOf("All draft slots are busy. Try again."), input.attachmentErrors)
+    }
+
+    @Test
+    fun retryAndRemovalRejectStaleOrAbsentChipsAndRetryRequiresFailure() = runTest {
+        open()
+        fake.failNext("attachments.upload", "storage_full", "server")
+        input.add(picked("failed"))
+        testScheduler.runCurrent()
+        val stale = input.attachmentTarget()!!
+        val failed = stale.draft.chips.single()
+        assertTrue(failed.state is ChipState.Failed)
+        input.edit("updated")
+        val current = input.attachmentTarget()!!
+        val waiting = UploadChip(picked("waiting"))
+        input.remove(stale.draft, failed)
+        input.remove(current.draft, waiting)
+        assertSame(current.draft, input.draft)
+        input.retry(stale, failed)
+        testScheduler.runCurrent()
+        assertEquals(1, uploads.size)
+        val absent = UploadChip(picked("absent"))
+        fake.failNext("attachments.upload", "storage_full", "server")
+        absent.upload(machine, connection) { "fake" }
+        testScheduler.runCurrent()
+        assertTrue(absent.state is ChipState.Failed)
+        input.retry(current, absent)
+        testScheduler.runCurrent()
+        assertEquals(2, uploads.size)
+        composer.draft = Draft(chips = listOf(waiting))
+        input.retry(input.attachmentTarget()!!, waiting)
+        testScheduler.runCurrent()
+        assertSame(ChipState.Waiting, waiting.state)
+        assertEquals(2, uploads.size)
     }
 }

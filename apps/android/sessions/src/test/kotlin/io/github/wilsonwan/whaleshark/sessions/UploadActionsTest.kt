@@ -1,12 +1,15 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.IOException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -123,5 +126,45 @@ class UploadActionsTest {
             val failure = actions.upload(connection, "file", 1, { throw error }) {}
             assertEquals(Failure("Could not read the attachment. Attach the file again."), failure)
         }
+    }
+
+    @Test
+    fun staleConnectionsNeverReachUploadStartOrFirstSend() = runTest {
+        val machine = fake()
+        val original = machine.state.value as Connected
+        val calls = mutableListOf<String>()
+        val link =
+            object : MachineLink by machine {
+                override var state = MutableStateFlow(original)
+
+                override suspend fun upload(connection: Connected, upload: Upload): JsonObject {
+                    calls.add(method)
+                    return machine.upload(connection, upload)
+                }
+
+                override suspend fun callOn(
+                    connection: Connected,
+                    method: String,
+                    params: JsonObject,
+                ): JsonObject {
+                    calls.add(method)
+                    return machine.callOn(connection, method, params)
+                }
+            }
+        val actions = testActions(link)
+        val stale = original.copy()
+        assertTrue(actions.upload(stale, "file", 0, { error("opened") }) {} is Failure)
+        assertTrue(actions.start("p", "fake", "hello", connection = stale) is StartResult.Refused)
+        assertTrue(calls.isEmpty())
+        val result =
+            actions.start(
+                "p",
+                "fake",
+                "hello",
+                connection = original,
+                onCreated = { link.state = MutableStateFlow(stale) },
+            )
+        assertTrue((result as StartResult.Started).sendFailure != null)
+        assertEquals(listOf("sessions.start"), calls)
     }
 }

@@ -66,7 +66,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         }
 
     val input =
-        MessageInput(machine, key, { !reserved }) { connection ->
+        MessageInput(machine, key, { !reserved }, { session()?.agent }) { connection ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 

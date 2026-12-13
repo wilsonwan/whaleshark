@@ -70,6 +70,7 @@ internal constructor(
         bytes: ByteArray,
         val done: CompletableDeferred<Unit>? = null,
         val started: (() -> Unit)? = null,
+        val owner: Job? = done,
     ) {
         private val pending = AtomicReference(bytes)
 
@@ -105,6 +106,14 @@ internal constructor(
      * [AttachLimits.unsentBytes] of bytes not yet sent ends the carrier.
      */
     fun write(bytes: ByteArray) = enqueue(bytes, Write(bytes))
+
+    internal fun writeRequest(bytes: ByteArray, owner: Job) {
+        val request = Write(bytes, owner = owner)
+        enqueue(bytes, request)
+        owner.invokeOnCompletion {
+            request.take()?.let { unsentBytes.addAndGet(-it.size.toLong()) }
+        }
+    }
 
     internal suspend fun writeFrame(bytes: ByteArray, started: (() -> Unit)?) {
         val done = CompletableDeferred<Unit>(coroutineContext[Job])
@@ -186,7 +195,7 @@ internal constructor(
         try {
             for (write in unsent) {
                 val bytes = write.take() ?: continue
-                if (write.done?.isCancelled == true) {
+                if (write.owner?.isCancelled == true) {
                     unsentBytes.addAndGet(-bytes.size.toLong())
                     continue
                 }

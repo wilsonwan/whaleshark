@@ -276,6 +276,8 @@ class FakeMachine(
     private val uploads = UploadQueue(state)
     private var transfer = 0
     var uploadMediaType: String? = null
+    var uploadName: String? = null
+    var uploadSize: Long? = null
 
     override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         uploads.run(connection) {
@@ -418,8 +420,8 @@ class FakeMachine(
                 val file = buildJsonObject {
                     put("id", key)
                     put("kind", if (uploadMediaType == null) "file" else "image")
-                    put("name", params.string("name"))
-                    put("size", params.number("size"))
+                    put("name", uploadName ?: params.string("name"))
+                    put("size", uploadSize ?: params.number("size"))
                     put("mediaType", uploadMediaType)
                 }
                 pendingFiles[key] = file
