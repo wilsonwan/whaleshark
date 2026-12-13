@@ -167,7 +167,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const submit = (delivery: Delivery) =>
-    !offline && !blocked && finishBeforeSend(draft, () => send(delivery));
+    !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
     runCommand(commandById("session.stop"));

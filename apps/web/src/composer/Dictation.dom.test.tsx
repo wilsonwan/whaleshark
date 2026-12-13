@@ -1089,3 +1089,25 @@ test("an agent change while Send finishes dictation leaves the draft for review"
   expect(send).not.toHaveBeenCalled();
   expect(field().value).toBe("Hello world");
 });
+
+test("Send keeps the transcript for review after switching away and back", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "other" })] }));
+  act(() => source.put({ sessions: [session("a")] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("a model change while Send finishes dictation still sends the transcript", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { model: "small" })] }));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+});
