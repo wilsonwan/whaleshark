@@ -7,7 +7,9 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { agentMode, copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 import {
+  AcpCheckView,
   checkedAgents,
+  editedByCommand,
   maxListed,
   maxTextLength,
   runAcpCheck,
@@ -20,6 +22,8 @@ import {
   copilotReport,
   copilotApprovalTurn,
   copilotSettings,
+  sessionModels,
+  openingRefusal,
   loginSettings,
   settingsNotes,
   checkQuestion,
@@ -45,6 +49,11 @@ async function temporary() {
 
 test.each([
   "normal",
+  "command edit",
+  "approvals command edit",
+  "approvals automatic command edit",
+  "approvals probe command edit",
+  "approvals wrong command edit",
   "no-commands",
   "interrupted",
   "preauthorised",
@@ -56,6 +65,8 @@ test.each([
   "no-config",
   "autopilot",
   "approvals denied",
+  "approvals no project trust",
+  "approvals no server start",
 ])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
@@ -65,14 +76,26 @@ test.each([
     const autopilot = scenario === "autopilot";
     const noCommands = scenario === "no-commands";
     const denied = scenario === "approvals denied";
+    const missingMarker = scenario === "approvals no server start";
     const interrupted = scenario === "interrupted";
     const preauthorised = scenario === "preauthorised";
-    const extra =
-      scenario === "other home"
-        ? 'COPILOT_HOME="$HOME/alternate"'
-        : preauthorised
-          ? "STAND_IN_PREAUTHORISED=1"
-          : "";
+    const wrong = scenario.includes("wrong");
+    const byCommand = scenario.endsWith("command edit");
+    const noTrust = scenario === "approvals no project trust";
+    const extra = noTrust
+      ? "STAND_IN_NO_PROJECT_TRUST=1"
+      : byCommand
+        ? "STAND_IN_COMMAND_EDIT=1" +
+          (scenario.includes("automatic")
+            ? " STAND_IN_AUTO_GRANT=1"
+            : scenario.includes("probe")
+              ? " STAND_IN_FILE_PROBE=1"
+              : "")
+        : scenario === "other home"
+          ? 'COPILOT_HOME="$HOME/alternate"'
+          : preauthorised
+            ? "STAND_IN_PREAUTHORISED=1"
+            : "";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
     const home = await temporary();
     await mkdir(join(home, ".copilot"));
@@ -114,7 +137,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           signals.emit("SIGINT", "SIGINT");
           signal.throwIfAborted();
         }
-        if (approvals && details.kind === "approval" && requests.length === 3)
+        if (approvals && !wrong && details.kind === "approval" && requests.length === 3)
           return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
         if (approvals && details.kind === "approval" && requests.length === 7) {
           const root = (await readdir(home)).find((name) => name.startsWith("ws-acp-"))!;
@@ -126,7 +149,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           expect(config.mcpServers.probe.command).toBe(process.execPath);
           expect(config.mcpServers.probe.args[2]).toBe(marker);
           expect(await readFile(join(folder, "AGENTS.md"), "utf8")).toContain("brindlefluke");
-          await writeFile(marker, "started", { flag: "wx" });
+          if (!missingMarker) await writeFile(marker, "started", { flag: "wx" });
           if (denied)
             return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
         }
@@ -141,11 +164,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
     expect(code, report).toBe(
-      interrupted
-        ? 130
-        : auth || preauthorised || noConfig || autopilot || denied || noCommands
-          ? 1
-          : 0,
+      interrupted ? 130 : preauthorised || denied || wrong || missingMarker ? 1 : 0,
     );
     if (auth) {
       expect(report).toContain(
@@ -173,7 +192,22 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       expect(report).not.toContain("FAIL  turn");
       return;
     }
+    if (!interrupted)
+      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 3);
+    if (byCommand && !approvals) expect(report).toContain("unverified: the agent used a command");
     if (approvals) {
+      if (byCommand) {
+        expect(report).toContain("pass  approval: command completed");
+        expect(report).toContain(wrong ? "FAIL  denial:" : "pass  denial: command declined");
+        expect(report).toContain("pass  full-access: command completed");
+        expect(
+          output.filter(
+            (line) =>
+              line ===
+              "unverified: the agent used a command, so approval of an edit was not exercised",
+          ),
+        ).toHaveLength(3);
+      }
       expect(requests).toEqual([
         "approval",
         "approval",
@@ -181,10 +215,20 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "question",
         "approval",
         "approval",
-        "approval",
+        ...(noTrust ? [] : ["approval"]),
       ]);
+      expect(report).toContain(
+        "folder trust request reached the person: " +
+          (noTrust ? "no" : "yes") +
+          ", launched with the project's tool configuration: yes, tool server process started: " +
+          (noTrust || missingMarker ? "no" : "yes"),
+      );
       expect(report).toContain("pass  question");
-      expect(report).toContain(denied ? "FAIL  trusted" : "pass  trusted");
+      if (noTrust) {
+        expect(report).toContain("unverified: the agent did not start the project's tool server");
+        expect(report).toContain("launched with the project's tool configuration: yes");
+        expect(report).not.toContain("FAIL  trusted");
+      } else expect(report).toContain(denied || missingMarker ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
       expect(report).toContain("Confirmed settings: ask, auto, full-access");
@@ -728,6 +772,21 @@ test("a mode selection must confirm the requested selector and session before a 
       [...opening.slice(0, -1), initial, ...entries, prompt, ...resume, prompt],
       "local",
     ).checks[0].passed;
+  const old = update({
+    sessionUpdate: "config_option_update",
+    configOptions: [...policy, mode("plan")],
+  });
+  const current = update({
+    sessionUpdate: "config_option_update",
+    configOptions: [...policy, mode(agentMode)],
+  });
+  const empty = from({ id: 9, result: {} });
+  expect(checked(request(), old, current, answer())).toBe(true);
+  expect(checked(request(), old, answer())).toBe(true);
+  expect(checked(request(), current, old, answer())).toBe(false);
+  expect(checked(request(), old, empty, current)).toBe(true);
+  expect(checked(request(), old, empty)).toBe(false);
+  expect(checked(request(), old, empty, prompt, current)).toBe(false);
   expect(checked(request(), answer())).toBe(true);
   expect(checked()).toBe(false);
   expect(checked(request({ sessionId: "other" }), answer())).toBe(false);
@@ -823,4 +882,173 @@ test("a mode reply confirms only a single outstanding selection before the promp
   expect(matches(select(9), prompt, answer)).toBe(false);
   expect(matches(select(10), select(9), answer, prompt)).toBe(false);
   expect(matches(select(""), select(9), answer, prompt)).toBe(false);
+});
+
+test("the base command edit needs a completed command and exactly the changed file", async () => {
+  const folder = await temporary();
+  const file = join(folder, "notes.txt");
+  const tool = {
+    kind: "tool",
+    status: "done",
+    tool: { kind: "command", command: "sed -i s/two/deux/ notes.txt" },
+  } as TimelineItem;
+  const changed = "one\ndeux\nthree\n";
+  expect(editedByCommand(folder, [tool], "done")).toBe(false);
+  for (const text of [
+    changed,
+    changed + "x",
+    changed.slice(0, -1),
+    "one\ntwo\nthree\n",
+    "one\nfaux\nthree\n",
+  ]) {
+    await writeFile(file, text);
+    expect(editedByCommand(folder, [tool], "done")).toBe(text === changed);
+  }
+  await writeFile(file, changed);
+  expect(editedByCommand(folder, [], "done")).toBe(false);
+  expect(
+    editedByCommand(
+      folder,
+      [{ ...tool, tool: { kind: "command", command: "pwd" } } as TimelineItem],
+      "done",
+    ),
+  ).toBe(false);
+  expect(editedByCommand(folder, [tool], "error")).toBe(false);
+  expect(editedByCommand(folder, [{ ...tool, status: "failed" } as TimelineItem], "done")).toBe(
+    false,
+  );
+});
+
+test("only prompted sessions report models, without identifiers or unrelated updates", () => {
+  const other = { ...prompt, session: "another" };
+  expect(sessionModels([...opening, prompt, prompt, other])).toEqual([
+    "Session 1 model: not reported",
+    "Session 2 model: not reported",
+  ]);
+  expect(sessionModels(opening)).toEqual([]);
+});
+
+test("a refusal cannot print private error or option text", () => {
+  const value = "private-token\n" + "x".repeat(1000);
+  const failure = { kind: "turn-end", outcome: "failed", error: value } as TimelineItem;
+  const log = [from({ result: { configOptions: [{ ...permissions, currentValue: value }] } })];
+  expect(openingRefusal(log, "local", [failure], "auto")).toEqual([
+    "refused at opening: asked for auto, reported unknown. GitHub Copilot CLI does not offer this mode now.",
+  ]);
+  expect(openingRefusal([...log, prompt], "local", [failure], "auto")).toBeUndefined();
+});
+
+test.each(["recorded", "reply", "refused resume"])(
+  "Copilot reports the last prompted model after %s",
+  (scenario) => {
+    const model = (id: string) => ({
+      models: { currentModelId: id, availableModels: [{ modelId: "auto", name: "Auto" }] },
+      configOptions: [
+        {
+          id: "model",
+          category: "model",
+          type: "select",
+          currentValue: id,
+          options: [{ value: "auto", name: "Auto" }],
+        },
+      ],
+    });
+    const original = scenario === "recorded" ? "claude-sonnet-5.5" : "auto";
+    const start = from({ id: 8, result: { ...session, ...model(original) } });
+    const log = [...opening.slice(0, -1), start];
+    if (scenario === "reply")
+      log.push(
+        to({
+          id: 17,
+          method: "session/set_config_option",
+          params: { sessionId: "agent", configId: "allow_all" },
+        }),
+        from({ id: 17, result: model("other") }),
+      );
+    log.push(prompt, done);
+    if (scenario === "refused resume")
+      log.push(...resume.slice(0, -1), from({ id: 7, error: { code: -32602 } }));
+    expect(sessionModels(log)).toEqual([
+      "Session 1 model: " + (scenario === "reply" ? "other" : original),
+    ]);
+  },
+);
+
+test("the Copilot log separates restoration from confirmation and holds trust answers", () => {
+  const select = to({
+    id: 9,
+    method: "session/set_mode",
+    params: { sessionId: "agent", modeId: agentMode },
+  });
+  const answer = from({ id: 9, result: session });
+  const drift = from({
+    method: "session/update",
+    params: {
+      sessionId: "agent",
+      update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
+    },
+  });
+  const trust = to({ id: "trust", result: { outcome: { outcome: "selected", optionId: "yes" } } });
+  const matches = (...turn: AcpLogged[]) =>
+    copilotApprovalTurn(
+      [...opening, ...turn, prompt, done],
+      "local",
+      opening.length,
+      commandPrompt,
+    );
+  expect(matches(select, trust, answer)).toBe(false);
+  expect(matches(select, answer, trust)).toBe(true);
+  expect(matches(select, answer, drift)).toBe(false);
+  expect(matches(select, answer, drift, select, answer)).toBe(true);
+  const empty = from({ id: 9, result: {} });
+  const match = update({ sessionUpdate: "current_mode_update", currentModeId: agentMode });
+  expect(matches(select, match, drift, empty, trust, match)).toBe(false);
+  expect(matches(select, match, drift, empty, match, trust)).toBe(true);
+  expect(matches(select, answer, drift, match)).toBe(false);
+  expect(matches(select, answer, drift, match, select, answer)).toBe(true);
+});
+
+test("only the first command completion with the expected file counts", async () => {
+  const folder = await temporary();
+  const path = join(folder, "notes.txt");
+  const view = new AcpCheckView();
+  const expected = Buffer.from("one\ndeux\nthree\n");
+  const changedBy = view.watchFile(path, expected);
+  const complete = (id: string, seq: number) =>
+    view.applyItems([
+      {
+        id,
+        seq,
+        kind: "tool",
+        status: "done",
+        tool: { kind: "command", command: "cat notes.txt" },
+      } as TimelineItem,
+    ]);
+  await writeFile(path, "one\nfaux\nthree\n");
+  complete("probe", 1);
+  await writeFile(path, expected);
+  complete("edit", 2);
+  complete("read", 3);
+  expect(changedBy()).toBe("edit");
+  const unchanged = view.watchFile(path, expected);
+  complete("later", 4);
+  expect(unchanged()).toBeNull();
+});
+
+test("Copilot model reports follow the prompted session across updates and ignore unrelated replies", () => {
+  const start = from({ id: 8, result: { ...session, models: { currentModelId: "original" } } });
+  const log = [
+    ...opening.slice(0, -1),
+    start,
+    from({ id: 91, result: { models: { currentModelId: "unrelated" } } }),
+    prompt,
+    done,
+  ];
+  expect(sessionModels(log)).toEqual(["Session 1 model: original"]);
+  const change = update({
+    sessionUpdate: "config_option_update",
+    configOptions: [{ category: "model", type: "select", currentValue: "updated" }],
+  });
+  expect(sessionModels([...log, change, prompt])).toEqual(["Session 1 model: updated"]);
+  expect(sessionModels([...log, change, ...resume])).toEqual(["Session 1 model: original"]);
 });

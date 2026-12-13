@@ -97,10 +97,40 @@ export function confirmsSelection(
   return choice.selector.type === "config" && choice.selector.configId === target.configId;
 }
 
+export class SelectionEvidence {
+  invalid = false;
+  #matched = false;
+  latest?: boolean;
+  superseded = 0;
+
+  update(target: ModeTarget, choice: ReturnType<typeof permissionChoice>, setting: string) {
+    const valid =
+      choice &&
+      (target.type === "mode" ||
+        (target.configId === setting
+          ? choice.base
+          : choice.selector.type === "config" && choice.selector.configId === target.configId));
+    const matches = valid ? confirmsSelection(target, choice, setting) : undefined;
+    if (matches === undefined) this.invalid = true;
+    if (this.latest === false) this.superseded++;
+    this.latest = matches;
+    this.#matched ||= matches === true;
+  }
+
+  reply(matches: boolean) {
+    if (this.latest === false && !this.#matched && matches) this.superseded++;
+    if (this.invalid || !matches || (this.#matched && !this.latest)) return false;
+    this.latest = true;
+    return true;
+  }
+}
+
 export class AcpModes {
+  readonly #log?: (line: string) => void;
   #settings?: unknown;
   #current?: string;
-  #confirm?: (state: unknown) => void;
+  #selecting?: { mode: PermissionMode; drift?: ModeTarget | null };
+  #confirm?: (state: unknown, current?: string) => boolean;
   readonly #hooks: AcpHooks;
   readonly #clock: SessionClock;
   readonly #targets = new Map<string, ModeTarget>();
@@ -111,7 +141,13 @@ export class AcpModes {
   #openingMode: string | null | undefined;
   #verified = false;
 
-  constructor(hooks: AcpHooks, mode: PermissionMode, clock: SessionClock) {
+  constructor(
+    hooks: AcpHooks,
+    mode: PermissionMode,
+    clock: SessionClock,
+    log?: (line: string) => void,
+  ) {
+    this.#log = log;
     this.#hooks = hooks;
     this.#mode = mode;
     this.#clock = clock;
@@ -121,7 +157,7 @@ export class AcpModes {
     return this.#mode;
   }
   get selectingSettings() {
-    return this.#confirm !== undefined;
+    return this.#selecting !== undefined;
   }
   get verified() {
     return this.#verified;
@@ -238,11 +274,18 @@ export class AcpModes {
         }
       } else if (update.sessionUpdate === "current_mode_update") {
         this.#current = readId(update.currentModeId) ?? "";
-        if (this.#confirm && this.#current === this.#target(this.#mode)) return false;
-        if (this.#confirm) this.#confirm(undefined);
+        if (this.#confirm?.(this.#settings, this.#current)) return false;
       } else return false;
-      if (permissionChoice(this.#hooks, this.#mode, this.#settings, this.#current)?.current)
-        return false;
+      const choice = permissionChoice(
+        this.#hooks,
+        this.#selecting?.mode ?? this.#mode,
+        this.#settings,
+        this.#current,
+      );
+      if (choice?.current) return false;
+      // A correction in the same batch cannot replace a fresh restoration request.
+      if (this.#selecting && !this.#confirm && this.#selecting.drift !== null)
+        this.#selecting.drift = choice?.target ?? null;
       this.#verified = false;
       return true;
     }
@@ -309,62 +352,95 @@ export class AcpModes {
   ): Promise<ModeSwitch> {
     const failed = { outcome: "failed", text: acpTexts.didNotAnswer(this.#hooks.name) } as const;
     if (this.#settings === undefined) return failed;
+    let restore: ModeTarget | undefined;
     for (let step = 0; step < 2; step++) {
       const choice = permissionChoice(this.#hooks, mode, this.#settings, this.#current);
       if (!choice) return this.#refused();
-      if (choice.current) {
+      if (!restore && choice.current) {
         this.#verified = true;
         return this.remember(mode);
       }
-      const { target } = choice;
+      const target = restore ?? choice.target;
       const previous = this.#verified;
       this.#verified = false;
-      let seen = false;
-      let mismatch = false;
+      const setting = this.#hooks.permissionOption!.id;
+      const selectingSetting = target.type === "config" && target.configId === setting;
+      const evidence = new SelectionEvidence();
+      let confirmed = false;
+      let expired = false;
+      let waiting = false;
       let resolve: () => void = () => {};
       const promise = new Promise<void>((wake) => {
         resolve = wake;
       });
-      this.#confirm = (state) => {
-        seen = true;
-        const next = permissionChoice(this.#hooks, mode, state);
-        mismatch ||= !confirmsSelection(target, next, this.#hooks.permissionOption!.id);
+      this.#selecting = { mode };
+      const finish = (success: boolean) => {
+        this.#clock.clearTimeout(timer);
+        this.#confirm = undefined;
+        confirmed = success;
         resolve();
       };
-      const timer = this.#clock.setTimeout(resolve, limit);
-      try {
-        const answer =
-          target.type === "mode"
-            ? await link.request("session/set_mode", { sessionId, modeId: target.modeId }, limit)
-            : await link.request(
-                "session/set_config_option",
-                { sessionId, configId: target.configId, value: target.value },
-                limit,
-              );
+      const timer = this.#clock.setTimeout(() => {
+        expired = true;
+        finish(false);
+      }, limit);
+      this.#confirm = (state, current) => {
+        const next = permissionChoice(this.#hooks, mode, state, current);
+        if (current !== undefined && selectingSetting && next?.base) return true;
+        evidence.update(target, next, setting);
+        if (waiting && (evidence.invalid || evidence.latest)) finish(!evidence.invalid);
+        return current === undefined || !selectingSetting;
+      };
+      const reply = (answer: unknown) => {
+        if (!this.#confirm) return;
         if (isObject(answer) && ("configOptions" in answer || "modes" in answer)) {
           observe?.(answer);
-          this.#confirm(answer);
+          const next = permissionChoice(this.#hooks, mode, answer);
           this.#current = undefined;
           this.#settings = answer;
-        } else if (target.type === "mode") return this.#refused();
+          finish(evidence.reply(confirmsSelection(target, next, setting)));
+        } else if (evidence.invalid || evidence.latest) finish(!evidence.invalid);
+        else waiting = true;
+      };
+      try {
+        if (target.type === "mode")
+          await link.request(
+            "session/set_mode",
+            { sessionId, modeId: target.modeId },
+            limit,
+            reply,
+          );
+        else
+          await link.request(
+            "session/set_config_option",
+            { sessionId, configId: target.configId, value: target.value },
+            limit,
+            reply,
+          );
         await promise;
         await link.settled();
-        if (!seen) this.#settings = undefined;
-        if (!seen || mismatch) return this.#refused();
+        if (expired) this.#settings = undefined;
+        if (!confirmed || this.#selecting.drift === null) return this.#refused();
+        restore = this.#selecting.drift;
+        if (restore) continue;
         if (permissionChoice(this.#hooks, mode, this.#settings, this.#current)?.current) {
           this.#verified = true;
           return this.remember(mode);
         }
       } catch (error) {
         if (!(error instanceof RequestError) || (error.code !== -32602 && error.code !== -32601)) {
-          if (!seen) this.#settings = undefined;
+          if (expired || evidence.latest === undefined) this.#settings = undefined;
           return failed;
         }
-        this.#verified = previous && !seen;
+        this.#verified = previous && evidence.latest === undefined && !evidence.invalid;
         return this.#refused();
       } finally {
         this.#clock.clearTimeout(timer);
         this.#confirm = undefined;
+        this.#selecting = undefined;
+        this.#log?.(
+          `Selection ${selectingSetting ? "allow_all" : "mode"} confirmed=${confirmed} superseded=${evidence.superseded}`,
+        );
       }
     }
     return this.#refused();

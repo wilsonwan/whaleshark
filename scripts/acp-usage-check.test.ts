@@ -253,10 +253,10 @@ test("the usage selection is separate from approvals and other agents", async ()
   }
 });
 
-test.each([agent, "copilot"])(
+test.each([agent, "copilot", "refused"])(
   "the %s usage check keeps terminal prompts and summaries bounded and private",
   async (chosen) => {
-    const copilot = chosen === "copilot";
+    const copilot = chosen !== agent;
     const shown: string[] = [];
     const question = vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
       shown.push(text);
@@ -271,6 +271,7 @@ test.each([agent, "copilot"])(
       await writeFile(
         join(home, copilot ? "copilot" : "agy"),
         `#!/bin/sh
+${chosen === "refused" ? 'if [ "$1" = "--acp" ]; then printf no-on > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0 resume,close,check" : "1.5.29 0 resume,close"} "$@"
 `,
         { mode: 0o700 },
@@ -293,7 +294,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
         );
       const lines: string[] = [];
       const code = await runAcpCheck({
-        agent: chosen,
+        agent: copilot ? "copilot" : agent,
         usage: true,
         root: home,
         env: {
@@ -307,6 +308,15 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
         out: (line) => lines.push(line),
       });
       expect(code, lines.join("\n")).toBe(0);
+      if (chosen === "refused") {
+        expect(lines.join("\n")).toContain(
+          "refused at opening: asked for full-access, reported off. GitHub Copilot CLI does not offer this mode now.",
+        );
+        expect(lines.join("\n")).not.toMatch(/FAIL|Session 1 model/);
+        expect(lines.filter((line) => line.startsWith("unverified  "))).toHaveLength(2);
+        return;
+      }
+      if (copilot) expect(lines).toContain("Session 1 model: one");
       expect(lines.join("\n")).toContain("pass  Session and model reports");
       if (copilot) expect(lines[0]).toContain("CHECK_MODEL is not applicable");
       expect(shown).toHaveLength(copilot ? 2 : 0);

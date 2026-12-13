@@ -80,9 +80,10 @@ export function conversationEvidence(
         completed = false;
       }
       if (message.method === "session/new") opening = message.id;
-      if (message.method === "session/load") loading = message.id;
-      if (message.method === "session/resume" || message.method === "session/load")
+      if (message.method === "session/load" || message.method === "session/resume") {
+        loading = message.id;
         reference = params.sessionId;
+      }
       if (
         message.method === "session/prompt" &&
         message.id !== undefined &&
@@ -117,7 +118,10 @@ export function conversationEvidence(
       continue;
     }
     if (message.method === undefined && message.id !== undefined) {
-      if (message.id === loading) loading = undefined;
+      if (message.id === loading) {
+        selection = message.result;
+        loading = undefined;
+      }
       if (message.id === opening && isFields(message.result)) {
         selection = message.result;
         reference = message.result.sessionId;

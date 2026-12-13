@@ -335,7 +335,7 @@ class AcpSession implements AdapterSession {
     this.#hooks = hooks;
     this.#clock = clock;
     this.#answersBetween = !hooks.opening;
-    this.#modes = new AcpModes(hooks, open.mode, clock);
+    this.#modes = new AcpModes(hooks, open.mode, clock, (line) => open.log(line));
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
       report: (event) => open.report(event),
@@ -355,7 +355,7 @@ class AcpSession implements AdapterSession {
         overflow: () => this.#fail(acpTexts.overflow(hooks.name)),
         onceOnly: !!hooks.opening,
         verifyDenials: !!hooks.permissionOption,
-        verified: () => this.#modes.verified,
+        verified: (opening) => (opening ? !this.#modes.selectingSettings : this.#modes.verified),
         preAllowed: (call) =>
           !hooks.opening &&
           this.#modes.verified &&
@@ -934,7 +934,10 @@ class AcpSession implements AdapterSession {
         update.sessionUpdate === "config_option_update"
       ) {
         if (update.sessionUpdate === "config_option_update") this.#models.observe(update);
-        if (this.#modes.update(update) && this.#opened && !this.#restoring && !this.#changing) {
+        if (
+          this.#modes.update(update) &&
+          (this.#modes.selectingSettings || (this.#opened && !this.#restoring && !this.#changing))
+        ) {
           const text = acpTexts.modeChanged(this.#hooks.name);
           this.#open.log(`${text} in session ${this.#open.sessionId}`);
           if (this.#phase.type === "prompting") this.#mapping.notice(text);
@@ -1085,10 +1088,13 @@ class AcpSession implements AdapterSession {
           return "opening";
       }
       if (
-        request === undefined &&
         this.#sessionId &&
         session === this.#sessionId &&
-        this.#facts.resume
+        ((request === undefined && this.#facts.resume) ||
+          (this.#modes.selectingSettings &&
+            (request === undefined ||
+              method === "session/set_mode" ||
+              method === "session/set_config_option")))
       )
         return "opening";
       return;

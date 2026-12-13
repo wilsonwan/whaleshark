@@ -13,7 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AgentAdapter, AdapterEvent, AdapterSession, AdapterTools } from "./adapter.ts";
-import { acpAdapter, clientCapabilities, locateProgram, type AcpProgram } from "./acp.ts";
+import {
+  acpAdapter,
+  clientCapabilities,
+  locateProgram,
+  requestMs,
+  type AcpProgram,
+} from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
@@ -1825,7 +1831,18 @@ describe("GitHub Copilot CLI", () => {
         const startScript = mode === "ask" ? "on-" + script : script;
         const run = await openWith(copilot, { program: program(), startScript });
         await run.session.setMode(mode);
-        const error = await failure(run, "mode");
+        const opening = failure(run, "mode");
+        if (script === "unconfirmed") {
+          await vi.waitFor(
+            () => {
+              expect(sent(run, "session/set_config_option")).toHaveLength(1);
+              expect(run.clock.pending).toBe(1);
+            },
+            { timeout: 2000 },
+          );
+          run.clock.advance(requestMs);
+        }
+        const error = await opening;
         expect(sent(run, "session/set_config_option")).toEqual([
           expect.stringContaining('"value":"' + value + '"'),
         ]);

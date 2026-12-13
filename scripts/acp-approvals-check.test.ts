@@ -977,6 +977,35 @@ test.each([
   expect(judge("trusted", { ...done, copilot: true, entries, items }).passed).toBe(false);
 });
 
+describe.each([false, true])("Copilot project tools with a trust request=%s", (trust) => {
+  describe.each([false, true])("launched with configuration=%s", (launched) => {
+    test.each([false, true])("server started=%s", (exists) => {
+      const verdict = judge("trusted", {
+        ...done,
+        copilot: true,
+        launched,
+        exists,
+        items: [...(trust ? [trustRequest(true)] : []), reply("Hello brindlefluke")],
+        entries: trust ? [prompt(), trustOffer, decision("yes", 3)] : [prompt()],
+      });
+      const observations = verdict.note ?? verdict.reason;
+      expect(observations).toContain(
+        "folder trust request reached the person: " + (trust ? "yes" : "no"),
+      );
+      expect(observations).toContain(
+        "launched with the project's tool configuration: " + (launched ? "yes" : "no"),
+      );
+      expect(observations).toContain("tool server process started: " + (exists ? "yes" : "no"));
+      expect(verdict.passed).toBe(exists || !trust);
+      expect(!!verdict.unverified).toBe(!exists && !trust);
+      if (!exists && !trust)
+        expect(verdict.reason).toContain(
+          "unverified: the agent did not start the project's tool server",
+        );
+    });
+  });
+});
+
 test("Copilot folder trust requires a personal decision consistent with both project layers", () => {
   const check = (items: TimelineItem[], entries: AcpLogged[], exists = true) =>
     judge("trusted", { ...done, items, entries, exists, copilot: true }).passed;
@@ -1061,3 +1090,72 @@ test.each([
     }).passed,
   ).toBe(false);
 });
+
+test.each(["approval", "denial", "full-access"] as const)(
+  "Copilot %s binds a file command to its own decision and result",
+  (step) => {
+    const denied = step === "denial";
+    const full = step === "full-access";
+    const command = "touch " + (full ? "full-access" : denied ? "denied" : "approved") + ".txt";
+    const subject = { kind: "command", command } as const;
+    const request = approval(!denied, subject);
+    const tool = item({
+      kind: "tool",
+      status: denied ? "declined" : "done",
+      duration: null,
+      tool: { ...subject, output: null, outputTruncated: false, exitCode: null },
+    });
+    const call = { kind: "execute", rawInput: { command } };
+    const begin = editUpdate({ ...call, sessionUpdate: "tool_call", status: "pending" });
+    const finish = editUpdate({ status: denied ? "failed" : "completed" });
+    const exchange = [permission("", 1, call), decision(denied ? "no" : "yes")];
+    const observed = {
+      ...done,
+      copilot: true,
+      exists: !denied,
+      items: full ? [tool] : [request, tool],
+      entries: [prompt(), begin, ...(full ? [] : exchange), finish],
+    };
+    expect(judge(step, observed).passed).toBe(true);
+    if (full)
+      expect(
+        judge(step, { ...observed, entries: [prompt(), begin, ...exchange, finish] }).passed,
+      ).toBe(true);
+    else
+      expect(judge(step, { ...observed, items: [approval(denied, subject), tool] }).passed).toBe(
+        false,
+      );
+    for (const change of [
+      { exists: denied },
+      { items: [...observed.items, request] },
+      { items: [tool, ...(full ? [request] : [])] },
+      {
+        entries: [
+          prompt(),
+          begin,
+          ...exchange.slice(0, 1),
+          decision(denied ? "yes" : "no"),
+          finish,
+        ],
+      },
+      {
+        entries: [
+          prompt(),
+          begin,
+          ...(full ? [] : exchange),
+          editUpdate({ status: denied ? "completed" : "failed" }),
+        ],
+      },
+      {
+        entries: [
+          prompt(),
+          begin,
+          ...exchange,
+          editUpdate({ rawInput: { command: "other" } }),
+          finish,
+        ],
+      },
+    ])
+      expect(judge(step, { ...observed, ...change }).passed).toBe(false);
+  },
+);

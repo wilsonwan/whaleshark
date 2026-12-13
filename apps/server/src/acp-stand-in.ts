@@ -914,7 +914,14 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         mode: "form",
         requestedSchema: { type: "object", properties: { note: { type: "string" } } },
       });
-    if (startScript === "trust-ask" || (check && !agy) || title === "early-permission") {
+    const skipTrust =
+      process.env.STAND_IN_NO_PROJECT_TRUST &&
+      existsSync(join(process.cwd(), ".github", "mcp.json"));
+    if (
+      startScript === "trust-ask" ||
+      (check && !agy && !skipTrust) ||
+      title === "early-permission"
+    ) {
       const trust = trustPermission(sessionId, process.cwd());
       if (process.env.STAND_IN_USAGE) {
         Object.assign(trust.toolCall.rawInput, {
@@ -1030,6 +1037,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
     if (startScript === "held-switch") await untilReleased();
     if (copilot && params?.configId === "allow_all") {
+      if (check)
+        await notify(sessionId, {
+          sessionUpdate: "config_option_update",
+          configOptions: modeState().configOptions,
+        });
       if (confirmationScript !== "unconfirmed") allowAll = String(params.value);
     } else modeSet = String(params?.modeId ?? params?.value);
     if (startScript === "reset-level") level = "high";

@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline/promises";
+import { copilot } from "../apps/server/src/copilot.ts";
 import { acpAdapter } from "../apps/server/src/acp.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { modelOptions } from "../apps/server/src/acp-models.ts";
@@ -282,15 +283,8 @@ export async function checkAcpUsage(
   view.applyEntities((await client.call("directory.subscribe", {})).entities);
   const { project } = await client.call("projects.add", { path });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const session = await openSession(
-    client,
-    view,
-    project.id,
-    hooks.modes?.["full-access"] ? "full-access" : "ask",
-    timing,
-    hooks.id,
-    { model },
-  );
+  const mode = hooks.modes?.["full-access"] ? "full-access" : "ask";
+  const session = await openSession(client, view, project.id, mode, timing, hooks.id, { model });
   await client.call("sessions.rename", { session, title: "ACP usage check" });
   const since = Date.now();
   const result = await checkedTurns(client, view, session, {
@@ -299,6 +293,17 @@ export async function checkAcpUsage(
       ? { timing, signal, answer: (request, deadline) => answerUsageTrust(request, path, deadline) }
       : undefined,
   }).plain("usage", prompts.reply, checkReply);
+  const entries = await readEntries();
+  if (hooks === copilot) {
+    const { openingRefusal, sessionModels } = await import("./copilot-check.ts");
+    for (const line of sessionModels(entries)) out(line);
+    const [reason] = openingRefusal(entries, session, view.itemsAfter(0), mode) ?? [];
+    if (reason && view.state === "error") {
+      for (const step of ["Short turn", "Session and model reports for the whole turn"])
+        out(`unverified  ${step}: ${reason}`);
+      return true;
+    }
+  }
   if (!result.passed) {
     out("FAIL  Short turn");
     return false;
@@ -306,7 +311,7 @@ export async function checkAcpUsage(
   const range = { agent: hooks.id, since, until: Date.now() + 1 };
   const sessions = await client.call("usage.report", { ...range, by: "session" });
   const models = await client.call("usage.report", { ...range, by: "model" });
-  const passed = judgeAcpUsage(await readEntries(), hooks, session, sessions, models);
+  const passed = judgeAcpUsage(entries, hooks, session, sessions, models);
   out((passed ? "pass" : "FAIL") + "  Session and model reports for the whole turn");
   return passed;
 }
