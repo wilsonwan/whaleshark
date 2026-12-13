@@ -884,9 +884,9 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   }
   if (
     options.usage &&
-    (options.approvals || (checked.hooks !== antigravity && checked.hooks !== copilot))
+    (options.approvals || ![antigravity, copilot, grok].includes(checked.hooks))
   ) {
-    out("Choose antigravity --usage or copilot --usage on its own.");
+    out("Choose antigravity --usage, copilot --usage or grok --usage on its own.");
     return 1;
   }
   const isCopilot = checked.hooks === copilot;

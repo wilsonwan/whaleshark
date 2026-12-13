@@ -88,6 +88,10 @@ export interface AcpHooks {
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
   readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
   readonly compactCommand?: string;
+  readonly promptTokens?: (
+    result: unknown,
+    sessionId: string,
+  ) => (Omit<Usage<number>, "cost"> & { model: string | null }) | undefined;
   readonly reportsCost?: boolean;
   readonly promptUsage?: (
     result: unknown,

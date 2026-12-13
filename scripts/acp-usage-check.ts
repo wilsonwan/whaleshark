@@ -43,14 +43,19 @@ export function judgeAcpUsage(
   )
     return false;
   let model = promptModel ?? null;
-  if (hooks.promptUsage) {
-    const replies = log.filter(
-      (entry) =>
-        entry.direction === "from" &&
-        entry.message.method === undefined &&
-        entry.message.id === promptsSent[0]?.message.id,
-    );
-    if (replies.length !== 1) return false;
+  if (hooks.promptUsage || hooks.promptTokens) {
+    const sent = promptsSent[0]!;
+    const params = sent.message.params;
+    if (!isFields(params) || typeof params.sessionId !== "string") return false;
+    const replies = log
+      .slice(log.indexOf(sent) + 1)
+      .filter(
+        (entry) =>
+          entry.direction === "from" &&
+          entry.message.method === undefined &&
+          entry.message.id === sent.message.id,
+      );
+    if (hooks.promptUsage && replies.length !== 1) return false;
     for (const update of updates) {
       if (
         update.sessionUpdate === "config_option_update" &&
@@ -58,7 +63,10 @@ export function judgeAcpUsage(
       )
         model = null;
     }
-    const tokens = hooks.promptUsage(replies[0]?.message.result, model);
+    const result = replies[0]?.message.result;
+    const tokens = hooks.promptUsage
+      ? hooks.promptUsage(result, model)
+      : hooks.promptTokens?.(result, params.sessionId);
     if (!tokens) return false;
     const own = sessions.rows[0];
     const row = models.rows[0];
@@ -75,11 +83,13 @@ export function judgeAcpUsage(
       row.agent !== hooks.id
     )
       return false;
-    const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
-    if (own.priced === "unpriced") {
-      if (own.unpricedTokens !== total || own.estimatedCostMicros !== 0) return false;
-    } else if (own.priced !== "estimated" || tokens.model === null || own.unpricedTokens !== 0)
-      return false;
+    if (hooks.promptUsage) {
+      const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+      if (own.priced === "unpriced") {
+        if (own.unpricedTokens !== total || own.estimatedCostMicros !== 0) return false;
+      } else if (own.priced !== "estimated" || tokens.model === null || own.unpricedTokens !== 0)
+        return false;
+    }
     return [own, row, sessions.totals, models.totals].every(
       (value) =>
         value.turns === 1 &&
@@ -88,9 +98,11 @@ export function judgeAcpUsage(
         value.cacheRead === tokens.cacheRead &&
         value.cacheWrite === tokens.cacheWrite &&
         value.reportedCostMicros === 0 &&
-        value.priced === own.priced &&
-        value.estimatedCostMicros === own.estimatedCostMicros &&
-        value.unpricedTokens === own.unpricedTokens,
+        (hooks.promptUsage
+          ? value.priced === own.priced &&
+            value.estimatedCostMicros === own.estimatedCostMicros &&
+            value.unpricedTokens === own.unpricedTokens
+          : value.priced === "estimated" || value.priced === "unpriced"),
     );
   }
   let measured = false;
@@ -258,8 +270,9 @@ export async function checkAcpUsage(
     return false;
   }
   signal.throwIfAborted();
-  if (!hooks.promptUsage) out("Unverified  Prompt token counts");
-  else out("Unverified  Serving model, non-zero reasoning, resume and compaction");
+  if (!hooks.promptUsage && !hooks.promptTokens) out("Unverified  Prompt token counts");
+  if (hooks.promptUsage)
+    out("Unverified  Serving model, non-zero reasoning, resume and compaction");
   out("Skipped  Quota exhaustion and reset spending");
   if (!hooks.reportsCost) out("Unverified  Cumulative US dollar cost");
   if (!hooks.limitStop) out("Unverified  Structured quota stops");
@@ -268,7 +281,14 @@ export async function checkAcpUsage(
   view.applyEntities((await client.call("directory.subscribe", {})).entities);
   const { project } = await client.call("projects.add", { path });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const session = await openSession(client, view, project.id, "full-access", timing, hooks.id);
+  const session = await openSession(
+    client,
+    view,
+    project.id,
+    hooks.modes?.["full-access"] ? "full-access" : "ask",
+    timing,
+    hooks.id,
+  );
   await client.call("sessions.rename", { session, title: "ACP usage check" });
   const since = Date.now();
   const result = await checkedTurns(client, view, session, {
