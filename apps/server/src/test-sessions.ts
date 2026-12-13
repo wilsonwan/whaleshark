@@ -56,6 +56,28 @@ export function testAttachments(
   });
 }
 
+/** A real-time clock scaled by `factor` so timeouts pass in order without waiting wall time. */
+export function scaledClock(factor: number): SessionClock {
+  if (!Number.isFinite(factor) || factor <= 0) {
+    throw new RangeError(`Expected a positive clock scale, got ${factor}`);
+  }
+  let origin: number | undefined;
+  return {
+    now() {
+      const real = Date.now();
+      origin ??= real;
+      return origin + Math.floor((real - origin) * factor);
+    },
+    setTimeout(callback, ms) {
+      const scaled = ms <= 0 ? 0 : Math.max(1, Math.ceil(ms / factor));
+      return setTimeout(callback, scaled);
+    },
+    clearTimeout(handle) {
+      clearTimeout(handle as ReturnType<typeof setTimeout>);
+    },
+  };
+}
+
 /** A clock whose time moves only when a test moves it, and that runs timers in time order. */
 export class TestClock implements SessionClock {
   time = 1_765_450_800_000;

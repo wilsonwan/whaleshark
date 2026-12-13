@@ -1,5 +1,6 @@
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
-import { TestClock } from "./test-sessions.ts";
+import { scaledClock, TestClock } from "./test-sessions.ts";
+import type { SessionClock } from "./timeline.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -490,19 +491,22 @@ export function programChangedFile(dataDir: string): string {
 function onlyClaudeCode(
   locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
   cacheMs = checkCacheMs,
+  clock?: SessionClock,
 ): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
         maxSessions,
         idleCloseMs,
         checkCacheMs: cacheMs,
-        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
+        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir), clock })],
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
         tools: firstTools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -523,9 +527,11 @@ function withAdapters(
   adapters: readonly AgentAdapter[],
   dictation = fakeDictation,
   tools = firstTools,
+  clock?: SessionClock,
 ): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
@@ -536,6 +542,7 @@ function withAdapters(
         environment: serverEnvironmentReader,
         dictation,
         tools: tools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -553,17 +560,32 @@ export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
   };
 }
 
+function withScaledClock(
+  build: (clock: SessionClock) => readonly AgentAdapter[],
+  factor = 10,
+): ServerSetup {
+  const clock = scaledClock(factor);
+  return withAdapters(build(clock), fakeDictation, firstTools, clock);
+}
+
 function onlyOpenCode(
   scenario = "normal",
   version = "2.5.1",
   omit?: (keyof AgentAdapter["capabilities"])[],
+  clock?: SessionClock,
 ): ServerSetup {
-  return withAdapters([
-    openCodeAdapter({
-      omit,
-      locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
-    }),
-  ]);
+  return withAdapters(
+    [
+      openCodeAdapter({
+        omit,
+        clock,
+        locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
+      }),
+    ],
+    fakeDictation,
+    firstTools,
+    clock,
+  );
 }
 
 function diskFull(): number {
@@ -591,9 +613,10 @@ export function modelsReleaseFile(dataDir: string): string {
   return join(dirname(dataDir), "release-models");
 }
 
-function withFake(fake: (dataDir: string) => AgentAdapter): ServerSetup {
+function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
@@ -604,6 +627,7 @@ function withFake(fake: (dataDir: string) => AgentAdapter): ServerSetup {
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
         tools: firstTools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -717,14 +741,27 @@ export const titleHooks = {
   titleDelete: true,
 } satisfies AcpHooks;
 
-function withAcpTitle(answer: (typeof acpTitleAnswers)[number], hooks: AcpHooks = titleHooks) {
-  return withAdapters([
-    acpAdapter(hooks, {
-      versions: acpVersions,
-      locate: () =>
-        acpStandIn({ title: answer, capabilities: ["resume", "close", "conversation", "delete"] }),
-    }),
-  ]);
+function withAcpTitle(
+  answer: (typeof acpTitleAnswers)[number],
+  hooks: AcpHooks = titleHooks,
+  clock?: SessionClock,
+) {
+  return withAdapters(
+    [
+      acpAdapter(hooks, {
+        versions: acpVersions,
+        clock,
+        locate: () =>
+          acpStandIn({
+            title: answer,
+            capabilities: ["resume", "close", "conversation", "delete"],
+          }),
+      }),
+    ],
+    fakeDictation,
+    firstTools,
+    clock,
+  );
 }
 
 export const toolsHooks: AcpHooks = {
@@ -790,17 +827,28 @@ export const testSetups: Record<string, ServerSetup> = {
     },
   },
   ...Object.fromEntries(
-    titleAnswers.map((answer) => [
-      "titles-" + answer,
-      withAdapters(
-        [
-          fakeAdapterWith({ titleAnswer: answer }),
-          piAdapter(() => piStandIn(undefined, 0, answer)),
-          claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
-        ],
-        testDictation({ name: "dictated" }),
-      ),
-    ]),
+    titleAnswers.map((answer) => {
+      const clock = answer === "hang" ? scaledClock(10) : undefined;
+      return [
+        "titles-" + answer,
+        {
+          ...withAdapters(
+            [
+              fakeAdapterWith({ titleAnswer: answer, clock }),
+              piAdapter(() => piStandIn(undefined, 0, answer), clock),
+              claudeCodeAdapter({
+                locate: () => standIn(standInVersion, `title-${answer}`),
+                clock,
+              }),
+            ],
+            testDictation({ name: "dictated" }),
+            firstTools,
+            clock,
+          ),
+          clock: undefined,
+        },
+      ];
+    }),
   ),
   pi: withAdapters([piAdapter(() => piStandIn())]),
   "titles-dialog": withAdapters([piAdapter(() => piStandIn(undefined, 0, "dialog"))]),
@@ -1032,10 +1080,10 @@ export const testSetups: Record<string, ServerSetup> = {
     hostName: systemHostName,
   },
   ...Object.fromEntries(
-    (["limits", "limits-fail", "limits-slow", "spend-reset"] as const).map((limits) => [
-      limits,
-      withFake(() => fakeAdapterWith({ limits })),
-    ]),
+    (["limits", "limits-fail", "limits-slow", "spend-reset"] as const).map((limits) => {
+      const clock = limits === "limits-slow" ? scaledClock(10) : undefined;
+      return [limits, withFake(() => fakeAdapterWith({ limits, clock }), clock)];
+    }),
   ),
   "refusing-model": withFake(() => fakeAdapterWith({ models: [...fakeModels, refusedModel] })),
   "held-listing": withFake((dataDir) =>
@@ -1046,8 +1094,9 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
-  "copilot-modes": withAdapters([
+  "copilot-modes": withScaledClock((clock) => [
     acpAdapter(simulatedCopilot, {
+      clock,
       locate: () =>
         acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),
     }),
@@ -1070,19 +1119,25 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
-  "opencode-models-hang": onlyOpenCode("models-hang"),
+  "opencode-models-hang": onlyOpenCode("models-hang", "2.5.1", undefined, scaledClock(10)),
   "opencode-old": onlyOpenCode("normal", "1.9.0"),
   "opencode-unknown": onlyOpenCode("normal", "unreadable"),
   "opencode-missing": onlyOpenCode("missing"),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
-  "opencode-never": onlyOpenCode("never"),
-  "opencode-foreground": onlyOpenCode("foreground"),
-  "opencode-starting": onlyOpenCode("starting"),
+  "opencode-never": onlyOpenCode("never", "2.5.1", undefined, scaledClock(10)),
+  "opencode-foreground": onlyOpenCode("foreground", "2.5.1", undefined, scaledClock(10)),
+  "opencode-starting": onlyOpenCode("starting", "2.5.1", undefined, scaledClock(10)),
   "opencode-taken": onlyOpenCode("taken"),
-  "claude-code-hold-usage": onlyClaudeCode(() => () => standIn(standInVersion, "hold-usage")),
+  "claude-code-hold-usage": onlyClaudeCode(
+    () => () => standIn(standInVersion, "hold-usage"),
+    checkCacheMs,
+    scaledClock(10),
+  ),
   "claude-code-ignore-usage-term": onlyClaudeCode(
     () => () => standIn(standInVersion, "ignore-usage-term"),
+    checkCacheMs,
+    scaledClock(10),
   ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
@@ -1100,6 +1155,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
   "claude-code-silent-context": onlyClaudeCode(
     () => () => standIn(standInVersion, "silent-context"),
+    checkCacheMs,
+    scaledClock(10),
   ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
   "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
@@ -1137,25 +1194,28 @@ export const testSetups: Record<string, ServerSetup> = {
     () => codexStandIn(codexStandInVersion),
     shortCheckCacheMs,
   ),
-  "acp-conversation": withAdapters([
+  "acp-conversation": withScaledClock((clock) => [
     acpAdapter(conversationHooks, {
       versions: acpVersions,
+      clock,
       locate: () =>
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-conversation-load": withAdapters([
+  "acp-conversation-load": withScaledClock((clock) => [
     acpAdapter(conversationHooks, {
       versions: acpVersions,
+      clock,
       locate: () =>
         acpStandIn({ capabilities: ["load", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-steer-keep": withAdapters([
+  "acp-steer-keep": withScaledClock((clock) => [
     acpAdapter(
       { ...conversationHooks, steer: undefined },
       {
         versions: acpVersions,
+        clock,
         locate: () =>
           acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
       },
@@ -1167,7 +1227,14 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-tools-no-origin": withAcpTools("no-origin"),
   "acp-tools-missing": withAcpTools("missing"),
   ...Object.fromEntries(
-    acpTitleAnswers.map((answer) => ["acp-title-" + answer, withAcpTitle(answer)]),
+    acpTitleAnswers.map((answer) => [
+      "acp-title-" + answer,
+      withAcpTitle(
+        answer,
+        titleHooks,
+        answer === "hang" || answer === "hang-delete" ? scaledClock(10) : undefined,
+      ),
+    ]),
   ),
   "acp-title-no-model": withAcpTitle("normal", { ...titleHooks, titleModel: undefined }),
   "acp-title-no-setup": withAcpTitle("normal", { ...titleHooks, titleSetup: undefined }),
