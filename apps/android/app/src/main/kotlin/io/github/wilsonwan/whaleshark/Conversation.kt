@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -8,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -98,6 +100,9 @@ internal fun Conversation(
     val displayed = page
     val state = displayed.snapshot
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    val window = LocalWindowInfo.current
+    val activity = LocalActivity.current as? MainActivity
+    fun uncovered() = window.isWindowFocused && activity?.covers == 0
     val phase by lifecycle.collectAsState()
     val source = machine.link.state.collectAsState().value as? Connected
     val cursor = state.cursor
@@ -110,6 +115,7 @@ internal fun Conversation(
         }
     if (
         connected &&
+            uncovered() &&
             source != null &&
             phase == Lifecycle.State.RESUMED &&
             session.unread &&
@@ -122,7 +128,10 @@ internal fun Conversation(
         DisposableEffect(machine, store, cursor, source, lifecycle) {
             val hide =
                 machine.reads.show(store, cursor, source) {
-                    lifecycle.value == Lifecycle.State.RESUMED && latest && machine.page == null
+                    uncovered() &&
+                        lifecycle.value == Lifecycle.State.RESUMED &&
+                        latest &&
+                        machine.page == null
                 }
             onDispose(hide)
         }

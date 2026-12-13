@@ -2,12 +2,14 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
     private fun text(value: String) = compose.onNodeWithText(value)
@@ -112,5 +114,21 @@ class SessionMenuTest : ShellFixture() {
         text("Not connected to office.").assertExists()
         for (label in listOf("Unpin", "Rename", "Mark as unread", "Snooze")) text(label)
             .assertIsNotEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h400dp")
+    fun longFailureLeavesTheFilterAndListReachableAndCanBeDismissed() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s1").sessionData { put("title", "t".repeat(100)) })
+        testScheduler.runCurrent()
+        fake.failNext("sessions.pin", "not_found", "x".repeat(300))
+        tap("more-s1")
+        choose("Pin")
+        tag("project").assertHeightIsAtLeast(48.dp).assertIsDisplayed()
+        tag("sessions").assertHeightIsAtLeast(48.dp).assertIsDisplayed().performScrollToKey("s1")
+        tag("session-s1").assertIsDisplayed()
+        tag("dismiss-row-failure").performClick()
+        compose.onNodeWithText("Could not pin", substring = true).assertDoesNotExist()
     }
 }

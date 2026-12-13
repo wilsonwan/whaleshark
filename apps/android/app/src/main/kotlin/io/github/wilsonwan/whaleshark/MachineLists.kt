@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -248,14 +250,23 @@ internal fun SessionPane(
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
         Header(name, back, menu)
-        actions?.failure?.let {
-            Text(
-                it,
-                Modifier.padding(horizontal = 16.dp).semantics {
-                    liveRegion = LiveRegionMode.Polite
-                },
-                color = MaterialTheme.colorScheme.error,
-            )
+        actions?.failure?.let { message ->
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    message,
+                    Modifier.weight(1f)
+                        .heightIn(max = 88.dp)
+                        .verticalScroll(rememberScrollState())
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Action("Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
+            }
         }
         ProjectFilter(list) {
             filter(it)
@@ -347,6 +358,7 @@ private fun ProjectFilter(list: SessionList, choose: (String?) -> Unit) {
             Text("Project: ${list.chosen.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            CoverConversation()
             for (project in list.projects) {
                 DropdownMenuItem(
                     text = { Text(project.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import kotlinx.coroutines.launch
 
@@ -12,20 +13,23 @@ internal class ReadMarks(private val machine: MachineSessions) {
         val epoch: String,
         val store: TimelineStore?,
         val seq: Long?,
-        val openingVersion: Long?,
+        val unreadSince: Long?,
         val visible: () -> Boolean,
     )
 
     private val running = mutableSetOf<String>()
     @Volatile private var opening: Mark? = null
     @Volatile private var displayed: Mark? = null
-    private var attempted: Pair<String, Cursor>? = null
+
+    private data class Attempt(val id: String, val epoch: String, val seq: Long?)
+
+    private var attempted: Attempt? = null
 
     private val directory
         get() = machine.link.directory.snapshot.value
 
     fun read(id: String) {
-        if (attempted?.first == id) attempted = null
+        if (attempted?.id == id) attempted = null
         cancelOpening(id)
     }
 
@@ -39,9 +43,9 @@ internal class ReadMarks(private val machine: MachineSessions) {
         val connection = machine.connection ?: return
         val snapshot = directory
         val epoch = snapshot.cursor?.epoch ?: return
-        val entity = snapshot.entities[EntityKey("session", id)] ?: return
-        if (!visible() || (entity.data as? EntityData.Session)?.unread != true) return
-        opening = Mark(id, connection, epoch, null, null, entity.seq, visible)
+        val since = snapshot.unreadSince[id] ?: return
+        if (!visible()) return
+        opening = Mark(id, connection, epoch, null, null, since, visible)
         dispatch(id)
     }
 
@@ -64,7 +68,7 @@ internal class ReadMarks(private val machine: MachineSessions) {
         if (snapshot.cursor?.epoch != epoch) return false
         val entity = snapshot.entities[EntityKey("session", id)] ?: return false
         if ((entity.data as? EntityData.Session)?.unread != true) return false
-        if (store == null) return opening === this && entity.seq == openingVersion
+        if (store == null) return opening === this && snapshot.unreadSince[id] == unreadSince
         if (displayed !== this || machine.timeline.value !== store) return false
         val state = store.snapshot.value
         return state.current && !state.detached && state.cursor == Cursor(epoch, checkNotNull(seq))
@@ -79,16 +83,35 @@ internal class ReadMarks(private val machine: MachineSessions) {
                         opening?.takeIf { it.id == id }
                             ?: displayed?.takeIf { it.id == id }
                             ?: break
-                    val key = mark.seq?.let { id to Cursor(mark.epoch, it) }
-                    if (key != null && attempted == key) break
+                    val key = Attempt(id, mark.epoch, mark.seq)
+                    if (
+                        mark.seq != null && (attempted == key || attempted == key.copy(seq = null))
+                    ) {
+                        attempted = key
+                        break
+                    }
+                    var openingCursor: Cursor? = null
                     val result =
                         machine.actions.write(mark.connection) {
                             if (!mark.eligible()) return@write null
+                            if (mark.store == null)
+                                openingCursor =
+                                    machine.timeline.value
+                                        ?.takeIf { it.session == id }
+                                        ?.snapshot
+                                        ?.value
+                                        ?.cursor
                             markRead(id, mark.seq)
                         }
+                    if (result != null && machine.selected.value == id) {
+                        if (mark.seq != null) attempted = key
+                        else if (result is SessionResult.Failure && opening === mark)
+                            attempted =
+                                key.copy(
+                                    seq = openingCursor?.takeIf { it.epoch == mark.epoch }?.seq
+                                )
+                    }
                     if (opening === mark) opening = null
-                    if (result != null && key != null && machine.selected.value == id)
-                        attempted = key
                     if (displayed === mark && opening?.id != id) break
                 }
             } finally {

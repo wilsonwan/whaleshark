@@ -27,8 +27,7 @@ class ReadMarksTest : ConversationFixture() {
         call("sessions.markUnread", markUnread("s").params)
     }
 
-    @Test
-    fun openingIsExplicitAndRotationAndArchiveKeepTheSelection() = runTest {
+    private suspend fun TestScope.openFromList(): FakeMachine {
         val app = compose.activity.application as ScriptedApp
         await(hasTestTag("add"))
         val fake = FakeMachine(backgroundScope)
@@ -57,6 +56,12 @@ class ReadMarksTest : ConversationFixture() {
             listOf(buildJsonObject { put("session", "s") }),
             fake.params("sessions.markRead"),
         )
+        return fake
+    }
+
+    @Test
+    fun openingIsExplicitAndRotationAndArchiveKeepTheSelection() = runTest {
+        val fake = openFromList()
         fake.manual()
         settle()
         settle()
@@ -152,6 +157,12 @@ class ReadMarksTest : ConversationFixture() {
             testScheduler.runCurrent()
         }
         assertTrue(store.snapshot.value.detached)
+        val hide =
+            sessions.reads.show(store, store.snapshot.value.cursor!!, sessions.connection!!) {
+                true
+            }
+        marks(machine)
+        hide()
         await(hasText("Jump to latest"))
         machine.publish("s", row(1051))
         marks(machine)
@@ -184,5 +195,30 @@ class ReadMarksTest : ConversationFixture() {
         settle()
         await(hasText("Hello world"))
         marks(machine, 1, 2, 4)
+    }
+
+    @Test
+    fun wideRowDialogsDeferReadsUntilDismissal() = runTest {
+        val fake = openFromList()
+        RuntimeEnvironment.setQualifiers("w840dp-h900dp")
+        compose.activityRule.scenario.recreate()
+        settle()
+        await(hasTestTag("more-s"))
+        for ((index, action) in listOf("Rename", "Snooze", null).withIndex()) {
+            compose.onNodeWithTag("more-s").performClick()
+            if (action != null) text(action).performClick()
+            await(hasTestTag("cancel-row"))
+            fake.play("s", Turn.REPLY)
+            settle()
+            settle()
+            assertEquals(index + 1, fake.params("sessions.markRead").size)
+            compose.onNodeWithTag("cancel-row").performClick()
+            settle()
+            settle()
+            assertEquals(
+                JsonPrimitive(2 * (index + 1)),
+                fake.params("sessions.markRead").last()["seq"],
+            )
+        }
     }
 }

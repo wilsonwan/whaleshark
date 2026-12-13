@@ -69,6 +69,10 @@ internal class RowActions(
     var failure by mutableStateOf<String?>(null)
         private set
 
+    fun dismissFailure() {
+        failure = null
+    }
+
     fun choose(target: RowTarget, action: RowAction, title: String = "", until: Long? = null) {
         val id = target.row.id
         fun eligible(): Boolean {

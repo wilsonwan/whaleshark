@@ -16,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -646,6 +647,16 @@ class ShellTest : ShellFixture() {
         compose.onNodeWithText("Snoozed").assertExists()
         now += 1000
         compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Snoozed").assertDoesNotExist()
+        now -= 1000
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitForIdle()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Snoozed").assertExists()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitForIdle()
+        now += 1000
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("Snoozed").assertDoesNotExist()
         compose.onNodeWithText("Sessions").assertExists()
         compose.runOnIdle { state.value = MachineState.Reconnecting(0, "offline") }

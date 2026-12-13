@@ -114,4 +114,10 @@ class SessionListTest {
         assertEquals("No sessions on office yet.", snapshot().sessionList(null).emptyText("office"))
         assertNull(directory.sessionList("missing").chosen.id)
     }
+
+    @Test
+    fun titleCannotCloseOrNestItsDirectionalIsolate() {
+        val row = SessionRow("s", session(IDLE, title = "a\u2066\u2067\u2068\u2069b"), "p")
+        assertEquals("\u2068ab\u2069", row.isolatedTitle)
+    }
 }

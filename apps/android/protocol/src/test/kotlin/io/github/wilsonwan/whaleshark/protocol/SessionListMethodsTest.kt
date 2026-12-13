@@ -58,4 +58,13 @@ class SessionListMethodsTest {
         assertEquals(read(data).copy(unread = true, pinnedAt = 1, snoozedUntil = 2), read(updated))
         assertThrows(JsonReadException::class.java) { read(data.with("archivedAt", "1")) }
     }
+
+    @Test
+    fun markUnreadRequiresABoundedSessionId() {
+        val max = "🐋".repeat(200)
+        assertEquals(max, markUnread(max).params.str("session"))
+        for (bad in listOf("", max + "x")) assertThrows(IllegalArgumentException::class.java) {
+            markUnread(bad)
+        }
+    }
 }

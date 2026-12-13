@@ -34,6 +34,7 @@ internal fun RowMenu(
         dismiss()
         if (target != null) actions?.choose(target, action, title, until)
     }
+    CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(original.title, maxLines = 2) },

@@ -45,7 +45,8 @@ internal fun ConversationDiff(edit: Tool.Edit) {
     }
     MoreFiles(edit)
     if (more) Action("Show the whole diff", "show-diff") { full = true }
-    if (full)
+    if (full) {
+        CoverConversation()
         Dialog({ full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding()) {
@@ -65,6 +66,7 @@ internal fun ConversationDiff(edit: Tool.Edit) {
                 }
             }
         }
+    }
 }
 
 @Composable

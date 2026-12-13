@@ -298,4 +298,120 @@ class RowActionsTest {
         assertEquals(markRead("s").params, fake.params("sessions.markRead").single())
         assertFalse(target().row.session.unread)
     }
+
+    @Test
+    fun renameDoesNotCancelAnOpeningOfAManuallyUnreadSession() = runTest {
+        start()
+        fake.call("sessions.markUnread", markUnread("s").params)
+        testScheduler.runCurrent()
+        worker.paused = true
+        machine.reads.open("s") { true }
+        testScheduler.runCurrent()
+        backgroundScope.launch { fake.call("sessions.rename", renameSession("s", "new").params) }
+        testScheduler.runCurrent()
+        assertEquals("new", target().row.session.title)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(listOf(markRead("s").params), fake.params("sessions.markRead"))
+        assertFalse(target().row.session.unread)
+    }
+
+    @Test
+    fun refusedOpeningWaitsForANewCursorOrFreshOpening() = runTest {
+        start()
+        fake.call("sessions.markUnread", markUnread("s").params)
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        fake.failNext("sessions.markRead", "unknown_method", "Older server")
+        machine.reads.open("s") { true }
+        machine.reads.show(store, store.snapshot.value.cursor!!, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertEquals(listOf(markRead("s").params), fake.params("sessions.markRead"))
+        fake.play("s", Turn.REPLY)
+        testScheduler.runCurrent()
+        machine.reads.show(store, store.snapshot.value.cursor!!, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf(markRead("s").params, markRead("s", 2).params),
+            fake.params("sessions.markRead"),
+        )
+    }
+
+    @Test
+    fun sameSessionOnAnotherTimelineCannotMarkRead() = runTest {
+        start()
+        fake.play("s", Turn.REPLY)
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        val cursor = store.snapshot.value.cursor!!
+        val other = SessionActions(fake, "other", backgroundScope, worker).open("s")
+        testScheduler.runCurrent()
+        assertTrue(other.snapshot.value.current)
+        assertEquals(cursor, other.snapshot.value.cursor)
+        machine.reads.show(other, cursor, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+    }
+
+    @Test
+    fun anOlderDisplayedCursorCannotMarkANewerTimelineRead() = runTest {
+        start()
+        fake.play("s", Turn.REPLY)
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        val cursor = store.snapshot.value.cursor!!
+        machine.reads.show(store, cursor.copy(seq = cursor.seq - 1), machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+    }
+
+    @Test fun pinRechecksThePinState() = changeBeforeDispatch(RowAction.PIN)
+
+    @Test fun renameRechecksTheOriginalTitle() = changeBeforeDispatch(RowAction.RENAME)
+
+    private fun changeBeforeDispatch(action: RowAction) = runTest {
+        start()
+        worker.paused = true
+        actions.choose(target(), action, "mine")
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        backgroundScope.launch {
+            fake.change(
+                FakeMachine.session("s").sessionData {
+                    put("pinnedAt", 1)
+                    if (action == RowAction.RENAME) put("title", "theirs")
+                }
+            )
+        }
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertFalse(actions.busy("s"))
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(fake.params("sessions.rename").isEmpty())
+    }
+
+    @Test
+    fun openingRefusedBeforeSubscriptionSkipsTheInitialCursor() = runTest {
+        start()
+        machine.selected.value = null
+        testScheduler.runCurrent()
+        fake.call("sessions.markUnread", markUnread("s").params)
+        val gate = fake.hold("timeline.subscribe")
+        fake.failNext("sessions.markRead", "unknown_method", "Older server")
+        machine.selected.value = "s"
+        machine.reads.open("s") { true }
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        assertNull(store.snapshot.value.cursor)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        machine.reads.show(store, store.snapshot.value.cursor!!, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertEquals(listOf(markRead("s").params), fake.params("sessions.markRead"))
+        machine.reads.open("s") { true }
+        testScheduler.runCurrent()
+        assertEquals(List(2) { markRead("s").params }, fake.params("sessions.markRead"))
+        assertFalse(target().row.session.unread)
+    }
 }
