@@ -41,7 +41,7 @@ class DirectoryTest {
         assertEquals(
             old,
             readSession(
-                ""","unread":false,"snoozedUntil":null,"pinnedAt":null,"archivedAt":null"""
+                ""","parent":null,"limitWait":null,"unread":false,"snoozedUntil":null,"pinnedAt":null,"archivedAt":null"""
             ),
         )
         assertEquals(

@@ -951,9 +951,9 @@ describe("the directory's snapshot", () => {
       };
     });
     const switches = Array.from({ length: maxMcpSwitches }, (_, i) => ({
-      scope: "project",
-      id: String(i).padStart(64, "a"),
-      server: uuid(0),
+      scope: i < 7 * maxMcpServers ? "agent" : "project",
+      id: i < 7 * maxMcpServers ? String(Math.floor(i / maxMcpServers)).padStart(64, "a") : uuid(i),
+      server: uuid(i % maxMcpServers),
       on: false,
     }));
     return mcpDirectorySchema.parse({ servers, switches });
@@ -970,7 +970,6 @@ describe("the directory's snapshot", () => {
     const needsUser = {
       state: "needs-you",
       request: { id: uuid(0), kind: "question", at: max, seq: max },
-      limitWait: null,
     };
     const waitingForReset = {
       state: "working",
@@ -986,6 +985,7 @@ describe("the directory's snapshot", () => {
       checks: "pending",
       failed: 99_999,
       pending: 99_999,
+      watch: { state: "paused", reason: "rate-limited", until: max, wakes: 5 },
     };
     expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
     const settingsData = {
@@ -1014,7 +1014,7 @@ describe("the directory's snapshot", () => {
           data: {
             project: uuid(index % maxProjects),
             startedBy: uuid(index + maxSessions),
-            parent: child ? uuid(index + maxSessions) : null,
+            ...(child && { parent: uuid(index + maxSessions) }),
             ...(kind === "scheduled" && { schedule: "s".repeat(22) }),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
@@ -1025,15 +1025,29 @@ describe("the directory's snapshot", () => {
             model: "m".repeat(maxModelIdLength),
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
             context: { used: max, limit: max },
-            queue: { count: maxSessionQueue, version: max },
+            queue: { count: index < maxQueued / 10 ? 10 : 0, version: max },
             hold: archived
               ? null
               : { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
             unread: true,
             pinnedAt: max,
             snoozedUntil: max,
-            archivedAt: archived ? max : null,
-            pullRequest,
+            ...(archived && { archivedAt: max }),
+            pullRequest: {
+              ...pullRequest,
+              number: 2 ** 31 - 1,
+              state: "draft",
+              checks: "failed",
+              watch: archived
+                ? null
+                : index < 20
+                  ? pullRequest.watch
+                  : {
+                      state: "stopped",
+                      reason: "five-wakes",
+                      wakes: 5,
+                    },
+            },
             worktree: {
               branch: '"'.repeat(branchBytes),
               state: "missing",

@@ -1,7 +1,17 @@
-import { existsSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  existsSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { ParsedParams } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { onTestFinished, expect, test, vi } from "vite-plus/test";
+import { job, path } from "./forge-runs-test-support.ts";
+import { state, failedRun, failedStatus } from "./watch-test-support.ts";
+import { getWatch } from "./watch-state.ts";
 import { Directory } from "./directory.ts";
 import { token } from "./forge-test-support.ts";
 import { write } from "./git-test-support.ts";
@@ -33,8 +43,18 @@ async function setup(installed = true) {
   const logs: string[] = [];
   const failed: unknown[] = [];
   const agent = testAdapter();
+  const stops: (() => Promise<void>)[] = [];
+  const close = async () => {
+    for (const stop of stops.splice(0)) await stop();
+  };
+  onTestFinished(close);
+  let readTools!: () => import("./tools/catalogue.ts").ToolSessions;
   const handlers = setupHandlers({
+    onTools: (options) => {
+      readTools = options.sessions;
+    },
     db,
+    onStop: (stop) => stops.push(stop),
     directory,
     dataDir,
     home,
@@ -60,6 +80,9 @@ async function setup(installed = true) {
     });
   return {
     ...scene,
+    tools: readTools(),
+    close,
+    agent,
     clock: gh.clock,
     db,
     logs,
@@ -77,6 +100,310 @@ async function setup(installed = true) {
   };
 }
 
+const address = { forge: "github" as const, owner: "acme", name: "widget" };
+async function linked() {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const h = await setup();
+  const { answers, gh, refresh, handlers, call, session } = h;
+  const responses = { ...answers, [open()]: { json: [pull] } };
+  gh.answer(none, responses);
+  expect((await refresh()).watch).toBeNull();
+  const watch = async (on = true, id = session) =>
+    handlers["pullRequests.watch"]({ session: id, on, repository: address, number: 42 }, call);
+  const items = async () => (await handlers["timeline.fetch"]({ session }, call)).items;
+  return { ...h, responses, watch, items };
+}
+test("an initial failure wakes with the verified job tail and preserves link and attribution", async () => {
+  const { gh, responses, watch, items, session, directory, db, get, failed, logs, refresh } =
+    await linked();
+  const endpoint = path + "/actions/jobs/23";
+  gh.answer(none, {
+    ...responses,
+    Watch: state([failedRun]),
+    [endpoint]: { json: job },
+    [endpoint + "/logs"]: { status: 200, stdout: "first\nlast " + token },
+  });
+  expect(await watch()).toMatchObject({ watch: { state: "on", by: "person", pending: 1 } });
+  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+  const user = (await items()).find((i) => i.kind === "user");
+  expect(user).toMatchObject({
+    automatic: "watch",
+    automaticId: "42",
+    text: expect.stringContaining("> Check failed: build-linux (run 97, job 23)"),
+  });
+  expect(user).not.toHaveProperty("from");
+  expect(JSON.stringify(user)).toContain("> last ***");
+  expect(directory.get("session", session)?.data.pullRequest?.watch).toEqual({
+    state: "on",
+    wakes: 1,
+  });
+  expect(await get()).toMatchObject({ linkedRepository: address, watch: { wakes: 1, pending: 0 } });
+  expect((await refresh()).watch?.wakes).toBe(1);
+  expect(gh.api().filter((c) => c.input.includes("query Watch("))).toHaveLength(1);
+  expect(logs.join(" ")).not.toContain("build-linux");
+  expect(failed).toEqual([]);
+  expect(await watch()).toMatchObject({ watch: { wakes: 0, pending: 0 } });
+  expect(await watch(false)).toEqual({ watch: null });
+  expect(await watch(false)).toEqual({ watch: null });
+  expect((await items()).filter((i) => i.kind === "user")).toHaveLength(1);
+});
+test("a working session queues a single wake which only its own turn releases", async () => {
+  const { gh, responses, watch, handlers, session, agent, call, db, items } = await linked();
+  await handlers["projects.setTrust"](
+    { project: new SessionStore(db).session(session)!.project, trust: "trusted" },
+    call,
+  );
+  await handlers["sessions.send"]({ session, text: "working" }, call);
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await watch();
+  const queue = async () => (await handlers["sessions.queue"]({ session }, call)).entries;
+  const [entry] = await queue();
+  expect(entry?.text).toContain("Check failed: publish");
+  expect(entry).not.toHaveProperty("from");
+  expect(getWatch(db, session)?.last?.entry).toBe(entry?.id);
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await vi.waitFor(() => expect(getWatch(db, session)?.last?.turn).toBeDefined());
+  expect(await queue()).toHaveLength(0);
+  expect((await items()).at(-1)).toMatchObject({ automatic: "watch", automaticId: "42" });
+  agent.report({ type: "turn-ended", outcome: "done" });
+  expect(getWatch(db, session)?.last?.turn).toBeUndefined();
+  await handlers["sessions.send"]({ session, text: "try again" }, call);
+  expect(getWatch(db, session)?.wakes).toBe(0);
+});
+test("watch start checks identity, stops on refresh and refuses a closed pull", async () => {
+  const { handlers, call, session, gh, responses, watch, refresh, items } = await linked();
+  for (const change of [{ number: 43 }, { repository: { ...address, owner: "wrong" } }]) {
+    await expect(
+      handlers["pullRequests.watch"](
+        { session, repository: address, number: 42, on: true, ...change },
+        call,
+      ),
+    ).rejects.toMatchObject({ code: "forge_conflict" });
+  }
+  gh.answer(none, {
+    ...responses,
+    Watch: state(),
+    [pulls + "/42"]: { json: { ...pull, state: "closed" } },
+  });
+  await watch();
+  expect((await refresh(true)).watch).toMatchObject({ state: "stopped", reason: "closed" });
+  expect((await items()).at(-1)).toMatchObject({ text: "Stopped watching #42: it was closed." });
+  await expect(watch()).rejects.toMatchObject({ code: "pull_request_closed" });
+  await handlers["sessions.archive"]({ session, archived: true }, call);
+  await expect(watch()).rejects.toMatchObject({ code: "session_archived" });
+});
+test("an off during the immediate read takes effect before it returns", async () => {
+  const { gh, responses, watch, db, session } = await linked();
+  gh.answer(none, { ...responses, Watch: { ...state([failedStatus]), wait: "file" } });
+  const starting = watch();
+  await vi.waitFor(
+    () => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true),
+    { timeout: 10000 },
+  );
+  await watch(false);
+  gh.release();
+  expect(await starting).toEqual({ watch: null });
+  expect(getWatch(db, session)).toBeUndefined();
+});
+test("the 21st concurrent watch is refused until a paused watch is turned off", async () => {
+  const { session, start, watch, gh, responses, db } = await linked();
+  const store = new SessionStore(db);
+  const ids = [session];
+  for (let i = 1; i <= 20; i++) {
+    const id = await start();
+    store.link(id, store.pullRequest(session)!);
+    ids.push(id);
+  }
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const running = ids.slice(0, 20).map((id) => watch(true, id));
+  await expect(watch(true, ids[20])).rejects.toMatchObject({ code: "limit_reached" });
+  const results = await Promise.all(running);
+  expect(results.every((r) => r.watch?.state === "paused")).toBe(true);
+  expect(new Set(ids.slice(0, 20).map((id) => getWatch(db, id)!.offset)).size).toBe(20);
+  await expect(watch(true, ids[20])).rejects.toMatchObject({ code: "limit_reached" });
+  await watch(false);
+  expect((await watch(true, ids[20])).watch?.state).toBe("paused");
+});
+test("a signed-out pause is kept until the retry, then an immediate merged result stops it", async () => {
+  const { watch, gh, clock, db, session, items, responses } = await linked();
+  gh.answer(none, { ...responses, user: { code: 4 } });
+  expect((await watch()).watch).toMatchObject({
+    state: "paused",
+    reason: "signed-out",
+    until: clock.now() + 600000,
+  });
+  const calls = gh.calls().length;
+  clock.advance(599999);
+  expect(gh.calls()).toHaveLength(calls);
+  gh.answer(none, { ...responses, Watch: state([], { state: "MERGED" }) });
+  clock.advance(1);
+  await vi.waitFor(() => expect(getWatch(db, session)?.stopped).toBe("merged"), { timeout: 10000 });
+  expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(2);
+});
+test("unqueue releases the exact wake and a refused archive leaves the watch running", async () => {
+  const { watch, gh, responses, handlers, session, call, db, items } = await linked();
+  await handlers["sessions.send"]({ session, text: "working" }, call);
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await watch();
+  const entry = getWatch(db, session)!.last!.entry!;
+  await expect(
+    handlers["sessions.archive"]({ session, archived: true }, call),
+  ).rejects.toMatchObject({ code: "session_busy" });
+  await handlers["sessions.unqueue"]({ session, entry }, call);
+  expect(getWatch(db, session)?.last?.entry).toBeUndefined();
+  await watch();
+  expect((await handlers["sessions.queue"]({ session }, call)).entries).toEqual([]);
+  expect((await items()).some((i) => i.kind === "request")).toBe(true);
+});
+test("a failed acceptance rolls back and restart delivers the pending event exactly once", async () => {
+  const { watch, gh, responses, db, session, failed, close, env, clock, call } = await linked();
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  db.exec(
+    "CREATE TRIGGER fail_send BEFORE INSERT ON timeline_items WHEN json_extract(NEW.body,'$.automatic')='watch' BEGIN SELECT RAISE(ABORT,'rollback wake'); END;",
+  );
+  await watch();
+  await vi.waitFor(() => expect(String(failed[0])).toContain("rollback wake"));
+  expect(getWatch(db, session)).toMatchObject({ wakes: 0, events: [{ id: "status" }] });
+  db.exec("DROP TRIGGER fail_send");
+  await close();
+  for (let i = 0; i < 2; i++) {
+    const stops: (() => Promise<void>)[] = [];
+    const h = setupHandlers({
+      sessionClock: clock,
+      db,
+      dataDir,
+      home,
+      adapters: [testAdapter().adapter],
+      environment: async () => env,
+      onStop: (stop) => stops.push(stop),
+    });
+    const before = gh.api().length;
+    const w = getWatch(db, session)!;
+    clock.advance(60000 - ((clock.now() - w.offset * 1000 + 60000) % 60000));
+    await vi.waitFor(() => expect(gh.api().length).toBeGreaterThanOrEqual(before + 2), {
+      timeout: 10000,
+    });
+    await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+    const items = (await h["timeline.fetch"]({ session }, call)).items;
+    expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
+    for (const stop of stops) await stop();
+  }
+});
+test("a signed-out state read pauses once and explicit enable retries with the current account", async () => {
+  const { watch, gh, responses, items } = await linked();
+  gh.answer(none, { ...responses, Watch: { code: 4 } });
+  expect((await watch()).watch?.reason).toBe("signed-out");
+  expect((await watch()).watch?.reason).toBe("signed-out");
+  expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(1);
+  gh.answer(none, { ...responses, Watch: state() });
+  expect((await watch()).watch?.state).toBe("on");
+});
+test("the rate block prevents calls across restarts of watching until its deadline and offset", async () => {
+  const { watch, gh, responses, clock, session, db } = await linked();
+  gh.answer(none, {
+    ...responses,
+    Watch: {
+      status: 403,
+      headers: { "x-ratelimit-remaining": "0" },
+      json: { message: "rate limit exceeded" },
+    },
+  });
+  const result = await watch();
+  expect(result.watch?.reason).toBe("rate-limited");
+  const count = gh.calls().length;
+  await watch();
+  expect(gh.calls()).toHaveLength(count);
+  gh.answer(none, { ...responses, Watch: state() });
+  clock.advance(result.watch!.until! - clock.now() - 1);
+  expect(gh.calls()).toHaveLength(count);
+  clock.advance(1);
+  await vi.waitFor(() => expect(getWatch(db, session)?.pause).toBeUndefined(), { timeout: 10000 });
+});
+test("a full queue defers a wake without reading logs on a different push repository", async () => {
+  const { watch, run, gh, responses, db, session, handlers, call } = await linked();
+  await handlers["sessions.send"]({ session, text: "working" }, call);
+  for (let i = 0; i < 20; i++)
+    await handlers["sessions.send"]({ session, text: "later", delivery: "queue" }, call);
+  run("remote", "set-url", "origin", "git@github.com:other/widget.git");
+  gh.answer(none, { ...responses, Watch: state([failedRun]) });
+  await watch();
+  await vi.waitFor(() => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true));
+  const entries = (await handlers["sessions.queue"]({ session }, call)).entries;
+  expect(entries).toHaveLength(20);
+  expect(getWatch(db, session)?.events).toHaveLength(1);
+  await handlers["sessions.unqueue"]({ session, entry: entries[0]!.id }, call);
+  await watch();
+  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+  expect((await handlers["sessions.queue"]({ session }, call)).entries.at(-1)?.text).toContain(
+    "Its log could not be read.",
+  );
+  expect(gh.api().every((c) => !c.args.join(" ").includes("/actions/jobs/"))).toBe(true);
+});
+test("a forced refresh cancels a stale check and archive clears the retained watch", async () => {
+  const { watch, session, handlers, call, refresh, gh, responses, db, items } = await linked();
+  gh.answer(none, { ...responses, Watch: { ...state([failedStatus]), wait: "file" } });
+  const reading = watch();
+  await vi.waitFor(
+    () => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true),
+    { timeout: 10000 },
+  );
+  await refresh(true);
+  gh.release();
+  await reading;
+  expect((await items()).some((i) => i.kind === "user")).toBe(false);
+  await handlers["sessions.archive"]({ session, archived: true }, call);
+  await handlers["sessions.archive"]({ session, archived: false }, call);
+  expect(getWatch(db, session)).toBeUndefined();
+  expect((await items()).some((i) => i.kind === "notice")).toBe(false);
+});
+test("a hold retains new events without prefetching the log and releases them on the next check", async () => {
+  const { session, watch, clock, db, gh, responses, tools } = await linked();
+  tools.setHold(session, { reason: "test", until: clock.now() + 60000 });
+  gh.answer(none, { ...responses, Watch: state([failedRun]) });
+  expect((await watch()).watch?.pending).toBe(1);
+  expect(gh.api().some((c) => c.args[1]?.includes("/actions/jobs/"))).toBe(false);
+  tools.setHold(session, undefined);
+  const w = getWatch(db, session)!;
+  clock.advance((w.offset || 60) * 1000);
+  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+  expect(gh.api().some((c) => c.args[1]?.includes("/actions/jobs/"))).toBe(true);
+});
+test("publish to another repository with the same number clears the old watch and its pending work", async () => {
+  const { watch, session, tools, run, gh, responses, publish, items, db, get, clock } =
+    await linked();
+  tools.setHold(session, { reason: "pending", until: clock.now() + 60000 });
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await watch();
+  expect(getWatch(db, session)?.events).toHaveLength(1);
+  tools.setHold(session, undefined);
+  run("remote", "set-url", "origin", "git@github.com:new/widget.git");
+  const other = Object.fromEntries(
+    Object.entries(responses).map(([key, value]) => [
+      key.replace("acme/widget", "new/widget").replace("acme%3A", "new%3A"),
+      value,
+    ]),
+  );
+  gh.answer(none, {
+    ...other,
+    [open().replace("acme/widget", "new/widget").replace("acme%3A", "new%3A")]: { json: [] },
+  });
+  await publish();
+  expect(getWatch(db, session)).toBeUndefined();
+  expect(await get()).toMatchObject({ linkedRepository: { owner: "new" }, watch: null });
+  expect((await items()).at(-1)).toMatchObject({
+    text: expect.stringContaining("a different repository"),
+  });
+});
+test("the watch table participates in the link transaction and rejects a failed update", async () => {
+  const { db, session, gh, responses, watch } = await linked();
+  gh.answer(none, { ...responses, Watch: state() });
+  db.exec(
+    "CREATE TRIGGER reject_watch BEFORE INSERT ON pull_request_watches WHEN json_extract(NEW.data,'$.head') IS NOT NULL BEGIN SELECT RAISE(ABORT,'failed watch'); END;",
+  );
+  await expect(watch()).rejects.toThrow("failed watch");
+  expect(getWatch(db, session)?.cursor).toBeNull();
+  expect(new SessionStore(db).pullRequest(session)?.pullRequest.title).toBe(pull.title);
+});
 test("get reads only Git and storage, including the worktree base when its remote matches", async () => {
   const { gh, get, run, handlers, call, db, project } = await setup();
   expect(await get()).toEqual({
@@ -85,6 +412,8 @@ test("get reads only Git and storage, including the worktree base when its remot
     repository: { forge: "github", owner: "acme", name: "widget" },
     upstream: false,
     pullRequest: null,
+    linkedRepository: null,
+    watch: null,
   });
   run("push", "-u", "origin", "topic");
   run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");

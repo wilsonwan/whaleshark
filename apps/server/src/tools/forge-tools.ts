@@ -41,6 +41,7 @@ export type ForgeTools = Pick<
 > &
   Pick<ReturnType<typeof forgePullWrites>, "forge.merge" | "forge.review"> & {
     destination: (session: string, signal: AbortSignal) => Promise<ForgeDestination>;
+    watches?: Pick<import("../watches.ts").Watches, "target" | "change">;
     link: PullRequests["linkFromTool"];
     create: PullRequests["createFromTool"];
   } & Reads;

@@ -67,6 +67,9 @@ function fixture() {
     cancelRun: async () => run,
     addLineComment: async () => issue.commentPage.items[0]!,
     reply: async () => issue.commentPage.items[0]!,
+    watchState: async () => {
+      throw new Error("unexpected watch");
+    },
     review: async () => ({ state: "approved", submittedAt: 0 }),
     setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
     editPullRequest: async () => pull,

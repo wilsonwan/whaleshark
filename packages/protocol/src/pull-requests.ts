@@ -1,6 +1,6 @@
 import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { z } from "zod";
-import { entityIdSchema, pullRequestSummarySchema } from "./directory.ts";
+import { entityIdSchema, pullRequestSummarySchema, watchSummarySchema } from "./directory.ts";
 import {
   gitCommitIdSchema,
   gitCommitParamsSchema,
@@ -48,17 +48,41 @@ export const pullRequestSchema = z.object({
 export type LinkedPullRequest = z.output<typeof pullRequestSchema>;
 
 const session = z.object({ session: entityIdSchema });
+const repository = z.object({
+  forge: z.literal("github"),
+  owner: boundedText(39),
+  name: boundedText(100),
+});
+export const pullRequestWatchSchema = watchSummarySchema.extend({
+  on: z.boolean(),
+  by: z.enum(["person", "agent"]),
+  since: safeCount(),
+  lastWakeAt: safeCount().nullable(),
+  pending: safeCount().max(50),
+});
+export type PullRequestWatch = z.output<typeof pullRequestWatchSchema>;
 const reading = z.object({
   pullRequest: pullRequestSchema.nullable(),
   branch: gitRepositorySchema.shape.branch,
-  repository: z
-    .object({ forge: z.literal("github"), owner: boundedText(39), name: boundedText(100) })
-    .nullable(),
+  repository: repository.nullable(),
+  linkedRepository: repository.nullable().optional(),
+  watch: pullRequestWatchSchema.nullable().optional(),
   suggestedBase: pullRequestBranchSchema.nullable(),
   upstream: z.boolean(),
 });
 
 export const pullRequestMethods = {
+  "pullRequests.watch": {
+    params: session.extend({
+      repository,
+      number: z
+        .int()
+        .positive()
+        .max(2 ** 31 - 1),
+      on: z.boolean(),
+    }),
+    result: z.object({ watch: pullRequestWatchSchema.nullable() }),
+  },
   "pullRequests.get": { params: session, result: reading },
   "pullRequests.refresh": {
     params: session.extend({ force: z.boolean().optional() }),

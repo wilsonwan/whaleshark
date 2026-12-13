@@ -6,6 +6,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { ForgeRepository, ForgeRequest, PullRequest, Checks, ForgePage } from "./forge.ts";
+import { readWatch } from "./forge-github-watch.ts";
 import { fillBodies } from "./forge-bodies.ts";
 import { record } from "./forge-github-fields.ts";
 import {
@@ -59,6 +60,10 @@ export abstract class GitHubReads {
   protected readonly runner: GhRunner;
   constructor(runner: GhRunner) {
     this.runner = runner;
+  }
+
+  watchState(...args: Parameters<import("./forge.ts").Forge["watchState"]>) {
+    return readWatch(this.runner, ...args);
   }
 
   protected abstract fullChecks(

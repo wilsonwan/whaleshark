@@ -125,6 +125,7 @@ export type QueueKind = "follow-up" | "steer" | "pending" | "held";
 
 export interface QueuedEntry {
   job?: string;
+  watch?: string;
   id: string;
   kind: QueueKind;
   at: number;
@@ -191,7 +192,7 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
-    END AS last_limit, pr.summary AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+    END AS last_limit, json_set(pr.summary,'$.watch',json((SELECT summary FROM pull_request_watches WHERE session=s.id))) AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
 
 const sessionsAndWorktrees =
   "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id LEFT JOIN session_pull_requests pr ON pr.session_id = s.id";
@@ -295,6 +296,7 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
     kind: String(row.kind) as QueueKind,
     at: Number(row.at),
   };
+  if (typeof row.watch_number === "string") entry.watch = row.watch_number;
   if (typeof row.job_id === "string") entry.job = row.job_id;
   if (typeof row.schedule_id === "string") entry.schedule = row.schedule_id;
   if (typeof row.sender === "string") {
@@ -394,14 +396,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at, sender, ceiling, hops, schedule_id, job_id FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id, job_id FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id, job_id) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id, job_id, watch_number) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -596,6 +598,7 @@ export class SessionStore {
   link(
     session: string,
     { forge, repository, linkedAt, pullRequest: pull }: StoredPullRequest,
+    change?: () => void,
   ): PullRequestSummary {
     return inTransaction(this.db, () => {
       const row = this.db
@@ -622,6 +625,7 @@ export class SessionStore {
           linkedAt,
           pull.checkedAt,
         );
+      change?.();
       return pullRequestSummarySchema.parse(JSON.parse(String(row?.summary)));
     });
   }
@@ -768,6 +772,7 @@ export class SessionStore {
       entry.origin?.hops ?? null,
       entry.schedule ?? null,
       entry.job ?? null,
+      entry.watch ?? null,
     );
     this.#bumpQueue.run(sessionId);
   }

@@ -32,6 +32,7 @@ const browserReads = [
   "listIssues",
   "readIssue",
   "listPullRequests",
+  "watchState",
   "readPullRequestFull",
   "listChangedFiles",
   "readFileDiff",
@@ -500,7 +501,7 @@ export { redact };
 
 export class ExistingPullRequest extends MethodError {}
 
-class RateLimit extends MethodError {
+export class RateLimit extends MethodError {
   readonly until: number;
 
   constructor(now: number, reset: number) {

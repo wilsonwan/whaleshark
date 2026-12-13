@@ -202,7 +202,7 @@ export function issueDetail(data: Node, write: boolean): ForgeIssue {
   };
 }
 
-function checkBucket(state: string) {
+export function checkBucket(state: string) {
   if (state === "SUCCESS") return "passed";
   if (state === "NEUTRAL" || state === "SKIPPED") return "skipped";
   if (["PENDING", "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "EXPECTED"].includes(state))
@@ -222,7 +222,7 @@ function checkBucket(state: string) {
   invalid();
 }
 
-function checkCounts(data: Node): UnlinkedPull["checks"] {
+export function checkCounts(data: Node): UnlinkedPull["checks"] {
   const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
   const last = nodes(data.commits, 1)[0];
   if (!last) invalid();

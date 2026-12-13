@@ -132,6 +132,7 @@ async function publishFromDesktop(mode: string) {
       checks: "failed",
       failed: 1,
       pending: 1,
+      watch: null,
     });
     expect(await git.getPullRequest(session)).toMatchObject({
       ok: true,
