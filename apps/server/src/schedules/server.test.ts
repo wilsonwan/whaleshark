@@ -271,7 +271,7 @@ test("the socket refuses a signed-out agent even when no model is selected", asy
   await stop(server);
 });
 
-test.each([24, scheduleCheckMigration - 1])(
+test.each([24, 25, scheduleCheckMigration - 1])(
   "the check migration from %i backs up unchecked schedules, claims and history",
   async (version) => {
     mkdirSync(dataDir, { mode: 0o700 });
@@ -300,7 +300,8 @@ test.each([24, scheduleCheckMigration - 1])(
       )
       .run(run, id);
     const held = "c".repeat(22);
-    if (version === scheduleCheckMigration - 1) {
+    const hasMoves = version >= 25;
+    if (hasMoves) {
       old.db
         .prepare(
           "INSERT INTO schedule_runs(id,schedule,due_at,started_at,outcome,manual) VALUES(?,?,2,2,'starting',0)",
@@ -318,6 +319,22 @@ test.each([24, scheduleCheckMigration - 1])(
         }),
       );
     }
+    if (version === scheduleCheckMigration - 1) {
+      old.db.prepare("INSERT INTO projects(id,name,path) VALUES('p','API',?)").run(folder);
+      old.db.exec(`
+        INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq)
+          VALUES('s','p','fake','Review','done',1,1,1);
+        INSERT INTO terminal_jobs(id,session,name,created,state,ended,code,told)
+          VALUES('t-job','s','Build',1,'exited',2,0,1);
+        INSERT INTO queue_entries(session_id,id,position,kind,text,at,job_id)
+          VALUES('s','job',1,'follow-up','Done',2,'t-job');
+      `);
+      old.db
+        .prepare(
+          "INSERT INTO queue_entries(session_id,id,position,kind,text,at,schedule_id) VALUES('s','review',2,'follow-up','Go',3,?)",
+        )
+        .run(id);
+    }
     old.db.close();
     const { db, backupsFolder } = await openStorage({ ...options, migrations });
     const backups = readdirSync(backupsFolder);
@@ -332,6 +349,19 @@ test.each([24, scheduleCheckMigration - 1])(
       expect(backup.prepare("SELECT id FROM schedule_runs WHERE id=?").get(run)?.id).toBe(run);
       const store = new ScheduleStore(db);
       if (version === scheduleCheckMigration - 1) {
+        for (const storage of [backup, db]) {
+          expect(storage.prepare("SELECT id,session,told FROM terminal_jobs").all()).toEqual([
+            { id: "t-job", session: "s", told: 1 },
+          ]);
+          expect(
+            storage.prepare("SELECT job_id,schedule_id FROM queue_entries ORDER BY position").all(),
+          ).toEqual([
+            { job_id: "t-job", schedule_id: null },
+            { job_id: null, schedule_id: id },
+          ]);
+        }
+      }
+      if (hasMoves) {
         expect(backup.prepare("SELECT run FROM worktree_move_deliveries").get()?.run).toBe(held);
         expect(store.heldForMoves()).toMatchObject([
           {
@@ -353,7 +383,7 @@ test.each([24, scheduleCheckMigration - 1])(
       store.save({ ...schedule, name: "Edited" });
       expect(store.get(id).check).toBeNull();
       expect(store.runs({ id }).runs).toEqual([
-        ...(version === scheduleCheckMigration - 1
+        ...(hasMoves
           ? [expect.objectContaining({ id: held, outcome: "starting", endedAt: null })]
           : []),
         {

@@ -63,6 +63,7 @@ import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
+import { TerminalJobs } from "./terminals/jobs.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -292,6 +293,7 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    forge: () => reads,
     conversation: () => ({
       ...sessions.conversation(),
       projects,
@@ -351,7 +353,9 @@ function serverHandlers(
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     archived: (id) => forwards.cancel(id),
-    closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
+    jobSecretGiven: (id) => jobs.secretGiven(id),
+    archiveJobs: (id) => jobs.archive(id),
+    closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),
     presence: new WorktreePresence({
       clock: sessionClock,
       log: parts.log,
@@ -391,6 +395,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
+  const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -464,6 +469,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
+    checkCreate: (session, job) => sessions.checkTerminalCreation(session, job),
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
     shell,
@@ -533,6 +539,13 @@ function serverHandlers(
   projects.load();
   sessions.load();
   sessions.useSchedules(schedules);
+  const jobs = new TerminalJobs({
+    db: parts.db,
+    sessions,
+    terminals,
+    now: () => sessionClock.now(),
+    fail: parts.fail,
+  });
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
@@ -546,6 +559,7 @@ function serverHandlers(
     attachments.stop();
     sessions.pages.stop();
     sessions.usage.stop();
+    jobs.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), logs.close()]);
     rawLog.close();
@@ -570,7 +584,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
-  const dictation = createDictationHandlers(parts, options.dictation);
+  const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
@@ -664,7 +678,7 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
-    ...forgeReads(forges, parts.db),
+    ...reads,
     ...forgeWrites(forges),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
@@ -728,7 +742,6 @@ function serverHandlers(
       return page;
     },
     "schedules.runNow": ({ id }) => schedules.runNow(id),
-    ...logs.handlers,
   };
 }
 
@@ -736,10 +749,11 @@ async function closeSessionTerminals(
   terminals: Terminals,
   session: string,
   log: (line: string) => void,
+  removal = false,
 ): Promise<void> {
   await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
-    await terminals.close(terminal.id).catch((error: unknown) => {
+    await terminals.close(terminal.id, removal).catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );

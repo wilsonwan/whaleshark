@@ -182,6 +182,7 @@ describe("the notice of a failed row action", () => {
       "Pin",
       "Rename",
       "Mark as unread",
+      "Move to worktree…",
       "Snooze",
       "Archive",
     ]);

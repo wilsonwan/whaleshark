@@ -29,7 +29,7 @@ export class ForgeLogs {
   }
 
   readonly handlers = {
-    "forge.log": (params: ParsedParams<"forge.log">, call?: Call) =>
+    "forge.log": (params: ParsedParams<"forge.log"> & { signal?: AbortSignal }, call?: Call) =>
       this.#run(params, call, (file, index, valid) =>
         logRange(file, index, params.from, params.count, valid),
       ),
@@ -39,7 +39,11 @@ export class ForgeLogs {
       ),
   };
 
-  async #run<T>(params: ParsedParams<LogMethod>, call: Call | undefined, read: LogReader<T>) {
+  async #run<T>(
+    params: ParsedParams<LogMethod> & { signal?: AbortSignal },
+    call: Call | undefined,
+    read: LogReader<T>,
+  ) {
     const request = this.#forges.request();
     const controller = new AbortController();
     const stream = "forge.log/" + this.#next++;
@@ -48,7 +52,11 @@ export class ForgeLogs {
         new MethodError(errorCode.forgeFailed, "Reading the job log was cancelled."),
       ),
     );
-    request.signal = AbortSignal.any([request.signal, controller.signal]);
+    request.signal = AbortSignal.any([
+      request.signal,
+      controller.signal,
+      ...(params.signal ? [params.signal] : []),
+    ]);
     const timer = this.#clock.setTimeout(() => controller.abort(logTimeout()), logDeadlineMs);
     const work = this.#read(params, request, read);
     this.#active.add(work);
@@ -61,10 +69,16 @@ export class ForgeLogs {
     }
   }
 
-  async #read<T>(params: ParsedParams<LogMethod>, request: ForgeRequest, read: LogReader<T>) {
+  async #read<T>(
+    params: ParsedParams<LogMethod> & { signal?: AbortSignal },
+    request: ForgeRequest,
+    read: LogReader<T>,
+  ) {
     const { forge, repo } = await resolveForge(this.#forges, params.target, request);
     const refresh = "refresh" in params && !!params.refresh;
+    request.signal.throwIfAborted();
     const account = await forge.account(request, refresh);
+    request.signal.throwIfAborted();
     if (account.state !== "signed-in")
       throw new MethodError(
         account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,

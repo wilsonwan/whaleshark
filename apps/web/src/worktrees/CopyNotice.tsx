@@ -1,3 +1,4 @@
+import type { Copied } from "../sessions/data";
 import { useDraft } from "../composer/drafts";
 import { PathText } from "../git/PathText";
 import { Button } from "../ui/Button";
@@ -18,6 +19,9 @@ const limits = new Map([
 export function CopyNotice({ session }: { session: string }) {
   const { draft, copied } = useDraft(session);
   if (!copied) return null;
+  return <CopyReport copied={copied} dismiss={() => draft.update({ copied: undefined })} />;
+}
+export function CopyReport({ copied, dismiss }: { copied: Copied; dismiss?: () => void }) {
   const shown = copied.skipped.slice(0, 5);
   return (
     <div
@@ -29,7 +33,7 @@ export function CopyNotice({ session }: { session: string }) {
           {copied.files} {copied.files === 1 ? "file" : "files"} copied into the worktree.{" "}
           {copied.skippedCount} skipped.
         </p>
-        <Button onClick={() => draft.update({ copied: undefined })}>Dismiss</Button>
+        {dismiss && <Button onClick={dismiss}>Dismiss</Button>}
       </div>
       <ul>
         {shown.map(({ path, reason }, index) => (

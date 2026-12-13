@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { Terminals } from "./terminals.ts";
 import { TestClock } from "../test-sessions.ts";
 import { HostConnection, type HostEvents } from "./host-connection.ts";
 import { encodeHostMessage, preamble } from "./host-protocol.ts";
@@ -37,6 +38,32 @@ const events = (): HostEvents => ({
   output: () => {},
   changed: () => {},
   closed: () => {},
+});
+
+test("an old host stays connected and refuses job creation before sending a request", async () => {
+  await silentHost();
+  const terminals = new Terminals({
+    dataDir: root!,
+    log: () => {},
+    clock: new TestClock(),
+    folder: async () => root!,
+    environment: async () => ({}),
+    shell: () => "/bin/sh",
+    launch: () => {
+      throw new Error("unexpected launch");
+    },
+  });
+  try {
+    await expect(
+      terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user", undefined, "tests"),
+    ).rejects.toMatchObject({
+      code: errorCode.terminalsUnavailable,
+      message: expect.stringContaining("jobs"),
+    });
+    expect(sockets[0]?.destroyed).toBe(false);
+  } finally {
+    terminals.stop();
+  }
 });
 
 describe("a request to the terminal host", () => {

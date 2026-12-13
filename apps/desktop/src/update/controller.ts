@@ -1,5 +1,6 @@
+import { applyWindows, type WindowsUpdate } from "./windows";
 import { newer, release, Unsigned, type Offer, type releaseFeed } from "./feed";
-import { applyImage, Collision, Mismatch, recover } from "./images";
+import { applyImage, Collision, Mismatch, recover, type Handoff } from "./images";
 import type { LinuxImage } from "./installation";
 import { Unreadable } from "./requests";
 import type { UpdateStore } from "./store";
@@ -33,8 +34,9 @@ interface Options {
   feed: ReturnType<typeof releaseFeed>;
   store: UpdateStore;
   image?: LinuxImage;
+  windows?: WindowsUpdate;
   eligible: () => boolean;
-  restart: (path: string) => void;
+  restart: Handoff["restart"];
 }
 
 type Activity = "dictation" | "upload";
@@ -64,7 +66,7 @@ export class Updates {
     try {
       const saved = options.store.read();
       this.state.automatic = saved.automatic;
-      this.pending = !!saved.attempt;
+      this.pending = !!saved.attempt || !!saved.windows;
       if (saved.started !== undefined && saved.started > Date.now())
         options.store.save({ started: Date.now() });
     } catch {
@@ -81,15 +83,38 @@ export class Updates {
   };
 
   async loaded(refresh: () => void) {
-    const { image, store, version } = this.options;
+    const { image, windows, store, version } = this.options;
     try {
-      if (this.pending && image) {
+      if (windows) {
+        const local = await windows.local(new AbortController().signal);
+        if (this.stopped) return;
+        if (!local) {
+          if (this.pending) throw Error();
+          return;
+        }
+        const result = windows.install.recover(
+          store,
+          () => this.ready() && this.options.eligible(),
+        );
+        this.change({
+          canDownload: true,
+          ...(result === "interrupted" && { problem: "interrupted" as const }),
+        });
+      } else if (this.pending && image) {
         const result = await recover(image, store, version, () => this.ready());
         if (result === "installed") refresh();
         else this.change({ problem: "interrupted" });
       }
     } catch {
       this.change({ problem: "interrupted" });
+      if (
+        !this.stopped &&
+        windows?.install.token &&
+        windows.install.version !== windows.install.initial
+      ) {
+        this.stop();
+        this.options.restart(windows.install.entry);
+      }
     } finally {
       this.starting = false;
       if (!this.timer) this.tick();
@@ -270,10 +295,10 @@ export class Updates {
   }
 
   async download(version: unknown, offerId: unknown) {
-    const { image, store, feed, restart } = this.options;
+    const { image, windows, store, feed, restart } = this.options;
     const offer = this.offer;
     if (
-      !image ||
+      !this.state.canDownload ||
       !offer ||
       this.attempt ||
       this.stopped ||
@@ -289,7 +314,7 @@ export class Updates {
     try {
       await this.quiet(signal);
       signal.throwIfAborted();
-      await applyImage(image, store, this.options.version, offer, signal, {
+      const handoff: Handoff = {
         receive: (receive) =>
           this.quiet(signal, () => {
             this.change({
@@ -313,11 +338,17 @@ export class Updates {
           this.locked = true;
           return true;
         },
-        restart: (path) => {
+        restart: (path, token) => {
           this.change({ kind: "ready" });
-          restart(path);
+          if (token) restart(path, token);
+          else restart(path);
         },
-      });
+      };
+      if (windows) {
+        if (!this.options.eligible()) throw Error();
+        await applyWindows(windows, store, offer, signal, handoff);
+      } else if (image)
+        await applyImage(image, store, this.options.version, offer, signal, handoff);
     } catch (error) {
       this.locked = false;
       this.attempt = undefined;

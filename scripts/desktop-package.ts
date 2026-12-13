@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { writeInventory } from "../apps/desktop/src/update/inventory.ts";
+import { stageInclude } from "./windows-package-stage.ts";
 import { keyLimit, parseReleaseKey } from "../apps/desktop/src/update/signature.ts";
 import { smallFile } from "./release-files.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
@@ -90,7 +92,7 @@ export function writeDesktopRelease(resources: string, release?: Buffer, source 
   if (release) writeFileSync(target, release);
 }
 
-export function windowsOptions(version: string) {
+export function windowsOptions(version: string, projectDir: string) {
   return {
     extraMetadata: { description: desktop.productName, version },
     // electron-builder's 0.0.0 toolset invokes makensis.exe directly, preserving quoted arguments.
@@ -100,7 +102,10 @@ export function windowsOptions(version: string) {
       signExecutable: false,
       requestedExecutionLevel: "asInvoker",
     },
+    // The unsigned Windows exe still gets its icon and version between afterPack and afterSign.
+    afterSign: ({ appOutDir }: { appOutDir: string }) => writeInventory(appOutDir, version),
     nsis: {
+      include: stageInclude(projectDir),
       oneClick: true,
       perMachine: false,
       allowElevation: false,
@@ -188,7 +193,7 @@ export async function buildImage(version: string, list?: string) {
           cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
         },
         ...(windows
-          ? windowsOptions(version)
+          ? windowsOptions(version, projectDir)
           : {
               toolsets: { appimage: "1.0.3" },
               linux: {
