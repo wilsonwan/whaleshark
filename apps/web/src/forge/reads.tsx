@@ -1,3 +1,4 @@
+import { checkedSource, type Verify } from "./identity";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import type { Failure, Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
@@ -6,6 +7,7 @@ import type { ForgeSource } from "./source";
 import type { ForgeView } from "./navigation";
 
 export interface Access {
+  verify?: Verify;
   view: ForgeView;
   redirect: (next: ForgeView) => void;
   forge: ForgeSource;
@@ -15,8 +17,8 @@ export interface Access {
 export const ForgeContext = createContext<Access | null>(null);
 export const useForge = () => useContext(ForgeContext)!;
 
-export function useRead() {
-  const { current, forge, unavailable } = useForge();
+export function useRead(item?: Verify) {
+  const { current, forge, unavailable, verify = item } = useForge();
   const serial = useRef(0);
   const pending = useRef(false);
   const [busy, showBusy] = useState(false);
@@ -38,7 +40,7 @@ export function useRead() {
     setError(undefined);
   }
   function read<T>(
-    request: () => Promise<Outcome<T>>,
+    request: (source: ForgeSource, active: () => boolean) => Promise<Outcome<T>>,
     accept: (value: T) => void,
     recover?: (failure: Failure) => boolean,
   ) {
@@ -50,7 +52,12 @@ export function useRead() {
       setError(undefined);
       function problem(message: string, auth: boolean) {
         setBusy(false);
-        setError({ message, retry: () => void attempt(auth) });
+        setError({
+          message,
+          retry: () => {
+            if (active() && !pending.current) void attempt(auth);
+          },
+        });
       }
       if (account) {
         const checked = await forge.account({ refresh: true });
@@ -58,7 +65,7 @@ export function useRead() {
         if (!checked.ok) return problem(checked.failure.message, true);
         if (checked.value.state !== "signed-in") return problem(checked.value.message, true);
       }
-      const result = await request();
+      const result = await request(verify ? checkedSource(forge, verify, active) : forge, active);
       if (!active()) return;
       setBusy(false);
       if (result.ok) return accept(result.value);

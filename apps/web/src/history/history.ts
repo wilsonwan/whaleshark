@@ -29,7 +29,11 @@ export function sameView(a: View, b: View) {
       a.machine === b.machine &&
       a.project === b.project &&
       a.tab === b.tab &&
-      a.item === b.item
+      a.item === b.item &&
+      a.job === b.job &&
+      a.repository === b.repository &&
+      a.origin?.session === b.origin?.session &&
+      a.origin?.url === b.origin?.url
     );
   if (a.kind === "schedules")
     return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;

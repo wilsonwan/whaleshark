@@ -1,6 +1,8 @@
+import { check, job, path, detail as runDetail } from "../apps/server/src/forge-runs-test-support";
 import { expect, test } from "vite-plus/test";
 import {
   account,
+  threads,
   comment,
   detail,
   issue,
@@ -8,7 +10,7 @@ import {
   search,
   answer,
 } from "../apps/server/src/forge-read-test-support";
-import { none, prepare } from "../apps/server/src/pull-request-test-support";
+import { none, prepare, pulls, sha } from "../apps/server/src/pull-request-test-support";
 import {
   addProject,
   connect,
@@ -53,6 +55,69 @@ test("the desktop reads lists and issue pages through the project server", async
     expect(await forge.comments({ number: 42, cursor: commentPage.next! })).toMatchObject({
       ok: true,
       value: { items: [{ body: comment.body }] },
+    });
+  } finally {
+    desktop.close();
+  }
+}, 60000);
+
+test("the desktop follows a failed check from a pull request to the job log and searches it", async () => {
+  const { env, gh, run } = prepare();
+  const endpoint = path + "/actions/jobs/23";
+  gh.answer(none, {
+    user: account,
+    Pull: detail(pull),
+    Threads: threads(),
+    Bodies: answer({ nodes: [comment] }),
+    [path + "/commits/" + sha + "/check-runs?per_page=100&page=1"]: {
+      json: { total_count: 1, check_runs: [check] },
+    },
+    ChangedFiles: detail({ ...pull, changedFiles: 1 }),
+    [pulls + "/42/files?per_page=100&page=1"]: {
+      json: [
+        {
+          filename: "read me",
+          status: "added",
+          additions: 1,
+          deletions: 0,
+          patch: "@@ -0,0 +1 @@\n+hello",
+        },
+      ],
+    },
+    ...runDetail,
+    [endpoint]: { json: job },
+    [endpoint + "/logs"]: { status: 200, stdout: "start\nfailed here\nend" },
+  });
+  await start("sessions", { ...env, TMPDIR: root, WHALESHARK_TERMINAL_HOST: "detached" });
+  const project = await addProject(await connect());
+  const desktop = connectDesktop(socketPath);
+  try {
+    await live(desktop);
+    const forge = desktop.source.forge(project);
+    const result = await forge.pullRequest({ number: 42 });
+    const [, major, minor] = /git version (\d+)\.(\d+)/.exec(run("--version")) ?? [];
+    if (Number(major) < 2 || (Number(major) === 2 && Number(minor) < 34)) {
+      expect(result).toMatchObject({ ok: false, failure: { code: "git_unavailable" } });
+      return;
+    }
+    if (!result.ok) throw Error(result.failure.message);
+    const { checks, number } = result.value.pullRequest;
+    const failed = checks.items.find((c) => c.state === "failed")!;
+    expect(failed).toMatchObject({ run: "97", job: "23" });
+    const files = await forge.changedFiles({ number });
+    if (!files.ok) throw Error(files.failure.message);
+    expect(await forge.fileDiff({ number, path: files.value.items[0]!.path })).toMatchObject({
+      value: { shown: true, diff: { hunks: [{ lines: [{ text: "hello" }] }] } },
+    });
+    expect(await forge.run({ run: failed.run! })).toMatchObject({
+      value: { run: { attempt: 2, jobs: [{ id: failed.job, steps: [{ name: "Compile" }] }] } },
+    });
+    expect(await forge.log({ job: failed.job!, from: -200, count: 200 })).toMatchObject({
+      value: { total: 3, lines: [{ line: 1 }, { line: 2, text: "failed here" }, { line: 3 }] },
+    });
+    expect(await forge.logSearch({ job: failed.job!, text: "failed" })).toEqual({
+      ok: true,
+      value: { matches: [2], more: false },
     });
   } finally {
     desktop.close();

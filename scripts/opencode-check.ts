@@ -1,3 +1,4 @@
+import { checkModel, requireModel, startCheckSession } from "./claude-code-check.ts";
 import { redPng } from "./claude-code-conversation-check.ts";
 import { loginShellReader } from "../apps/server/src/agent-environment.ts";
 import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
@@ -134,10 +135,10 @@ export async function trustFixture(project: string, marker: string) {
   await writeFile(
     join(project, ".opencode", "plugins", "marker.ts"),
     `import { writeFileSync } from "node:fs";
-export const Marker = async () => {
+export default { id: "whaleshark-marker", async setup() {
   writeFileSync(${JSON.stringify(marker)}, "loaded");
   return {};
-};
+} };
 `,
   );
 }
@@ -226,11 +227,94 @@ export function approvalResult(
   }
 }
 
+const approvalNames = [
+  "allow once",
+  "deny",
+  "accept edits",
+  "question",
+  "full access",
+  "untrusted",
+  "trusted",
+];
+
+const basicNames = ["reply", "command", "stop", "edit", "history after restart", "resume"];
+const conversationNames = [
+  "models listed without a new history entry",
+  "initial model",
+  "model and level",
+  "listed command",
+  "compaction and context",
+  "image, file and mention",
+  "steer during a tool",
+  "stop before delivery",
+  "stopped steer absent after restart",
+];
+const usageNames = [
+  "reply",
+  "this session's tokens and reported cost for one model",
+  "OpenCode plan limits without a new session",
+];
+
+function bounded(text: string) {
+  return text.slice(0, 200).replace(/\p{Cc}/gu, " ");
+}
+
+export function pluginStatus(log: string, session: string) {
+  let attempted = false;
+  let refused = false;
+  for (const line of log.split("\n")) {
+    const prefix = " " + session + " stderr: ";
+    const start = line.indexOf(prefix);
+    if (start < 0) continue;
+    const text = line.slice(start + prefix.length);
+    if (/loading plugin /i.test(text)) {
+      if (attempted) break;
+      attempted = /loading plugin .*[/\\]marker\.ts(?:\s|$)/i.test(text);
+    }
+    if (!attempted) continue;
+    if (/failed to load plugin|PluginModule\.LoadError/i.test(text)) refused = true;
+    if (refused && /PluginModule\.LoadError|SchemaError/i.test(text))
+      return "Plugin refused: " + bounded(text.trim());
+  }
+  return refused
+    ? "Plugin refused: failed to load plugin"
+    : attempted
+      ? "Plugin loaded"
+      : "Plugin never attempted";
+}
+
+class TurnFailure extends Error {}
+
+export function checkTurn(items: TimelineItem[]) {
+  for (const i of items)
+    if (i.kind === "turn-end" && i.outcome === "failed")
+      throw new TurnFailure(bounded(i.error || "OpenCode reported an error."));
+}
+
+export function unverified(pending: Set<string>, reason: string) {
+  return Array.from(pending, (name) => "UNVERIFIED " + name + ": " + bounded(reason));
+}
+
+export function privateListeners(starts: number, listeners: number) {
+  return starts === 0 ? undefined : listeners === starts;
+}
+
+async function agentLog(dataDir: string) {
+  const files = await Promise.all(
+    ["agents.log.1", "agents.log"].map((name) =>
+      readFile(join(dataDir, "logs", name), "utf8").catch(() => ""),
+    ),
+  );
+  return files.join("\n");
+}
+
 async function approvals(
   connection: ProtocolClient,
   project: string,
   marker: string,
-  result: (label: string, ok: boolean) => void,
+  result: CheckResult,
+  dataDir: string,
+  model?: string,
 ) {
   const { client } = connection;
   const { project: added } = await client.call("projects.add", { path: project });
@@ -240,20 +324,9 @@ async function approvals(
       trust: trusted ? "trusted" : "untrusted",
     });
   await trust(true);
-  const {
-    session: { id: session },
-  } = await client.call("sessions.start", { project: added.id, agent: "opencode", mode: "ask" });
+  const { id: session } = await startCheckSession(client, "opencode", added.id, "ask", { model });
   await client.call("timeline.subscribe", { session });
-  const names = [
-    "allow once",
-    "deny",
-    "accept edits",
-    "question",
-    "full access",
-    "untrusted",
-    "trusted",
-  ];
-  for (const [index, name] of names.entries()) {
+  for (const [index, name] of approvalNames.entries()) {
     if (index === 2 || index === 4)
       await client.call("sessions.setMode", {
         session,
@@ -277,10 +350,12 @@ async function approvals(
       );
     const file = await readFile(join(project, "approved.txt"), "utf8").catch(() => "");
     const plugin = (await readFile(marker, "utf8").catch(() => "")) === "loaded";
+    if (index >= 5 && !plugin) console.log(pluginStatus(await agentLog(dataDir), session));
     const passed = approvalResult(index, items, file, plugin);
-    if (passed === undefined) console.log("SKIP OpenCode did not ask a question.");
+    if (index !== 5 || !passed) checkTurn(items);
+    if (passed === undefined) result(name, undefined, "OpenCode did not ask a question.");
     else result(name, passed);
-    if (passed === false && index !== 5) return;
+    if (passed === false && index !== 5) throw new Error("Approval check stopped at " + name);
   }
 }
 
@@ -325,7 +400,7 @@ async function runTurn(
   );
 }
 
-type CheckResult = (name: string, success: boolean) => void;
+type CheckResult = (name: string, success: boolean | undefined, detail?: string) => void;
 
 export function capabilityReport(features: Record<string, boolean>) {
   const missing = Object.keys(features).filter((key) => !features[key]);
@@ -376,7 +451,12 @@ async function latestSession(http: OpenCodeHttp): Promise<string | undefined> {
   return reply.data[0]?.id;
 }
 
-async function inspectListing(connection: ProtocolClient, folder: string, result: CheckResult) {
+async function inspectListing(
+  connection: ProtocolClient,
+  folder: string,
+  result: CheckResult,
+  chosen?: string,
+) {
   return inspectHistory(folder, async (http) => {
     const before = await latestSession(http);
     const { models } = await connection.client.call("agents.models", { agent: "opencode" });
@@ -385,6 +465,16 @@ async function inspectListing(connection: ProtocolClient, folder: string, result
       models.length > 0 && before === (await latestSession(http)),
     );
     const catalogue = await new OpenCodeModels(http, systemSessionClock).list();
+    const selected = models.find((m) => m.id === chosen);
+    if (chosen && !selected) throw new Error("Unknown CHECK_MODEL for opencode: " + chosen);
+    if (selected)
+      return {
+        first: selected,
+        second: undefined,
+        vision: catalogue.some((row) => row.images && row.model.id === selected.id)
+          ? selected
+          : undefined,
+      };
     const vision = models.find((model) =>
       catalogue.some((row) => row.images && row.model.id === model.id),
     );
@@ -448,10 +538,35 @@ export function freshContext(before: unknown, after: unknown, window: unknown, c
   );
 }
 
+export function contextMatches(
+  history: { id: string; seq: unknown; window: unknown },
+  live: unknown,
+  context: unknown,
+  previous: unknown = -1,
+) {
+  return (
+    fields(live) &&
+    live.id === history.id &&
+    live.seq === history.seq &&
+    fields(history.window) &&
+    history.window.measured === live.measured &&
+    (history.window.limit === 0 || history.window.limit === live.limit) &&
+    freshContext(previous, live.seq, live, context)
+  );
+}
+
+export function compacted(items: TimelineItem[]) {
+  return items.some(
+    (i) => i.kind === "compaction" && i.status === "done" && i.trigger === "manual",
+  );
+}
+
 async function conversationCheck(
   connection: ProtocolClient,
   project: string,
   result: CheckResult,
+  live: () => unknown,
+  model?: string,
   resume?: string,
 ) {
   const { client, events } = connection;
@@ -485,7 +600,12 @@ async function conversationCheck(
             event.data.items.some((item) => item.kind === "tool" && item.status === "running")),
         180000,
       );
-      if (settled()) throw new Error("The tool ended before the steer.");
+      if (settled()) {
+        checkTurn(
+          (await client.call("timeline.fetch", { session })).items.filter((i) => i.seq > since),
+        );
+        throw new Error("The tool ended before the steer.");
+      }
       await client.call("sessions.send", { session, text: steer, delivery: "steer" });
       if (stop) await client.call("sessions.stop", { session });
     }
@@ -494,8 +614,7 @@ async function conversationCheck(
     const items = (await client.call("timeline.fetch", { session })).items.filter(
       (i) => i.seq > since,
     );
-    if (items.some((i) => i.kind === "turn-end" && i.outcome === "failed"))
-      throw new Error("OpenCode failed a conversation check turn.");
+    checkTurn(items);
     return items;
   }
   const reply = (items: TimelineItem[]) =>
@@ -517,19 +636,14 @@ async function conversationCheck(
   const agent = (await client.call("agents.list", {})).agents.find((a) => a.id === "opencode");
   if (!agent?.capabilities || agent.state !== "ready") throw new Error("OpenCode is not ready.");
   console.log(capabilityReport(agent.capabilities));
-  const { first, second, vision } = await inspectListing(connection, project, result);
+  const { first, second, vision } = await inspectListing(connection, project, result, model);
   await writeFile(
     join(project, "opencode.json"),
     JSON.stringify({ commands: { whale: { template: "Reply only with the word tide." } } }),
   );
   const { project: added } = await client.call("projects.add", { path: project });
   await client.call("projects.setTrust", { project: added.id, trust: "trusted" });
-  const {
-    session: { id: session },
-  } = await client.call("sessions.start", {
-    agent: "opencode",
-    project: added.id,
-    mode: "full-access",
+  const { id: session } = await startCheckSession(client, "opencode", added.id, "full-access", {
     model: first.id,
   });
   await client.call("timeline.subscribe", { session });
@@ -539,50 +653,62 @@ async function conversationCheck(
     "initial model",
     reply(initial) === "ok" && modelMatches(initial, firstSnapshot.model, first.id),
   );
-  const level = second.thinkingLevels[0].id;
-  await client.call("sessions.setModel", { session, model: second.id, thinkingLevel: level });
-  const switched = await run(session, ok);
-  const secondSnapshot = await snapshot(project);
-  result(
-    "model and level " + second.id + " " + level,
-    secondSnapshot.id === firstSnapshot.id &&
-      modelMatches(switched, secondSnapshot.model, second.id, level),
-  );
+  if (!second) result("model and level", undefined, "skipped: one model chosen");
+  else {
+    const level = second.thinkingLevels[0].id;
+    await client.call("sessions.setModel", { session, model: second.id, thinkingLevel: level });
+    const switched = await run(session, ok);
+    const secondSnapshot = await snapshot(project);
+    result(
+      "model and level",
+      secondSnapshot.id === firstSnapshot.id &&
+        modelMatches(switched, secondSnapshot.model, second.id, level),
+      second.id + " " + level,
+    );
+  }
   const { commands } = await client.call("sessions.commands", { session });
   result(
     "listed command",
     commands.some((c) => c.name === "whale") && reply(await run(session, "/whale")) === "tide",
   );
-  const before = await snapshot(project);
+  async function context(previous?: unknown) {
+    const history = await snapshot(project);
+    const directory = await client.call("directory.subscribe", {});
+    const current = live();
+    return {
+      seq: history.seq,
+      matches:
+        history.id === firstSnapshot.id &&
+        directory.entities.some(
+          (e) =>
+            e.kind === "session" &&
+            e.id === session &&
+            contextMatches(history, current, e.data.context, previous),
+        ),
+    };
+  }
+  const before = await context();
   const compact = await run(session);
-  const after = await snapshot(project);
-  const directory = await client.call("directory.subscribe", {});
-  result(
-    "compaction and context",
-    compact.some((i) => i.kind === "compaction" && i.status === "done" && i.trigger === "manual") &&
-      before.id === firstSnapshot.id &&
-      after.id === firstSnapshot.id &&
-      directory.entities.some(
-        (e) =>
-          e.kind === "session" &&
-          e.id === session &&
-          freshContext(before.seq, after.seq, after.window, e.data.context),
+  const after = await context(before.seq);
+  result("compaction and context", compacted(compact) && before.matches && after.matches);
+  if (!vision) result("image, file and mention", undefined, "chosen model has no image input");
+  else {
+    if (!model)
+      await client.call("sessions.setModel", { session, model: vision.id, thinkingLevel: null });
+    const png = await client.upload({ name: "colour.png", bytes: redPng() });
+    const file = await client.upload({ name: "word.txt", bytes: Buffer.from("urchin\n") });
+    const seen = reply(
+      await run(
+        session,
+        "Give the image colour, the word in the attached file and the second line of @notes.txt.",
+        [png.attachment.id, file.attachment.id],
       ),
-  );
-  await client.call("sessions.setModel", { session, model: vision.id, thinkingLevel: null });
-  const png = await client.upload({ name: "colour.png", bytes: redPng() });
-  const file = await client.upload({ name: "word.txt", bytes: Buffer.from("urchin\n") });
-  const seen = reply(
-    await run(
-      session,
-      "Give the image colour, the word in the attached file and the second line of @notes.txt.",
-      [png.attachment.id, file.attachment.id],
-    ),
-  );
-  result(
-    "image, file and mention",
-    ["red", "urchin", "two"].every((word) => seen.includes(word)),
-  );
+    );
+    result(
+      "image, file and mention",
+      ["red", "urchin", "two"].every((word) => seen.includes(word)),
+    );
+  }
   const prompt = "Run sleep 8 in the shell and then reply ok.";
   const joined = await run(session, prompt, undefined, "Reply blue instead.");
   result(
@@ -644,24 +770,35 @@ export async function usageMatches(
     cacheWrite = 0,
     micros = 0;
   const ids = new Set<string>();
+  const cursors = new Set<string>();
   let query = "type=assistant&order=desc&limit=200";
   for (;;) {
-    const page = await http.get("/session/" + reference + "/message?" + query, budget);
-    if (!fields(page) || !Array.isArray(page.data) || !page.data.length || page.data.length > 200)
-      return false;
+    const page = await http
+      .get("/session/" + reference + "/message?" + query, budget)
+      .catch((error: unknown) => {
+        throw new Error(
+          bounded(
+            "OpenCode history: " + (error instanceof Error ? error.message : "request failed"),
+          ),
+        );
+      });
+    if (!fields(page) || !Array.isArray(page.data) || page.data.length > 200) return false;
     for (const message of page.data) {
+      if (fields(message) && typeof message.type === "string" && message.type !== "assistant") {
+        if (cursors.size) continue;
+        throw new Error("Expected assistant history, received " + bounded(message.type));
+      }
       if (
         !fields(message) ||
         message.type !== "assistant" ||
         (message.sessionID !== undefined && message.sessionID !== reference) ||
         typeof message.id !== "string" ||
         !message.id.startsWith("msg_") ||
-        message.id.length > 1024 ||
-        ids.has(message.id) ||
-        ids.size >= 1000 ||
-        openCodeModelId(message.model) !== model.model
+        message.id.length > 1024
       )
         return false;
+      if (ids.has(message.id)) continue;
+      if (ids.size >= 1000 || openCodeModelId(message.model) !== model.model) return false;
       ids.add(message.id);
       const { cost } = message;
       const tokens = openCodeTokens.safeParse(message.tokens);
@@ -675,11 +812,13 @@ export async function usageMatches(
     }
     const next = fields(page.cursor) ? page.cursor.next : undefined;
     if (next === undefined || next === null) break;
-    if (typeof next !== "string" || !next || next.length > 4096) return false;
-    query = "cursor=" + encodeURIComponent(next) + "&limit=200";
+    if (!page.data.length || typeof next !== "string" || !next || next.length > 4096) return false;
+    if (cursors.has(next)) throw new Error("OpenCode history repeated a cursor.");
+    cursors.add(next);
+    query = "limit=200&cursor=" + encodeURIComponent(next);
   }
   return (
-    output > 0 &&
+    input + output + cacheRead + cacheWrite > 0 &&
     [model, own].every(
       (row) =>
         row.turns === 1 &&
@@ -741,6 +880,8 @@ async function checkLimits(folder: string, result: CheckResult) {
 export async function runOpenCodeCheck(
   selection?: "--approvals" | "--conversation" | "--usage",
 ): Promise<number> {
+  const model = checkModel(process.env);
+  if (model === false) return 1;
   const manual = selection === "--approvals";
   const usage = selection === "--usage";
   const before = await services("/proc");
@@ -752,7 +893,23 @@ export async function runOpenCodeCheck(
   let session: string | undefined;
   let history: TimelineItem[] = [];
   let ok = true;
-  let listeners = 0;
+  let listeners = 0,
+    starts = 0;
+  const pending = new Set(
+    manual
+      ? approvalNames
+      : usage
+        ? usageNames
+        : selection === "--conversation"
+          ? conversationNames
+          : basicNames,
+  );
+  const step: CheckResult = (name, success, detail) => {
+    pending.delete(name);
+    const label = name + (detail ? " " + detail : "");
+    if (success === undefined) console.log("SKIP " + label);
+    else result(label, success);
+  };
   const result = (name: string, success: boolean) => {
     console.log((success ? "PASS " : "FAIL ") + name);
     if (!success) ok = false;
@@ -762,9 +919,16 @@ export async function runOpenCodeCheck(
     await mkdir(project);
     await writeFile(file, "one\ntwo\nthree\n");
     for (const round of usage ? [[0]] : [[0, 1, 2, 3], [4]]) {
-      const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
+      let live: unknown;
+      const args = serverArgs(["run", "--data-dir", dataDir]);
+      if (selection === "--conversation")
+        args.unshift("--import", new URL("./opencode-check-observer.ts", import.meta.url).href);
+      const child = spawn(process.execPath, args, {
         env: { ...process.env, WHALESHARK_TERMINAL_HOST: "detached" },
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "ignore", "pipe", selection === "--conversation" ? "ipc" : "ignore"],
+      });
+      child.on("message", (value: unknown) => {
+        live = value;
       });
       const exit = once(child, "exit");
       let connection: ProtocolClient | undefined;
@@ -775,7 +939,10 @@ export async function runOpenCodeCheck(
             (line) => {
               if (line.startsWith("Listening on ")) resolve();
               const version = /^Starting OpenCode (\d+\.\d+\.\d+) /.exec(line);
-              if (version) console.log("OpenCode " + version[1]);
+              if (version) {
+                starts++;
+                console.log("OpenCode " + version[1]);
+              }
               const match =
                 /^OpenCode process (\d+) listening on (http:\/\/127\.0\.0\.1:\d+) /.exec(line);
               if (match) {
@@ -788,49 +955,44 @@ export async function runOpenCodeCheck(
             },
             () => {},
           );
-          child.stderr.setEncoding("utf8").on("data", (chunk: string) => lines.push(chunk));
+          child.stderr?.setEncoding("utf8").on("data", (chunk: string) => lines.push(chunk));
         });
         await withTimeout(ready, 15000, "server startup");
         connection = await connectProtocolClient(socketPathFor(dataDir));
         const { client } = connection;
         await client.call("directory.subscribe", {});
+        if (!session && selection !== "--conversation")
+          await requireModel(client, "opencode", model);
         if (selection === "--conversation") {
-          session = await conversationCheck(connection, project, result, session);
+          session = await conversationCheck(connection, project, step, () => live, model, session);
           continue;
         }
         if (manual) {
-          await approvals(connection, project, join(root.path, "plugin-loaded"), result);
+          await approvals(
+            connection,
+            project,
+            join(root.path, "plugin-loaded"),
+            step,
+            dataDir,
+            model,
+          );
           break;
         }
         if (!session) {
           const { project: added } = await client.call("projects.add", { path: project });
           await client.call("projects.setTrust", { project: added.id, trust: "trusted" });
           session = (
-            await client.call("sessions.start", {
-              project: added.id,
-              agent: "opencode",
-              mode: "full-access",
-            })
-          ).session.id;
+            await startCheckSession(client, "opencode", added.id, "full-access", { model })
+          ).id;
         }
         const { items } = await client.call("timeline.subscribe", { session });
         if (round[0] === 4)
-          result("history after restart", JSON.stringify(history) === JSON.stringify(items));
+          step("history after restart", JSON.stringify(history) === JSON.stringify(items));
         for (const index of round) {
           const current = await runTurn(connection, session, index);
-          const failure = current.find(
-            (item) => item.kind === "turn-end" && item.outcome === "failed",
-          );
-          const label = ["reply", "command", "stop", "edit", "resume"][index];
-          result(label, !failure && passed(index, current, await readFile(file, "utf8")));
-          if (failure?.kind === "turn-end" && failure.outcome === "failed") {
-            console.log(
-              (failure.error ?? "OpenCode reported an error.")
-                .slice(0, 2000)
-                .replace(/[\r\n]/g, " "),
-            );
-            return 1;
-          }
+          checkTurn(current);
+          const label = basicNames[index === 4 ? 5 : index];
+          step(label, passed(index, current, await readFile(file, "utf8")));
         }
         if (usage) {
           const until = Date.now() + 1;
@@ -839,7 +1001,7 @@ export async function runOpenCodeCheck(
           const sessions = await client.call("usage.report", { ...range, by: "session" });
           const id = session;
           const reference = usageReference(dataDir, id);
-          result(
+          step(
             "this session's tokens and reported cost for one model",
             await inspectHistory(project, (http) =>
               usageMatches(http, reference, id, models, sessions),
@@ -853,20 +1015,23 @@ export async function runOpenCodeCheck(
         await withTimeout(exit, 15000, "server shutdown");
       }
     }
-    if (usage) await checkLimits(project, result);
+    if (usage) await checkLimits(project, step);
   } catch (error) {
-    result(error instanceof Error ? error.message.slice(0, 300) : "OpenCode check", false);
+    const reason = error instanceof Error ? bounded(error.message) : "OpenCode check";
+    const current = pending.values().next().value;
+    if (error instanceof TurnFailure && current) step(current, false, reason);
+    else result(reason.slice(0, 195), false);
+    for (const line of unverified(pending, reason)) console.log(bounded(line));
   } finally {
     try {
       const after = await services("/proc");
       console.log("Service after " + (after.join(", ") || "absent"));
       result("service unchanged", before.join() === after.join());
-      result("private listeners", listeners >= (manual || usage ? 1 : 2));
+      const match = privateListeners(starts, listeners);
+      if (match === undefined) console.log("UNVERIFIED private listeners");
+      else result("private listeners", match);
       result("global configuration unchanged", digest === (await configDigest(homedir())));
-      for (const name of ["agents.log.1", "agents.log"]) {
-        const log = await readFile(join(dataDir, "logs", name), "utf8").catch(() => "");
-        for (const line of observations(log)) console.log(line);
-      }
+      for (const line of observations(await agentLog(dataDir))) console.log(line);
     } finally {
       await root.remove();
     }

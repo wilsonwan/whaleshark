@@ -235,17 +235,18 @@ test.each(["local", forgeId])(
     expect(region().textContent).toContain("outstanding session");
   },
 );
-test("Forward after reconnect reads a fresh pull summary", async () => {
+test("Forward after reconnect reads fresh pull request detail", async () => {
   const { there } = await start();
   const detail = vi.spyOn(there.forge, "pullRequest");
   await act(async () => openForge());
   await click(region().querySelector<HTMLElement>('[data-row="100"]')!);
-  expect(detail).not.toHaveBeenCalled();
+  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
   await act(async () => goBack());
   act(() => there.change(2));
   await tick();
   await act(async () => goForward());
-  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
+  expect(detail).toHaveBeenCalledTimes(2);
+  expect(detail).toHaveBeenLastCalledWith({ number: 100 });
 });
 test("retained forge sources stay invalid after a replacement reaches the directory", async () => {
   const { there, merged } = await start();
@@ -262,3 +263,41 @@ test("retained forge sources stay invalid after a replacement reaches the direct
   expect(read).not.toHaveBeenCalled();
   expect((await route().issue({ number: 1 })).ok).toBe(true);
 });
+
+test.each(["route", "project", "connection"] as const)(
+  "a log reply stays on its original %s with equal raw ids",
+  async (mode) => {
+    const { here, there, machines } = await start();
+    const held = deferred<Outcome<Reply<"log">>>();
+    const log = vi.spyOn(there.forge, "log").mockReturnValueOnce(held.promise);
+    const localRead = vi.spyOn(here.forge, "log");
+    await act(async () =>
+      showView({
+        kind: "forge",
+        project: whole,
+        machine: forgeId,
+        tab: "runs",
+        item: "1001",
+        job: "51",
+      }),
+    );
+    expect(log).toHaveBeenCalledExactlyOnceWith({ job: "51", from: -200, count: 200 });
+    await act(async () => {
+      if (mode === "project") {
+        there.source.remove({ projects: [raw] });
+        there.source.put({ projects: [project(raw, "New")] });
+      } else if (mode === "connection") there.change(0);
+      else machines.set([local, { ...remote, route: 2 }]);
+      held.resolve(failed("retired log"));
+    });
+    await tick();
+    expect(document.body.textContent).not.toContain("retired log");
+    expect(localRead).not.toHaveBeenCalled();
+    if (mode === "connection") {
+      expect(region().textContent).toContain("Reconnecting");
+      act(() => there.change(2));
+      await tick();
+      expect(log).toHaveBeenCalledTimes(2);
+    } else expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
+  },
+);

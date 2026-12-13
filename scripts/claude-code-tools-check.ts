@@ -11,6 +11,9 @@ import { socketPathFor } from "../apps/server/src/paths.ts";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   CheckView,
+  checkModel,
+  requireModel,
+  claudeCodeAgent,
   connectToServer,
   startServer,
   stopServer,
@@ -150,6 +153,7 @@ export async function collision(
   const probe = query({
     prompt: input,
     options: {
+      model: env.CHECK_MODEL,
       pathToClaudeCodeExecutable: program.command,
       cwd: project,
       env: {
@@ -283,10 +287,12 @@ export async function toolTurns(
 }
 
 export async function runToolsCheck(): Promise<number> {
+  const model = checkModel(process.env);
+  if (model === false) return 1;
   const root = await mkdtemp(join(tmpdir(), "ws-cc-tools-"));
   const data = join(root, "data");
   const project = join(root, "project");
-  const view = new CheckView();
+  const view = new CheckView(model);
   const log = new ToolsLog();
   const env = process.env;
   const before = settingsStamp(env);
@@ -301,6 +307,7 @@ export async function runToolsCheck(): Promise<number> {
       check(await waitUntilListening(server, log, () => view.aborted), "the server did not start");
       const connection = await connectToServer(socketPathFor(data), view);
       try {
+        await requireModel(connection.client, claudeCodeAgent, model);
         await toolTurns(
           connection.client,
           view,
@@ -347,11 +354,14 @@ export async function runToolsCheck(): Promise<number> {
     for (const signal of stopSignals) process.off(signal, interrupt);
     await rm(root, { recursive: true, force: true });
   }
+  console.log(
+    "Compared metadata only for settings.json and settings.local.json. File contents were not compared.",
+  );
   const unchanged = settingsStamp(env) === before;
   console.log(
     unchanged
-      ? "pass  Claude Code user settings files unchanged"
-      : "FAIL  Claude Code user settings changed",
+      ? "pass  Claude Code user settings metadata unchanged"
+      : "FAIL  Claude Code user settings metadata changed",
   );
   return passed && unchanged && !view.aborted ? 0 : 1;
 }
