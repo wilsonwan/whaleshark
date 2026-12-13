@@ -2,26 +2,20 @@ import type { DatabaseSync } from "node:sqlite";
 import { applicationId } from "./database.ts";
 
 /**
- * One step of the schema. Its body runs inside the transaction that applies every pending
- * migration, and may run SQL and code against the open database. It never opens a file outside
- * the database and never starts a process. Once merged into `first-version`, a migration is never
- * edited, renumbered or removed: a change to the schema is a new migration.
+ * Its body runs inside the transaction that applies every pending migration, and may run SQL and
+ * code against the open database. It never opens a file outside the database and never starts a
+ * process.
  */
 export interface Migration {
   /** Its place in the list, from 1, without gaps. The database's version is the last one applied. */
   number: number;
-  /** What it does, for the log. */
   name: string;
-  /**
-   * The body. It returns `undefined`, not `void`, so that an `async` body, whose work would run
-   * after the transaction, is a type error. A body that returns a promise anyway fails.
-   */
+  /** A body that returns a promise anyway fails. */
   run(db: DatabaseSync): undefined;
 }
 
 export const scheduleCheckMigration = 27;
 
-/** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
   {
     number: 1,
@@ -34,8 +28,6 @@ export const migrations: readonly Migration[] = [
     number: 2,
     name: "add the projects table",
     run(db) {
-      // A project is a folder on this machine, stored by its real path. The rowid keeps the order
-      // in which projects were added.
       db.exec(`
         CREATE TABLE projects (
           id TEXT NOT NULL PRIMARY KEY,
@@ -49,10 +41,6 @@ export const migrations: readonly Migration[] = [
     number: 3,
     name: "add the sessions and timeline tables",
     run(db) {
-      // A session belongs to one project and keeps its own sequence number, which only grows. The
-      // rowid keeps the order in which sessions started. A timeline holds each item once, in its
-      // latest version, as its JSON; `open` marks an item still streaming or running, so that a
-      // start can close the items of a turn a crash cut.
       db.exec(`
         CREATE TABLE sessions (
           id TEXT NOT NULL PRIMARY KEY,
@@ -83,8 +71,6 @@ export const migrations: readonly Migration[] = [
     number: 4,
     name: "index the timeline by rev",
     run(db) {
-      // A catch-up reads the items whose latest version is above a cursor, in `rev` order, and
-      // stops after a few hundred: the index finds them without reading the rest of the timeline.
       db.exec("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
     },
   },
@@ -151,8 +137,6 @@ export const migrations: readonly Migration[] = [
     number: 10,
     name: "add read marks, pins, snoozes, archiving and the user's titles to sessions",
     run(db) {
-      // `unread_by` is null for a read session, `activity` with the `seq` of the change that made
-      // it unread in `unread_seq`, or `user` for the user's own mark.
       db.exec(`
         ALTER TABLE sessions ADD COLUMN title_by_user INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE sessions ADD COLUMN unread_by TEXT;

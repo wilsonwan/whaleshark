@@ -12,7 +12,6 @@ import {
   withTimeout,
 } from "./test-support.ts";
 
-// Each test starts real server processes, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
 
 afterAll(removeIsolatedEnvironment);

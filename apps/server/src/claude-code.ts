@@ -157,10 +157,9 @@ export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | 
 }
 
 /**
- * The adapter of Claude Code, which it drives through the Agent SDK with the user's installed
- * program. Each adapter session is one SDK query in streaming input mode and one process, which
- * serves every turn of the session. Claude Code runs in the session's mode, asks a person through
- * the SDK's permission callback, and has no plan mode and no background work.
+ * Each adapter session is one SDK query in streaming input mode and one process, which serves
+ * every turn of the session. Claude Code runs in the session's mode, asks a person through the
+ * SDK's permission callback, and has no plan mode and no background work.
  */
 export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
@@ -662,7 +661,6 @@ class ClaudeCodeSession implements AdapterSession {
     });
   }
 
-  /** Claude Code cancelled a prompt: after an interrupt the turn's end closes the request. */
   #withdrawn(key: string): void {
     const prompt = this.#pending.get(key);
     if (prompt === undefined) return;

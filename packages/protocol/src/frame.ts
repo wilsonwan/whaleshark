@@ -88,40 +88,32 @@ export function decodeDataBody(
   return { transfer, data: body.subarray(transferLength) };
 }
 
-/** Why a stream cannot be read any further. */
 export type StreamError =
   | { kind: "no_preamble" }
   | { kind: "stream_length" }
   | { kind: "frame_length"; length: number; limit: number };
 
-/** What the decoder has next: a frame, a stream error, or nothing until more bytes arrive. */
 export type DecodeResult = { frame: Frame } | { error: StreamError } | undefined;
 
 /**
- * Decodes one side of a stream: the preamble, then frames. It is incremental: `push` takes bytes
- * in pieces of any size, split anywhere, and `next` returns the frames in order. Call `next` until
- * it returns undefined after every `push`, so that at most one incomplete frame is held.
- *
- * A frame length out of bounds is reported as soon as its 4 bytes are read, before any body. The
- * body of the frame being read is copied into blocks of at most 64 KiB as it arrives, each byte
- * once, and the blocks are joined once when the frame is complete. The memory used therefore grows
- * with what has arrived, never with what a length declares, and no piece is kept after it has
- * been read. After an error the decoder returns that error and reads nothing more.
+ * It is incremental: `push` takes bytes in pieces of any size, split anywhere, and `next`
+ * returns the frames in order. Call `next` until it returns undefined after every `push`, so
+ * that at most one incomplete frame is held. A frame length out of bounds is reported as soon as
+ * its 4 bytes are read, before any body. The memory used therefore grows with what has arrived,
+ * never with what a length declares, and no piece is kept after it has been read. After an error
+ * the decoder returns that error and reads nothing more.
  */
 export class FrameDecoder {
   /** The longest frame accepted, checked as each length is read. */
   limit: number;
 
-  /** Pieces pushed and not yet read, from `#pieceIndex` on. */
   #pieces: Uint8Array[] = [];
   #pieceIndex = 0;
   #pieceOffset = 0;
   #preambleRead = 0;
   #header = new Uint8Array(frameHeaderLength);
   #headerRead = 0;
-  /** The length of the frame being read, once its header is complete. */
   #frameLength: number | undefined;
-  /** Full blocks of the body being read, then the block being filled. */
   #body: Uint8Array[] = [];
   #block: Uint8Array | undefined;
   #blockFilled = 0;
@@ -157,7 +149,6 @@ export class FrameDecoder {
       const piece = this.#pieces[this.#pieceIndex]!;
       const available = piece.length - this.#pieceOffset;
       if (available === 0) {
-        // Moving an index keeps reading linear however many pieces wait.
         this.#pieceIndex++;
         this.#pieceOffset = 0;
         if (this.#pieceIndex === this.#pieces.length) {
@@ -242,7 +233,6 @@ export class FrameDecoder {
   }
 }
 
-/** The size of the blocks a body is collected in. */
 const blockLength = 64 * 1024;
 
 function join(pieces: Uint8Array[], length: number): Uint8Array {

@@ -6,10 +6,7 @@ import type {
   PreviewText,
 } from "./speech-engine.ts";
 
-/**
- * What the child program runs a request on: the real engine or the scripted fake. It is the
- * `SpeechEngine` operations as the child sees them. Its calls never overlap, except `close`.
- */
+/** Its calls never overlap, except `close`. */
 export interface EngineBackend {
   readonly system: EngineSystem;
   load(model: ModelPaths, device: EngineDevice): Promise<LoadedModel>;

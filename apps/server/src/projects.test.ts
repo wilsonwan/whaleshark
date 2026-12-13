@@ -353,7 +353,6 @@ describe("the largest directory the rules allow", () => {
     return path;
   }
 
-  /** The reply to `directory.subscribe` with the machine and 1,000 projects on these paths. */
   function snapshot(character: string): Uint8Array {
     const path = longestPath(character);
     const entities: Entity[] = [
@@ -369,7 +368,6 @@ describe("the largest directory the rules allow", () => {
         kind: "project",
         id: `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`,
         seq: Number.MAX_SAFE_INTEGER,
-        // A name of 100 characters of four bytes each, the widest a name can be in JSON.
         data: { name: "🐋".repeat(100), path, trust: "untrusted" },
       });
     }

@@ -58,9 +58,7 @@ export function findProgram(name: string, path: string | undefined): string | un
     try {
       accessSync(candidate, constants.X_OK);
       return candidate;
-    } catch {
-      // Not here.
-    }
+    } catch {}
   }
   return undefined;
 }

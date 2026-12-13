@@ -29,7 +29,6 @@ export interface StoredPullRequest {
   pullRequest: LinkedPullRequest;
 }
 
-/** A session as it is stored. */
 export interface SessionRecord {
   schedule?: string;
   startedBy?: string | null;
@@ -115,7 +114,6 @@ export interface StoredWorktree {
  */
 export type Unread = { by: "activity"; seq: number } | { by: "user" } | null;
 
-/** An archived session as a page of `sessions.archived` reads it. */
 export interface ArchivedRow {
   record: SessionRecord & { archivedAt: number };
   projectName: string;
@@ -133,12 +131,10 @@ export interface QueuedEntry {
   origin?: { session: string; ceiling: PermissionMode; hops: number };
 }
 
-/** A stored item: its JSON, with what the server reads without parsing it. */
 export interface StoredItem {
   seq: number;
   id: string;
   rev: number;
-  /** Whether it is still streaming or running. */
   open: boolean;
   /** The whole item, encoded as JSON. */
   body: string;
@@ -163,9 +159,7 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
   } catch (error) {
     try {
       if (db.isTransaction) db.exec("ROLLBACK");
-    } catch {
-      // The error that ended the change is the one to report.
-    }
+    } catch {}
     throw error;
   }
 }
@@ -318,7 +312,6 @@ function readItem(row: Record<string, unknown> | undefined) {
   if (item.success && item.data.seq === row.seq) return item.data;
 }
 
-/** The SQL of sessions and their timelines. It holds no state of its own. */
 export function archivedSessionCount(db: DatabaseSync): number {
   return Number(
     db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
@@ -965,7 +958,6 @@ export class SessionStore {
     let bytes = 0;
     for (const row of this.#changed.iterate(sessionId, rev)) {
       const body = String(row.body);
-      // The commas between items count too, as on a page.
       bytes += Buffer.byteLength(body) + 1;
       if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
       bodies.push(body);
@@ -984,7 +976,6 @@ export class SessionStore {
     let older = false;
     for (const row of this.#page.iterate(sessionId, before)) {
       const body = String(row.body);
-      // The commas between items count too.
       const size = Buffer.byteLength(body) + 1;
       if (bodies.length === maxPageItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
         older = true;

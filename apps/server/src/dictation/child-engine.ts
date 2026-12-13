@@ -103,8 +103,8 @@ function notRunning(): EngineError {
 }
 
 /**
- * The speech engine run in a child process. The child starts at the first `describe` or `load`
- * and ends at `close`, or when it crashes or breaks a limit. Requests run one at a time, in order.
+ * The child starts at the first `describe` or `load` and ends at `close`, or when it crashes or
+ * breaks a limit. Requests run one at a time, in order.
  */
 export class ChildEngine implements SpeechEngine {
   #options: ChildEngineOptions;

@@ -45,9 +45,7 @@ afterEach(async () => {
   if (host?.pid !== undefined) {
     try {
       process.kill(-host.pid, "SIGKILL");
-    } catch {
-      // Ended already.
-    }
+    } catch {}
   }
   host = undefined;
   killProcessesWith(root);

@@ -14,16 +14,13 @@ export { LineSplitter };
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
 export const killGraceMs = 2000;
 
-/** The longest stderr line the raw log takes whole. A longer one is noted, not written. */
 const maxStderrLine = 64 * 1024;
 
-/** How an agent's process ended: its exit code, or the signal that ended it. */
 export interface ProcessExit {
   code: number | null;
   signal: string | null;
 }
 
-/** Words for an exit, such as "exit code 1" or "signal SIGKILL". */
 export function describeExit(exit: ProcessExit): string {
   if (exit.code !== null) return `exit code ${exit.code}`;
   return exit.signal === null ? "no exit code" : `signal ${exit.signal}`;
@@ -43,7 +40,6 @@ export interface AgentProcessOptions {
   command: string;
   args: readonly string[];
   env: AgentEnvironment;
-  /** The session's folder, where the process runs. */
   folder: string;
   sessionId: string;
   log: (line: string) => void;
@@ -172,10 +168,7 @@ export class AgentProcess {
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
     let destroyTimer: unknown;
     child.once("exit", () => {
-      // When the process exits on its own, what is left of its group ends the way a close ends
-      // it, so that nothing the agent started keeps running.
       void this.close();
-      // A process the agent started and that kept the pipes open must not hold back the report.
       destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();

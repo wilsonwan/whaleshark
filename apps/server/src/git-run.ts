@@ -136,7 +136,6 @@ export interface GitCommand {
   startedAt: number;
   /** How long the call has, from `startedAt`, waiting, reading the version and running Git. */
   timeLimitMs: number;
-  /** The most bytes of standard output kept. */
   maxStdout: number;
   /**
    * What passing `maxStdout` does: end Git and return the output so far, end Git and throw, or let

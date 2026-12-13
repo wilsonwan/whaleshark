@@ -21,7 +21,6 @@ import { FakeClock, setupConnection, setupHandlers } from "./test-connection.ts"
 const bytes = (name: string) => Buffer.from(name);
 const text = (path: FsPath) => (typeof path === "string" ? path : path.toString());
 
-/** A node of a fake file system: a folder with children, a file, or a link to a path. */
 type FakeNode =
   | { kind: "folder"; children: Map<string, FakeNode>; listable?: boolean }
   | { kind: "file" }
@@ -39,22 +38,15 @@ function failure(code: string): Error {
   return Object.assign(new Error(code), { code });
 }
 
-/**
- * A fake reader over a tree of fake nodes. Links are followed as the kernel would, and a path
- * that passes through more than 40 links is a loop. It counts the entries it hands out.
- */
 class FakeReader implements FolderReader {
   root: FakeNode;
-  /** Entries handed out by `entries`, for every folder. */
   handedOut = 0;
-  /** Raw entries a folder gives in place of its children, such as names that are not UTF-8. */
   rawEntries = new Map<string, RawEntry[]>();
 
   constructor(root: FakeNode) {
     this.root = root;
   }
 
-  /** The real path of a path and its node, following links. */
   resolve(path: string, followLast = true, depth = 0): { real: string; node: FakeNode } {
     if (depth > 40) throw failure("ELOOP");
     const parts = path.split("/").filter((part) => part !== "" && part !== ".");
@@ -86,7 +78,6 @@ class FakeReader implements FolderReader {
     return { real: `/${real.join("/")}`, node };
   }
 
-  /** Every path given to `type` and `canList`, as text. */
   checked: string[] = [];
 
   realPath(path: FsPath): Promise<Buffer> {
@@ -139,7 +130,6 @@ class FakeReader implements FolderReader {
   }
 }
 
-/** A reader whose folder `/big` gives `count` entries, made as they are read, all of one type. */
 function bigReader(count: number, type: EntryType, name = (index: number) => `${index}`) {
   const reader = new FakeReader(folder({ big: folder() }));
   reader.entries = async function* (path: string) {
@@ -149,7 +139,6 @@ function bigReader(count: number, type: EntryType, name = (index: number) => `${
       yield { name: bytes(name(index)), type };
     }
   };
-  // Each entry of `/big` is what its type says when the listing examines it.
   const resolve = reader.resolve.bind(reader);
   reader.resolve = (path, followLast, depth) => {
     const inBig = path.startsWith("/big/") && !path.slice(5).includes("/");
@@ -176,7 +165,6 @@ describe("the listing's limits", () => {
   });
 
   test("a folder of 2,500 folders gives the first 2,000 in sort order, truncated", async () => {
-    // Names are given in reverse order, so that the listing must sort them.
     const reader = bigReader(
       2500,
       "folder",
@@ -234,7 +222,6 @@ describe("sorting", () => {
     expect(listing.entries.map((entry) => entry.name)).toEqual([
       "10",
       "9",
-      // Names are compared in lower case, where `_` comes before every letter.
       "_x",
       "A",
       "a",
@@ -532,7 +519,6 @@ describe("folders", () => {
 });
 
 describe("the time limit", () => {
-  /** A reader whose every call waits forever, as a mount that stopped answering. */
   function hungReader(): FolderReader & { calls: number } {
     const never = <T>() => new Promise<T>(() => {});
     const reader = {
@@ -621,7 +607,6 @@ describe("paths", () => {
   });
 });
 
-/** A call a held reader made: what it was, and how to let it finish. */
 interface HeldCall {
   name: string;
   path: string;
@@ -629,7 +614,6 @@ interface HeldCall {
   reject: (error: unknown) => void;
 }
 
-/** A reader that holds every call open until the test lets it finish. */
 function heldReader() {
   const calls: HeldCall[] = [];
   let closes = 0;
@@ -655,7 +639,6 @@ function heldReader() {
   return { reader, calls, closes: () => closes };
 }
 
-/** Lets pending promise callbacks run. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("listings at a time", () => {
@@ -689,19 +672,16 @@ describe("listings at a time", () => {
     expect(folders.running).toBe(8);
     expect(folders.waiting).toBe(12);
 
-    // Two listings end: the next two waiting ones start, in the order they arrived.
     calls[3]?.reject(failure("ENOENT"));
     calls[0]?.reject(failure("ENOENT"));
     await settle();
     expect(calls.slice(8).map((call) => call.path)).toEqual(["/q/8", "/q/9"]);
     expect(outcomes).toEqual(["not_found", "not_found"]);
 
-    // A waiting listing that passes 10 seconds gets timed_out and never calls the reader.
     clock.advance(listTimeoutMs);
     await settle();
     expect(outcomes.slice(2)).toEqual(Array.from({ length: 18 }, () => "timed_out"));
     expect(folders.waiting).toBe(0);
-    // The running ones keep their places until the calls they wait on return.
     expect(folders.running).toBe(8);
     for (const call of calls) call.reject(failure("ENOENT"));
     await settle();
@@ -738,7 +718,6 @@ describe("listings at a time", () => {
     expect(calls.map((call) => call.name)).toEqual(["realPath", "realPath", "next"]);
     clock.advance(listTimeoutMs);
     expect(((await listing) as MethodError).code).toBe("timed_out");
-    // The entry that was being read arrives after the time limit.
     calls[2]?.resolve({ done: false, value: { name: bytes("a"), type: "folder" } });
     await settle();
     expect(calls).toHaveLength(3);

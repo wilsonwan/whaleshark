@@ -6,11 +6,6 @@ import type {
   ThreadRequest,
 } from "./codex-stand-in-scripts.ts";
 
-/**
- * Usage: `codex-stand-in.ts <version | hang | unreadable> [<login status exit code> | hang] --
- * <program arguments>`. In `~/.codex-stand-in`, `threads/<id>` holds a thread's number of turns,
- * and `start` names a start mode for the next process only.
- */
 const separator = process.argv.indexOf("--", 2);
 const [version = "0.0.0", loginStatus = "0"] = process.argv.slice(
   2,

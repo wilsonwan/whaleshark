@@ -243,7 +243,6 @@ export const gitPathsParamsSchema = z.union([
   z.object({ target: gitTargetSchema, all: z.literal(true), paths: z.never().optional() }),
 ]);
 
-/** The status after the write, or null when it could not be read in time after a write that succeeded. */
 const statusAfterWrite = gitStatusResultSchema.nullable();
 
 export const gitWriteResultSchema = z.object({ status: statusAfterWrite });

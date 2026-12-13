@@ -15,8 +15,8 @@ import { log } from "./log.ts";
 export const databaseFileName = "server.db";
 
 /**
- * The SQLite `application_id` that marks a Whaleshark database: the bytes of "WSHK". Migration 1
- * sets it. It never changes, because databases already carry it.
+ * The SQLite `application_id` that marks a Whaleshark database: the bytes of "WSHK". It never
+ * changes, because databases already carry it.
  */
 export const applicationId = 0x5753484b;
 
@@ -79,7 +79,6 @@ export function isStorageError(error: unknown): boolean {
   );
 }
 
-/** The message for a database that another program kept locked past the busy timeout. */
 export function lockedMessage(what: string): string {
   return `Cannot ${what}: the database is locked by another program, and stayed locked for more than ${busyTimeoutMs / 1000} seconds`;
 }
@@ -213,7 +212,6 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-/** What the header and the schema of a database say about it. */
 export interface DatabaseInfo {
   applicationId: number;
   version: number;
@@ -235,7 +233,6 @@ export function readNumber(db: DatabaseSync, sql: string, column: string): numbe
   return value;
 }
 
-/** What a database is, from its `application_id`, `user_version` and schema. */
 export type DatabaseKind = "new" | "behind" | "current" | "newer" | "foreign";
 
 /** Tells what a database is, for a server whose last migration is `latest`. */

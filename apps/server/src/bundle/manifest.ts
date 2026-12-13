@@ -22,7 +22,6 @@ export {
 export const manifestFileName = "bundle.json";
 export const nodeFileName = "node";
 
-/** A bundle holds a few hundred files. More means that a whole dependency tree was copied. */
 export const maxBundleFiles = 20_000;
 export const maxPathBytes = 512;
 /** `maxBundleFiles` entries of about 150 bytes each. */
@@ -43,7 +42,6 @@ export interface BundleManifest {
   version: string;
   platform: "linux";
   arch: BundleArch;
-  /** The version of the bundle's Node, such as `26.15.0`. */
   node: string;
   protocol: number;
   /**
@@ -212,7 +210,6 @@ export function hashFile(file: string | number, size: number): string | undefine
   }
 }
 
-/** What is in a bundle folder: its files by path, with their sizes. */
 export type BundleTree = Map<string, number>;
 
 /**

@@ -14,16 +14,11 @@ import { MethodError } from "./method-error.ts";
 
 /** The most entries of every type the server reads from one folder. */
 export const maxEntriesRead = 20_000;
-/** The most folders one listing returns. */
 export const maxFoldersListed = 2000;
 /** How long a listing or the checks of an add may take, from the moment the request arrives. */
 export const listTimeoutMs = 10_000;
-/**
- * The most listings, and checks of an add, that run at a time over all connections. It bounds
- * the memory and the open folders they use, however many requests arrive.
- */
+/** The most listings, and checks of an add, that run at a time over all connections. */
 export const maxRunningListings = 8;
-/** How many entries a listing examines at once. */
 const examineBatch = 64;
 
 /** What an entry of a folder is, as the folder itself says, without following a link. */
@@ -38,10 +33,7 @@ export interface RawEntry {
 /** A path as the file system takes it: text, or the bytes of a real path that may not be UTF-8. */
 export type FsPath = string | Buffer;
 
-/**
- * The file system calls a listing makes, so that tests can give a fake one. Each fails as Node's
- * own calls do, with an error that has a `code` such as `ENOENT`.
- */
+/** Each fails as Node's own calls do, with an error that has a `code` such as `ENOENT`. */
 export interface FolderReader {
   /** The real path of a path, as bytes, following every link. */
   realPath(path: FsPath): Promise<Buffer>;
@@ -118,7 +110,6 @@ function errorCodeOf(error: unknown): string | undefined {
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** Bytes as UTF-8 text, or undefined when they are not valid UTF-8. */
 function decode(bytes: Uint8Array): string | undefined {
   try {
     return utf8.decode(bytes);
@@ -140,17 +131,12 @@ export function holdsControlCharacter(path: string): boolean {
   return false;
 }
 
-/**
- * A UTF-16 code unit moved so that comparing units gives the order of code points: a surrogate,
- * which stands for a code point above U+FFFF, goes above every other unit.
- */
 function orderedUnit(unit: number): number {
   if (unit >= 0xe000) return unit - 0x800;
   if (unit >= 0xd800) return unit + 0x2000;
   return unit;
 }
 
-/** The order of two strings' code points, which is the byte order of their UTF-8. */
 function compareCodePoints(a: string, b: string): number {
   const length = Math.min(a.length, b.length);
   for (let index = 0; index < length; index++) {
@@ -193,7 +179,6 @@ export interface FoldersOptions {
   worktreeFolder?: () => string;
 }
 
-/** The listing of one folder's folders, before the result is put together. */
 interface Listing {
   entries: FolderEntry[];
   truncated: boolean;
@@ -207,29 +192,24 @@ export interface Abandon {
   abandoned: boolean;
 }
 
-/** Thrown inside work that was abandoned, in place of the call it would have made. */
 class Abandoned extends Error {}
 
-/** Makes a file system call, unless the work was abandoned. */
 function call<T>(abandon: Abandon, run: () => Promise<T>): Promise<T> {
   if (abandon.abandoned) return Promise.reject(new Abandoned("The request timed out"));
   return run();
 }
 
-/** A request waiting for its turn to run. */
 interface Waiting {
   start: () => void;
 }
 
 /**
- * The folders of the server's machine, as the folder browser sees them, and the checks a folder
- * passes before it becomes a project. Every path a client sends is resolved to its real path
- * before anything else is done with it.
- *
+ * Every path a client sends is resolved to its real path before anything else is done with it.
  * At most 8 listings and checks run at a time, over all connections, and the rest wait in the
- * order they arrived. Each request gets `timed_out` 10 seconds after it arrived, whether it waited
- * or ran. One that times out while waiting never starts; one that times out while running starts
- * no further file system call, and keeps its place until the call it was waiting on returns.
+ * order they arrived. Each request gets `timed_out` 10 seconds after it arrived, whether it
+ * waited or ran. One that times out while waiting never starts; one that times out while running
+ * starts no further file system call, and keeps its place until the call it was waiting on
+ * returns.
  */
 export class Folders {
   #reader: FolderReader;
@@ -239,7 +219,6 @@ export class Folders {
   #clock: Clock;
   #worktreeFolder: (() => string) | undefined;
   #running = 0;
-  /** The requests waiting for their turn, in the order they arrived. */
   #waiting = new Set<Waiting>();
 
   constructor(options: FoldersOptions) {
@@ -251,12 +230,10 @@ export class Folders {
     this.#worktreeFolder = options.worktreeFolder;
   }
 
-  /** The listings and checks running now. */
   get running(): number {
     return this.#running;
   }
 
-  /** The listings and checks waiting for their turn. */
   get waiting(): number {
     return this.#waiting.size;
   }
@@ -320,10 +297,6 @@ export class Folders {
     });
   }
 
-  /**
-   * Runs work in its turn, with the time limit counted from now, which is when the request
-   * arrived. Its place is given up when its work settles, whether or not it was abandoned.
-   */
   #limited<T>(what: string, work: (abandon: Abandon) => Promise<T>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const abandon: Abandon = { abandoned: false };
@@ -380,8 +353,6 @@ export class Folders {
 
   async #checkProjectFolder(path: string, abandon: Abandon): Promise<string> {
     const expanded = expandHome(path, this.#home);
-    // Every check is made on the real path, which is also the path stored, so that a link that
-    // changes meanwhile cannot make the server check one folder and store another.
     const bytes = await this.#realPath(expanded, abandon);
     const shown = decode(bytes) ?? expanded;
     let type: Exclude<EntryType, "unknown">;
@@ -468,7 +439,6 @@ export class Folders {
     return real;
   }
 
-  /** The home folder's real path, or the home folder as given when it cannot be resolved. */
   async #realHome(abandon: Abandon): Promise<string> {
     let bytes: Buffer;
     try {
@@ -481,7 +451,6 @@ export class Folders {
   }
 }
 
-/** The refusal for an error the file system gave about a path. Any other error is a failure. */
 function refusal(error: unknown, path: string): unknown {
   switch (errorCodeOf(error)) {
     case "ENOENT":
@@ -507,7 +476,6 @@ function permissionDenied(path: string): MethodError {
 
 interface Candidate {
   name: string;
-  /** The name in lower case, for sorting. */
   folded: string;
   type: EntryType;
 }
@@ -576,7 +544,6 @@ export async function listFolder(options: ListFolderOptions): Promise<Listing> {
   return { entries, truncated };
 }
 
-/** Examines one entry. It is undefined when the entry is not a folder or cannot be examined. */
 async function examine(
   reader: FolderReader,
   folder: string,
@@ -593,10 +560,8 @@ async function examine(
     if (type === "link") {
       if ((await call(abandon, () => reader.type(path, true))) !== "folder") return undefined;
       link = true;
-      // A target whose real path is not UTF-8 is listed, and is no project.
       real = decode(await call(abandon, () => reader.realPath(path)));
     } else if (type === "folder") {
-      // The folder listed is a real path, and this entry is no link, so this is its real path.
       real = path;
     } else {
       return undefined;

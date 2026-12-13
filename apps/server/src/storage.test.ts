@@ -32,7 +32,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts real server processes, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -62,7 +61,6 @@ const isRoot = process.getuid?.() === 0;
 const mode = (path: string) => statSync(path).mode & 0o777;
 const hash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const backupName = /^server-v1-\d{8}T\d{6}Z\.db$/;
-/** The version the real migrations bring a database to. */
 const latest = latestVersion(migrations);
 
 async function exitOf(server: ServerProcess, ms = 15_000) {
@@ -74,14 +72,12 @@ async function stop(server: ServerProcess) {
   expect((await exitOf(server)).code).toBe(0);
 }
 
-/** Starts a server through the test entry with a list of migrations and waits until it listens. */
 async function startListeningWith(list: string): Promise<ServerProcess> {
   const server = startTestServer(list, ["run", "--data-dir", dataDir]);
   await server.waitForLog(/^Listening on /m);
   return server;
 }
 
-/** Opens the database as another program would, runs `use` on it and closes it. */
 function withDatabase<T>(path: string, use: (db: DatabaseSync) => T): T {
   const db = new DatabaseSync(path);
   try {
@@ -106,7 +102,6 @@ function tableNames(path: string): string[] {
   );
 }
 
-/** A Whaleshark database at a version, as a server leaves it after a clean stop, with test data. */
 function makeDatabase(version: number): void {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   withDatabase(dbPath, (db) => {
@@ -184,7 +179,6 @@ describe("a migrating start", () => {
     expect(mode(copy)).toBe(0o600);
     expect(existsSync(`${copy}-wal`)).toBe(false);
     expect(existsSync(`${copy}-shm`)).toBe(false);
-    // The copy opens on its own, without write-ahead logging.
     withDatabase(copy, (db) => {
       expect(pragma(db, "journal_mode")).toBe("delete");
       expect(db.prepare("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }]);
@@ -273,7 +267,6 @@ describe("refused databases", () => {
 
   test("a database a newer server left with a log beside it keeps the database and its log", async () => {
     makeDatabase(99);
-    // A server killed while running leaves committed data in the log.
     const writer = startProcess([
       "--input-type=module",
       "-e",
@@ -347,7 +340,6 @@ describe("refused databases", () => {
         INSERT INTO bulk SELECT randomblob(1000) FROM n;
       `),
     );
-    // Overwrite a page in the middle of the table, which the header and the schema do not use.
     const bytes = readFileSync(dbPath);
     randomBytes(4096).copy(bytes, 20 * 4096);
     writeFileSync(dbPath, bytes);
@@ -507,7 +499,6 @@ describe("backups", () => {
 
   test("a stop signal during a backup abandons it and exits with 0 before migrating", async () => {
     makeDatabase(1);
-    // A database large enough that its backup takes many steps.
     withDatabase(dbPath, (db) =>
       db.exec(`
         CREATE TABLE bulk (data BLOB);

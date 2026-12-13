@@ -36,18 +36,12 @@ export const helloTimeoutMs = 30_000;
 
 /**
  * The most unsent output the server holds for one connection. Events are sent whether or not the
- * client reads, so a connection whose unsent output passes this is closed at once. It is above
- * the largest frame, so that a single reply of the largest size never trips it.
+ * client reads, so a connection whose unsent output passes this is closed at once.
  */
 export const maxHeldOutputBytes = 32 * 1024 * 1024;
 
-/** Each event's encoded message, by its name, while the event's data is in use. */
 const encodedEvents = new WeakMap<object, Map<string, Uint8Array>>();
 
-/**
- * Encodes an event's message once, however many connections it goes to, so that the same bytes
- * are written to each of them and held once.
- */
 function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Array {
   let byName = encodedEvents.get(data);
   let bytes = byName?.get(name);
@@ -61,7 +55,6 @@ function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Arr
   return bytes;
 }
 
-/** The data transfers of one connection, by the numbers its client chose. */
 export interface Transfers {
   /**
    * Opens a transfer. Returns false when the connection has one open by this number, or is
@@ -81,7 +74,6 @@ export interface Transfers {
 /** The most data frames from a client on an open transfer that are logged one by one. */
 export const loggedStrayFrames = 10;
 
-/** Where a connection writes, and how it closes, so that its logic runs without a socket. */
 export interface ConnectionIo {
   write(bytes: Uint8Array, stream?: number): void;
   discardStream?: ForwardCarrier["discardStream"];
@@ -95,7 +87,6 @@ export interface ConnectionIo {
   destroy(): void;
 }
 
-/** The timers a connection uses, so that tests can give a fake clock. */
 export interface Clock {
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
@@ -108,11 +99,9 @@ export const systemClock: Clock = {
 
 export interface ConnectionOptions {
   io: ConnectionIo;
-  /** The program and its version, for the hello. */
   app: { name: string; version: string };
   log: (line: string) => void;
   clock?: Clock;
-  /** The method handlers, built on the running server's parts. */
   handlers: Handlers;
   /**
    * Called with every error that a method or the handling of a message throws, before the
@@ -122,10 +111,6 @@ export interface ConnectionOptions {
   escalate?: (error: unknown) => void;
 }
 
-/**
- * The server's side of one connection, apart from the socket: the hello, the method table and
- * the rules for what a client sends. It is fed the bytes that arrive and writes through `io`.
- */
 export class ServerConnection {
   #io: ConnectionIo;
   #log: (line: string) => void;
@@ -145,7 +130,6 @@ export class ServerConnection {
   #handlers: Handlers;
   #disconnect?: () => void;
   #escalate: (error: unknown) => void;
-  /** The connection's subscription to each stream. */
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
   #transfers = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   #strayFrames = 0;
@@ -179,7 +163,6 @@ export class ServerConnection {
     };
   }
 
-  /** Waiting for the client's hello, open after it, or closed. */
   get state(): "new" | "hello" | "open" | "closed" {
     return this.#state;
   }
@@ -189,7 +172,6 @@ export class ServerConnection {
     return this.#features;
   }
 
-  /** The streams this connection is subscribed to. */
   get subscriptions(): readonly string[] {
     return [...this.#subscriptions.keys()];
   }
@@ -272,7 +254,6 @@ export class ServerConnection {
     this.#closed();
   }
 
-  // A method, so that the state is read again after a message was handled.
   #isClosed(): boolean {
     return this.#state === "closed";
   }
@@ -363,7 +344,6 @@ export class ServerConnection {
         message: `Invalid params for ${method} at ${describeIssue(params.error, "params")}`,
       });
     }
-    // The subscriptions this call starts. They are ended if its reply cannot be sent.
     const started: { stream: string; entry: { unsubscribe: () => void } }[] = [];
     const afterReply: (() => void)[] = [];
     const abandon = () => {
@@ -395,7 +375,6 @@ export class ServerConnection {
           browserFailure(error instanceof MethodError ? error.code : undefined),
         );
       }
-      // A refusal is the method's answer, not a failure of the server.
       if (error instanceof MethodError) {
         return this.#replyError(id, { code: error.code, message: error.message });
       }
@@ -450,8 +429,6 @@ export class ServerConnection {
     try {
       bytes = encodeMessage({ type: "reply", id, result: result as Record<string, unknown> });
     } catch (error) {
-      // A result over the frame limit gets too_large. Any other that cannot be encoded is a
-      // failed method.
       return error instanceof RangeError ? tooLarge() : failed();
     }
     if (!this.#write(bytes)) return;
@@ -479,7 +456,6 @@ export class ServerConnection {
     earlier?.unsubscribe();
   }
 
-  /** Ends a subscription, if it is still the connection's subscription to its stream. */
   #unsubscribe(stream: string, entry: { unsubscribe: () => void }): void {
     if (this.#subscriptions.get(stream) !== entry) return;
     this.#subscriptions.delete(stream);
@@ -509,14 +485,12 @@ export class ServerConnection {
     this.#closeWithBye(byeReason.protocolError, `The server could not read the client: ${problem}`);
   }
 
-  /** The peer's app and protocol for a log line, quoted so that they cannot forge a line. */
   #peerText(): string {
     const peer = this.#peer;
     if (!peer) return "";
     return `; the client is ${quote(peer.app.name)} version ${quote(peer.app.version)} on protocol ${peer.protocol}`;
   }
 
-  /** Encodes and writes a message. A message that cannot be sent ends this connection only. */
   #send(message: Message): boolean {
     let bytes: Uint8Array;
     try {
@@ -537,13 +511,11 @@ export class ServerConnection {
       this.#fail("writing to the client failed");
       return false;
     }
-    // Writing may have cut this connection, when the output of every connection passed its limit.
     if (this.#failed) return false;
     const unsent = this.#io.unsentBytes();
     if (unsent > maxHeldOutputBytes) {
       this.#fail(
         `its unsent output of ${unsent} bytes passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
-        // Cut at once, without a bye: the client does not read what it is sent.
         true,
       );
       return false;
@@ -551,7 +523,6 @@ export class ServerConnection {
     return true;
   }
 
-  /** Ends the connection after a failure of its own, and logs one line. */
   #fail(problem: string, cut = false): void {
     if (this.#failed) return;
     this.#failed = true;
@@ -560,9 +531,7 @@ export class ServerConnection {
     try {
       if (cut) this.#io.destroy();
       else this.#io.close();
-    } catch {
-      // The connection is gone either way.
-    }
+    } catch {}
   }
 
   #closeWithBye(reason: string, message: string): void {
@@ -575,9 +544,7 @@ export class ServerConnection {
     this.#closed();
     try {
       this.#io.close();
-    } catch {
-      // The connection is gone either way.
-    }
+    } catch {}
   }
 
   #closed(): void {

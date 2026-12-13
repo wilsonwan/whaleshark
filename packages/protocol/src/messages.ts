@@ -1,17 +1,12 @@
 import { z } from "zod";
 import { encodeFrame, frameKind, maxFrameLength } from "./frame.ts";
 
-/**
- * A JSON object: never an array, null or a bare value. `params`, `result`, `data` and `error` are
- * always objects, so that fields can be added to them later. Its fields are not read here: the
- * schema of the method or event they belong to reads them.
- */
+/** A JSON object: never an array, null or a bare value. */
 export const jsonObject = z.custom<Record<string, unknown>>(
   (value) => typeof value === "object" && value !== null && !Array.isArray(value),
   { message: "expected an object" },
 );
 
-/** The number of characters in a string, counted as Unicode code points. */
 function characters(text: string): number {
   let count = 0;
   for (const _ of text) count++;
@@ -31,7 +26,6 @@ export function safeCount() {
   return z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 }
 
-/** A request id: an integer from 0 to 2^53 - 1, chosen by the client. */
 const requestId = safeCount();
 
 /** The most feature flags a hello may announce, and the longest name of one. */
@@ -50,7 +44,6 @@ export const namePattern = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*$/;
 
 export const helloSchema = z.object({
   type: z.literal("hello"),
-  /** The protocol major version. */
   protocol: z.int(),
   features: z.array(boundedText(maxFeatureNameLength)).max(maxFeatures),
   app: z.object({
@@ -102,7 +95,7 @@ export type Bye = z.output<typeof byeSchema>;
 export type Message = Hello | Request | Reply | Event | Bye;
 export type MessageType = Message["type"];
 
-/** The schema of each message type. A message of any other type is ignored. */
+/** A message of any other type is ignored. */
 export const messageSchemas = {
   hello: helloSchema,
   request: requestSchema,
@@ -111,14 +104,11 @@ export const messageSchemas = {
   bye: byeSchema,
 } as const;
 
-/** The error codes of this version. The set is open: a reader treats any other code as a failure. */
+/** The set is open: a reader treats any other code as a failure. */
 export const errorCode = {
   setupBusy: "setup_busy",
-  /** The method is not in the server's method table. */
   unknownMethod: "unknown_method",
-  /** The params do not match the method's schema. */
   invalidParams: "invalid_params",
-  /** The method failed in the server. */
   internal: "internal",
   /** The reply would not fit in one frame. */
   tooLarge: "too_large",
@@ -137,7 +127,6 @@ export const errorCode = {
   notAllowed: "not_allowed",
   /** A project already has this folder's real path. */
   alreadyAdded: "already_added",
-  /** The server already holds its most projects. */
   tooManyProjects: "too_many_projects",
   invalidUrl: "invalid_url",
   alreadyExists: "already_exists",
@@ -148,7 +137,6 @@ export const errorCode = {
   timedOut: "timed_out",
   browserUnavailable: "browser_unavailable",
   browserNotShared: "browser_not_shared",
-  /** No agent this server offers has the agent's id. */
   unknownAgent: "unknown_agent",
   /** The agent cannot start a session now: it is missing, outdated, signed out or not checked. */
   agentUnavailable: "agent_unavailable",
@@ -159,7 +147,6 @@ export const errorCode = {
   modeUnavailable: "mode_unavailable",
   /** The model or level is not in the agent's list, or the agent refused the switch. */
   modelUnavailable: "model_unavailable",
-  /** The server already holds its most sessions. */
   tooManySessions: "too_many_sessions",
   /** Pinning or snoozing an archived session. */
   sessionArchived: "session_archived",
@@ -179,7 +166,6 @@ export const errorCode = {
   notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */
   gitUnavailable: "git_unavailable",
-  /** The folder is not inside a Git working tree. */
   notARepository: "not_a_repository",
   /** The server already holds its most waiting Git commands. */
   gitBusy: "git_busy",
@@ -198,7 +184,6 @@ export const errorCode = {
   noRemote: "no_remote",
   /** A Git hook stopped a commit or a push. */
   hookFailed: "hook_failed",
-  /** Git could not sign a commit. */
   signingFailed: "signing_failed",
   /** A pull could not fast-forward because the branch and its upstream diverged. */
   diverged: "diverged",
@@ -245,7 +230,6 @@ export const errorCode = {
   fetchFailed: "fetch_failed",
   /** A new branch's given name is not valid as Git checks it. */
   invalidBranch: "invalid_branch",
-  /** A new branch's name is already taken. */
   branchExists: "branch_exists",
   /** No terminal host could be started or reached. */
   terminalsUnavailable: "terminals_unavailable",
@@ -272,7 +256,7 @@ export const errorCode = {
   busy: "busy",
 } as const;
 
-/** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */
+/** The set is open: a reader treats any other as a closing. */
 export const byeReason = {
   /** The peer's protocol major version differs from this side's. */
   incompatible: "incompatible",
@@ -282,11 +266,9 @@ export const byeReason = {
   helloTimeout: "hello_timeout",
   /** The server already has its maximum number of connections. */
   busy: "busy",
-  /** The server is stopping. */
   stopping: "stopping",
 } as const;
 
-/** The result of reading one message frame. */
 export type ParsedMessage =
   | { kind: "message"; message: Message }
   /** A message of a type this version does not know. It is ignored. */

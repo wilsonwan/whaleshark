@@ -13,7 +13,6 @@ import type { SessionClock } from "./timeline.ts";
 
 export const listModelsMs = 30_000;
 export const modelsCacheMs = 10 * 60_000;
-/** How many dropped models of one listing are logged one by one. */
 export const loggedModelDrops = 10;
 
 export const listingFailedText =
@@ -34,8 +33,8 @@ interface Held {
 }
 
 /**
- * The models each agent offers. One listing of an agent runs at a time, a listing that succeeded
- * is kept for 10 minutes, and one that failed or passed 30 seconds is not kept.
+ * One listing of an agent runs at a time, a listing that succeeded is kept for 10 minutes, and
+ * one that failed or passed 30 seconds is not kept.
  */
 export class AgentModels {
   #options: AgentModelsOptions;

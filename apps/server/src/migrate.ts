@@ -16,7 +16,6 @@ export interface MigrateOptions {
   /** The migrations to apply: every one after the database's version, in order. */
   pending: readonly Migration[];
   from: number;
-  /** Words for the log and messages about the backup kept for this start, if one was taken. */
   backupNote: string;
 }
 
@@ -49,7 +48,6 @@ export function runMigrations({ db, path, pending, from, backupNote }: MigrateOp
         const returned: unknown = migration.run(db);
         if (isThenable(returned)) {
           escaped = true;
-          // Whatever it does later fails on the closed database, and is not reported again.
           returned.then(undefined, () => {});
           throw new Error(
             "it returned a promise, so part of its work would run after the transaction: a migration body finishes its work before it returns",
@@ -76,7 +74,6 @@ export function runMigrations({ db, path, pending, from, backupNote }: MigrateOp
         last: to,
         backupNote,
       });
-      // A body that went on in the background must not reach the database after the rollback.
       if (escaped) db.close();
       throw failure;
     }

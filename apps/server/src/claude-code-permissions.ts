@@ -41,9 +41,9 @@ export function settingSourcesFor(trusted: boolean): SettingSource[] {
 }
 
 /**
- * The options that fix a session's mode and who answers its prompts. It always allows
- * `bypassPermissions`, because a later switch to it is refused otherwise, and it always sends calls
- * to the host that auto mode's own check could not run, which is inert in the other modes.
+ * It always allows `bypassPermissions`, because a later switch to it is refused otherwise, and
+ * it always sends calls to the host that auto mode's own check could not run, which is inert in
+ * the other modes.
  */
 export function permissionOptions(
   mode: PermissionMode,
@@ -92,9 +92,9 @@ const noLabel = "(no label)";
 const maxSuggestions = 32;
 
 /**
- * The permission updates that are handed back. Claude Code applies a `setMode` update it is given,
- * so the session's mode would change behind the server's back: every type but that one is listed,
- * and a type the SDK adds later is dropped.
+ * Claude Code applies a `setMode` update it is given, so the session's mode would change behind
+ * the server's back: every type but that one is listed, and a type the SDK adds later is
+ * dropped.
  */
 const handedBackTypes: ReadonlySet<string> = new Set([
   "addRules",

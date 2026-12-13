@@ -1,20 +1,16 @@
 import { getSystemErrorMessage } from "node:util";
 
-/** The exit codes of the server's commands. */
 export const exitCode = {
-  /** Stopped cleanly after a signal. */
   stopped: 0,
   /** An unexpected error, or the socket was removed or replaced while running. */
   failed: 1,
   usage: 2,
-  /** Another server holds the lock for the data folder. */
   locked: 3,
   /**
    * The data folder, the socket path, the database files or the backups folder cannot be used, or
    * a backup could not be written or checked.
    */
   unusable: 4,
-  /** The database was written by a newer server. */
   newer: 5,
   /** A migration failed. The database is left at the version it had. */
   migrationFailed: 6,
@@ -28,7 +24,6 @@ export const exitCode = {
   noBackup: 10,
 } as const;
 
-/** A failure that ends the process with a given exit code and a message for the log. */
 export class ExitError extends Error {
   exitCode: number;
 

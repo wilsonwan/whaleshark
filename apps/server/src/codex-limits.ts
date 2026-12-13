@@ -187,7 +187,6 @@ export class CodexLimits {
     const latest = this.#sink.latestLimits?.();
     const windows = new Map(latest?.windows.map((window) => [window.id, window]));
     for (const [id, { window, published }] of this.#pending) {
-      // PlanLimits replaces a published window on a fresh read or another session's update.
       if (windows.get(id) === published) windows.set(id, fill(window, published));
     }
     const reading = normaliseLimits(

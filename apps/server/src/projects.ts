@@ -18,10 +18,6 @@ import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 
-/**
- * The most projects the production server holds. It keeps the directory's snapshot far below the
- * frame limit. Only a test entry gives the start code another limit.
- */
 export const maxProjects = 1000;
 
 /** The name a project gets when nothing is left of its folder's name. */
@@ -49,7 +45,6 @@ export interface ProjectsOptions {
   db: DatabaseSync;
   directory: Directory;
   log: (line: string) => void;
-  /** The most projects this server holds. */
   limit: number;
   defaultTrust: () => ProjectTrust;
 }
@@ -57,9 +52,8 @@ export interface ProjectsOptions {
 export type StoredProject = Project & { trust: ProjectTrust };
 
 /**
- * The projects: folders on this machine, added by the user, stored in the database and put in the
- * directory. Every change is one transaction, and the directory changes only after it committed.
- * Everything here is synchronous, so two requests never interleave inside a change.
+ * Every change is one transaction, and the directory changes only after it committed. Everything
+ * here is synchronous, so two requests never interleave inside a change.
  */
 export class Projects {
   #options: ProjectsOptions;
@@ -70,7 +64,6 @@ export class Projects {
     this.#options = options;
   }
 
-  /** The number of projects. */
   get size(): number {
     return this.#byId.size;
   }
@@ -99,17 +92,14 @@ export class Projects {
     );
   }
 
-  /** The project with this id. */
   get(id: string): StoredProject | undefined {
     return this.#byId.get(id);
   }
 
-  /** The project whose path is this real path. */
   at(realPath: string): StoredProject | undefined {
     return this.#byPath.get(realPath);
   }
 
-  /** The real paths of every project's folder. */
   paths(): IterableIterator<string> {
     return this.#byPath.keys();
   }
@@ -250,7 +240,6 @@ export class Projects {
     return true;
   }
 
-  /** Runs a change in one transaction. When it or its commit fails, nothing is kept. */
   #transaction(change: (db: DatabaseSync) => void): void {
     const { db } = this.#options;
     db.exec("BEGIN IMMEDIATE");
@@ -260,9 +249,7 @@ export class Projects {
     } catch (error) {
       try {
         if (db.isTransaction) db.exec("ROLLBACK");
-      } catch {
-        // The error that ended the change is the one to report.
-      }
+      } catch {}
       throw error;
     }
   }

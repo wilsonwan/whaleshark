@@ -53,7 +53,6 @@ interface ReadItem {
   unreadablePart?: string;
 }
 
-/** Undefined on a schema mismatch. */
 type ItemReader = (
   item: Fields,
   phase: ItemPhase,
@@ -220,7 +219,6 @@ export class CodexMapping {
   }
 
   setModel(model: string): void {
-    // An applied switch affects subsequent captures, never an already streaming step.
     const streaming = [...this.#open.values()].some(
       (item) => item.type === "agentMessage" || item.type === "reasoning",
     );

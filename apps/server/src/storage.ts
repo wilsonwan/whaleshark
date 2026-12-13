@@ -34,11 +34,9 @@ export interface StorageOptions {
   dataDir: string;
   uid: number;
   migrations: readonly Migration[];
-  /** Whether a stop signal has arrived. */
   stopRequested: () => boolean;
 }
 
-/** The open database, and whether a stop signal ended the start before it was ready. */
 export interface Storage {
   db: DatabaseSync;
   path: string;
@@ -47,7 +45,6 @@ export interface Storage {
   stopped: boolean;
 }
 
-/** Where the database is, for a message about a damaged database while the server runs. */
 let current: { path: string; backupsFolder: string } | undefined;
 
 /**
@@ -126,8 +123,6 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
     const stopped = await bringUpToDate({ ...options, db, path, backupsFolder, info });
     return { ...storage, stopped };
   } catch (error) {
-    // The database is ours and was left at its old version: closing it leaves it tidy. A damaged
-    // one is left as it is.
     const damaged =
       isDamageError(error) || (error instanceof ExitError && error.exitCode === exitCode.damaged);
     if (!damaged) closeQuietly(db);
@@ -135,10 +130,6 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
   }
 }
 
-/**
- * Backs up a database that is behind, unless it is new, and runs the pending migrations. Returns
- * true when a stop signal ended the start before the migrations ran.
- */
 async function bringUpToDate(
   options: StorageOptions & {
     db: DatabaseSync;
@@ -230,7 +221,5 @@ function openFailure(
 function closeQuietly(db: DatabaseSync): void {
   try {
     db.close();
-  } catch {
-    // The server is exiting with the reason it refused the database.
-  }
+  } catch {}
 }

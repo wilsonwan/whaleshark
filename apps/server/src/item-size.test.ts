@@ -14,7 +14,6 @@ import { manyChanges } from "./test-adapters.ts";
 
 const mib = 1024 * 1024;
 
-/** Text of `length` code points made of one character. */
 const text = (character: string, length: number) => character.repeat(length);
 
 function agent(body: string, streaming = true): ItemContent {
@@ -30,7 +29,6 @@ function command(output: string | null): ItemContent {
   };
 }
 
-/** Every fitted content is valid and within the budget. */
 function checkFits(content: ItemContent): void {
   expect(itemContentSchema.safeParse(content).success).toBe(true);
   expect(jsonBytes(content)).toBeLessThanOrEqual(maxContentBytes);
@@ -165,7 +163,6 @@ describe("output", () => {
       throw new Error("expected a command");
     expect(fitted.tool.outputTruncated).toBe(true);
     expect(output.endsWith(fitted.tool.output ?? "")).toBe(true);
-    // Only a little room is left unused.
     expect(jsonBytes(fitted)).toBeGreaterThan(maxContentBytes - 16);
   });
 
@@ -234,21 +231,18 @@ describe("edits", () => {
     });
 
   test("lines are dropped from the end, change by change from the last, and counted", () => {
-    // Three changes of about 800 KB each: the last two lose lines, the first keeps all of them.
     const content = edit([change("a.ts", 10_000), change("b.ts", 10_000), change("c.ts", 10_000)]);
     const fitted = fitContent(content).content;
     checkFits(fitted);
     if (fitted.kind !== "tool" || fitted.tool.kind !== "edit") throw new Error("expected an edit");
     const [a, b, c] = fitted.tool.changes;
     expect(fitted.tool.changesOmitted).toBe(0);
-    // The last change lost every line, and its hunks.
     expect(c?.linesOmitted).toBe(10_000);
     expect(c?.hunks).toEqual([]);
     expect(b?.linesOmitted).toBeGreaterThan(0);
     expect(a?.linesOmitted).toBe(0);
     const kept = (b?.hunks ?? []).reduce((sum, hunk) => sum + hunk.lines.length, 0);
     expect(kept + (b?.linesOmitted ?? 0)).toBe(10_000);
-    // The lines kept are the first ones.
     expect(b?.hunks?.[0]?.lines[0]?.text).toBe(`b.ts line 0: ${text("x", 60)}`);
   });
 
@@ -279,7 +273,6 @@ describe("edits", () => {
     const { changes, changesOmitted } = fitted.tool;
     expect(changes.length + changesOmitted).toBe(70_000);
     expect(changesOmitted).toBeGreaterThan(0);
-    // Every change lost its lines, and one more change would not fit.
     expect(changes.every((each) => each.hunks?.length === 0 && each.linesOmitted === 4)).toBe(true);
     const next = { ...changes[0], path: `src/module-${changes.length}/index.ts` };
     const longer = {

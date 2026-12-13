@@ -3,12 +3,6 @@ import { maxErrorLength, type EngineRequest } from "./engine-messages.ts";
 import type { FakeScript } from "./fake-backend.ts";
 import { messageText } from "./message-text.ts";
 
-/*
-  The speech engine's program, started by `ChildEngine`. Its arguments are `real`, or `fake` and
-  the script as JSON. It sends one `ready` message once its backend is set up and one reply to
-  each request but `close`, and it exits on `close` or when its channel to the server closes.
-*/
-
 const [kind, scriptJson] = process.argv.slice(2);
 
 function send(message: object): void {

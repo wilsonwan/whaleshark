@@ -30,9 +30,9 @@ interface Held {
 }
 
 /**
- * Runs the adapters' checks. One check of an agent runs at a time, its result is kept for
- * `cacheMs`, and a check that passes 10 seconds is aborted and read as `unknown`. A check that
- * throws is read as `unknown` too. Every text it gives is cut to the protocol's limit.
+ * One check of an agent runs at a time, its result is kept for `cacheMs`, and a check that
+ * passes 10 seconds is aborted and read as `unknown`. A check that throws is read as `unknown`
+ * too. Every text it gives is cut to the protocol's limit.
  */
 export class AgentChecks {
   #options: AgentChecksOptions;

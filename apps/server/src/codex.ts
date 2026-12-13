@@ -94,7 +94,6 @@ export function tooOldText(found: string, minimum: string): string {
 }
 
 export { initializeTimeoutMs, requestTimeoutMs } from "./codex-models.ts";
-/** Under the server's 10 seconds for a check, so that a slow one still names what it waited for. */
 export const checkTimeoutMs = 9_000;
 
 /** Codex 0.177.1 answers `thread/resume` with this text and the id when it has no such thread. */

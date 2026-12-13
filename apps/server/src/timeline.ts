@@ -5,7 +5,6 @@ import type { ReportedContent } from "./adapter.ts";
 import { fitContent, jsonBytes, jsonTextBytes, keepEnd, maxContentBytes } from "./item-size.ts";
 import { inTransaction, type SessionStore, type StoredItem } from "./session-store.ts";
 
-/** The clock a timeline and its session use, so that tests can give a fake one. */
 export interface SessionClock {
   now(): number;
   setTimeout(callback: () => void, ms: number): unknown;
@@ -44,7 +43,6 @@ export function userContent(
   };
 }
 
-/** Whether an item is still streaming or running, so that it can change. */
 export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
   if (content.kind === "tool" || content.kind === "subagent") return content.status === "running";
@@ -73,36 +71,26 @@ export function closed(content: ItemContent, duration: number | null): ItemConte
   return content;
 }
 
-/** An item of the turn, in memory, while it can still change or has a version to write. */
 interface Entry {
   id: string;
   key: string | undefined;
-  /** Its `seq`, once its first version is written. */
   seq: number | undefined;
   time: number;
   content: ItemContent;
-  /** The bytes of its content as JSON: exact after each write, kept up to date on appends. */
   size: number;
   open: boolean;
-  /**
-   * For a message or thinking that goes on from earlier items: the length of the text those items
-   * hold, which the adapter's whole text starts with.
-   */
   textBefore: number;
   lastWritten: number | undefined;
   pending: boolean;
-  /** The bytes this entry counts in the waiting versions that a batch writes at once. */
   waiting: number;
 }
 
-/** What a key names once its item has stopped streaming or running and has been written. */
 const finished = Symbol("finished");
 
 export interface TimelineOptions {
   sessionId: string;
   store: SessionStore;
   clock: SessionClock;
-  /** The session's sequence number. */
   seq: number;
   /** Stores the session's sequence number. Called inside each transaction the timeline runs. */
   save: (seq: number) => void;
@@ -131,7 +119,6 @@ export interface TimelineOptions {
   withhold?: (content: ItemContent) => ItemContent;
 }
 
-/** A batch of versions, committed together. */
 export interface CommittedBatch {
   /** The session's `seq` before the batch. */
   previous: number;
@@ -142,29 +129,22 @@ export interface CommittedBatch {
 }
 
 /**
- * The server's side of one session's timeline: it turns what an adapter reports into versions of
- * items, gives them their `seq` and `rev`, keeps each version within the size rules and commits
- * them in batches. Every version is committed before any client can read it, and each committed
- * batch is published after its commit, by the caller that ran the transaction.
+ * Every version is committed before any client can read it, and each committed batch is
+ * published after its commit, by the caller that ran the transaction.
  */
 export class Timeline {
   #options: TimelineOptions;
   #seq: number;
-  /** The items of the running turn, by the adapter's key. */
   #keys = new Map<string, Entry | typeof finished>();
   #subagents = new Map<string, Entry>();
   #omission?: { id: string; seq: number; time: number; count: number };
   #childRuns = new Set<string>();
-  /** The items with a version to write, in the order of their first report since the last write. */
   #pending = new Set<Entry>();
   #waitingBytes = 0;
   #timer: unknown;
   #timerAt = 0;
-  /** The `seq` of the last batch published. */
   #published: number;
-  /** The versions written since the last batch was published or discarded, in `rev` order. */
   #unpublished: StoredItem[] = [];
-  /** Whether a transaction failed, and was escalated. */
   #failed = false;
 
   constructor(options: TimelineOptions) {
@@ -295,7 +275,6 @@ export class Timeline {
       content = this.#scrubbed({ ...content, tool: { ...content.tool, output, outputTruncated } });
     }
     if ((content.kind === "agent" || content.kind === "thinking") && entry.textBefore > 0) {
-      // The text before went to earlier items, which are finished.
       if (content.text.length < entry.textBefore) return "a change that takes back finished text";
       content = { ...content, text: content.text.slice(entry.textBefore) };
     }
@@ -393,7 +372,6 @@ export class Timeline {
       const output = (tool.output ?? "") + text;
       entry.content = { ...content, tool: { ...tool, output } };
       if (entry.size > 2 * maxContentBytes) {
-        // The oldest part goes now, so that what is held stays bounded however fast it grows.
         const scrubbed = this.#scrubbed(entry.content) as typeof content;
         const scrubbedTool = scrubbed.tool as typeof tool;
         const whole = scrubbedTool.output ?? "";
@@ -515,7 +493,6 @@ export class Timeline {
     return this.#options.scrub?.(content) ?? content;
   }
 
-  /** A tool call that left `running` without a duration gets one, from when it was added. */
   #withDuration(content: ItemContent, added: number, now: number): ItemContent {
     if (content.kind !== "tool" || content.status === "running" || content.duration !== null) {
       return content;
@@ -523,13 +500,11 @@ export class Timeline {
     return { ...content, duration: Math.max(now - added, 0) };
   }
 
-  /** Puts an entry in the batch, and commits at once when what waits passes its bounds. */
   #mark(entry: Entry, now: number, pressure = true): void {
     if (!entry.pending) {
       entry.pending = true;
       this.#pending.add(entry);
     }
-    // What a write takes at once: a new item, or one that has stopped changing.
     const waiting = entry.seq === undefined || !entry.open ? entry.size : 0;
     this.#waitingBytes += waiting - entry.waiting;
     entry.waiting = waiting;
@@ -544,11 +519,6 @@ export class Timeline {
     this.#scheduleAt(now + batchMs);
   }
 
-  /**
-   * Fits the waiting versions and gives them their `seq` and `rev`, in the order of their first
-   * report. Unless `all` is set, a large item that had a version within the last second is held
-   * back, except for the version that ends it.
-   */
   #plan(now: number, all: boolean): StoredItem[] {
     const versions: StoredItem[] = [];
     for (const entry of this.#pending) {
@@ -575,12 +545,10 @@ export class Timeline {
       let last = entry;
       let rest = fitted.rest;
       while (rest !== undefined) {
-        // The text goes on in a new item of the same kind, author and model.
         const original = last.content as Extract<ItemContent, { kind: "agent" | "thinking" }>;
         const next = this.#entry(entry.key, { ...original, text: rest, streaming: true }, now);
         next.textBefore = last.textBefore + original.text.length;
         const part = fitContent(next.content);
-        // The last part keeps the streaming of the version it came from.
         next.content = {
           ...(part.content as typeof original),
           streaming: part.rest === undefined && streaming,
@@ -598,11 +566,6 @@ export class Timeline {
     return versions;
   }
 
-  /**
-   * The next version of an entry: a new `rev`, and a `seq` for its first version. Every version
-   * that is stored passes here, and is fitted to the size rules here, whatever its kind. A message
-   * or thinking was already split by `#plan`, so fitting it again only checks it.
-   */
   #version(entry: Entry, now: number): StoredItem {
     entry.content = fitContent(this.#scrubbed(entry.content)).content;
     entry.open = isOpen(entry.content);
@@ -638,7 +601,6 @@ export class Timeline {
     this.#options.save(this.#seq);
   }
 
-  /** Hands the versions written since the last batch to the subscribers, as one batch. */
   #publish(): void {
     const versions = this.#unpublished;
     if (versions.length === 0) return;
@@ -648,7 +610,6 @@ export class Timeline {
     this.#options.publish?.({ previous, seq: this.#seq, versions });
   }
 
-  /** Sets the timer for what is still waiting: a held-back large item, or nothing. */
   #schedule(now: number): void {
     let at: number | undefined;
     for (const entry of this.#pending) {
@@ -670,7 +631,6 @@ export class Timeline {
         try {
           this.flush();
         } catch (error) {
-          // A failed transaction was escalated already.
           if (!this.#failed) this.#options.fail(error);
         }
       },

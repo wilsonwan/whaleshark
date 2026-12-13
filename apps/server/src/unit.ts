@@ -1,7 +1,6 @@
 /** The name of the user unit. One is installed per user, and it serves the default data folder. */
 export const unitName = "whaleshark-server.service";
 
-/** The tag of the server's lines in the journal. */
 export const journalTag = "whaleshark-server";
 
 /**

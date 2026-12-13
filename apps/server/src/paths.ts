@@ -39,8 +39,6 @@ export function socketPathFor(dataDir: string): string {
   let real = dataDir;
   try {
     real = realpathSync(dataDir);
-  } catch {
-    // A folder that does not exist yet has no other spelling.
-  }
+  } catch {}
   return join(real, socketFileName);
 }

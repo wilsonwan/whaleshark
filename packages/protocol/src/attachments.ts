@@ -8,13 +8,10 @@ const mebibyte = 1024 * 1024;
 export const maxImageBytes = 5 * mebibyte;
 /** The largest file a message carries. */
 export const maxFileBytes = 20 * mebibyte;
-/** The most attachments on one message. */
 export const maxMessageAttachments = 10;
 /** The most bytes of every attachment on one message together. */
 export const maxMessageAttachmentBytes = 50 * mebibyte;
-/** The most uploads open at once on one connection. */
 export const maxConnectionUploads = 4;
-/** The most uploads open at once on the server. */
 export const maxServerUploads = 16;
 /** How long an upload has to send all its bytes, from the moment its request arrives. */
 export const uploadTimeLimitMs = 10 * 60_000;
@@ -43,8 +40,8 @@ export const imageMediaTypes = ["image/png", "image/jpeg", "image/gif", "image/w
 export type ImageMediaType = (typeof imageMediaTypes)[number];
 
 /**
- * A stored attachment. Its kind and media type come from its bytes, never from its name. `name`
- * is for people and for the agent, with each `/`, NUL and other control character replaced by `_`.
+ * Its kind and media type come from its bytes, never from its name. `name` is for people and for
+ * the agent, with each `/`, NUL and other control character replaced by `_`.
  */
 export const attachmentSchema = z.object({
   /** Made by the server, unique on its machine. */

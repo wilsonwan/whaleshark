@@ -23,10 +23,6 @@ import { Directory } from "./directory.ts";
 import { setupHandlers } from "./test-connection.ts";
 import { clientHello, ping } from "./test-support.ts";
 
-/**
- * A socket that records its writes and holds them all as unsent until the test sends them. Each
- * output has its own held output unless one is given.
- */
 function fakeSocket(held = new HeldOutput()) {
   const writes: Buffer[] = [];
   const written: Uint8Array[] = [];
@@ -47,7 +43,6 @@ function fakeSocket(held = new HeldOutput()) {
       socket.paused = true;
     },
   };
-  /** Sends everything written so far, as the socket would once the client read it. */
   const send = () => {
     socket.writableLength = 0;
     for (const callback of callbacks.splice(0)) callback();
@@ -62,7 +57,6 @@ function fakeSocket(held = new HeldOutput()) {
   };
 }
 
-/** Lets the turn of the event loop end, so that joined writes go out. */
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("output", () => {
@@ -162,7 +156,6 @@ describe("held output", () => {
     output.write(Buffer.from("two"));
     expect(held.bytes).toBe(7);
     await nextTurn();
-    // Joined into one piece, still waiting in the socket.
     expect(held.bytes).toBe(7);
     send();
     expect(held.bytes).toBe(0);
@@ -197,7 +190,6 @@ describe("held output", () => {
     expect(held.bytes).toBe(2 * outputChunkBytes);
     first?.output.discard();
     expect(held.bytes).toBe(outputChunkBytes);
-    // The socket's callback after the cut changes nothing.
     first?.send();
     expect(held.bytes).toBe(outputChunkBytes);
     second?.output.discard();
@@ -258,10 +250,6 @@ describe("held output", () => {
   });
 });
 
-/**
- * A socket for a pool: whatever the pool writes waits in it until the test sends it, and it never
- * drains on its own. The test's client side reads what was sent.
- */
 class PoolSocket extends EventEmitter {
   destroyed = false;
   writableLength = 0;
@@ -294,7 +282,6 @@ class PoolSocket extends EventEmitter {
     return false;
   }
 
-  /** The client reads everything: the socket's buffer empties, and it drains. */
   send(): void {
     this.complete();
     this.drain();
@@ -310,7 +297,6 @@ class PoolSocket extends EventEmitter {
     this.emit("drain");
   }
 
-  /** The client sends bytes to the server. */
   receive(bytes: Uint8Array): void {
     this.emit("data", Buffer.from(bytes));
   }
@@ -327,7 +313,6 @@ class PoolSocket extends EventEmitter {
 }
 
 describe("the pool's total", () => {
-  /** Lets the pool write what waits, and the sockets close that were cut. */
   const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
   function setupPool(maxHeldBytes?: number) {
@@ -339,7 +324,6 @@ describe("the pool's total", () => {
       handlers: setupHandlers({ directory }),
       ...(maxHeldBytes === undefined ? {} : { maxHeldBytes }),
     });
-    /** A client that has had its hello, with nothing left unsent. */
     const connect = async (features: string[] = []) => {
       const socket = new PoolSocket(features.includes("portForwardStreams"));
       pool.accept(socket as unknown as Socket);
@@ -408,8 +392,6 @@ describe("the pool's total", () => {
     const event = sockets[0]?.received.at(-1);
     expect(event).toMatchObject({ type: "event", name: "directory.changed" });
     const size = encodeMessage(event as Message).length;
-    // Two hundred connections wait for the event, past the limit if each counted it: it is held
-    // once, and no connection is cut.
     expect(200 * size).toBeGreaterThan(64 * 1024);
     expect(pool.heldBytes).toBe(size);
     expect(logs).toEqual([]);
@@ -482,7 +464,6 @@ describe("the pool's total", () => {
     expect(logs).toEqual([
       `Closed a connection: its unsent output of ${300 * reply} bytes was the most, the next being ${100 * reply} bytes, when the output held for all connections, ${451 * reply} bytes, passed ${450 * reply} bytes; the client is "test-client" version "1.0.0" on protocol 1`,
     ]);
-    // Its share went at once, and the others still hold theirs.
     expect(pool.heldBytes).toBe(200 * reply);
     await settle();
     expect(pool.heldBytes).toBe(200 * reply);

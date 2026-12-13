@@ -53,10 +53,6 @@ export async function clearStaleSocket(path: string, dataDir: string): Promise<v
   log(`Replaced the socket file ${path} left by a server that did not stop cleanly`);
 }
 
-/**
- * Tries to connect to a socket file: a server answers, the connection is refused because no
- * process listens, the file is gone, time runs out, or another error says why it failed.
- */
 function probeSocket(
   path: string,
   timeoutMs: number,
@@ -101,7 +97,6 @@ export function sameFile(a: FileIdentity | undefined, b: FileIdentity | undefine
   return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
-/** A listening socket and the identity of its file. */
 export interface Listener {
   server: Server;
   identity: FileIdentity;

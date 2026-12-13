@@ -15,7 +15,6 @@ import { concat, forEachSeed, Random } from "./test-random.ts";
 
 const text = new TextEncoder();
 
-/** Feeds pieces to a decoder and collects every frame, and the error if there is one. */
 function decode(pieces: readonly Uint8Array[], limit = maxFrameLength) {
   const decoder = new FrameDecoder(limit);
   const frames: Frame[] = [];
@@ -159,7 +158,6 @@ describe("random bytes", () => {
   test("10,000 random byte strings give frames or a stream error, never anything else", () => {
     forEachSeed(10_000, 100_000, (random) => {
       const junk = random.bytes(random.int(0, 400));
-      // Some streams start with a valid preamble and a valid frame, then go wrong.
       const stream =
         random.int(0, 2) === 0
           ? junk
@@ -174,7 +172,6 @@ describe("random bytes", () => {
       for (const frame of result.frames) {
         expect(frame.kind).toBeGreaterThanOrEqual(0);
         if (frame.kind === frameKind.message) {
-          // A message frame of random bytes parses or is invalid. Parsing never throws.
           expect(["message", "unknown_type", "invalid"]).toContain(parseMessage(frame.body).kind);
         }
       }

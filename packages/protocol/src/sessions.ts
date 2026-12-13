@@ -60,7 +60,6 @@ const noText = {
   message: "expected text that is not only white space, or an attachment",
 };
 
-/** A session as a method returns it: its id, and its data as in the directory. */
 export const sessionSchema = z.object({
   id: entityIdSchema,
   data: entityKinds.session.data,
@@ -69,9 +68,7 @@ export const sessionSchema = z.object({
 export type Session = z.output<typeof sessionSchema>;
 
 export const sessionsStartParamsSchema = z.object({
-  /** The id of the project to start the session in. */
   project: entityIdSchema,
-  /** The id of the agent to run. */
   agent: agentIdSchema,
   /** The mode to start in. The default mode, or the nearest the agent offers, when absent. */
   mode: permissionModeSchema.optional(),
@@ -87,7 +84,6 @@ export const sessionsStartParamsSchema = z.object({
 });
 
 export const sessionsStartResultSchema = z.object({
-  /** The new session. */
   session: sessionSchema,
   copied: copyResultSchema.optional(),
 });
@@ -144,7 +140,6 @@ export type Delivery = (typeof deliveries)[number];
 
 export const sessionsSendParamsSchema = z
   .object({
-    /** The session's id. */
     session: entityIdSchema,
     /** The user's message. Empty or only white space only when `attachments` holds an id. */
     text: attachedMessageTextSchema,
@@ -207,7 +202,6 @@ export const sessionsUnqueueParamsSchema = z.object({
 export const sessionsUnqueueResultSchema = z.object({});
 
 export const sessionsStopParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
 });
 
@@ -220,7 +214,6 @@ export const sessionsStopSubagentParamsSchema = z.object({
 export const sessionsStopSubagentResultSchema = z.object({});
 
 export const timelineFetchParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
   /** Only items whose `seq` is below this. The newest items when absent. */
   before: z.int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
@@ -229,7 +222,6 @@ export const timelineFetchParamsSchema = z.object({
 export const timelineFetchResultSchema = z.object({
   /** The newest items in the range, oldest first, each in its latest version. */
   items: z.array(timelineItemSchema),
-  /** Whether items before the first one exist. */
   older: z.boolean(),
 });
 
@@ -383,7 +375,6 @@ export const sessionsMarkUnreadParamsSchema = z.object({
 
 export const sessionsMarkUnreadResultSchema = z.object({});
 
-/** A session entity, as `sessions.archived` and `sessions.get` give it. */
 export const sessionEntitySchema = z.object({
   kind: z.literal("session"),
   id: entityIdSchema,
@@ -392,7 +383,6 @@ export const sessionEntitySchema = z.object({
   data: entityKinds.session.data,
 });
 
-/** The most sessions one page of `sessions.archived` holds. */
 export const maxArchivedPageSessions = 50;
 /** The longest query of `sessions.archived`, in characters, counted as code points. */
 export const maxArchivedQueryLength = 200;
@@ -428,7 +418,6 @@ export const sessionsArchivedResultSchema = z.object({
   next: archivedPlaceSchema.nullable(),
 });
 
-/** The most ids one `sessions.get` reads. */
 export const maxGetSessions = 100;
 
 export const sessionsGetParamsSchema = z.object({
@@ -442,6 +431,5 @@ export const sessionsGetParamsSchema = z.object({
 export const sessionsGetResultSchema = z.object({
   epoch: epochSchema,
   sessions: z.array(sessionEntitySchema).max(maxGetSessions),
-  /** The ids that name no session. */
   missing: z.array(entityIdSchema).max(maxGetSessions),
 });

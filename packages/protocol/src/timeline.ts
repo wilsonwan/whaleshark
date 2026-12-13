@@ -4,12 +4,6 @@ import { messageAttachmentsSchema } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
-/**
- * A session's timeline: the normalised items every client can draw. The README describes the
- * rules; this file holds their schemas. Field names and string values are binding, because the
- * Kotlin parser reads the same bytes.
- */
-
 import { maxItemBytes } from "./timeline-limits.ts";
 
 export { maxItemBytes };
@@ -27,7 +21,6 @@ export const diffLineSchema = z.object({
   text: z.string(),
 });
 
-/** A run of lines of a file change. */
 export const hunkSchema = z.object({
   /** The number of the hunk's first line in the old file. */
   oldStart: safeCount(),
@@ -73,10 +66,8 @@ export type DiffLine = z.output<typeof diffLineSchema>;
 export type Hunk = z.output<typeof hunkSchema>;
 export type FileChange = z.output<typeof fileChangeSchema>;
 
-/** Text that may have lost its oldest part: `outputTruncated` says so. */
 const output = { output: z.string().nullable(), outputTruncated: z.boolean() };
 
-/** The tool kinds: what a tool call did, with the fields of each kind. */
 export const toolSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("command"),
@@ -99,7 +90,6 @@ export const toolSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("search"),
     query: z.string(),
-    /** Where it searched, or null. */
     path: z.string().nullable(),
     results: safeCount().nullable(),
     ...output,
@@ -452,10 +442,6 @@ export type Subagent = z.output<typeof subagentSchema>;
 export const maxHandoverLength = 60_000;
 const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 
-/**
- * The item kinds: an item's content, without `id`, `seq`, `rev` and `time`. A later version adds
- * a kind, or a value such as a tool status, by growth.
- */
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -480,9 +466,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     ),
   z.object({
     kind: z.literal("agent"),
-    /** The agent's display name. */
     author: z.string(),
-    /** A model label, or null. */
     model: z.string().nullable(),
     text: z.string(),
     streaming: z.boolean(),
@@ -539,7 +523,6 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
 export type ItemContent = z.output<typeof itemContentSchema>;
 export type ItemKind = ItemContent["kind"];
 
-/** The fields every item has, whatever its kind. */
 export const itemEnvelopeSchema = z.object({
   id: itemIdSchema,
   /** The session's sequence number when the item was added. It places the item. */
@@ -552,7 +535,6 @@ export const itemEnvelopeSchema = z.object({
 
 export type ItemEnvelope = z.output<typeof itemEnvelopeSchema>;
 
-/** An item of a kind this version knows, whose fields match the schema of its kind. */
 export type KnownItem = ItemEnvelope & ItemContent;
 
 /**

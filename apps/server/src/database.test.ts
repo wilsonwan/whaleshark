@@ -29,7 +29,6 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-/** An error from `node:sqlite` with the given extended result code. */
 function sqliteError(errcode: number): Error {
   return Object.assign(new Error("test"), { code: "ERR_SQLITE_ERROR", errcode });
 }

@@ -11,9 +11,7 @@ export function hostLogger(path: string): (line: string) => void {
   let size = 0;
   try {
     size = statSync(path).size;
-  } catch {
-    // A new log.
-  }
+  } catch {}
   return (line) => {
     const bytes = Buffer.from(`${new Date().toISOString()} ${line}\n`);
     try {
@@ -25,9 +23,7 @@ export function hostLogger(path: string): (line: string) => void {
       }
       size += bytes.length;
       if (size > maxLogBytes) size = cut(path, size);
-    } catch {
-      // The host goes on without its log.
-    }
+    } catch {}
   };
 }
 

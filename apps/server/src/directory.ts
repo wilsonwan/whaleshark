@@ -24,7 +24,6 @@ export function newEpoch(): string {
   return randomBytes(16).toString("base64url");
 }
 
-/** The most archived sessions the directory holds. */
 export const maxDirectoryArchived = 2000;
 
 /** The most sessions a catch-up holds; past it the reply is a reset. */
@@ -52,7 +51,6 @@ export class Directory {
   readonly epoch: string;
   beforeSubscribe?: () => void;
   #seq = 0;
-  /** Each entity by its kind and id, in the order of their last change. */
   #entities = new Map<string, Entity>();
   #archived = new Set<string>();
   #forgotten = 0;
@@ -67,17 +65,14 @@ export class Directory {
     this.#observer = observer;
   }
 
-  /** The `seq` of the last change. */
   get seq(): number {
     return this.#seq;
   }
 
-  /** The number of subscriptions attached. */
   get subscribers(): number {
     return this.#listeners.size;
   }
 
-  /** The entity of a kind and id, if the directory has it. */
   get<K extends Entity["kind"]>(kind: K, id: string): Extract<Entity, { kind: K }> | undefined {
     return this.#entities.get(key(kind, id)) as Extract<Entity, { kind: K }> | undefined;
   }
@@ -91,7 +86,6 @@ export class Directory {
     const entity = { ...change, seq } as Entity;
     const name = key(entity.kind, entity.id);
     const previous = entity.kind === "session" ? this.get("session", entity.id) : undefined;
-    // Deleting first keeps the map in the order of the last change.
     this.#entities.delete(name);
     if (entity.kind === "schedule" && "removed" in entity.data) this.#forgotten = seq;
     else this.#entities.set(name, entity);

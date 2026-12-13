@@ -16,13 +16,11 @@ export const maxUnsentBytes = 1024 * 1024;
  */
 export const maxTotalHeldBytes = 256 * 1024 * 1024;
 
-/** How long a closing connection may take to send what is left before it is cut. */
 const closeGraceMs = 2000;
 
 export interface PoolOptions {
   app: { name: string; version: string };
   log: (line: string) => void;
-  /** The method handlers, given to every connection. */
   handlers: Handlers;
   /** Called with every error a connection's method or message handling throws. */
   escalate?: (error: unknown) => void;
@@ -33,13 +31,11 @@ export interface PoolOptions {
 /** The size of the pieces in which small messages are joined while they wait. */
 export const outputChunkBytes = 64 * 1024;
 
-/** Bytes the server holds for one or more connections, with how many hold them. */
 interface Piece {
   readonly bytes: Uint8Array;
   holders: number;
 }
 
-/** One connection's hold on a piece. Released once, whatever releases it. */
 interface Hold {
   readonly piece: Piece;
   released: boolean;
@@ -55,7 +51,6 @@ export class HeldOutput {
   #pieces = new WeakMap<Uint8Array, Piece>();
   #bytes = 0;
 
-  /** The bytes held. */
   get bytes(): number {
     return this.#bytes;
   }
@@ -83,23 +78,17 @@ export class HeldOutput {
 }
 
 /**
- * What a connection writes, joined into one write per turn of the event loop. Small messages are
- * each a buffer of their own: written one by one to a socket that does not drain, each would stay
- * a buffer and a write request of its own. So small messages are joined into pieces of 64 KiB,
- * and while the socket waits to drain, output waits here and goes out on the drain. A message of
- * 64 KiB or more is not copied: it waits as it is, so that one event sent to many connections is
+ * What a connection writes, joined into one write per turn of the event loop. A message of 64
+ * KiB or more is not copied: it waits as it is, so that one event sent to many connections is
  * held once. Every piece is held in `held` until the socket has sent it or the output is gone.
  */
 export class Output {
   #socket: Socket;
   #held: HeldOutput;
-  /** Pieces ready to write, in order. */
   #chunks: Hold[] = [];
-  /** Small messages after the pieces, not yet joined. */
   #tail: Hold[] = [];
   #tailBytes = 0;
   #queuedBytes = 0;
-  /** Pieces written to the socket and not yet sent by it. */
   #writing = new Set<Hold>();
   #writingBytes = 0;
   onProgress?: () => void;
@@ -178,8 +167,6 @@ export class Output {
         socket.write(hold.piece.bytes, () => this.#sent(hold));
       }
     }
-    // Stop reading until the output drains, so that a client that does not read stalls only
-    // itself.
     if (this.unsent > maxUnsentBytes) socket.pause();
   }
 
@@ -206,7 +193,6 @@ export class Output {
     this.onProgress?.();
   }
 
-  /** Joins the small messages not yet joined into one piece of this connection's own. */
   #join(): void {
     const tail = this.#tail;
     if (tail.length === 0) return;
@@ -225,10 +211,8 @@ export class Output {
   }
 }
 
-/** The server's connections: each socket joined to its protocol logic. */
 export class ConnectionPool {
   #options: PoolOptions;
-  /** Every open socket, served or being refused, with its connection and its output. */
   #sockets = new Map<Socket, { connection: ServerConnection; output: Output }>();
   #held = new HeldOutput();
   #served = 0;
@@ -300,10 +284,6 @@ export class ConnectionPool {
     connection.open();
   }
 
-  /**
-   * While the bytes held for the output of every connection are above their limit, cuts the
-   * connection with the most unsent output. Each cut logs one line.
-   */
   #limitTotal(): void {
     const limit = this.#options.maxHeldBytes ?? maxTotalHeldBytes;
     for (;;) {
@@ -323,14 +303,11 @@ export class ConnectionPool {
         }
       }
       if (largest === undefined) return;
-      // The socket leaves the count at once, and lets go of what it held; its close event comes
-      // later.
       this.#sockets.delete(largest.socket);
       largest.output.discard();
       largest.connection.cut(
         `its unsent output of ${most} bytes was the most, the next being ${next} bytes, when the output held for all connections, ${total} bytes, passed ${limitText(limit)}`,
       );
-      // Should the connection already have been closed, the socket is cut here all the same.
       largest.socket.destroy();
     }
   }
@@ -351,13 +328,11 @@ export class ConnectionPool {
   }
 }
 
-/** A limit for a log line: in MiB when it is whole MiB, as 256 MiB is. */
 function limitText(bytes: number): string {
   const mib = 1024 * 1024;
   return bytes % mib === 0 ? `${bytes / mib} MiB` : `${bytes} bytes`;
 }
 
-/** Ends a socket after its output, and cuts it if the peer does not take that output in time. */
 function closeSocket(socket: Socket): void {
   socket.end();
   // Read and discard whatever still arrives, so that the peer's close is seen.

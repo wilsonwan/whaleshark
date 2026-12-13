@@ -33,8 +33,8 @@ export interface TranscribeOptions {
 }
 
 /**
- * The speech engine, the only way the server reaches `transcribe-cpp`. Samples are 16 kHz mono.
- * It runs one call at a time, in order. A call that fails rejects with an `EngineError`.
+ * Samples are 16 kHz mono. It runs one call at a time, in order. A call that fails rejects with
+ * an `EngineError`.
  */
 export interface SpeechEngine {
   describe(): Promise<EngineSystem>;

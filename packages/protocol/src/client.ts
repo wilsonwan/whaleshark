@@ -38,7 +38,6 @@ import {
 import { MessageReader } from "./reader.ts";
 import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
 
-/** How a connection ended. */
 export type ConnectionEnd =
   /** The server's major version differs from this side's. */
   | { kind: "incompatible"; serverHello: Hello }
@@ -49,7 +48,6 @@ export type ConnectionEnd =
   /** The stream ended without a `bye`, or this side closed it. */
   | { kind: "closed" };
 
-/** Why a call failed. */
 export type CallFailure =
   /** The server replied with an error. Its code may be one this side does not know. */
   | { kind: "error"; code: string; message: string }
@@ -94,7 +92,6 @@ export function describeEnd(end: ConnectionEnd): string {
   }
 }
 
-/** An event of a name this side knows, with its data parsed by the event table. */
 export type KnownEvent = {
   [N in EventName]: { name: N; data: EventData<N> };
 }[EventName];
@@ -106,7 +103,6 @@ export interface ClientOptions {
   write(bytes: Uint8Array): void;
   /** Closes the carrier. Called once, after the last write. */
   close(): void;
-  /** The program and its version, for the hello. */
   app: { name: string; version: string };
   /**
    * Reports an event this side knows, with its data checked against the event table. Events of
@@ -149,16 +145,12 @@ interface PendingCall {
 }
 
 /**
- * The client side of a connection, on any byte carrier. It writes through the function it is
- * given and is fed the bytes that arrive. It holds no socket: a caller that wants a
- * time limit sets one, and closes the connection when it runs out.
- *
- * `open` sends the preamble and the hello at once. `ready` resolves with the server's hello once
- * it is accepted, and rejects with how the connection ended if it is not. Calls can be made
- * before that: they are sent at once, and fail when the connection ends.
+ * It holds no socket: a caller that wants a time limit sets one, and closes the connection when
+ * it runs out. `open` sends the preamble and the hello at once. `ready` resolves with the
+ * server's hello once it is accepted, and rejects with how the connection ended if it is not.
+ * Calls can be made before that: they are sent at once, and fail when the connection ends.
  */
 export class ClientConnection {
-  /** This side's hello. */
   readonly hello: Hello;
   /** Resolves with the server's hello once it is accepted. Rejects with a CallError otherwise. */
   readonly ready: Promise<Hello>;
@@ -212,12 +204,10 @@ export class ClientConnection {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
     });
-    // A caller that only awaits `ended` or a call must not see an unhandled rejection.
     this.ready.catch(() => {});
     this.ended = new Promise((resolve) => (this.#resolveEnded = resolve));
   }
 
-  /** The server's hello, once received. */
   get serverHello(): Hello | undefined {
     return this.#serverHello;
   }
@@ -227,7 +217,6 @@ export class ClientConnection {
     return this.#features;
   }
 
-  /** How the connection ended, once it has. */
   get end(): ConnectionEnd | undefined {
     return this.#end;
   }
@@ -365,7 +354,6 @@ export class ClientConnection {
     this.#streams?.drained();
   }
 
-  /** Feeds bytes that arrived from the server. */
   receive(bytes: Uint8Array): void {
     if (this.#end) return;
     this.#reader.push(bytes);
@@ -425,7 +413,6 @@ export class ClientConnection {
         return this.#reverse(message);
       case "reply": {
         const call = this.#pending.get(message.id);
-        // A reply to no waiting call is ignored.
         if (!call) return;
         this.#pending.delete(message.id);
         if (
@@ -589,9 +576,7 @@ export class ClientConnection {
   #protocolError(problem: string): void {
     try {
       this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
-    } catch {
-      // The carrier may already be gone when reporting a protocol error.
-    }
+    } catch {}
     this.#finish({ kind: "protocol_error", problem });
   }
 

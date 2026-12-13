@@ -17,7 +17,6 @@ const text = new TextEncoder();
 const frame = (json: string) => encodeFrame(frameKind.message, text.encode(json));
 const parse = (json: string) => parseMessage(text.encode(json));
 
-/** Reads a stream of the preamble, a hello and the given frames, and returns what follows the hello. */
 function readAfterHello(...frames: Uint8Array[]): ReadResult[] {
   const reader = new MessageReader();
   reader.push(concat(preamble, frame(JSON.stringify(messageExamples.hello[0]))));

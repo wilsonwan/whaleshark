@@ -13,7 +13,6 @@ export function programDir(context: {
   return join(data, "whaleshark", "server");
 }
 
-/** The version becomes the name of a folder. */
 export const maxVersionBytes = 64;
 export const bundleArchs = ["x64", "arm64"] as const;
 export type BundleArch = (typeof bundleArchs)[number];

@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 
-/** The server as it names itself in its hello: its program name and the version in its package. */
 export const serverApp: { name: string; version: string } = {
   name: "whaleshark-server",
   version: readVersion(),

@@ -115,9 +115,7 @@ export class TerminalHost {
       this.#server?.close();
       try {
         unlinkSync(this.#socketPath);
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     }
     this.#options.exit(0);
   }

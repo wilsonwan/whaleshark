@@ -2,7 +2,6 @@ import { agentIdSchema, entityIdSchema } from "./directory.ts";
 import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 
-/** The most models a dictation state lists. */
 export const maxDictationModels = 64;
 /** The longest model id, in characters. */
 export const maxDictationModelIdLength = 64;
@@ -63,7 +62,6 @@ export const modelDownloadSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("ready") }),
   z.object({
     state: z.literal("failed"),
-    /** An error code, such as `checksum_mismatch`. */
     code: boundedText(maxDownloadCodeLength),
     message: optionalText(maxDownloadMessageLength),
   }),
@@ -325,9 +323,7 @@ export const dictationPreviewSchema = z.object({
   dictation: dictationIdSchema,
   /** The number the piece's `dictation.text` will have. */
   piece: safeCount(),
-  /** The stable part. */
   committed: optionalText(maxPieceTextLength),
-  /** The rest, which may change. */
   tentative: optionalText(maxPreviewTentativeLength),
 });
 

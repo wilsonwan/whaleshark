@@ -137,7 +137,6 @@ export const fullAccessOnly: readonly OfferedMode[] = [
   { mode: "full-access", enforcedBy: "agent" },
 ];
 
-/** One adapter session a test adapter opened, as the test sees it. */
 export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];

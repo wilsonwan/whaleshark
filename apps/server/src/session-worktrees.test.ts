@@ -311,7 +311,6 @@ function storeCreating(
   return id;
 }
 
-/** Leaves a worktree as a start cut off before or after it wrote the worktree's mark does. */
 function makeCreating(
   scene: Scene,
   fields: { folder: string; branch: string; commit: string },

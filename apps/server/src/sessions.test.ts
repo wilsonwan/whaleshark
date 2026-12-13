@@ -76,7 +76,6 @@ const otherProjectId = "7c2d9e1b-0a4f-4b8e-9d3a-5f6e7d8c9b0a";
 
 const agentEnvironment = { PATH: "/usr/bin", LANG: "en_GB.UTF-8" };
 
-/** Lets queued work run: the turn starts after the reply to a send. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup(
@@ -105,7 +104,6 @@ function setup(
   const directory = new Directory();
   const logs: string[] = [];
   const raw: string[] = [];
-  /** What the sessions escalated, which would end the server. */
   const failed: unknown[] = [];
   const environmentReads = { count: 0 };
   const defaults = { mode: options.defaultMode ?? ("full-access" as PermissionMode) };
@@ -154,7 +152,6 @@ function setup(
   sessions.load();
   const items = (id: string): KnownItem[] => sessions.fetch({ session: id }).items as KnownItem[];
   const state = (id: string): SessionState | undefined => directory.get("session", id)?.data.state;
-  /** Starts a session and sends it a message, and waits until its turn has started. */
   const running = async (text = "go") => {
     const { id } = sessions.start({ project: projectId, agent: "test" }).session;
     sessions.send({ session: id, text });
@@ -200,7 +197,6 @@ const commandTool = {
 };
 const runningCommand = { kind: "tool", tool: commandTool, status: "running", duration: null };
 
-/** Reports a streaming message, streaming thinking and a running command. */
 function addOpenItems(report: (event: AdapterEvent) => void): void {
   report({ type: "item-added", key: "m", content: message("Partly") });
   report({
@@ -211,7 +207,6 @@ function addOpenItems(report: (event: AdapterEvent) => void): void {
   report({ type: "item-added", key: "c", content: runningCommand });
 }
 
-/** The open items as a settled turn leaves them: finished, and a cancelled command. */
 function expectClosed(items: KnownItem[], ran: number | null): void {
   expect(items.find((item) => item.kind === "agent")).toMatchObject({
     text: "Partly",
@@ -263,7 +258,6 @@ describe("starting and sending", () => {
       worktree: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
-    // No process starts with the session.
     expect(opened).toHaveLength(0);
     clock.advance(5000);
     sessions.send({ session: session.id, text: "Fix the build" });
@@ -280,7 +274,6 @@ describe("starting and sending", () => {
         time: clock.time,
       }),
     ]);
-    // The turn starts after the reply.
     expect(opened).toHaveLength(0);
     await tick();
     expect(opened[0]?.turns).toEqual(["Fix the build"]);
@@ -416,7 +409,6 @@ describe("settling", () => {
     expect(logs).toContain(
       `Closed the agent of session ${id}: it did not end its turn within 5 seconds of the stop`,
     );
-    // What the closed agent reports later is ignored.
     report({ type: "exited", code: null, signal: "SIGTERM" });
     expect(items(id).at(-1)).toEqual(expect.objectContaining({ outcome: "stopped" }));
   });
@@ -490,7 +482,6 @@ describe("settling", () => {
       expect(state(id)).toBe("error");
       expectClosed(items(id), 0);
       expect(items(id).at(-1)).toEqual(expect.objectContaining({ outcome: "failed", error }));
-      // The next send opens the agent again.
       sessions.send({ session: id, text: "again" });
       await tick();
       expect(opened).toHaveLength(2);
@@ -521,7 +512,6 @@ describe("settling", () => {
     first.report({ type: "item-added", key: "c", content: runningCommand });
     first.report({ type: "item-added", key: "d", content: message("Finished", false) });
     first.clock.advance(batchMs);
-    // The server stops: what waits is committed and the session stays working.
     await first.sessions.close();
     expect(first.last().closes).toBe(1);
     expect(first.state(id)).toBe("working");
@@ -538,13 +528,11 @@ describe("settling", () => {
       "agent",
       "turn-end",
     ]);
-    // How long a cut command ran is not known.
     expectClosed(list, null);
     expect(list[4]).toMatchObject({ text: "Finished", rev: list[4]?.seq });
     expect(list.at(-1)).toEqual(expect.objectContaining({ outcome: "interrupted" }));
     const revs = list.map((item) => item.rev);
     expect(new Set(revs).size).toBe(revs.length);
-    // A send plays a new turn, with numbers after the ones before.
     next.sessions.send({ session: id, text: "again" });
     expect(next.items(id).at(-1)).toMatchObject({ kind: "user", seq: Math.max(...revs) + 1 });
   });
@@ -562,7 +550,6 @@ describe("batching", () => {
       report({ type: "text-appended", key: "m", text: `${index} ` });
       clock.advance(1);
     }
-    // Nothing is committed before the batch is due, so a reader sees the version before.
     expect(items(id)[1]).toEqual(first);
     clock.advance(batchMs);
     const second = items(id)[1];
@@ -584,11 +571,9 @@ describe("batching", () => {
       clock.advance(100);
       revs.push(items(id)[1]?.rev);
     }
-    // 3 seconds give at most 3 more versions, a second apart.
     const changes = revs.filter((rev, index) => index > 0 && rev !== revs[index - 1]).length;
     expect(changes).toBeGreaterThanOrEqual(2);
     expect(changes).toBeLessThanOrEqual(3);
-    // The version that ends it is not held back.
     report({ type: "text-appended", key: "c", text: "end" });
     clock.advance(10);
     report({
@@ -630,13 +615,11 @@ describe("batching", () => {
     for (let index = 0; index < 24; index++)
       report({ type: "text-appended", key: "m", text: piece });
     report({ type: "text-appended", key: "m", text: "tail" });
-    // The new item passed 256 KiB, so its next version waits out the second.
     clock.advance(largeItemIntervalMs);
     const [, first, second] = items(id) as (KnownItem & { kind: "agent" })[];
     expect(first?.streaming).toBe(false);
     expect(second?.streaming).toBe(true);
     expect((first?.text ?? "") + (second?.text ?? "")).toBe(`${piece.repeat(24)}tail`);
-    // The adapter's whole text goes on in the second item.
     report({
       type: "item-changed",
       key: "m",
@@ -666,7 +649,6 @@ describe("batching", () => {
 });
 
 describe("dropped events", () => {
-  /** A turn with a running read, a finished message and a finished command, all written. */
   async function prepared() {
     const context = setup();
     const { running, report, clock } = context;
@@ -765,7 +747,6 @@ describe("dropped events", () => {
         "a change to another kind of item",
       ],
     ];
-    // A turn logs its first 10 drops one by one, so the cases are played in two turns.
     for (const part of [cases.slice(0, 7), cases.slice(7)]) {
       const { id, report, dropped, clock, items } = await prepared();
       const before = items(id);
@@ -915,7 +896,6 @@ test("only the end of a committed turn triggers the pull request refresh", async
 });
 
 describe("the directory's snapshot", () => {
-  /** The longest path of one character that the rules allow, as in the projects' test. */
   function longestPath(character: string): string {
     let path = "";
     while (Buffer.byteLength(path) < 4095) {
@@ -1167,7 +1147,6 @@ describe("sizes of every kind, through the path that stores them", () => {
   const cut = `${"x".repeat(65_535)}…`;
   const output = "o".repeat(3 * 1024 * 1024);
 
-  /** Every stored item of a session, read from the table, and the size of each. */
   function stored(db: DatabaseSync): { item: KnownItem; bytes: number }[] {
     return db
       .prepare("SELECT body FROM timeline_items ORDER BY seq")
@@ -1180,7 +1159,6 @@ describe("sizes of every kind, through the path that stores them", () => {
 
   test("each kind is fitted when it is stored, the turn end among them", async () => {
     const { running, report, db } = setup();
-    // The longest message a send takes, of characters that JSON writes as six bytes each.
     const userText = "\u0001".repeat(100_000);
     await running(userText);
     const done = (tool: object) => ({ kind: "tool", tool, status: "done", duration: 1 });
@@ -1259,7 +1237,6 @@ describe("sizes of every kind, through the path that stores them", () => {
     const tail = (item: KnownItem | undefined) => {
       const tool = (item as KnownItem & { kind: "tool" }).tool as { output: string };
       expect(output.endsWith(tool.output)).toBe(true);
-      // What the other strings leave of the item goes to the output.
       expect(tool.output.length).toBeGreaterThan(700_000);
       return tool;
     };
@@ -1302,7 +1279,6 @@ describe("a failed turn with no error text", () => {
   test.each([undefined, "", "   "])("the turn end says no reason was given: %j", async (error) => {
     const { running, report, items, state } = setup();
     const id = await running();
-    // An adapter outside the type, such as one that reads an agent's output, can leave it out.
     report({
       type: "turn-ended",
       outcome: "failed",
@@ -1316,7 +1292,6 @@ describe("a failed turn with no error text", () => {
 });
 
 describe("database errors", () => {
-  /** Makes every later write fail with a SQLite error, as a read-only file system would. */
   const readOnly = (db: DatabaseSync) => db.exec("PRAGMA query_only = ON");
 
   test("a stop while the agent opens, with a database that cannot be written, is escalated", async () => {
@@ -1334,7 +1309,6 @@ describe("database errors", () => {
     await tick();
     expect(failed).toHaveLength(1);
     expect(isStorageError(failed[0])).toBe(true);
-    // The session is left as it was, and takes no message.
     expect(state(id)).toBe("working");
     expect(directory.seq).toBe(seq);
     expect(refusalOf(() => sessions.send({ session: id, text: "again" }))).toMatchObject({
@@ -1370,7 +1344,6 @@ describe("database errors", () => {
     expect(failed).toHaveLength(1);
   });
 
-  /** Makes every later new item fail with an error the server would not exit for by itself. */
   const refuseItems = (db: DatabaseSync) =>
     db.exec(
       "CREATE TEMP TRIGGER refuse BEFORE INSERT ON timeline_items BEGIN SELECT RAISE(ABORT, 'refused'); END",

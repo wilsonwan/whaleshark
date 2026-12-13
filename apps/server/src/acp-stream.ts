@@ -96,7 +96,6 @@ function privatePermission(params: unknown) {
 const isId = (value: unknown): value is string | number =>
   readId(value) !== undefined || Number.isSafeInteger(value);
 
-/** No looser than the library's own rules, so that it takes every line it is given. */
 function classify(value: unknown): Classified | undefined {
   if (!isRecord(value) || value.jsonrpc !== "2.0") return undefined;
   const hasId = Object.hasOwn(value, "id");
@@ -575,8 +574,7 @@ export class AcpLink {
         this.#options.drop("an agent request without a usable id");
         return false;
       }
-      // The SDK retains the wire message until its handler answers. Give it only the
-      // envelope and take the payload synchronously when the handler starts.
+      // The SDK retains the wire message until its handler answers.
       params = parsed.params;
       line = JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: parsed.method, params: {} });
     }
@@ -600,7 +598,6 @@ export class AcpLink {
       this.#options.drop("a response to a request that was not sent or is answered already");
     } else {
       this.writeRaw(logged);
-      // Updates are synchronous. Observe the result in wire order before the SDK resolves its promise.
       if (message.kind === "response" && isRecord(parsed) && "result" in parsed && !parsed.error)
         this.#onResult.get(message.id)?.(parsed.result);
       if (message.kind === "request") {

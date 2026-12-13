@@ -1718,10 +1718,6 @@ describe("the real timeline and long outputs", () => {
 describe("what the mapping remembers", () => {
   const mib = 1024 * 1024;
 
-  /**
-   * A mapping fed in a process of its own with a heap of 1 GiB and `gc` exposed, which keeps the
-   * contents it reports for the items still open, as the server does.
-   */
   const childSource = (mappingUrl: string) => `
 import { CodexMapping } from ${JSON.stringify(mappingUrl)};
 
@@ -1844,7 +1840,6 @@ console.log(JSON.stringify({ growth, open: reported.size, refused, drops }));
     expect(result.growth).toBeLessThan(completedBound);
   }, 300_000);
 
-  // The output is the server's to hold: the mapping keeps only the items' own records.
   const outputBound = 4 * mib;
 
   test("100 commands that each stream 4 MiB of output keep the heap under 4 MiB", () => {

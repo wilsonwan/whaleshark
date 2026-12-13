@@ -18,7 +18,6 @@ import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** The value of the row Claude Code runs when no model is chosen. */
 export const defaultModelValue = "default";
 
 export const thinkingLevelNames: Readonly<Record<string, string>> = {

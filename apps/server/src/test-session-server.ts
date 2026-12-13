@@ -30,7 +30,6 @@ export let root: string;
 export let home: string;
 export let dataDir: string;
 export let socketPath: string;
-/** The folder of the project each test starts its sessions in. */
 export let folder: string;
 
 let removeRoot: () => Promise<void>;
@@ -102,7 +101,6 @@ export async function connect(): Promise<ProtocolClient> {
   return client;
 }
 
-/** The error a call failed with, as its code and message. */
 export async function refusal(
   promise: Promise<unknown>,
 ): Promise<{ code: string; message: string }> {

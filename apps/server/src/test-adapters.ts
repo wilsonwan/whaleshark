@@ -4,11 +4,6 @@ import { startAgentProcess } from "./agent-process.ts";
 import { fakeAuthor, fakeModel } from "./fake-scripts.ts";
 import { fullAccessOnly } from "./test-sessions.ts";
 
-/*
-  Adapters that only tests use, through the test entry. They are not agents: each makes one
-  situation the fake agent's scripts cannot.
-*/
-
 const noCapabilities = {
   models: false,
   compact: false,
@@ -32,7 +27,6 @@ const noModelSwitch: Pick<AdapterSession, "compact" | "setModel"> = {
   setModel: async () => ({ outcome: "refused", text: "This test agent offers no choice of model" }),
 };
 
-/** An adapter whose turn is played inside the server, by a function given the open options. */
 function inProcess(
   id: string,
   play: (options: AdapterOpenOptions, text: string) => void,
@@ -68,7 +62,6 @@ export function modesAdapter(id: string, permissionModes: readonly OfferedMode[]
   };
 }
 
-/** How many items the `pager` adapter adds in a turn: with the user's message, 120. */
 export const pagerItems = 119;
 
 /** Adds 119 finished messages in one turn, so that the timeline holds 120 items. */
@@ -110,7 +103,6 @@ export const loudAdapter = inProcess("loud", ({ report, rawLog }) => {
   report({ type: "turn-ended", outcome: "done" });
 });
 
-/** A program that does not exist. */
 export const missingCommand = "/nonexistent/whaleshark-test-agent";
 
 /** An adapter whose agent cannot be started: its command does not exist. */
@@ -146,7 +138,6 @@ export const missingAdapter: AgentAdapter = {
   },
 };
 
-/** How many changes the edit of the `editor` adapter has. */
 export const editorChanges = 70_000;
 
 /** An edit of many modified files, each with one hunk of four lines: about 250 bytes a change. */
@@ -221,12 +212,6 @@ export const approverAdapter: AgentAdapter = {
 /** The file in the session's folder where the `stray` agent writes the pid of what it started. */
 export const strayPidFile = "stray.pid";
 
-/**
- * The `stray` agent's program. At a turn it starts a long-running process, which stays in the
- * agent's process group, and writes its pid to `stray.pid`. For the message `crash` it then exits with code 1;
- * for any other it reports the turn's end and exits with code 0, between turns. The process it
- * started ends on its own after a minute, so that a failed test leaves nothing for long.
- */
 const strayProgram = `
 const { spawn } = require("node:child_process");
 const { writeFileSync } = require("node:fs");

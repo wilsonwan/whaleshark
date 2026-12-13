@@ -10,13 +10,10 @@ export const foldersListParamsSchema = z.object({
   hidden: z.boolean().optional(),
 });
 
-/** One folder inside the folder listed. */
 export const folderEntrySchema = z.object({
-  /** The entry's name in the folder. */
   name: boundedText(maxPathLength),
   /** The folder holds an entry named `.git`. */
   git: z.boolean(),
-  /** The entry is a symbolic link to a folder. */
   link: z.boolean(),
   /** False when the user cannot list the folder. It cannot be opened or added. */
   readable: z.boolean(),

@@ -391,7 +391,6 @@ const attachmentOnlyEntry = {
   attachments: [screenshot],
 };
 
-/** Example params and results of `directory.subscribe`. */
 const directorySubscribe = {
   params: [
     {},
@@ -400,9 +399,7 @@ const directorySubscribe = {
     { cursor: { epoch: "an epoch from before a restart", seq: 9007199254740991 } },
   ],
   result: [
-    // A reset: the client had no cursor, or one from another epoch or ahead of the server.
     { epoch, seq: 1, reset: true, entities: [machine(1, "workstation")] },
-    // A reset after a start: the machine, then every stored project.
     {
       epoch,
       seq: 3,
@@ -413,7 +410,6 @@ const directorySubscribe = {
         project(3, webId, "Payments", "/srv/build/web"),
       ],
     },
-    // A reset after a start with the settings, a trust on each project and a mode on each session.
     {
       epoch,
       seq: 7,
@@ -428,7 +424,6 @@ const directorySubscribe = {
         session(7, otherSessionId, "stopped", undefined, null, "accept-edits"),
       ],
     },
-    // A reset after a start with sessions: the machine, the projects, then every stored session.
     {
       epoch,
       seq: 5,
@@ -462,11 +457,8 @@ const directorySubscribe = {
         session(6, otherSessionId, "idle", undefined, null, undefined, null),
       ],
     },
-    // A catch-up: the machine was renamed after the client's cursor.
     { epoch, seq: 4, reset: false, entities: [machine(4, "workstation.lan")] },
-    // A catch-up from the current cursor: nothing changed.
     { epoch, seq: 4, reset: false, entities: [] },
-    // Sessions with a follow-up queue, and with an empty one.
     {
       epoch,
       seq: 9,
@@ -478,7 +470,6 @@ const directorySubscribe = {
         queuedSession(9, otherSessionId, "done", 0, 4),
       ],
     },
-    // A reset with the session list's fields. Archived sessions are left out of a reset.
     {
       epoch,
       seq: 4,
@@ -495,7 +486,6 @@ const directorySubscribe = {
         ),
       ],
     },
-    // A catch-up that holds a session archived after the cursor.
     {
       epoch,
       seq: 12,
@@ -508,21 +498,14 @@ const directorySubscribe = {
   ],
 };
 
-/** Example data of `directory.changed`. */
 const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [mcpList] },
   { epoch, previous: 3, seq: 4, entities: [machine(4, "workstation.lan")] },
-  // A project was added.
   { epoch, previous: 4, seq: 5, entities: [project(5, apiId, "api", "/home/ada/code/api")] },
-  // A project was renamed: the change carries the whole entity.
   { epoch, previous: 5, seq: 6, entities: [project(6, apiId, "API server", "/home/ada/code/api")] },
-  // A session was started in a project.
   { epoch, previous: 6, seq: 7, entities: [session(7, sessionId, "idle")] },
-  // The user sent it a message, so a turn runs.
   { epoch, previous: 7, seq: 8, entities: [session(8, sessionId, "working", 1765451100000)] },
-  // The turn ended normally.
   { epoch, previous: 8, seq: 9, entities: [session(9, sessionId, "done", 1765451100000)] },
-  // A turn failed.
   { epoch, previous: 9, seq: 10, entities: [session(10, otherSessionId, "error")] },
   {
     epoch,
@@ -531,25 +514,20 @@ const directoryChanged = [
     entities: [session(11, sessionId, "needs-you", 1765451100000, sessionRequest)],
   },
   { epoch, previous: 11, seq: 12, entities: [session(12, sessionId, "working", 1765451100000)] },
-  // The user trusted a project's folder.
   {
     epoch,
     previous: 12,
     seq: 13,
     entities: [project(13, apiId, "API server", "/home/ada/code/api", "trusted")],
   },
-  // A session was switched to another mode.
   {
     epoch,
     previous: 13,
     seq: 14,
     entities: [session(14, sessionId, "idle", 1765451100000, null, "ask")],
   },
-  // The user changed the machine's default settings.
   { epoch, previous: 14, seq: 15, entities: [settings(15, "accept-edits", "untrusted")] },
-  // A message was queued during a turn.
   { epoch, previous: 15, seq: 16, entities: [queuedSession(16, sessionId, "working", 1, 1)] },
-  // The turn ended normally and the queue drained into the next turn.
   { epoch, previous: 16, seq: 17, entities: [queuedSession(17, sessionId, "working", 0, 2)] },
   {
     epoch,
@@ -563,14 +541,12 @@ const directoryChanged = [
     seq: 19,
     entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
   },
-  // The user chose a model and a thinking level, and the agent reported how full its context is.
   {
     epoch,
     previous: 19,
     seq: 20,
     entities: [session(20, sessionId, "done", 1765451100000, null, "ask", undefined, modelChoice)],
   },
-  // A session on the agent's defaults, before the agent reported anything.
   {
     epoch,
     previous: 20,
@@ -583,7 +559,6 @@ const directoryChanged = [
       }),
     ],
   },
-  // The user renamed a session and pinned it.
   {
     epoch,
     previous: 21,
@@ -609,7 +584,6 @@ const directoryChanged = [
       ),
     ],
   },
-  // A turn ended while the session was snoozed: it woke, and is unread.
   {
     epoch,
     previous: 22,
@@ -622,14 +596,12 @@ const directoryChanged = [
       }),
     ],
   },
-  // The user snoozed a session until the next morning.
   {
     epoch,
     previous: 23,
     seq: 24,
     entities: [listedSession(24, otherSessionId, "done", { snoozedUntil: 1765522800000 })],
   },
-  // The user archived a session: its pin and snooze are cleared, and the machine's count follows.
   {
     epoch,
     previous: 24,
@@ -644,7 +616,6 @@ const directoryChanged = [
       { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
     ],
   },
-  // A session waits for a secret.
   {
     epoch,
     previous: 26,
@@ -875,10 +846,8 @@ const accessChange = {
   entities: [{ ...accessSettings, data: { ...accessSettings.data, ...agentAccess } }],
 };
 
-/** Example params and results of `folders.list`. */
 const foldersList = {
   params: [
-    // The home folder, without hidden folders.
     {},
     { path: "~" },
     { path: "~/code", hidden: false },
@@ -891,17 +860,13 @@ const foldersList = {
       parent: "/home/ada",
       home: "/home/ada",
       entries: [
-        // A Git repository that is a project.
         { name: "api", git: true, link: false, readable: true, project: apiId },
-        // A symbolic link to a folder.
         { name: "current", git: false, link: true, readable: true },
-        // A folder the user cannot list.
         { name: "locked", git: false, link: false, readable: false },
         { name: "Notes", git: false, link: false, readable: true },
       ],
       truncated: false,
     },
-    // A listing of a project's own folder, with hidden folders.
     {
       path: "/home/ada/code/api",
       parent: "/home/ada/code",
@@ -913,7 +878,6 @@ const foldersList = {
       ],
       truncated: false,
     },
-    // The root folder has no parent.
     {
       path: "/",
       parent: null,
@@ -924,7 +888,6 @@ const foldersList = {
       ],
       truncated: false,
     },
-    // A folder with more folders than one listing returns: the first ones by name.
     {
       path: "/srv/cache",
       parent: "/srv",
@@ -935,26 +898,21 @@ const foldersList = {
       ],
       truncated: true,
     },
-    // A folder of files only, with more entries than the server reads.
     { path: "/srv/logs", parent: "/srv", home: "/home/ada", entries: [], truncated: true },
   ],
 };
 
-/** Example params and results of `projects.add`. */
 const projectsAdd = {
   params: [{ path: "~/code/api" }, { path: "/srv/build/web" }, { path: "~" }, { path: "/" }],
   result: [
     { project: { id: apiId, name: "api", path: "/home/ada/code/api" } },
-    // The root folder's name is `/`.
     { project: { id: webId, name: "/", path: "/" } },
-    // A server that holds trust gives each project its trust.
     { project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "ask" } },
     { project: { id: webId, name: "Payments", path: "/srv/build/web", trust: "trusted" } },
     { project: { id: webId, name: "Scratch", path: "/tmp/scratch", trust: "untrusted" } },
   ],
 };
 
-/** Example params and results of `projects.rename`. */
 const projectsRename = {
   params: [
     { id: apiId, name: "API server" },
@@ -1089,7 +1047,6 @@ const agentsList = {
         },
       ],
     },
-    // Agents that offer modes, in ladder order.
     {
       agents: [
         {
@@ -1117,7 +1074,6 @@ const agentsList = {
         },
       ],
     },
-    // Agents with and without steering.
     {
       agents: [
         {
@@ -1166,7 +1122,6 @@ const agentsList = {
         },
       ],
     },
-    // Agents with and without models, compaction and the context figure.
     {
       agents: [
         {
@@ -1309,13 +1264,11 @@ const fakeLarge = {
   defaultThinkingLevel: "medium",
 };
 
-/** Example params and results of `agents.models`. */
 const agentsModels = {
   params: [{ agent: "fake" }, { agent: "claudecode" }],
   result: [{ models: [fakeSmall, fakeLarge] }, { models: [] }],
 };
 
-/** Example params and results of `sessions.start`. */
 const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
@@ -1384,7 +1337,6 @@ const sessionsStart = {
   ],
 };
 
-/** Example params and results of `sessions.setMode`. */
 const sessionsSetMode = {
   params: [
     { session: sessionId, mode: "ask" },
@@ -1393,7 +1345,6 @@ const sessionsSetMode = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.setModel`. */
 const sessionsSetModel = {
   params: [
     { session: sessionId, model: "fake-large", thinkingLevel: "low" },
@@ -1403,7 +1354,6 @@ const sessionsSetModel = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.compact`. */
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsCommands = {
@@ -1421,7 +1371,6 @@ const sessionsCommands = {
   ],
 };
 
-/** Example params and results of `projects.setTrust`. */
 const projectsSetTrust = {
   params: [
     { project: apiId, trust: "trusted" },
@@ -1431,7 +1380,6 @@ const projectsSetTrust = {
   result: [{}],
 };
 
-/** Example params and results of `settings.update`. */
 const settingsUpdate = {
   params: [
     { defaultPermissionMode: "accept-edits" },
@@ -1448,7 +1396,6 @@ const settingsUpdate = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.send`. */
 const sessionsSend = {
   params: [
     { session: sessionId, text: "Add a test for the folder browser" },
@@ -1470,7 +1417,6 @@ const sessionsSend = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.rename`. */
 const sessionsRename = {
   params: [
     { session: sessionId, title: "Fix the build" },
@@ -1479,7 +1425,6 @@ const sessionsRename = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.pin`. */
 const sessionsPin = {
   params: [
     { session: sessionId, pinned: true },
@@ -1488,7 +1433,6 @@ const sessionsPin = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.snooze`. */
 const sessionsSnooze = {
   params: [
     { session: sessionId, until: 1765522800000 },
@@ -1497,7 +1441,6 @@ const sessionsSnooze = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.archive`. */
 const sessionsArchive = {
   params: [
     { session: sessionId, archived: true },
@@ -1506,19 +1449,16 @@ const sessionsArchive = {
   result: [{}],
 };
 
-/** Example params and results of `sessions.markRead`. */
 const sessionsMarkRead = {
   params: [{ session: sessionId }, { session: sessionId, seq: 42 }],
   result: [{}],
 };
 
-/** Example params and results of `sessions.markUnread`. */
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
 const archivedSession = (seq: number, id: string, title: string, at: number) =>
   listedSession(seq, id, "done", { archivedAt: at }, title);
 
-/** Example params and results of `sessions.archived`. */
 const sessionsArchived = {
   params: [
     {},
@@ -1527,7 +1467,6 @@ const sessionsArchived = {
     { query: "build api", before: archivedPlace },
   ],
   result: [
-    // A page with more to follow.
     {
       epoch,
       sessions: [
@@ -1536,19 +1475,16 @@ const sessionsArchived = {
       ],
       next: archivedPlace,
     },
-    // The last page.
     {
       epoch,
       sessions: [archivedSession(31, sessionId, "Fix the build", archivedAt - 60_000)],
       next: null,
     },
-    // A search that read its most rows without finding a match: the next call goes on from there.
     { epoch, sessions: [], next: archivedPlace },
     { epoch, sessions: [], next: null },
   ],
 };
 
-/** Example params and results of `sessions.get`. */
 const sessionsGet = {
   params: [{ sessions: [sessionId] }, { sessions: [sessionId, otherSessionId] }],
   result: [
@@ -1565,7 +1501,6 @@ const sessionsGet = {
   ],
 };
 
-/** Example params and results of `sessions.queue`. */
 const sessionsQueue = {
   params: [{ session: sessionId }],
   result: [
@@ -1577,13 +1512,11 @@ const sessionsQueue = {
   ],
 };
 
-/** Example params and results of `sessions.unqueue`. */
 const sessionsUnqueue = {
   params: [{ session: sessionId, entry: followUpEntry.id }],
   result: [{}],
 };
 
-/** Example params and results of `sessions.stop`. */
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsAnswer = {
@@ -1629,7 +1562,6 @@ const at = 1765451100000;
 const author = "Fake agent";
 const model = "scripted";
 
-/** An item's id, `seq`, `rev` and `time`. */
 const envelope = (seq: number, rev = seq, time = at + seq) => ({
   id: `item-${seq}`,
   seq,
@@ -1795,7 +1727,6 @@ export const itemExamples: readonly unknown[] = [
     text: 'I will add a test.\n\n```ts\nexpect(names).toEqual(["api"]);\n```',
     streaming: false,
   },
-  // A message still streaming in.
   { ...envelope(5, 8), kind: "agent", author, model: null, text: "Running", streaming: true },
   {
     ...envelope(6, 12),
@@ -1810,7 +1741,6 @@ export const itemExamples: readonly unknown[] = [
     status: "done",
     duration: 1042,
   },
-  // A command whose output lost its oldest part to keep the item within 1 MiB.
   {
     ...envelope(7, 30),
     kind: "tool",
@@ -1906,7 +1836,6 @@ export const itemExamples: readonly unknown[] = [
     status: "cancelled",
     duration: 4,
   },
-  // An edit of every kind of change.
   {
     ...envelope(24, 25),
     kind: "tool",
@@ -1965,7 +1894,6 @@ export const itemExamples: readonly unknown[] = [
     status: "done",
     duration: 12,
   },
-  // An edit that passed 1 MiB: lines were dropped from the end, and then whole changes.
   {
     ...envelope(26, 27),
     kind: "tool",
@@ -2280,7 +2208,6 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
   },
 ];
 
-/** Example params and results of `timeline.fetch`. */
 const timelineFetch = {
   params: [
     { session: sessionId },
@@ -2288,16 +2215,12 @@ const timelineFetch = {
     { session: sessionId, before: 1 },
   ],
   result: [
-    // The newest page of a short timeline: every item, with none before.
     { items: itemExamples, older: false },
-    // A page with older items before it.
     { items: itemExamples.slice(0, 3), older: true },
-    // A session with no items, or no items before `before`.
     { items: [], older: false },
   ],
 };
 
-/** A streaming message, as the `timeline.subscribe` and `timeline.changed` examples carry it. */
 const streamingMessage = (rev: number, text: string, streaming = true) => ({
   ...envelope(50, rev),
   kind: "agent",
@@ -2307,7 +2230,6 @@ const streamingMessage = (rev: number, text: string, streaming = true) => ({
   streaming,
 });
 
-/** Example params and results of `timeline.subscribe`. */
 const timelineSubscribe = {
   params: [
     { session: sessionId },
@@ -2315,11 +2237,8 @@ const timelineSubscribe = {
     { session: otherSessionId, cursor: { epoch: "an epoch from before a restart", seq: 120 } },
   ],
   result: [
-    // A reset with no cursor: the newest page, with items before it.
     { epoch, seq: 30, reset: true, items: itemExamples.slice(3), older: true },
-    // A reset of a session with no items.
     { epoch, seq: 0, reset: true, items: [], older: false },
-    // A catch-up: the message streamed on, a command started, and the user's next message is in.
     {
       epoch,
       seq: 56,
@@ -2337,17 +2256,13 @@ const timelineSubscribe = {
       ],
       older: false,
     },
-    // A catch-up from the current cursor: nothing changed.
     { epoch, seq: 56, reset: false, items: [], older: false },
   ],
 };
 
-/** Example params and results of `timeline.unsubscribe`. */
 const timelineUnsubscribe = { params: [{ session: sessionId }], result: [{}] };
 
-/** Example data of `timeline.changed`. */
 const timelineChanged = [
-  // One batch with one new version of a streaming message.
   {
     session: sessionId,
     epoch,
@@ -2355,7 +2270,6 @@ const timelineChanged = [
     seq: 57,
     items: [streamingMessage(57, "Reading the folder listing, then the tests")],
   },
-  // One batch with several items: the message finished, the read done, and the turn stopped.
   {
     session: sessionId,
     epoch,
@@ -2373,7 +2287,6 @@ const timelineChanged = [
       { ...envelope(60), kind: "turn-end", outcome: "stopped" },
     ],
   },
-  // The first event of another session: the user's message.
   {
     session: otherSessionId,
     epoch,
@@ -2525,14 +2438,12 @@ const attachmentsUpload = {
   result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
 };
 
-/** A reply with an error, for the examples. */
 const refusal = (id: number, code: string, message: string) => ({
   type: "reply",
   id,
   error: { code, message },
 });
 
-/** Example refusals of `folders.list`, `projects.add` and `projects.rename`. */
 const projectRefusals = [
   refusal(313, "invalid_url", "Put credentials in a credential helper, not in the URL."),
   refusal(314, "already_exists", "A file or folder named api is already in that folder."),
@@ -2577,7 +2488,6 @@ const projectRefusals = [
   refusal(310, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
 ];
 
-/** Example refusals of the session methods. */
 const sessionRefusals = [
   refusal(400, "not_found", "No project has the id 3b9e1f4a-0000-4000-8000-000000000000"),
   refusal(401, "unknown_agent", 'This server has no agent with the id "claude"'),
@@ -4100,11 +4010,7 @@ const forgeExamples = {
   },
 };
 
-/**
- * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and the
- * Kotlin parser's fixtures are generated from them. Each example is valid. Keep at least one per
- * message type and per method, and add examples when a schema grows.
- */
+/** Example messages, as the JSON a peer sends. Each example is valid. */
 export const messageExamples: Record<MessageType, readonly unknown[]> = {
   hello: [
     {
@@ -5207,7 +5113,6 @@ const filesFind = {
   ],
 };
 
-/** Example params and results of each method in the method table. */
 export const methodExamples: Record<
   MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
@@ -5329,7 +5234,6 @@ export const methodExamples: Record<
   ...scheduleExamples,
 };
 
-/** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "browser.cancel": cancel,
   "directory.changed": [

@@ -31,7 +31,6 @@ export interface HostEvents {
   closed(connection: HostConnection): void;
 }
 
-/** What the server found on the host's socket. */
 export type HostProbe =
   | { kind: "answered"; connection: HostConnection }
   /** A host of another version: its pid and how many terminals it holds, as far as it said. */
@@ -42,7 +41,6 @@ export type HostProbe =
       terminals: number;
       connection: HostConnection;
     }
-  /** No socket file. */
   | { kind: "absent" }
   /** A socket file no process listens on. */
   | { kind: "refused" }

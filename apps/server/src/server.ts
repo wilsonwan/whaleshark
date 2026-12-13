@@ -34,22 +34,12 @@ import {
 } from "./storage.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
-/** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
 
-/**
- * How long a stopping server waits for the work registered to finish when it stops, such as
- * closing agents, so that it stops within its 5 seconds.
- */
 const stopWorkMs = 3500;
 
-/**
- * What a server is built from. The production entry gives the real migrations, handlers and host
- * name source; the test entry gives its own, and nothing at run time chooses between them.
- */
 export interface ServerSetup {
   migrations: readonly Migration[];
-  /** Builds the method handlers on the parts of the running server. */
   handlers: (parts: ServerParts) => Handlers;
   /** Where the machine's host name comes from, and how often it is read. */
   hostName: HostNameSetup;
@@ -128,8 +118,6 @@ async function start(
   const storage = await openStorage({ dataDir: realDataDir, uid, migrations, stopRequested });
   const { db } = storage;
   if (storage.stopped || (await stopSeen(stopRequested))) {
-    // A stop before the server listens: the database is at its old version or at the new one,
-    // and no socket is made.
     log(`Stopping after ${pendingSignal() ?? "a signal"}, before listening`);
     closeDatabase(db, storage.path);
     lock.close();
@@ -145,7 +133,6 @@ async function start(
   const processes = new AgentRecords({ folder: recordsFolder, log });
   const tools = await ToolsEndpoint.open({ log, version: serverApp.version });
   await clearStaleSocket(socketPath, realDataDir);
-  // The directory lives in memory and is built from what the server has, with a fresh epoch.
   const directory = new Directory();
   log(`Started the directory, epoch ${directory.epoch}`);
   const machine = new Machine({
@@ -157,8 +144,6 @@ async function start(
   const pool = new ConnectionPool({
     app: serverApp,
     log,
-    // Building the handlers starts the machine, settles the turns a stop or crash cut, and puts
-    // every stored project and then every stored session in the directory, after the machine.
     handlers: handlers({
       directory,
       db,
@@ -172,8 +157,6 @@ async function start(
       tools,
       machine,
     }),
-    // A damaged database ends the server with code 7, and one that cannot be written with code
-    // 4, even when a method found it.
     escalate: (error) => {
       if (isDamageError(error) || isStorageError(error)) fail(error);
     },
@@ -207,7 +190,6 @@ async function start(
       stopWatchingMachine();
       const toolsStopped = tools.stop();
       stopListener(listener, pool, socketPath, isOurs);
-      // The lock is kept until the agents are closed, so that no other server starts meanwhile.
       void finishWork([...stopWork, () => toolsStopped], clock).then(() => {
         closeDatabase(db, storage.path);
         lock.close();
@@ -253,11 +235,6 @@ function closeDatabase(db: DatabaseSync, path: string): void {
   }
 }
 
-/**
- * Stops accepting connections, says `bye` to every client that can take it, closes every open
- * connection and removes the socket file if it is still the one this server created. It all runs
- * in one turn of the event loop, so no connection is accepted once it begins.
- */
 function stopListener(
   listener: Listener,
   pool: ConnectionPool,

@@ -44,7 +44,6 @@ export function answerForm(details: RequestDetails): AnswerForm {
   };
 }
 
-/** Its id is its item's id. */
 interface OpenRequestBase {
   id: string;
   seq: number;
