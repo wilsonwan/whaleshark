@@ -177,7 +177,7 @@ export abstract class GitHubReads {
       variables,
       (data) => {
         const { repo, value, write } = item(data, number, "PullRequest");
-        return pullDetail(value, repo, write);
+        return pullDetail(value, repo, write, request.scrub);
       },
     );
     const checks = await this.fullChecks(repository, request, detail);

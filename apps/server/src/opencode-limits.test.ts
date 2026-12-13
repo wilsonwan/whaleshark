@@ -259,3 +259,12 @@ test("server shutdown waits for a hanging limits process and its folder", async 
   await result;
   cleaned();
 });
+
+test("OpenCode accepts a valid plan with non-UTF-8 diagnostics", async () => {
+  const { adapter, env } = setup("binary-stderr");
+  reply(plan);
+  expect(
+    (await adapter.readLimits!({ env, signal: new AbortController().signal })).windows[0].id,
+  ).toBe("go-rolling");
+  cleaned();
+});

@@ -1083,3 +1083,33 @@ describe("an ACP link with a private grant", () => {
     await reply;
   }, 30000);
 });
+
+test("usage logs omit currency text while the adapter receives the original cost", () => {
+  const made = harness();
+  for (const currency of ["private-unit", "USD"]) {
+    const cost = { currency, amount: 5 };
+    made.link.push(
+      update({ update: { sessionUpdate: "usage_update", cost, used: 1, size: 2 } }) + "\n",
+    );
+    expect(made.updates.at(-1)).toMatchObject({ update: { cost } });
+  }
+  made.link.writeRaw("flush");
+  expect(made.raw.join("")).toContain('"usd":5');
+  expect(made.raw.join("")).not.toMatch(/private-unit|USD|currency/u);
+});
+
+test("prompt error data stays out of the log even for malformed replies", async () => {
+  const made = harness();
+  const result = made.link.request("session/prompt", {}).catch((error: unknown) => error);
+  const [request] = await sent(made, 1);
+  const data = { reason: "fixture-marker" };
+  for (const error of [
+    { code: "bad", message: "failed", data },
+    { code: 1, message: { data }, data },
+    [{ data }],
+    { code: 1, message: "failed", data },
+  ])
+    made.link.push(JSON.stringify({ jsonrpc: "2.0", id: request?.id, error }) + "\n");
+  expect(await result).toMatchObject({ code: 1, data });
+  expect(made.raw.join("")).not.toContain("fixture-marker");
+});

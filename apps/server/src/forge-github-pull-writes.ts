@@ -29,7 +29,7 @@ const pullTarget = `query PullTarget($owner:String!,$name:String!,$number:Int!) 
   repository(owner:$owner,name:$name) {
     nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
     issueOrPullRequest(number:$number) {
-      __typename ... on PullRequest { id number headRefOid updatedAt }
+      __typename ... on PullRequest { id number headRefOid baseRefName updatedAt }
     }
   }
 }`;
@@ -362,6 +362,8 @@ export abstract class GitHubPullWrites extends GitHubWrites {
   ) {
     const { pull, path } = await this.#target(repo, n, request, method);
     checkHead(pull, expectedHead);
+    if (request.writeGuard && pull.baseRefName !== request.writeGuard.expectedBase)
+      throw new MethodError(errorCode.forgeConflict, "The base changed.");
     return this.runner.api(
       request,
       "merge",

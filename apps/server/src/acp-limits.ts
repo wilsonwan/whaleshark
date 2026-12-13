@@ -1,0 +1,92 @@
+import { z } from "zod";
+import {
+  limitWindowSchema,
+  maxLimitText,
+  maxLimitWindows,
+  type LimitWindow,
+  type Limits,
+} from "@whaleshark/protocol";
+import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpOptions } from "./acp.ts";
+import type { CheckOptions } from "./adapter.ts";
+import { cutString } from "./item-size.ts";
+import { limitsCommand } from "./limits-command.ts";
+import { log } from "./log.ts";
+
+const failed = "Could not read the plan limits.";
+const windowSchema = limitWindowSchema.extend({
+  percentUsed: z.number().nonnegative().nullable(),
+});
+function display(value: string) {
+  return cutString(value, maxLimitText).replace(/\p{Cc}/gu, " ");
+}
+
+function checked(value: Limits): Limits {
+  const windows = new Map<string, LimitWindow>();
+  let dropped = 0;
+  for (const row of value.windows) {
+    const parsed = windowSchema.safeParse({
+      ...row,
+      label: typeof row?.label === "string" ? display(row.label) : undefined,
+      scope: typeof row?.scope === "string" ? display(row.scope) : row?.scope,
+    });
+    if (
+      !parsed.success ||
+      windows.size === maxLimitWindows ||
+      windows.has(parsed.data.id) ||
+      (parsed.data.percentUsed === null && parsed.data.resetsAt === null)
+    )
+      dropped++;
+    else windows.set(parsed.data.id, parsed.data);
+  }
+  if (dropped) log(`Dropped ${dropped} invalid or excess ACP plan windows`);
+  if (!windows.size) throw new Error(failed);
+  return {
+    plan: value.plan ? display(value.plan) : null,
+    banked: null,
+    windows: [...windows.values()],
+  };
+}
+
+export function acpLimits(
+  read: NonNullable<AcpHooks["readLimits"]>,
+  locate: NonNullable<AcpOptions["locate"]>,
+) {
+  return async ({ env, signal }: CheckOptions) => {
+    try {
+      signal.throwIfAborted();
+      const program = locate(env);
+      if (!program) throw new Error(failed);
+      const result = await read(
+        (args) =>
+          limitsCommand(
+            program.command,
+            [...program.args, ...args],
+            signal,
+            "whaleshark-acp-",
+            () => env,
+            "utf-8",
+          ),
+        signal,
+      );
+      signal.throwIfAborted();
+      return checked(result);
+    } catch {
+      throw new Error(failed);
+    }
+  };
+}
+
+export function quotaStop(
+  hook: AcpHooks["limitStop"],
+  { code, data }: { code: number; data?: unknown },
+) {
+  try {
+    const result = hook?.({ code, data });
+    if (
+      result &&
+      (result.resetsAt === null || (Number.isSafeInteger(result.resetsAt) && result.resetsAt >= 0))
+    )
+      return { resetsAt: result.resetsAt };
+  } catch {}
+}
