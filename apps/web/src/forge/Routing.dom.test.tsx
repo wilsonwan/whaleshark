@@ -301,3 +301,53 @@ test.each(["route", "project", "connection"] as const)(
     } else expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
   },
 );
+
+test.each(["route", "project", "connection"] as const)(
+  "a %s change cannot replay a comment or attach it to the same raw id on another machine",
+  async (mode) => {
+    const { here, there, machines } = await start();
+    const held = deferred<Outcome<Reply<"addComment">>>();
+    const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
+    const localSend = vi.spyOn(here.forge, "addComment");
+    const view = {
+      kind: "forge",
+      project: whole,
+      machine: forgeId,
+      tab: "issues",
+      item: "2",
+    } as const;
+    await act(async () => showView(view));
+    const comment = () => click(within(region()).getByText("Comment"));
+    await comment();
+    fireEvent.change(within(region()).getByLabelText("Comment"), {
+      target: { value: "remote only" },
+    });
+    await click(within(region()).getByText("Post comment"));
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      if (mode === "route") machines.set([local, { ...remote, route: 2 }]);
+      else if (mode === "connection") there.change(0);
+      else {
+        there.source.remove({ projects: [raw] });
+        there.source.put({ projects: [project(raw, "Replacement")] });
+      }
+    });
+    await tick();
+    await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
+    await comment();
+    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("");
+    await act(async () => held.resolve(failed("old result")));
+    expect(region().textContent).not.toContain("old result");
+    if (mode === "connection") {
+      act(() => there.change(2));
+      await tick();
+    }
+    await act(async () => showView({ ...view }));
+    await comment();
+    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe(
+      mode === "connection" ? "remote only" : "",
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(localSend).not.toHaveBeenCalled();
+  },
+);

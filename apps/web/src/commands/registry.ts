@@ -1,4 +1,11 @@
-import { openForge, forgeActions, forgeFocus, tabs, type Tab } from "../forge/navigation";
+import {
+  openForge,
+  writeActions,
+  forgeActions,
+  forgeFocus,
+  tabs,
+  type Tab,
+} from "../forge/navigation";
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -485,6 +492,26 @@ export const commands: readonly Command[] = [
     title: "Forge: Open on GitHub",
     available: () => !!forgeActions()?.external,
     run: () => forgeActions()?.external?.(),
+  },
+  {
+    id: "forge.newIssue",
+    title: "Forge: New issue",
+    available: () => !!writeActions()?.newIssue,
+    run: () => writeActions()?.newIssue?.(),
+    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] input"),
+  },
+  {
+    id: "forge.comment",
+    title: "Forge: Comment",
+    available: () => !!writeActions()?.comment,
+    run: () => writeActions()?.comment?.(),
+    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] textarea"),
+  },
+  {
+    id: "forge.rerunFailed",
+    title: "Forge: Rerun failed jobs",
+    available: () => !!writeActions()?.rerunFailed,
+    run: () => writeActions()?.rerunFailed?.(),
   },
   {
     id: "forge.start",

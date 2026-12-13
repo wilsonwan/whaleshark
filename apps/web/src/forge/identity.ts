@@ -70,3 +70,43 @@ export function checkedSource(
     logSearch: (p) => checked(() => forge.logSearch(p)),
   };
 }
+
+export type Target = Reply<"issue" | "run"> | Pick<Reply<"issues">, "repository">;
+export async function account(forge: ForgeSource, refresh: boolean) {
+  const reply = await forge.account(refresh ? { refresh } : {});
+  if (!reply.ok) return reply;
+  const state = reply.value;
+  if (state.state !== "signed-in") return failed<string>(state.message);
+  return state.login.trim() && !/\p{Cc}/u.test(state.login) && Array.from(state.login).length <= 39
+    ? ok(state.login)
+    : failed<string>("Invalid sign-in. Load again.");
+}
+
+export async function inspect(
+  forge: ForgeSource,
+  target: Target,
+  login: string,
+  active: () => boolean,
+  list?: () => ReturnType<ForgeSource["issues"]>,
+) {
+  const repo = repositoryKey(target.repository);
+  const issue = "issue" in target ? target.issue : undefined;
+  const run = "run" in target ? target.run : undefined;
+  const signed = await account(forge, true);
+  if (!signed.ok) return signed;
+  if (!active() || signed.value !== login) return failed<never>("The sign-in changed. Load again.");
+  const reply = issue
+    ? await forge.issue({ number: issue.number, refresh: true })
+    : run
+      ? await forge.run({ run: run.id, refresh: true })
+      : await (list?.() ?? forge.issues({ limit: 1, refresh: true }));
+  if (!reply.ok) return reply;
+  const value = reply.value;
+  if (
+    repositoryKey(value.repository) !== repo ||
+    ("issue" in value && value.issue.number !== issue?.number) ||
+    ("run" in value && value.run.id !== run?.id)
+  )
+    return failed<never>("The repository or item changed. Load again.");
+  return ok(value);
+}

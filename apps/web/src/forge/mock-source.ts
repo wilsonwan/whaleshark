@@ -1,5 +1,7 @@
 import {
   methods,
+  forgeCommentFooter,
+  forgeCommentText,
   type ForgeIssueSummary,
   type ForgePullRequestSummary,
   type ForgeRunSummary,
@@ -7,7 +9,7 @@ import {
   type ForgePullRequestFilter,
 } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import type { ForgeSource, Reply, Request, Read } from "./source";
+import type { ForgeSource, Reply, Request, Read, Write } from "./source";
 
 const author = { login: "ada" };
 const labels = [
@@ -31,10 +33,12 @@ function note(n: number, full = false): ForgeComment {
     ...(n !== 3 && { fromApp: n === 1 }),
   };
 }
-function comments(offset: number) {
+function comments(offset: number, added: ForgeComment[] = [], existing = 120) {
   return {
-    items: Array.from({ length: Math.min(50, 120 - offset) }, (_, i) => note(i + offset + 1)),
-    next: offset < 100 ? String(offset + 50) : null,
+    items: Array.from({ length: Math.min(50, existing + added.length - offset) }, (_, i) =>
+      i + offset < existing ? note(i + offset + 1) : added[i + offset - existing]!,
+    ),
+    next: offset + 50 < existing + added.length ? String(offset + 50) : null,
   };
 }
 function matches(row: ForgeIssueSummary | ForgePullRequestSummary, f: ForgePullRequestFilter) {
@@ -70,7 +74,10 @@ function ordered<T extends ForgeIssueSummary | ForgePullRequestSummary>(
     );
 }
 const logLine = (n: number) => "Build step " + n;
-export function createMockForgeSource(project: string, session?: string): ForgeSource {
+export function createMockForgeSource(
+  project: string,
+  session?: string | (() => string | undefined),
+): ForgeSource {
   const repository = {
     forge: "github" as const,
     owner: "example",
@@ -106,6 +113,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
   }
   function pull(n: number): ForgePullRequestSummary {
     const i = n % 10;
+    const linked = typeof session === "function" ? session() : session;
     const summary = i === 0 ? "pending" : i === 1 ? "failed" : "passed";
     return {
       ...shared(n),
@@ -123,7 +131,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
       additions: 12,
       deletions: 4,
       changedFiles: 1,
-      sessions: n === 100 && session ? [session] : [],
+      sessions: n === 100 && linked ? [linked] : [],
     };
   }
   function run(n: number): ForgeRunSummary {
@@ -164,7 +172,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
   const body =
     "Send this now.\n\n![Layout](https://example.org/layout.png)\n\n<img src=x onerror=alert(1)> <script>alert(1)</script>\n\n[Unsafe](javascript:alert(1))";
   const detail = { body, cut: true, locked: false };
-  const empty = { items: [], next: null };
+
   const file = { path: "README.md", binary: false, change: "modified" as const };
   const job = {
     id: "51",
@@ -186,11 +194,166 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
     result: "passed" as const,
     url: null,
   };
+  function summary(row: ForgeIssueSummary) {
+    return row.labels.length > 20
+      ? { ...row, labels: row.labels.slice(0, 20), labelsMore: true }
+      : row;
+  }
+  const issues = new Map(rows.map((n) => [n, issue(n)]));
+  const runs = new Map(
+    rows.map((n) => {
+      const row = run(n);
+      return [row.id, row];
+    }),
+  );
+  const bodies = new Map<number, string>();
+  const parents = new Map([
+    [2, 1],
+    [7, 1],
+  ]);
+  const posted = new Map<number, ForgeComment[]>();
+  const byId = new Map<string, ForgeComment>();
   const related = (number: number) => {
-    const { title, state } = issue(number);
+    const { title, state } = issues.get(number)!;
     return { number, title, state };
   };
-  const handlers: { [K in Read]: (p: Request<K>) => Outcome<Reply<K>> } = {
+  const children = (number: number) =>
+    Array.from(parents, ([child, parent]) => (parent === number ? child : null)).filter(
+      (child) => child !== null,
+    );
+  function recount(number: number) {
+    const all = children(number);
+    const subIssues = {
+      total: all.length,
+      completed: all.filter((n) => issues.get(n)!.state === "closed").length,
+    };
+    update(number, { subIssues });
+    return subIssues;
+  }
+  function update(number: number, fields: Partial<ForgeIssueSummary>) {
+    const old = issues.get(number)!;
+    const next = { ...old, ...fields, updatedAt: Math.max(Date.now(), old.updatedAt + 1) };
+    issues.set(number, next);
+    return summary(next);
+  }
+  function post(number: number, text: string) {
+    const now = Date.now();
+    const comment = {
+      id: String(121 + byId.size),
+      author,
+      createdAt: now,
+      updatedAt: now,
+      body: forgeCommentText(text) + "\n\n" + forgeCommentFooter,
+      cut: false,
+      fromApp: true,
+      editable: true,
+    };
+    byId.set(comment.id, comment);
+    const notes = posted.get(number) ?? [];
+    notes.push(comment);
+    posted.set(number, notes);
+    update(number, { comments: issues.get(number)!.comments + 1 });
+    return comment;
+  }
+  function notes(number: number, offset = 0) {
+    return comments(offset, posted.get(number), number === 1 || number === 100 ? 120 : 0);
+  }
+  const toLabel = (name: string) =>
+    labels.find((l) => l.name === name) ?? { name, color: null, description: null };
+  const toPerson = (login: string) => ({ login });
+  const toMilestone = (number: number | null) =>
+    number === null
+      ? null
+      : number === 1
+        ? milestone
+        : { ...milestone, number, title: "Milestone " + number };
+  const conflict = () =>
+    failed<never>("The repository, account or issue changed.", "forge_conflict");
+  function changeRun(id: string, cancel: boolean, failedOnly = false) {
+    const old = runs.get(id);
+    if (!old) return missing();
+    if (cancel === (old.status === "completed") || (failedOnly && old.result !== "failed"))
+      return conflict();
+    const next: ForgeRunSummary = {
+      ...old,
+      updatedAt: Date.now(),
+      ...(cancel
+        ? { status: "completed", result: "cancelled" }
+        : { status: "queued", result: null, attempt: old.attempt + 1, startedAt: null }),
+    };
+    runs.set(id, next);
+    return ok({ run: next });
+  }
+  let lastIssue = 159;
+  const handlers: { [K in Read | Write]: (p: Request<K>) => Outcome<Reply<K>> } = {
+    createIssue: ({ title, body, labels, assignees, milestone, parent }) => {
+      const number = ++lastIssue;
+      const now = Math.max(Date.now(), epoch + number);
+      const row: ForgeIssueSummary = {
+        ...issue(number),
+        title: title.trim(),
+        createdAt: now,
+        updatedAt: now,
+        state: "open",
+        stateReason: null,
+        labels: labels.map(toLabel),
+        labelsMore: false,
+        assignees: assignees.map(toPerson),
+        milestone: toMilestone(milestone),
+      };
+      issues.set(number, row);
+      bodies.set(number, body);
+      if (parent !== null) {
+        if (parent === number || !issues.has(parent))
+          return ok({ issue: summary(row), parentFailed: "Parent not found." });
+        parents.set(number, parent);
+        recount(parent);
+      }
+      return ok({ issue: summary(row) });
+    },
+    editIssue: ({ number, expectedUpdatedAt, title, body }) => {
+      if (issues.get(number)!.updatedAt !== expectedUpdatedAt) return conflict();
+      if (body !== undefined) bodies.set(number, body);
+      return ok({ issue: update(number, title === undefined ? {} : { title: title.trim() }) });
+    },
+    addComment: ({ number, body }) => ok({ comment: post(number, body) }),
+    setIssueState: ({ number, state, reason, duplicateOf, comment }) => {
+      if (duplicateOf && !issues.has(duplicateOf)) return missing();
+      if (comment) post(number, comment);
+      const row = update(number, {
+        state,
+        stateReason: state === "open" ? "reopened" : (reason ?? "completed"),
+      });
+      const parent = parents.get(number);
+      if (parent) recount(parent);
+      return ok({ issue: summary(row) });
+    },
+    setLabels: ({ number, labels }) => {
+      const all = labels.map(toLabel);
+      update(number, { labels: all, labelsMore: false });
+      return ok({ labels: all });
+    },
+    setAssignees: ({ number, assignees }) => {
+      const row = update(number, { assignees: assignees.map(toPerson), assigneesMore: false });
+      return ok({ assignees: row.assignees });
+    },
+    setMilestone: ({ number, milestone }) =>
+      ok({ milestone: update(number, { milestone: toMilestone(milestone) }).milestone }),
+    addSubIssue: ({ number, child }) => {
+      if (!issues.has(child)) return missing();
+      if (parents.has(child)) return conflict();
+      for (let ancestor = parents.get(number); ancestor; ancestor = parents.get(ancestor))
+        if (ancestor === child) return conflict();
+      parents.set(child, number);
+      return ok({ subIssues: recount(number) });
+    },
+    removeSubIssue: ({ number, child }) => {
+      if (parents.get(child) !== number) return missing();
+      parents.delete(child);
+      return ok({ subIssues: recount(number) });
+    },
+    rerunRun: ({ run, failedOnly }) => changeRun(run, false, failedOnly),
+    cancelRun: ({ run }) => changeRun(run, true),
     account: () => ok({ state: "signed-in", login: author.login }),
     choices: () =>
       ok({
@@ -198,7 +361,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
         milestones: { items: [milestone], more: false },
         assignable: { items: [author], more: false },
       }),
-    issues: (p) => page(ordered(rows.map(issue), p.filter), p),
+    issues: (p) => page(ordered([...issues.values()], p.filter).map(summary), p),
     pullRequests: (p) =>
       page(
         ordered(
@@ -210,49 +373,55 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
     runs: (p) => {
       const f = p.filter ?? {};
       return page(
-        rows
-          .map(run)
-          .filter(
-            (r) =>
-              (!f.actor || r.actor?.login === f.actor) &&
-              (!f.event || r.event === f.event) &&
-              (!f.branch || r.branch === f.branch) &&
-              (!f.pullRequest || r.pullRequests.includes(f.pullRequest)) &&
-              (!f.status || r.status === f.status || r.result === f.status),
-          ),
+        [...runs.values()].filter(
+          (r) =>
+            (!f.actor || r.actor?.login === f.actor) &&
+            (!f.event || r.event === f.event) &&
+            (!f.branch || r.branch === f.branch) &&
+            (!f.pullRequest || r.pullRequests.includes(f.pullRequest)) &&
+            (!f.status || r.status === f.status || r.result === f.status),
+        ),
         p,
       );
     },
-    issue: ({ number: n }) =>
-      n >= 100 && n < 160
-        ? failed("#" + n + " is a pull request.", "not_found")
-        : n > 60
-          ? missing()
-          : ok({
-              repository,
-              issue: {
-                ...issue(n),
-                ...detail,
-                cut: n === 1,
-                commentPage: n === 1 ? comments(0) : empty,
-                parent: n === 2 || n === 7 ? related(1) : null,
-                subIssueItems: n === 1 ? [related(2), related(7)] : [],
-                subIssuesMore: false,
-                viewer: { canEdit: false, canComment: true },
-              },
-            }),
-    comments: ({ number, cursor }) =>
-      number !== 1 && number !== 100
-        ? number > 60
-          ? missing()
-          : ok(empty)
-        : cursor === undefined || cursor === "50" || cursor === "100"
-          ? ok(comments(Number(cursor ?? 0)))
-          : invalid(),
-    comment: ({ id }) =>
-      /^[1-9]\d*$/.test(id) && Number(id) <= 120
-        ? ok({ comment: note(Number(id), true) })
-        : missing(),
+    issue: ({ number: n }) => {
+      if (n >= 100 && n < 160) return failed("#" + n + " is a pull request.", "not_found");
+      const row = issues.get(n);
+      if (!row) return missing();
+      const parent = parents.get(n);
+      const all = children(n);
+      return ok({
+        repository,
+        issue: {
+          ...summary(row),
+          body: bodies.get(n) ?? body,
+          locked: false,
+          cut: n === 1 && !bodies.has(n),
+          commentPage: notes(n),
+          parent: parent ? related(parent) : null,
+          subIssueItems: all.slice(0, 50).map(related),
+          subIssuesMore: all.length > 50,
+          viewer: { canEdit: true, canComment: true },
+        },
+      });
+    },
+    comments: ({ number, cursor }) => {
+      const count = number === 100 ? 120 : issues.get(number)?.comments;
+      if (count === undefined) return missing();
+      const offset = Number(cursor ?? 0);
+      if (
+        cursor &&
+        (!Number.isInteger(offset) || offset <= 0 || offset % 50 !== 0 || offset >= count)
+      )
+        return invalid();
+      return ok(notes(number, offset));
+    },
+    comment: ({ id }) => {
+      const comment =
+        byId.get(id) ??
+        (/^[1-9]\d*$/.test(id) && Number(id) <= 120 ? note(Number(id), true) : undefined);
+      return comment ? ok({ comment }) : missing();
+    },
     pullRequest: ({ number: n }) => {
       if (n < 100 || n >= 160) return missing();
       const row = pull(n);
@@ -261,7 +430,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
         pullRequest: {
           ...row,
           ...detail,
-          commentPage: n === 100 ? comments(0) : empty,
+          commentPage: n === 100 ? comments(0) : { items: [], next: null },
           checks: {
             ...row.checks,
             items: [
@@ -301,11 +470,17 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
       });
     },
     run: ({ run: id }) => {
-      const row = rows.map(run).find((r) => r.id === id);
+      const row = runs.get(id);
       return row
         ? ok({
             repository,
-            run: { ...row, jobs: [job], jobsMore: 0, canRerun: false, canCancel: false },
+            run: {
+              ...row,
+              jobs: [job],
+              jobsMore: 0,
+              canRerun: row.status === "completed",
+              canCancel: row.status !== "completed",
+            },
           })
         : missing();
     },
@@ -335,8 +510,8 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
         : missing(),
     startText: ({ kind, number }) => {
       const isPull = kind === "pullRequest";
-      if (isPull ? number < 100 || number >= 160 : number > 60) return missing();
-      const row = isPull ? pull(number) : issue(number);
+      if (isPull ? number < 100 || number >= 160 : !issues.has(number)) return missing();
+      const row = isPull ? pull(number) : issues.get(number)!;
       return ok({
         text: [
           `Work on ${isPull ? "pull request" : "issue"} #${number} of example/${repository.name}.`,
@@ -350,7 +525,8 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
             : []),
           "Labels: " + row.labels.map((l) => l.name).join(", "),
           "",
-          body + (isPull || number === 1 ? "[cut]" : ""),
+          (bodies.get(number) ?? body) +
+            (isPull || (number === 1 && !bodies.has(number)) ? "[cut]" : ""),
           "~~~",
         ].join("\n"),
       });
@@ -383,14 +559,39 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
       return ok({ matches, more: false });
     },
   };
-  function checked<K extends Read>(key: K): ForgeSource[K] {
-    return (async (p: Request<K>) =>
-      methods[`forge.${key}`].params.safeParse({ ...p, target: { project }, forge: "github" })
-        .success
-        ? handlers[key](p)
-        : invalid()) as ForgeSource[K];
+  function checked<K extends Read | Write>(key: K): ForgeSource[K] {
+    return (async (p: Request<K>) => {
+      const parsed = methods[`forge.${key}`].params.safeParse({
+        ...p,
+        target: { project },
+        forge: "github",
+      });
+      if (!parsed.success) return invalid();
+      const input = parsed.data;
+      if ("repository" in input) {
+        if (
+          input.login !== author.login ||
+          input.repository.owner !== repository.owner ||
+          input.repository.name !== repository.name
+        )
+          return conflict();
+        if ("number" in input && !issues.has(input.number)) return missing();
+      }
+      return structuredClone(handlers[key](p));
+    }) as ForgeSource[K];
   }
   return {
+    createIssue: checked("createIssue"),
+    editIssue: checked("editIssue"),
+    setIssueState: checked("setIssueState"),
+    addComment: checked("addComment"),
+    setLabels: checked("setLabels"),
+    setAssignees: checked("setAssignees"),
+    setMilestone: checked("setMilestone"),
+    addSubIssue: checked("addSubIssue"),
+    removeSubIssue: checked("removeSubIssue"),
+    rerunRun: checked("rerunRun"),
+    cancelRun: checked("cancelRun"),
     account: checked("account"),
     issues: checked("issues"),
     issue: checked("issue"),

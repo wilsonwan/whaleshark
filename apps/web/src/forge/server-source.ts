@@ -1,18 +1,25 @@
-import { errorCode, type Params, type Result } from "@whaleshark/protocol";
+import { methods, errorCode, type Params, type Result } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
-import type { ForgeSource, Read } from "./source";
+import type { ForgeSource, Read, Write } from "./source";
 
 export function createForgeServerSource(server: DesktopServer, project: string): ForgeSource {
   const target = { project };
-  async function read<M extends `forge.${Read}`>(
+  async function request<M extends `forge.${Read | Write}`>(
     method: M,
     params: Params<M>,
+    writing = false,
   ): Promise<Outcome<Result<M>>> {
     const timeoutMs = method === "forge.log" || method === "forge.logSearch" ? 135000 : 45000;
+    if (writing && !methods[method].params.safeParse(params).success)
+      return failed("The request is invalid.", errorCode.invalidParams);
     const reply = await server.request(method, params, { timeoutMs });
     if (reply.outcome === "result") return ok(reply.result);
-    if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
+    if (reply.outcome === "failure")
+      return failed(
+        appFailures[reply.reason],
+        writing && reply.reason !== "not_connected" ? "uncertain" : undefined,
+      );
     return failed(
       reply.code === errorCode.unknownMethod
         ? "This server cannot show the forge yet. Update the server."
@@ -21,20 +28,31 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     );
   }
   return {
-    account: (p) => read("forge.account", { ...p, forge: "github" }),
-    issues: (p) => read("forge.issues", { ...p, target }),
-    issue: (p) => read("forge.issue", { ...p, target }),
-    pullRequests: (p) => read("forge.pullRequests", { ...p, target }),
-    pullRequest: (p) => read("forge.pullRequest", { ...p, target }),
-    comments: (p) => read("forge.comments", { ...p, target }),
-    comment: (p) => read("forge.comment", { ...p, target }),
-    choices: (p) => read("forge.choices", { ...p, target }),
-    changedFiles: (p) => read("forge.changedFiles", { ...p, target }),
-    fileDiff: (p) => read("forge.fileDiff", { ...p, target }),
-    startText: (p) => read("forge.startText", { ...p, target }),
-    runs: (p) => read("forge.runs", { ...p, target }),
-    run: (p) => read("forge.run", { ...p, target }),
-    log: (p) => read("forge.log", { ...p, target }),
-    logSearch: (p) => read("forge.logSearch", { ...p, target }),
+    createIssue: (p) => request("forge.createIssue", { ...p, target }, true),
+    editIssue: (p) => request("forge.editIssue", { ...p, target }, true),
+    setIssueState: (p) => request("forge.setIssueState", { ...p, target }, true),
+    addComment: (p) => request("forge.addComment", { ...p, target }, true),
+    setLabels: (p) => request("forge.setLabels", { ...p, target }, true),
+    setAssignees: (p) => request("forge.setAssignees", { ...p, target }, true),
+    setMilestone: (p) => request("forge.setMilestone", { ...p, target }, true),
+    addSubIssue: (p) => request("forge.addSubIssue", { ...p, target }, true),
+    removeSubIssue: (p) => request("forge.removeSubIssue", { ...p, target }, true),
+    rerunRun: (p) => request("forge.rerunRun", { ...p, target }, true),
+    cancelRun: (p) => request("forge.cancelRun", { ...p, target }, true),
+    account: (p) => request("forge.account", { ...p, forge: "github" }),
+    issues: (p) => request("forge.issues", { ...p, target }),
+    issue: (p) => request("forge.issue", { ...p, target }),
+    pullRequests: (p) => request("forge.pullRequests", { ...p, target }),
+    pullRequest: (p) => request("forge.pullRequest", { ...p, target }),
+    comments: (p) => request("forge.comments", { ...p, target }),
+    comment: (p) => request("forge.comment", { ...p, target }),
+    choices: (p) => request("forge.choices", { ...p, target }),
+    changedFiles: (p) => request("forge.changedFiles", { ...p, target }),
+    fileDiff: (p) => request("forge.fileDiff", { ...p, target }),
+    startText: (p) => request("forge.startText", { ...p, target }),
+    runs: (p) => request("forge.runs", { ...p, target }),
+    run: (p) => request("forge.run", { ...p, target }),
+    log: (p) => request("forge.log", { ...p, target }),
+    logSearch: (p) => request("forge.logSearch", { ...p, target }),
   };
 }
