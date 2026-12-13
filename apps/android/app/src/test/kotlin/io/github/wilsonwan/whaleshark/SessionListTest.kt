@@ -44,11 +44,17 @@ class SessionListTest {
             asleep.choices(Section.NEEDS_YOU),
         )
         assertEquals(
-            listOf(RowAction.RENAME, RowAction.READ, RowAction.WAKE),
+            listOf(RowAction.RENAME, RowAction.READ, RowAction.WAKE, RowAction.ARCHIVE),
             asleep.choices(Section.SNOOZED),
         )
         assertEquals(
-            listOf(RowAction.PIN, RowAction.RENAME, RowAction.UNREAD, RowAction.SNOOZE),
+            listOf(
+                RowAction.PIN,
+                RowAction.RENAME,
+                RowAction.UNREAD,
+                RowAction.SNOOZE,
+                RowAction.ARCHIVE,
+            ),
             session(DONE).choices(Section.SESSIONS),
         )
     }

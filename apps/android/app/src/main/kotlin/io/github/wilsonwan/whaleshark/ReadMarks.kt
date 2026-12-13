@@ -66,7 +66,7 @@ internal class ReadMarks(private val machine: MachineSessions) {
             return false
         val snapshot = directory
         if (snapshot.cursor?.epoch != epoch) return false
-        val entity = snapshot.entities[EntityKey("session", id)] ?: return false
+        val entity = snapshot.session(id) ?: return false
         if ((entity.data as? EntityData.Session)?.unread != true) return false
         if (store == null) return opening === this && snapshot.unreadSince[id] == unreadSince
         if (displayed !== this || machine.timeline.value !== store) return false
