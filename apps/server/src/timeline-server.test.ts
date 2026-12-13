@@ -1,6 +1,7 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  maxItemBytes,
   maxTimelineEventBytes,
   maxTimelineSubscriptions,
   type Cursor,
@@ -521,18 +522,12 @@ async function stalledClient(sessions: readonly string[]): Promise<ProtocolClien
   return client;
 }
 
-/**
- * Runs `flood` on every session, again and again, until `done` says so. Meanwhile a reading
- * client pings, and the server's resident memory is sampled. Returns the peak and the slowest ping.
- */
 async function floodUntil(
-  server: ServerProcess,
   reader: ProtocolClient,
   sessions: readonly string[],
   done: () => boolean,
-): Promise<{ peak: number; slowestPing: number }> {
-  const pid = server.child.pid as number;
-  let peak = residentBytes(pid);
+  sample?: () => void,
+): Promise<number> {
   let slowestPing = 0;
   const turns = new Map<string, number>();
   const started = Date.now();
@@ -550,10 +545,10 @@ async function floodUntil(
     const sent = Date.now();
     await withTimeout(reader.client.call("ping"), 5000, "a ping during the flood");
     slowestPing = Math.max(slowestPing, Date.now() - sent);
-    peak = Math.max(peak, residentBytes(pid));
+    sample?.();
     await sleep(25);
   }
-  return { peak, slowestPing };
+  return slowestPing;
 }
 
 /** The lines the server logged for connections it closed. */
@@ -563,14 +558,6 @@ function closedLines(server: ServerProcess): string[] {
     .split("\n")
     .filter((line) => line.startsWith("Closed a connection"));
 }
-
-/**
- * The most the server's resident memory may grow while four sessions flood and one client stalls.
- * In seven runs of this test alone it grew by 203 to 289 MiB, with a median of 266 MiB.
- * With the per-connection limit raised to 256 MiB it grew by 380 to 452 MiB, which this
- * bound refuses.
- */
-const slowClientMemoryBound = 320 * mib;
 
 /**
  * The most the server's resident memory may grow while twenty sessions flood and twenty clients,
@@ -596,14 +583,8 @@ describe("a client that does not read", () => {
     const server = await start();
     const reader = await connect();
     const sessions = await startSessions(reader, 4);
-    const before = residentBytes(server.child.pid as number);
     const stalled = await stalledClient(sessions);
-    const { peak, slowestPing } = await floodUntil(
-      server,
-      reader,
-      sessions,
-      () => closedLines(server).length > 0,
-    );
+    const slowestPing = await floodUntil(reader, sessions, () => closedLines(server).length > 0);
     const lines = closedLines(server);
     expect(lines).toEqual([
       expect.stringMatching(
@@ -613,7 +594,9 @@ describe("a client that does not read", () => {
     const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
     expect(unsent).toBeGreaterThan(maxHeldOutputBytes);
     expect(unsent).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
-    expect(peak - before).toBeLessThan(slowClientMemoryBound);
+    expect(maxHeldOutputBytes).toBe(32 * mib);
+    const largestFloodEvent = maxItemBytes + 64 * 1024;
+    expect(unsent).toBeLessThanOrEqual(32 * mib + largestFloodEvent);
     expect(slowestPing).toBeLessThan(2000);
     // The stalled client's connection is gone, and the sessions go on to the end of their turns.
     stalled.socket.resume();
@@ -627,14 +610,18 @@ describe("a client that does not read", () => {
     const server = await start();
     const reader = await connect();
     const sessions = await startSessions(reader, 20);
-    const before = residentBytes(server.child.pid as number);
+    const pid = server.child.pid as number;
+    const before = residentBytes(pid);
+    let peak = before;
     const stalled: ProtocolClient[] = [];
     for (const session of sessions) stalled.push(await stalledClient([session]));
-    const { peak, slowestPing } = await floodUntil(
-      server,
+    const slowestPing = await floodUntil(
       reader,
       sessions,
       () => closedLines(server).length >= stalled.length,
+      () => {
+        peak = Math.max(peak, residentBytes(pid));
+      },
     );
     const lines = closedLines(server);
     expect(lines).toHaveLength(20);

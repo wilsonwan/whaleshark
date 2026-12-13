@@ -99,6 +99,11 @@ interface Asked {
   url: string;
 }
 
+async function expectLog(server: ServerProcess, line: string) {
+  await server.waitForLog(new RegExp(line));
+  expect(server.stderr()).toContain(line);
+}
+
 async function ask(script: string): Promise<Asked> {
   const { server, url } = await startServer();
   const client = await connect();
@@ -180,9 +185,9 @@ describe("the secret scripts", () => {
       ["details", "id", "outcome", "request", "rev", "seq", "time", "kind"].sort(),
     );
     expect(ended()).toEqual([`result (${Buffer.byteLength(made.value)} bytes)`]);
+    await expectLog(server, `Closed the secret ${request} in session ${session} as answered`);
     const log = server.stderr();
     expect(log).toContain(`Opened the secret ${request} in session ${session}`);
-    expect(log).toContain(`Closed the secret ${request} in session ${session} as answered`);
     for (const text of [made.value, made.random, secretLabel, secretReason]) {
       expect(log).not.toContain(text);
     }
@@ -270,15 +275,17 @@ describe("how it ends", () => {
     asking.catch(() => {});
     const [open] = await waitForOpenRequests(client, session);
     expect(open).toMatchObject({ details: { kind: "secret", label: secretLabel, reason: null } });
+    server.child.stderr!.pause();
     await mcp.close();
     await until(async () => {
       const [item] = await requestItems(client, session);
       return item?.outcome === "cancelled" ? item : undefined;
     }, "the request to be cancelled");
     expect(distinct(states(client, session, from)).slice(-2)).toEqual(["needs-you", "working"]);
-    expect(server.stderr()).toContain(
-      `Closed the secret ${(open as RequestItem).request} in session ${session} as cancelled`,
-    );
+    const closed = `Closed the secret ${(open as RequestItem).request} in session ${session} as cancelled`;
+    expect(server.stderr()).not.toContain(closed);
+    server.child.stderr!.resume();
+    await expectLog(server, closed);
     await client.client.call("sessions.stop", { session });
     expect(states(client, session).at(-1)).toBe("stopped");
   });
@@ -316,9 +323,7 @@ describe("how it ends", () => {
       kind: "turn-end",
       outcome: "interrupted",
     });
-    expect(next.server.stderr()).toContain(
-      `Closed the secret ${request} in session ${session} as cancelled`,
-    );
+    await expectLog(next.server, `Closed the secret ${request} in session ${session} as cancelled`);
     expect(await entityData(later, "session", session)).toMatchObject({ state: "stopped" });
     expect(await refusal(give(later, session, request, "late-value-for-test"))).toMatchObject({
       code: errorCode.requestClosed,
@@ -337,9 +342,7 @@ describe("how it ends", () => {
       kind: "turn-end",
       outcome: "interrupted",
     });
-    expect(next.server.stderr()).toContain(
-      `Closed the secret ${request} in session ${session} as cancelled`,
-    );
+    await expectLog(next.server, `Closed the secret ${request} in session ${session} as cancelled`);
     const scan = holding(needlesOf(never));
     expect(scan.read).toBeGreaterThan(0);
     expect(scan.found).toEqual([]);
