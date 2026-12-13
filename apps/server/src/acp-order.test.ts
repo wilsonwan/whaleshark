@@ -1107,7 +1107,7 @@ test("a prompt during automatic Copilot restoration waits and then runs", async 
   await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
   run.send(policyChange(copilotSettings("on")));
   await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
-  const next = run.session.startTurn("second", []).then(
+  const next = Promise.resolve(run.session.startTurn("second", [])).then(
     () => "started",
     () => "failed",
   );
