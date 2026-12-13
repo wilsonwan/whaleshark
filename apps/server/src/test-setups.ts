@@ -1094,6 +1094,25 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
+  "copilot-conversation": onlyAcp({
+    capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
+  }),
+  "copilot-tools": withAdapters(
+    [
+      acpAdapter(
+        { ...simulatedCopilot, tools: true, relayedServers: true, mcpTool: toolsHooks.mcpTool },
+        {
+          locate: () =>
+            acpStandIn({
+              version: copilotStandInVersion,
+              capabilities: ["resume", "close", "http"],
+            }),
+        },
+      ),
+    ],
+    fakeDictation,
+    testTools,
+  ),
   "copilot-modes": withScaledClock((clock) => [
     acpAdapter(simulatedCopilot, {
       clock,

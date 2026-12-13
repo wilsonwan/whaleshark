@@ -74,6 +74,7 @@ const [
     modeRefusedText,
     standInScriptName,
     standInCommands,
+    copilotCommands,
     standInScripts,
     standInSessionId,
     startScripts,
@@ -106,7 +107,7 @@ if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
   await new Promise(() => {});
 }
 
-const conversation = capabilities.has("conversation");
+const conversation = check || capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
 if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
   const id = hookArgs[1] ?? "";
@@ -125,7 +126,7 @@ const startScript =
 let selected = "one";
 let level = "low";
 let authenticated = false;
-const ids = ["one", "two", "three", "four"];
+const ids = ["one", "two", "three", "four", ...(copilot ? ["auto"] : [])];
 function modelState() {
   const choices = ids.map((value) => ({
     value,
@@ -140,7 +141,7 @@ function modelState() {
       name: "Model",
       currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
-        startScript === "flat"
+        copilot || startScript === "flat"
           ? choices
           : [0, 2].map((index) => ({
               group: String(index),
@@ -228,7 +229,26 @@ function modeState(): Record<string, unknown> {
     };
     return {
       modes,
-      configOptions: capabilities.has("modes-only") ? policy : [selector, ...policy],
+      configOptions: [
+        ...(capabilities.has("modes-only") ? [] : [selector]),
+        ...policy,
+        ...(conversation
+          ? [
+              ...modelState(),
+              {
+                id: "contextTier",
+                category: "other",
+                type: "select",
+                name: "Context",
+                currentValue: "standard",
+                options: [
+                  { value: "standard", name: "Standard" },
+                  { value: "large", name: "Large" },
+                ],
+              },
+            ]
+          : []),
+      ],
     };
   }
   const state: Record<string, unknown> = {
@@ -649,7 +669,8 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (conversation && startScript !== "no-commands")
       await notify(sessionId, {
         sessionUpdate: "available_commands_update",
-        availableCommands: startScript === "bad-commands" ? {} : standInCommands,
+        availableCommands:
+          startScript === "bad-commands" ? {} : copilot ? copilotCommands : standInCommands,
       });
   } else if (method === "session/resume" || method === "session/load") {
     const sessionId = knownSession(params);

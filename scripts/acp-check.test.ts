@@ -562,6 +562,93 @@ test("the ordinary report separates unsupported and unverified checks without pr
   expect(lines.every((line) => line.length <= 600)).toBe(true);
 });
 
+test.each([
+  ["an unadvertised hidden command", "hidden commands", "unverified"],
+  ["a prompt other than /compact", "compaction", false],
+  ["context before prompt completion", "context", "unverified"],
+] as const)("the conversation check rejects %s", async (_, missing, expected) => {
+  const folder = mkdtempSync(join(tmpdir(), "ws-acp-check-"));
+  try {
+    const view = new CheckView();
+    view.watch("s1");
+    let seq = 0;
+    const entries = [
+      logged("to", { id: 0, method: "session/new" }),
+      logged("from", { id: 0, result: { sessionId: "a1" } }),
+      update({
+        sessionUpdate: "available_commands_update",
+        availableCommands:
+          missing === "hidden commands"
+            ? [{ name: "compact" }]
+            : [{ name: "compact" }, { name: "unsafe" }],
+      }),
+    ];
+    const client = {
+      async call(method: string) {
+        if (method === "sessions.commands")
+          return { known: true, commands: [{ name: "compact", description: null, hint: null }] };
+        if (method === "sessions.compact") {
+          entries.push(
+            logged("to", {
+              method: "session/prompt",
+              id: 1,
+              params: {
+                sessionId: "a1",
+                prompt: [{ type: "text", text: missing === "compaction" ? "/other" : "/compact" }],
+              },
+            }),
+            update({
+              sessionUpdate: "compaction_update",
+              status: "completed",
+              compactionId: "small",
+            }),
+            update({ sessionUpdate: "usage_update", used: 12, size: 100 }),
+          );
+          if (missing !== "context")
+            entries.push(logged("from", { id: 1, result: { stopReason: "end_turn" } }));
+          view.applyItems([
+            item({
+              kind: "compaction",
+              trigger: "manual",
+              status: "done",
+              tokensBefore: null,
+              tokensAfter: null,
+            }),
+          ]);
+        }
+        view.applyEntities([
+          {
+            kind: "session",
+            id: "s1",
+            seq: ++seq,
+            data: { state: "done", context: { used: 12, limit: 100 } },
+          } as Parameters<CheckView["applyEntities"]>[0][number],
+        ]);
+      },
+    } as unknown as Parameters<typeof conversationChecks>[0];
+    const { results } = await conversationChecks(
+      client,
+      view,
+      {
+        ...acpTest,
+        commands: true,
+        hiddenCommands: ["unsafe"],
+        compactCommand: "compact",
+        contextUsage: true,
+      },
+      folder,
+      "s1",
+      { signal: new AbortController().signal, timing: { turnMs: 1000, stopMs: 1000 } },
+      async () => entries,
+      [],
+    );
+    expect(results).toContainEqual(judgement("commands", true));
+    expect(results).toContainEqual(judgement(missing, expected));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("the check needs a receipt for the concurrent prompt in the same live turn", () => {
   const steer = {
     word: "unique",
