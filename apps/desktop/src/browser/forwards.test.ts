@@ -1,7 +1,7 @@
 import { once, EventEmitter } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Server } from "node:net";
-import { duplexPair, PassThrough } from "node:stream";
+import { connect, createServer, type Server, type ServerOpts, type Socket } from "node:net";
+import { duplexPair, PassThrough, Readable, getDefaultHighWaterMark } from "node:stream";
 import {
   encodeMessage,
   encodeStreamControl,
@@ -99,19 +99,24 @@ async function fixture(
     DISPLAY: "private",
     WHALESHARK_ASKPASS_TOKEN: "private",
   };
+  const saved = vi.fn(() => entry);
+  const openssh = vi.fn(async () => ({ ok: true as const, program: "checked" }));
+  const launcher = vi.fn(async () => ["launch", "--"]);
+  const sockets: Socket[] = [];
+  let output: (() => Readable) | undefined;
   const carrier = sshCarrier({
     platform,
-    entry: () => entry,
-    openssh: async () => ({ ok: true, program: "checked" }),
+    entry: saved,
+    openssh,
     control: () => ({ ok: true, path: control }),
-    launcher: async () => ["launch", "--"],
+    launcher,
     env,
     hint: async () => undefined,
     log: vi.fn(),
     spawn: ((...args: Parameters<typeof spawn>) => {
       const child = spawn(...args);
       if (args[1]?.includes("-W"))
-        Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough() });
+        Object.assign(child, { stdin: new PassThrough(), stdout: output?.() ?? new PassThrough() });
       return child;
     }) as typeof spawn,
   });
@@ -145,7 +150,10 @@ async function fixture(
           listeners.push(l);
           return l as unknown as Server;
         }
-      : undefined,
+      : (options: ServerOpts) =>
+          createServer(options, (socket) => {
+            sockets.push(socket);
+          }),
   });
   cleanups.push(() => {
     forwards.close();
@@ -239,6 +247,13 @@ async function fixture(
   registry.start();
   await hello();
   return {
+    sockets,
+    output: (make: () => Readable) => {
+      output = make;
+    },
+    saved,
+    openssh,
+    launcher,
     control,
     env,
     master,
@@ -266,7 +281,7 @@ async function fixture(
 
 test("only a current session can reserve a valid remote port and open the current bind", async () => {
   const f = await fixture(false, true);
-  for (const remote of [0, -1, 0.5, 65536, NaN, Infinity, "80", null])
+  for (const remote of [0, -1, 0.5, 80.5, 65536, NaN, Infinity, "80", null])
     expect(await f.request({ ...create, remote })).toBeUndefined();
   for (const values of [
     { session: "" },
@@ -924,4 +939,329 @@ test("a changed Windows policy stops a live transfer and a pending open without 
   });
   expect(await f.request(create)).toBeUndefined();
   expect(f.connection.liveConnection).toBe(1);
+});
+
+test.each(["archive", "absence"])(
+  "recovery remembers %s even if the session returns in the same batch",
+  async (mode) => {
+    const f = await fixture(false, true);
+    await f.request(create);
+    await f.request({ ...create, session: "s/2" });
+    f.listeners[0]!.bound(4000);
+    f.listeners[1]!.bound(4001);
+    f.change(4, []);
+    void f.connection.directory.subscribe();
+    const snapshot = f.reply(5, mode === "archive" ? entities : [session("s/2"), policy(true)]);
+    if (mode === "archive") f.change(5, [session("s/1", 42)]);
+    f.change(mode === "archive" ? 6 : 5, [session("s/1")]);
+    await snapshot;
+    expect((await f.list()).rows).toEqual([]);
+    expect(f.listeners.map((l) => l.port)).toEqual([4000, 4001, 4001]);
+    expect(await f.request(create)).toBeTypeOf("number");
+  },
+);
+
+test.each(["snapshot", "event"])(
+  "a disabled recovery %s requires Retry after forwarding returns",
+  async (mode) => {
+    const f = await fixture(true, true);
+    const id = await f.request(create);
+    f.listeners[0]!.bound(4000);
+    f.change(4, []);
+    void f.connection.directory.subscribe();
+    const snapshot = f.reply(5, [session("s/1"), policy(mode !== "snapshot")]);
+    if (mode === "event") f.change(5, [policy(false)]);
+    f.change(mode === "event" ? 6 : 5, [policy(true)]);
+    await snapshot;
+    expect((await f.list()).rows[0]).toMatchObject({
+      state: "failed",
+      reason: "forwarding_disabled",
+    });
+    expect(f.listeners).toHaveLength(1);
+    expect(await f.request({ ...target, action: "retry", id, connection: 1 })).toBe(id);
+    f.listeners[1]!.bound();
+    expect((await f.listening()).local).toBe(4000);
+  },
+);
+
+test("a busy previous fallback leads back to the requested unprivileged port", async () => {
+  const f = await fixture(false, true);
+  await f.request({ ...create, remote: 42000 });
+  f.listeners[0]!.fail();
+  expect(f.listeners[1]!.port).toBe(0);
+  f.listeners[1]!.bound(43000);
+  f.change(4, []);
+  void f.connection.directory.subscribe();
+  await f.reply(5);
+  f.listeners[2]!.fail();
+  expect(f.listeners.slice(2).map((l) => l.port)).toEqual([43000, 42000]);
+  f.listeners[3]!.bound();
+  expect((await f.listening(42000)).local).toBe(42000);
+});
+
+test("the desktop sends a forwarding setting only when the machine publishes it", async () => {
+  const f = await fixture(false, true, [], [session("s/1"), policy()]);
+  const update = () =>
+    f.registry.server.request(
+      "settings.update",
+      { allowPortForwardStreams: true },
+      {},
+      entry.id,
+      1,
+    );
+  const rejected = update();
+  await tick();
+  f.receive();
+  expect(
+    f.messages.filter((m) => m.type === "request" && m.method === "settings.update"),
+  ).toHaveLength(0);
+  expect(await rejected).toMatchObject({ outcome: "error", code: "invalid_params" });
+  f.change(1, [policy(false)]);
+  const accepted = update();
+  await tick();
+  f.receive();
+  const request = f.messages.filter((m) => m.type === "request").at(-1)!;
+  expect(request).toMatchObject({
+    method: "settings.update",
+    params: { allowPortForwardStreams: true },
+  });
+  f.master().out(encodeMessage({ type: "reply", id: request.id, result: {} }));
+  expect(await accepted).toMatchObject({ outcome: "result" });
+});
+
+test("eight reservations block a ninth in one session before the machine fills", async () => {
+  const f = await fixture(false, true);
+  for (let remote = 1; remote <= 8; remote++)
+    expect(await f.request({ ...create, remote })).toBeTypeOf("number");
+  expect((await f.list()).limit).toBe("session");
+  expect(await f.request(create)).toBeUndefined();
+  expect(f.listeners).toHaveLength(8);
+  expect(await f.request({ ...create, session: "s/2" })).toBeTypeOf("number");
+});
+
+test("Linux rejects a different saved machine before spawn", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  f.saved.mockReturnValue({ ...entry, id: "111111111111" });
+  await f.client();
+  expect(f.spawned).toHaveLength(1);
+  expect((await f.listening()).reason).toBe("connect_failed");
+});
+
+test.each(["openssh", "launcher"] as const)(
+  "Linux stops after the %s wait when the record closes",
+  async (step) => {
+    const f = await fixture(false);
+    const id = await f.request(create);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.openssh.mockClear();
+    f.launcher.mockClear();
+    f.saved.mockClear();
+    if (step === "openssh")
+      f.openssh.mockImplementationOnce(async () => {
+        await gate;
+        return { ok: true, program: "checked" };
+      });
+    else
+      f.launcher.mockImplementationOnce(async () => {
+        await gate;
+        return ["launch", "--"];
+      });
+    await f.client();
+    expect(f[step]).toHaveBeenCalled();
+    await f.request({ ...target, id, action: "close" });
+    release();
+    await tick();
+    if (step === "openssh") expect(f.launcher).not.toHaveBeenCalled();
+    expect(f.saved).not.toHaveBeenCalled();
+    expect(f.spawned).toHaveLength(1);
+  },
+);
+
+test("a closed bind cannot start a fallback or accept a late socket", async () => {
+  const f = await fixture(false, true);
+  const id = await f.request({ ...create, remote: 42000 });
+  await f.request({ ...target, action: "close", id });
+  const listener = f.listeners[0]!;
+  listener.fail();
+  listener.bound();
+  const socket = new PassThrough();
+  listener.emit("connection", socket);
+  expect(socket.destroyed).toBe(true);
+  expect(listener.listening).toBe(false);
+  expect(f.log).toHaveBeenCalledTimes(2);
+  expect(f.listeners).toHaveLength(1);
+  expect(f.spawned).toHaveLength(1);
+});
+
+test("Linux times out a silent multiplex client but keeps a responding one", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  await f.listening();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  await f.client();
+  const other = await f.client();
+  const data = once(other, "data", { signal: AbortSignal.timeout(3000) });
+  (f.spawned[2]!.child.stdout as unknown as PassThrough).write(bytes);
+  await data;
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(f.spawned[1]!.child.signals).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  await tick();
+  expect(f.spawned[1]!.child.signals).toEqual(["SIGKILL"]);
+  expect(f.spawned[2]!.child.signals).toEqual([]);
+  expect((await f.listening()).reason).toBe("timed_out");
+});
+
+test("a clean SSH exit releases its slot even when the client holds its write half open", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  const port = (await f.listening()).local!;
+  for (let i = 0; i < 16; i++) {
+    const client = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    cleanups.push(() => client.destroy());
+    client.resume();
+    const ended = once(client, "end", { signal: AbortSignal.timeout(3000) });
+    await once(client, "connect", { signal: AbortSignal.timeout(3000) });
+    await tick();
+    f.spawned[i + 1]!.child.end(0);
+    await ended;
+  }
+  await f.client();
+  expect(f.spawned).toHaveLength(18);
+  expect((await f.listening()).reason).toBeNull();
+});
+
+test.each(["input", "output"])(
+  "Linux counts buffered %s with the held write against 64 KiB",
+  async (direction) => {
+    const f = await fixture(false);
+    await f.request(create);
+    const size = 64 * 1024;
+    const previous = getDefaultHighWaterMark(false);
+    let producing = false;
+    f.output(
+      () =>
+        new Readable({
+          read() {
+            if (producing) this.push(Buffer.alloc(size));
+          },
+        }),
+    );
+    const client = await f.client();
+    expect(getDefaultHighWaterMark(false)).toBe(previous);
+    const socket = f.sockets[0]!;
+    const child = f.spawned[1]!.child;
+    const source = direction === "input" ? socket : (child.stdout as unknown as Readable);
+    const destination = direction === "input" ? child.stdin : socket;
+    const writes: number[] = [];
+    Object.assign(destination, {
+      write(data: Buffer) {
+        writes.push(data.length);
+        return false;
+      },
+    });
+    if (direction === "input") client.write(Buffer.alloc(4 * size));
+    else {
+      producing = true;
+      source.push(Buffer.alloc(size));
+    }
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    await tick();
+    expect(writes[0]! + source.readableLength).toBeLessThanOrEqual(size);
+  },
+);
+
+test("disconnect while announcing a start prevents the bind", async () => {
+  const f = await fixture(false, true);
+  let listen;
+  f.events.once("change", () => {
+    listen = vi.spyOn(f.listeners[0]!, "listen");
+    f.registry.disconnect(entry.id);
+  });
+  await f.request({ ...create, remote: 42000 });
+  expect(listen).not.toHaveBeenCalled();
+  expect(f.listeners).toHaveLength(1);
+});
+
+test("late bind results and sockets cannot replace a reconnected listener", async () => {
+  const f = await fixture(false, true);
+  await f.request({ ...create, remote: 42000 });
+  const old = f.listeners[0]!;
+  f.change(4, []);
+  void f.connection.directory.subscribe();
+  await f.reply(5);
+  const replacement = f.listeners[1]!;
+  old.fail();
+  expect(f.listeners).toHaveLength(2);
+  replacement.bound();
+  const current = await f.listening(42000);
+  old.bound(43000);
+  expect(old.listening).toBe(false);
+  const socket = new PassThrough();
+  old.emit("connection", socket);
+  expect(socket.destroyed).toBe(true);
+  expect(await f.listening(42000)).toEqual(current);
+  expect(f.spawned).toHaveLength(1);
+});
+
+test("closing a queued Linux forward skips even the OpenSSH check", async () => {
+  const f = await fixture(false);
+  const id = await f.request(create);
+  let release!: () => void;
+  const busy = f.carrier.setup(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  f.openssh.mockClear();
+  await f.client();
+  await f.request({ ...target, id, action: "close" });
+  release();
+  await busy;
+  await tick();
+  expect(f.openssh).not.toHaveBeenCalled();
+  expect(f.spawned).toHaveLength(1);
+});
+
+test("a recovery snapshot covering both events keeps an archive and a policy withdrawal effective", async () => {
+  const f = await fixture(true, true);
+  await f.request(create);
+  await f.request({ ...create, session: "s/2" });
+  f.change(4, []);
+  void f.connection.directory.subscribe();
+  f.change(5, [session("s/1", 42), policy(false)]);
+  f.change(6, [session("s/1"), policy(true)]);
+  await f.reply(7);
+  expect((await f.list()).rows).toEqual([]);
+  expect((await f.list({ ...target, session: "s/2" })).rows[0]?.reason).toBe("forwarding_disabled");
+  expect(f.listeners).toHaveLength(2);
+});
+
+test("Linux restores the default buffer size after a failed spawn", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  const previous = getDefaultHighWaterMark(false);
+  f.output(() => {
+    throw Error("spawn failed");
+  });
+  await f.client();
+  expect(getDefaultHighWaterMark(false)).toBe(previous);
+  expect((await f.listening()).reason).toBe("connect_failed");
+});
+
+test("Linux stops an oversized child read before writing to the client", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  await f.client();
+  const child = f.spawned[1]!.child;
+  const write = vi.spyOn(f.sockets[0]!, "write");
+  (child.stdout as unknown as PassThrough).write(Buffer.alloc(64 * 1024 + 1));
+  await tick();
+  expect(child.signals).toEqual(["SIGKILL"]);
+  expect(write).not.toHaveBeenCalled();
 });

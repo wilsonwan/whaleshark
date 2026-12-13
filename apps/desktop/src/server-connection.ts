@@ -423,6 +423,18 @@ export class ServerConnection {
       return { outcome: "failure", machine, reason: "not_connected" };
     }
     if (
+      method === "settings.update" &&
+      Object.hasOwn(parsed.data as object, "allowPortForwardStreams") &&
+      (this.liveConnection !== connection || this.directory.allowPortForwardStreams === undefined)
+    ) {
+      return {
+        outcome: "error",
+        machine,
+        code: "invalid_params",
+        message: "The port forwarding setting is unavailable.",
+      };
+    }
+    if (
       method.startsWith("terminals.") &&
       options &&
       typeof options === "object" &&

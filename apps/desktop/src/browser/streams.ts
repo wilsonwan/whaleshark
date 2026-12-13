@@ -1,6 +1,11 @@
 import { read, socketEndpoint } from "./endpoint";
 import type { Socket } from "node:net";
-import type { Readable, Writable } from "node:stream";
+import {
+  getDefaultHighWaterMark,
+  setDefaultHighWaterMark,
+  type Readable,
+  type Writable,
+} from "node:stream";
 import { type ClientConnection, type StreamResult } from "@whaleshark/protocol";
 import { controlFor, launcherFor, stopChild, type sshCarrier } from "../ssh/carrier";
 import { forcedOptions, sshSpawnOptions } from "../ssh/command";
@@ -43,24 +48,46 @@ export async function appStream(client: ClientConnection, stream: Stream) {
   signal.removeEventListener("abort", reset);
 }
 
-function relay(source: Readable, destination: Writable, live: () => boolean, stop: () => void) {
+function relay(
+  source: Readable,
+  destination: Writable,
+  live: () => boolean,
+  stop: () => void,
+  received?: () => void,
+) {
   function next() {
     if (!live()) return stop();
-    read(source, 64 * 1024, (data) => {
+    read(source, undefined, (data) => {
       if (!live()) return stop();
-      if (data === null) destination.end();
-      else destination.write(data, (error) => (error ? stop() : next()));
+      if (data === null) return destination.end();
+      if (data.length > 64 * 1024) return stop();
+      received?.();
+      destination.write(data, (error) => (error ? stop() : next()));
     });
   }
   next();
 }
 
+// Node creates the child pipes synchronously with the default high water mark.
+// A zero mark prevents read-ahead while the previous 64 KiB write is pending.
+function withoutReadAhead<T>(spawn: () => T) {
+  const previous = getDefaultHighWaterMark(false);
+  setDefaultHighWaterMark(false, 0);
+  try {
+    return spawn();
+  } finally {
+    setDefaultHighWaterMark(false, previous);
+  }
+}
+
 export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], stream: Stream) {
   const { socket, remote, signal, current, report } = stream;
   const deadline = Date.now() + 10_000;
+  let cancel: (() => void) | undefined;
   const timeout = setTimeout(() => {
-    if (current()) report("timed_out");
-    socket.destroy();
+    if (current() && !socket.destroyed) report("timed_out");
+    if (cancel) cancel();
+    else socket.destroy();
   }, 10_000);
   let closed: Promise<void> | undefined;
   try {
@@ -86,13 +113,16 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         "--",
         sshHost(entry.entry.host),
       ];
-      const child = deps.spawn(program, args, sshSpawnOptions(deps.env, undefined, deps.platform));
+      const child = withoutReadAhead(() =>
+        deps.spawn(program, args, sshSpawnOptions(deps.env, undefined, deps.platform)),
+      );
       closed = deps.trackForward(child);
-      clearTimeout(timeout);
       const stop = () => {
+        clearTimeout(timeout);
         socket.destroy();
         stopChild(child);
       };
+      cancel = stop;
       const fail = () => {
         if (current() && !socket.destroyed) report("connect_failed");
         stop();
@@ -101,10 +131,11 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
       socket.once("close", stop);
       child.once("error", fail);
       child.once("close", (code) => {
+        clearTimeout(timeout);
         signal.removeEventListener("abort", stop);
         socket.off("close", stop);
         if (code !== 0) fail();
-        else socket.end();
+        else socket.destroySoon();
       });
       const { stdin, stdout, stderr } = child;
       if (!stdin || !stdout || !stderr) return fail();
@@ -115,16 +146,21 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         if (bytes >= 4096) fail();
       });
       const live = () => !!deps.live?.() && current() && !socket.destroyed;
-      stdout.once("readable", () => {
-        if (live()) report("ok");
-      });
+      let established = false;
       relay(socket, stdin, live, stop);
-      relay(stdout, socket, live, stop);
+      relay(stdout, socket, live, stop, () => {
+        if (established) return;
+        established = true;
+        clearTimeout(timeout);
+        report("ok");
+      });
     });
     if (!closed && !socket.destroyed && current()) report("connect_failed");
   } finally {
-    clearTimeout(timeout);
-    if (!closed) socket.destroy();
+    if (!closed) {
+      clearTimeout(timeout);
+      socket.destroy();
+    }
     await closed;
   }
 }

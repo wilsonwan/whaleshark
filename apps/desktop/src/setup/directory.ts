@@ -11,6 +11,34 @@ interface View {
   allowed?: boolean;
 }
 
+interface Interruptions {
+  retired: Set<string>;
+  disabled: boolean;
+}
+
+function interruptions(view: View, changes: DirectoryChanged[], after: number): Interruptions {
+  const retired = new Set<string>();
+  let disabled = view.allowed === false;
+  for (const change of changes) {
+    if (change.epoch !== view.epoch || change.seq <= after) continue;
+    for (const entity of change.entities) {
+      if (
+        entity.kind === "session" &&
+        (entity.data.archivedAt != null ||
+          (change.seq > view.seq && view.sessions.get(entity.id) !== false))
+      )
+        retired.add(entity.id);
+      if (
+        entity.kind === "settings" &&
+        entity.id === settingsEntityId &&
+        entity.data.allowPortForwardStreams === false
+      )
+        disabled = true;
+    }
+  }
+  return { retired, disabled };
+}
+
 function apply(view: View, entities: Entity[]) {
   let changed = false;
   for (const entity of entities) {
@@ -31,6 +59,7 @@ function apply(view: View, entities: Entity[]) {
 
 export class Directory {
   #view?: View;
+  #replay?: Interruptions;
   #known?: { epoch: string; seq: number };
   #pending?: Promise<RequestOutcome>;
   #changes: DirectoryChanged[] = [];
@@ -54,6 +83,10 @@ export class Directory {
     if (!this.#view || this.#activity === "unknown") return "unknown";
     const archived = this.#view.sessions.get(id);
     return archived === undefined ? "missing" : archived ? "archived" : "present";
+  }
+  interrupted(session: string) {
+    if (this.#replay?.retired.has(session)) return "retired";
+    if (this.#replay?.disabled) return "disabled";
   }
   get allowPortForwardStreams() {
     return this.#activity === "unknown" ? undefined : this.#view?.allowed;
@@ -139,6 +172,7 @@ export class Directory {
     this.#overflow = false;
     this.#bytes = 0;
     const startedAt = this.#view?.seq;
+    const known = this.#known;
     const pending = this.#request().then((reply) => {
       if (this.#pending !== pending) return reply;
       this.#pending = undefined;
@@ -162,6 +196,9 @@ export class Directory {
             apply(this.#view, entities);
           }
           const view = this.#view!;
+          const replay = previous
+            ? undefined
+            : interruptions(view, this.#changes, known?.epoch === epoch ? known.seq : -1);
           const valid = this.#changes.every((change) => this.#apply(change));
           this.#changes = [];
           if (this.#known?.epoch === epoch && view.seq < this.#known.seq) {
@@ -175,7 +212,9 @@ export class Directory {
           if (valid) {
             this.#known = { epoch, seq: view.seq };
             this.#tooOld = false;
+            this.#replay = replay;
             this.#publish(view.busy.size ? "busy" : "idle", true);
+            this.#replay = undefined;
             if (stale)
               return {
                 outcome: "failure" as const,

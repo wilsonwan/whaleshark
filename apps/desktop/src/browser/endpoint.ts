@@ -2,13 +2,18 @@ import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
 import { maxStreamData, type ForwardEndpoint } from "@whaleshark/protocol";
 
-export function read(source: Readable, limit: number, done: (chunk: Buffer | null) => void) {
+export function read(
+  source: Readable,
+  limit: number | undefined,
+  done: (chunk: Buffer | null) => void,
+) {
   function ready() {
     source.off("end", ready);
     source.off("readable", ready);
     if (source.destroyed && !source.readableEnded) return;
     if (source.readableEnded) return done(null);
-    const bytes: Buffer | null = source.read(Math.min(limit, source.readableLength));
+    const bytes: Buffer | null =
+      limit === undefined ? source.read() : source.read(Math.min(limit, source.readableLength));
     if (bytes) return done(bytes);
     source.once("end", ready);
     source.once("readable", ready);

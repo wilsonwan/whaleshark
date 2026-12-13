@@ -88,6 +88,13 @@ function Forwards({
   const [error, setError] = useState(false);
   const [focus, setFocus] = useState<number>();
   const rows = useRef<HTMLUListElement>(null);
+  const created = useRef<number | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  function createdControl() {
+    return rows.current?.querySelector<HTMLButtonElement>(
+      `[data-forward="${created.current}"] [data-close]`,
+    );
+  }
   useEffect(() => {
     let active = true;
     let revision = 0;
@@ -128,11 +135,23 @@ function Forwards({
           ? reasons.syncing
           : null);
   const limit = snapshot?.limit ? limits[snapshot.limit] : null;
+  useEffect(() => {
+    if (dialog || !created.current || !snapshot?.rows.some((r) => r.id === created.current)) return;
+    if (
+      limit &&
+      (document.activeElement === trigger.current || document.activeElement === document.body)
+    ) {
+      createdControl()?.focus();
+      created.current = null;
+    }
+    if (!limit) created.current = null;
+  }, [snapshot, dialog, limit]);
   async function act(action: Action) {
     setError(false);
     const id = await browser.act(target, action);
     if (!id) return setError(true);
     if (action.action === "create") {
+      created.current = id;
       if (snapshot?.rows.some((row) => row.id === id)) setFocus(id);
       setDialog(false);
     }
@@ -151,12 +170,25 @@ function Forwards({
           title="Forward a port"
           open={dialog}
           onOpenChange={(open) => {
+            if (open) created.current = null;
             setDialog(open);
             setPort("");
             setInvalid(false);
             setError(false);
           }}
-          trigger={<Button disabled={!!reason || !!limit}>Forward a port</Button>}
+          finalFocus={() => {
+            if (!reason && !limit) return true;
+            const control = createdControl();
+            created.current = null;
+            return (
+              control ?? rows.current?.querySelector<HTMLButtonElement>("[data-close]") ?? true
+            );
+          }}
+          trigger={
+            <Button ref={trigger} disabled={!!reason || !!limit}>
+              Forward a port
+            </Button>
+          }
           description="Any program on this computer, including one running under another account, can use the port while it is open. There is no sign-in on the listener."
         >
           {snapshot?.windows && <p>{windowsNotice}</p>}
@@ -271,7 +303,7 @@ function Forwards({
                     Retry
                   </Button>
                 )}
-                <Button aria-label={`Close port ${remote}`} onClick={close}>
+                <Button data-close="" aria-label={`Close port ${remote}`} onClick={close}>
                   Close
                 </Button>
               </div>

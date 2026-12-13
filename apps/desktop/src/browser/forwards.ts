@@ -1,4 +1,4 @@
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server, type ServerOpts, type Socket } from "node:net";
 import { entityIdSchema, maxForwardStreams } from "@whaleshark/protocol";
 import { validPort } from "../pairing/format";
 import type { Platform } from "../platform";
@@ -41,7 +41,7 @@ interface Options {
   open(url: string): Promise<void>;
   log(line: string): void;
   changed(revision: number): void;
-  server?: () => Server;
+  server?: (options: ServerOpts) => Server;
 }
 
 function positive(value: unknown) {
@@ -255,7 +255,11 @@ export class Forwards {
     const connection = this.#target(record)?.connection;
     if (!connection) return this.#remove(record);
     const reason = this.#reason(connection, record.session);
-    if (reason === "archived" || reason === "missing") return this.#remove(record);
+    const interruption = connection.directory.interrupted(record.session);
+    if (reason === "archived" || reason === "missing" || interruption === "retired")
+      return this.#remove(record);
+    if (this.#windows && interruption === "disabled")
+      return this.#fail(record, "forwarding_disabled");
     if (reason === "update" || reason === "forwarding_disabled") return this.#fail(record, reason);
     if (
       "bind" in record.status &&
@@ -273,15 +277,20 @@ export class Forwards {
     connection: number,
     port = record.local ?? (record.remote >= 1024 ? record.remote : 0),
   ) {
-    const server =
-      this.#options.server?.() ?? createServer({ pauseOnConnect: true, allowHalfOpen: true });
+    const server = (this.#options.server ?? createServer)({
+      pauseOnConnect: true,
+      allowHalfOpen: true,
+      highWaterMark: this.#windows ? undefined : 0,
+    });
     const bind = { server, connection, generation: this.#next++ };
     record.status = { state: "starting", bind };
     const failed = () => {
       server.close();
       if (!this.#live(record, bind)) return;
-      if (port && record.status.state === "starting") this.#start(record, connection, 0);
-      else this.#fail(record, "bind");
+      if (port && record.status.state === "starting") {
+        const next = record.remote >= 1024 && port !== record.remote ? record.remote : 0;
+        this.#start(record, connection, next);
+      } else this.#fail(record, "bind");
     };
     server.on("error", failed);
     server.on("connection", (socket) => this.#accept(record, bind, socket));

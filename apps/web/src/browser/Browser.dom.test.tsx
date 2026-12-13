@@ -203,3 +203,43 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
     expect(await browser.list(target)).toBeUndefined();
   }
 });
+
+test.each(["early", "late"])(
+  "the eighth forward returns focus when the list updates %s",
+  async (timing) => {
+    let notify!: (revision: number) => void;
+    const rows = Array.from({ length: 7 }, (_, i) => ({
+      ...row,
+      id: i + 1,
+      remote: 80 + i,
+      local: 4000 + i,
+    }));
+    const { user } = await start({
+      onChange(fn: typeof notify) {
+        notify = fn;
+      },
+      async request(args: { action: string }) {
+        if (args.action === "list")
+          return {
+            ...snapshot,
+            revision: rows.length,
+            limit: rows.length === 8 ? "session" : null,
+            rows: [...rows],
+          };
+        rows.push({ ...row, id: 8, remote: 87, local: 4007 });
+        if (timing === "early") notify(8);
+        return 8;
+      },
+    });
+    await waitFor(() => expect(forward().disabled).toBe(false));
+    await user.click(forward());
+    await user.type(input(), "87{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    if (timing === "late") {
+      await waitFor(() => expect(document.activeElement === forward()).toBe(true));
+      await act(async () => notify(8));
+    }
+    expect(forward().disabled).toBe(true);
+    await waitFor(() => expect(document.activeElement === button("Close port 87")).toBe(true));
+  },
+);

@@ -558,6 +558,8 @@ test("browser commands and changes stay on the live main frame", async () => {
   call(own, {}, 1);
   notify(1);
   notify(-1);
+  notify(1.5);
+  notify(Number.MAX_SAFE_INTEGER + 1);
   window.isDestroyed = () => true;
   call(own, {});
   notify(2);
