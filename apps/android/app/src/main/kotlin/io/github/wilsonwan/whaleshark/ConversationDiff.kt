@@ -88,7 +88,7 @@ private fun MoreFiles(edit: Tool.Edit) {
 }
 
 @Composable
-private fun DiffText(line: DiffLine) {
+internal fun DiffText(line: DiffLine, coordinates: String = "") {
     val colors = LocalWhalesharkColors.current
     val (prefix, word, background, foreground) =
         when (line.kind) {
@@ -98,8 +98,17 @@ private fun DiffText(line: DiffLine) {
             LineKind.CONTEXT ->
                 LineStyle(" ", "unchanged", ColorTokens.bgSurface, ColorTokens.textPrimary)
         }
-    val pieces = remember(line) { lineChunks(prefix + line.text).map(::revealHidden) }
-    val spoken = remember(pieces) { "$word " + pieces.joinToString("") { it.text }.drop(1) }
+    val pieces =
+        remember(line, coordinates) {
+            lineChunks(coordinates + prefix + line.text).map(::revealHidden)
+        }
+    val spoken =
+        remember(pieces) {
+            "$word " +
+                pieces
+                    .joinToString("") { it.text }
+                    .let { if (coordinates.isEmpty()) it.drop(1) else it }
+        }
     Row(
         Modifier.background(colors[background]).semantics(mergeDescendants = true) {
             contentDescription = spoken

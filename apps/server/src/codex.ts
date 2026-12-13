@@ -46,7 +46,7 @@ import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
-import { CodexAnswerError, CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
+import { CodexAnswerError, CodexRpc, countCodexDrop, isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface CodexProgram {
@@ -175,6 +175,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       open.log(
         `Starting Codex ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
+      open.tools?.listToolsOnce?.();
       return CodexSession.start(open, program, clock);
     },
     async check({ env, signal }) {
@@ -293,13 +294,15 @@ class CodexSession implements AdapterSession {
         else this.#notices.push(text);
       });
     }
-    this.#open = open;
     this.#mode = open.mode;
     this.#clock = clock;
     this.#choice = { model: open.model, thinkingLevel: open.thinkingLevel };
     const drop = (reason: string) => {
-      if (!this.#over) open.drop(reason);
+      if (this.#over) return;
+      countCodexDrop("unreadable", reason);
+      open.drop(reason);
     };
+    this.#open = { ...open, drop };
     this.#requests = new CodexRequests({
       report: (event) => this.#report(event),
       send: (id, result) => this.#rpc.reply(id, result),

@@ -483,7 +483,18 @@ export interface ConversationFixture {
   project: string;
 }
 
+export async function observeModels(
+  client: Pick<ClientConnection, "call">,
+  sessionFiles: () => Promise<SessionFileCount>,
+) {
+  const before = await sessionFiles();
+  const { models } = await client.call("agents.models", { agent: claudeCodeAgent });
+  const after = await sessionFiles();
+  return { models, check: checkModels({ models, before, after }) };
+}
+
 export interface ConversationProbes {
+  listing?: Awaited<ReturnType<typeof observeModels>>;
   sessionFiles: () => Promise<SessionFileCount>;
 }
 
@@ -568,66 +579,68 @@ export async function runConversationChecks(
   let models: readonly AgentModel[] = [];
   await step(names.models, async () => {
     options.announce?.(names.models);
-    const before = await probes.sessionFiles();
-    models = (await client.call("agents.models", { agent: claudeCodeAgent })).models;
-    const after = await probes.sessionFiles();
-    results.push(checkModels({ models, before, after }));
+    const listing = probes.listing ?? (await observeModels(client, probes.sessionFiles));
+    models = listing.models;
+    results.push(listing.check);
     notes.push(...modelLines(models));
   });
 
   const picked = pickModels(models);
   const cheap: ModelChoice = picked.cheap === undefined ? {} : { model: picked.cheap.id };
-  notes.push(
-    picked.cheap === undefined
-      ? "no listed model matches haiku: the steps start on Claude Code's default model"
-      : `the cheapest model: ${picked.cheap.id}${picked.level === undefined ? "" : ` at ${picked.level}`}`,
-  );
-
-  await step(names.switch, async () => {
-    if (picked.other === undefined) {
-      results.push({
-        name: names.switch,
-        passed: false,
-        reason: "no other model is listed to switch to",
-      });
-      return;
-    }
-    const startedWith: StoredChoice = {
-      model: picked.cheap?.id ?? null,
-      thinkingLevel: picked.level ?? null,
-    };
-    const switchedTo: StoredChoice = { model: picked.other.id, thinkingLevel: null };
-    const { sessionId, tools } = await open({
-      ...cheap,
-      ...(picked.level === undefined ? {} : { thinkingLevel: picked.level }),
-    });
-    const storedAtStart = storedChoice(view);
-    const first = await tools.observed(`${names.switch}, first reply`, prompts.reply);
-    if ("failure" in first) return void results.push(first.failure);
-    await client.call("sessions.setModel", {
-      session: sessionId,
-      model: switchedTo.model,
-      thinkingLevel: switchedTo.thinkingLevel,
-    });
-    await view
-      .waitFor("the switch in the directory", timing.stopMs, () =>
-        sameChoice(storedChoice(view), switchedTo),
-      )
-      .catch(rethrowAbort);
-    const second = await tools.observed(`${names.switch}, second reply`, prompts.reply);
-    if ("failure" in second) return void results.push(second.failure);
-    results.push(
-      checkModelSwitch({
-        startedWith,
-        switchedTo,
-        storedAtStart,
-        storedAfterSwitch: storedChoice(view),
-        first,
-        second,
-      }),
+  if (view.model) notes.push(names.switch + " skipped: one model chosen");
+  else
+    notes.push(
+      picked.cheap === undefined
+        ? "no listed model matches haiku: the steps start on Claude Code's default model"
+        : `the cheapest model: ${picked.cheap.id}${picked.level === undefined ? "" : ` at ${picked.level}`}`,
     );
-    notes.push(...modelNameLines(first, second));
-  });
+
+  if (!view.model)
+    await step(names.switch, async () => {
+      if (picked.other === undefined) {
+        results.push({
+          name: names.switch,
+          passed: false,
+          reason: "no other model is listed to switch to",
+        });
+        return;
+      }
+      const startedWith: StoredChoice = {
+        model: picked.cheap?.id ?? null,
+        thinkingLevel: picked.level ?? null,
+      };
+      const switchedTo: StoredChoice = { model: picked.other.id, thinkingLevel: null };
+      const { sessionId, tools } = await open({
+        ...cheap,
+        ...(picked.level === undefined ? {} : { thinkingLevel: picked.level }),
+      });
+      const storedAtStart = storedChoice(view);
+      const first = await tools.observed(`${names.switch}, first reply`, prompts.reply);
+      if ("failure" in first) return void results.push(first.failure);
+      await client.call("sessions.setModel", {
+        session: sessionId,
+        model: switchedTo.model,
+        thinkingLevel: switchedTo.thinkingLevel,
+      });
+      await view
+        .waitFor("the switch in the directory", timing.stopMs, () =>
+          sameChoice(storedChoice(view), switchedTo),
+        )
+        .catch(rethrowAbort);
+      const second = await tools.observed(`${names.switch}, second reply`, prompts.reply);
+      if ("failure" in second) return void results.push(second.failure);
+      results.push(
+        checkModelSwitch({
+          startedWith,
+          switchedTo,
+          storedAtStart,
+          storedAfterSwitch: storedChoice(view),
+          first,
+          second,
+        }),
+      );
+      notes.push(...modelNameLines(first, second));
+    });
 
   let steered: Opened | undefined;
   await step(names.steer, async () => {

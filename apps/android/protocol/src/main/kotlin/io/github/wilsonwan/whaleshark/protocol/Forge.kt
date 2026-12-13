@@ -18,6 +18,12 @@ object Forge {
     val comments = SessionMethod("forge.comments", ::readForgeComments)
     val comment = SessionMethod("forge.comment", ::readForgeCommentResult)
     val choices = SessionMethod("forge.choices", ::readForgeChoices)
+    val pullRequest = SessionMethod("forge.pullRequest", ::readPullRequestResult)
+    val changedFiles = SessionMethod("forge.changedFiles", ::readChangedFilesResult)
+    val fileDiff = SessionMethod("forge.fileDiff", ::readFileDiffResult)
+    val run = SessionMethod("forge.run", ::readRunResult)
+    val log = SessionMethod("forge.log", ::readLogResult)
+    val logSearch = SessionMethod("forge.logSearch", ::readLogSearchResult)
     val startText = SessionMethod("forge.startText", ::readForgeStartText)
 }
 
@@ -215,5 +221,80 @@ fun forgeStartText(target: FileTarget, number: Int, kind: String) =
             number(number)
             require(kind == "issue" || kind == "pullRequest")
             put("kind", kind)
+        },
+    )
+
+fun forgePullRequest(target: FileTarget, number: Int, refresh: Boolean? = null) =
+    SessionCall(
+        Forge.pullRequest,
+        buildJsonObject {
+            target(target)
+            number(number)
+            refresh(refresh)
+        },
+    )
+
+fun forgeChangedFiles(
+    target: FileTarget,
+    number: Int,
+    cursor: String? = null,
+    refresh: Boolean? = null,
+) =
+    SessionCall(
+        Forge.changedFiles,
+        buildJsonObject {
+            target(target)
+            number(number)
+            cursor?.let { put("cursor", it.checked(512)) }
+            refresh(refresh)
+        },
+    )
+
+fun forgeFileDiff(target: FileTarget, number: Int, path: String, refresh: Boolean? = null) =
+    SessionCall(
+        Forge.fileDiff,
+        buildJsonObject {
+            target(target)
+            number(number)
+            require(forgePath(path))
+            put("path", path)
+            refresh(refresh)
+        },
+    )
+
+fun forgeRun(target: FileTarget, run: String, refresh: Boolean? = null) =
+    SessionCall(
+        Forge.run,
+        buildJsonObject {
+            target(target)
+            require(forgeReadId(run))
+            put("run", run)
+            refresh(refresh)
+        },
+    )
+
+fun forgeLog(target: FileTarget, job: String, from: Long, count: Int, refresh: Boolean? = null) =
+    SessionCall(
+        Forge.log,
+        buildJsonObject {
+            target(target)
+            require(forgeReadId(job))
+            put("job", job)
+            require(from != 0L && from in -MAX_SAFE_INTEGER..MAX_SAFE_INTEGER)
+            put("from", from)
+            require(count in 1..2000)
+            put("count", count)
+            refresh(refresh)
+        },
+    )
+
+fun forgeLogSearch(target: FileTarget, job: String, text: String) =
+    SessionCall(
+        Forge.logSearch,
+        buildJsonObject {
+            target(target)
+            require(forgeReadId(job))
+            put("job", job)
+            put("text", text.checked(200))
         },
     )

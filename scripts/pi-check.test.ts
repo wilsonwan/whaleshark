@@ -32,6 +32,7 @@ import {
   piHashes,
   piHistory,
   resumed,
+  steerResult,
 } from "./pi-check.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 
@@ -175,17 +176,48 @@ test("the history report names a tool beyond the turn limit", () => {
   expect(output).toContain('Dropped tool "read" × 1');
 });
 
-test.each(["pi", "pi-old", "negative"])(
+test.each(["pi", "pi-old", "negative", "chosen", "ignored", "queued", "reopen", "vision"])(
   "the separate conversation check uses %s and spends no turn on outdated Pi",
   async (setup) => {
     if (setup === "negative") await writeFile(join(home, "negative"), "");
-    const server = await start(setup === "negative" ? "pi" : setup);
-    const view = new CheckView();
+    const server = await start(setup === "pi-old" ? setup : "pi");
+    const view = new CheckView(
+      setup === "chosen" ? "other/reason/v2" : setup === "vision" ? "example/vision" : undefined,
+    );
+    if (setup === "ignored") {
+      const apply = view.applyItems.bind(view);
+      vi.spyOn(view, "applyItems").mockImplementation((items) =>
+        apply(items.filter((i) => i.kind !== "agent" || i.text !== "blue")),
+      );
+    }
     const connection = await connectToServer(socketPath, view, "pi-conversation-check");
     const lines: string[] = [];
     try {
       const { client } = connection;
       view.applyEntities((await client.call("directory.subscribe", {})).entities);
+      const call = client.call.bind(client);
+      const calls = vi.spyOn(client, "call");
+      if (setup === "queued" || setup === "reopen") {
+        let pending = true;
+        calls.mockImplementation(async (method, params, options) => {
+          if (method === "sessions.queue" && pending)
+            return {
+              entries: [
+                { id: "blue", at: 1, kind: "follow-up", text: "Also reply with the word blue." },
+              ],
+            };
+          if (method === "sessions.unqueue" && pending) {
+            pending = false;
+            if (setup === "reopen") throw new Error("Could not remove follow-up");
+            return {};
+          }
+          return call(method, params, options);
+        });
+        const apply = view.applyItems.bind(view);
+        vi.spyOn(view, "applyItems").mockImplementation((items) =>
+          apply(items.filter((i) => i.kind !== "user" || !i.text.includes("blue"))),
+        );
+      }
       const run = exercisePiConversation(root, { client, view }, (line) => lines.push(line), {
         program: piStandIn(),
         env: { HOME: home },
@@ -200,12 +232,47 @@ test.each(["pi", "pi-old", "negative"])(
         await expect(run).rejects.toThrow("Pi did not reply ok.");
         return;
       }
+      if (setup === "queued" || setup === "reopen") {
+        await expect(run).rejects.toThrow("steering check failed");
+        expect(lines.join(" ")).not.toContain("further tools");
+        expect(lines).toContain("Passed stop with an untaken steer");
+        expect(lines).toContain("Passed image and file");
+        expect(calls.mock.calls.filter(([m]) => m === "sessions.start")).toHaveLength(
+          setup === "queued" ? 1 : 2,
+        );
+        return;
+      }
+      if (setup === "ignored") {
+        await expect(run).rejects.toThrow("steering check failed");
+        expect(lines).toContain("Passed stop with an untaken steer");
+        expect(lines).toContain("Passed image and file");
+        return;
+      }
       await run;
+      if (setup === "vision") {
+        expect(lines).toContain("Passed image and file");
+        expect(calls.mock.calls.some(([m]) => m === "sessions.setModel")).toBe(false);
+        return;
+      }
+      if (setup === "chosen") {
+        expect(lines).toContain("Model switch skipped: one model chosen");
+        expect(lines.filter((line) => line.startsWith("Reply model"))).toEqual([
+          "Reply model Reason",
+          "Reply model Reason",
+        ]);
+        expect(lines).toContain("Attachments unavailable. No image model.");
+        expect(calls.mock.calls.find(([m]) => m === "sessions.start")?.[1]).toMatchObject({
+          model: "other/reason/v2",
+        });
+        expect(calls.mock.calls.some(([m]) => m === "sessions.setModel")).toBe(false);
+        return;
+      }
       expect(lines).toEqual([
         "Listed 3 models without changing history or settings",
         "Reply model Vision",
         "Reply model Reason",
-        "Passed steering between tools",
+        "Note: 3 further tools completed after the steer.",
+        "Passed steering after the first tool",
         "Passed stop with an untaken steer",
         "Compacted 3200 to 420 tokens",
         "Reply model Reason",
@@ -299,12 +366,18 @@ test("a late reply to the stand-in's expired question cannot settle the turn twi
   }
 }, 15000);
 
-test.each(["pi", "pi-old", "negative"])(
+test.each(["pi", "pi-old", "negative", "chosen", "ignored"])(
   "the separate usage check requires a ready Pi, one model and a reported cost (%s)",
   async (setup) => {
     if (setup === "negative") await writeFile(join(home, "negative"), "");
-    const server = await start(setup === "negative" ? "pi" : setup);
-    const view = new CheckView();
+    const server = await start(setup === "pi-old" ? setup : "pi");
+    const view = new CheckView(setup === "chosen" ? "example/vision" : undefined);
+    if (setup === "ignored") {
+      const apply = view.applyItems.bind(view);
+      vi.spyOn(view, "applyItems").mockImplementation((items) =>
+        apply(items.filter((i) => i.kind !== "agent" || i.text !== "blue")),
+      );
+    }
     const connection = await connectToServer(socketPath, view, "pi-usage-check");
     const lines: string[] = [];
     try {
@@ -342,3 +415,49 @@ test.each(["pi", "pi-old", "negative"])(
   },
   20000,
 );
+
+test("a steer answered after one completed tool needs no further commands", () => {
+  const text = "Also reply with the word blue.";
+  const items = [
+    { kind: "user", text: "Perform three separate shell commands" },
+    { kind: "tool", status: "done", seq: 2, rev: 2 },
+    { kind: "user", text, seq: 3 },
+    { kind: "agent", text: "blue" },
+    { kind: "turn-end", outcome: "done" },
+  ] as TimelineItem[];
+  expect(steerResult(items, text)).toEqual({ answered: true, remaining: 0 });
+  for (const status of ["running", "failed"] as const)
+    expect(
+      steerResult(
+        items.map((i) => (i.kind === "tool" ? { ...i, status } : i)),
+        text,
+      ).answered,
+    ).toBe(false);
+  expect(
+    steerResult(
+      items.map((i) => (i.kind === "agent" ? { ...i, text: "blueberry" } : i)),
+      text,
+    ).answered,
+  ).toBe(false);
+  expect(
+    steerResult(
+      items.map((i) => (i.kind === "tool" ? { ...i, rev: 4 } : i)),
+      text,
+    ).answered,
+  ).toBe(false);
+  for (const order of [
+    [1, 2, 3, 4],
+    [0, 1, 2, 2, 3, 4],
+    [0, 1, 2, 4],
+    [0, 1, 3, 2, 4],
+    [0, 1, 4, 2, 3],
+    [0, 2, 1, 3, 4],
+    [0, 1, 3, 4],
+  ])
+    expect(
+      steerResult(
+        order.map((i) => items[i]),
+        text,
+      ).answered,
+    ).toBe(false);
+});

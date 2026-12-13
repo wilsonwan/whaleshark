@@ -825,3 +825,269 @@ test("ten thousand conflicting identities close new pairings for this turn witho
   h.spawn("after");
   expect(h.latest().content.status).toBe("running");
 });
+
+function activity(
+  h: ReturnType<typeof setup>,
+  agentThreadId: unknown,
+  kind = "started",
+  extra: Fields = {},
+  turnId = "turn",
+) {
+  h.notify("item/started", {
+    threadId: "parent",
+    turnId,
+    item: { type: "subAgentActivity", id: "call", kind, agentThreadId, ...extra },
+  });
+}
+
+test("activity binds each child once and tolerates either announcement order", () => {
+  const h = setup();
+  h.call("spawn", ["one"]);
+  activity(h, "one");
+  activity(h, "one");
+  h.start("one");
+  activity(h, "two");
+  h.call("also", ["two"]);
+  h.start("two");
+  h.start("unknown");
+  h.end("unknown");
+  h.end("two", "failed");
+  activity(h, "two", "completed");
+  activity(h, "one", "other");
+  activity(h, undefined, "completed");
+  expect(h.drops).toHaveLength(2);
+  expect(h.revisions().map((e) => e.content.status)).toEqual(["running", "running", "failed"]);
+  h.end("one", "interrupted");
+  expect(h.latest().key).toBe(h.revisions()[0]!.key);
+  expect(h.latest().content.status).toBe("stopped");
+  h.finish();
+  expect(h.events.filter((e) => e.type === "item-added")).toHaveLength(2);
+});
+
+test("the turn summary alone finishes an activity and replay cannot reopen it", () => {
+  const h = setup();
+  activity(h, "one", "started", { agentPath: "/root/" + "a".repeat(101), model: "b".repeat(1001) });
+  expect(h.latest().content).toMatchObject({
+    name: "a".repeat(99) + "…",
+    description: "b".repeat(999) + "…",
+  });
+  h.start("one");
+  const finish = () =>
+    h.notify("turn/completed", {
+      threadId: "one",
+      turn: {
+        id: "run",
+        status: "completed",
+        items: [
+          { type: "agentMessage", text: "private", phase: "commentary" },
+          { type: "agentMessage", text: "OK", phase: "final_answer" },
+        ],
+      },
+    });
+  finish();
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+  h.finish();
+  h.next("again");
+  activity(h, "one", "started", {}, "again");
+  h.start("one");
+  finish();
+  activity(h, "one", "completed", {}, "again");
+  expect(h.revisions()).toHaveLength(2);
+});
+
+test("a completion announcement settles immediately and an unfinished activity stops at parent end", () => {
+  const h = setup();
+  activity(h, "one");
+  activity(h, "one", "completed");
+  expect(h.latest().content).toMatchObject({ status: "done", result: null });
+  activity(h, "two");
+  h.finish();
+  expect(h.latest().content.status).toBe("stopped");
+});
+
+function summary(
+  h: ReturnType<typeof setup>,
+  threadId = "worker",
+  extra: Fields = {},
+  method = "turn/completed",
+) {
+  h.notify(method, {
+    threadId,
+    turn: {
+      id: "run",
+      status: "completed",
+      items: [{ type: "agentMessage", phase: "final_answer", text: "OK" }],
+      ...extra,
+    },
+  });
+}
+
+test.each([
+  ["failed", "failed"],
+  ["interrupted", "stopped"],
+])("the child turn corrects an announced completion to %s", (status, expected) => {
+  const h = setup();
+  activity(h, "worker");
+  h.start("worker");
+  activity(h, "worker", "completed");
+  const done = h.latest();
+  expect(done.content.status).toBe("done");
+  summary(h, "worker", { status });
+  expect(h.latest()).toMatchObject({ key: done.key, content: { status: expected, result: null } });
+  summary(h);
+  activity(h, "worker", "completed");
+  expect(h.revisions()).toHaveLength(3);
+});
+
+test("early answers and activity fields are cleaned and bounded before pairing", () => {
+  const h = setup();
+  h.start("worker");
+  const message = { type: "agentMessage", phase: "final_answer" };
+  summary(h, "worker", {
+    items: [
+      { ...message, text: "first" },
+      { ...message, text: "parent\n" + "x".repeat(16000) },
+      { ...message, text: 1 },
+      { ...message, type: "other", text: "wrong" },
+      { ...message, phase: "commentary", text: "private" },
+    ],
+  });
+  activity(h, "worker", "started", {
+    agentPath: "/root/worker\n" + "z".repeat(100),
+    model: "parent\t" + "y".repeat(1000),
+  });
+  expect(h.latest().content).toMatchObject({
+    status: "done",
+    name: "… " + "z".repeat(97) + "…",
+    description: "… " + "y".repeat(997) + "…",
+    result: "… " + "x".repeat(15997) + "…",
+    resultCut: true,
+  });
+});
+
+test("only a matching child turn can contribute a final answer", () => {
+  const h = setup();
+  h.spawn("legacy");
+  summary(h, "legacy");
+  expect(h.latest().content.result).toBeNull();
+  activity(h, "worker");
+  h.start("worker");
+  summary(h, "worker", {}, "turn/updated");
+  h.notify("turn/completed", { threadId: "worker", turn: null });
+  expect(h.drops).not.toContain("a notification from Codex that could not be mapped");
+  summary(h, "worker", { id: "other" });
+  summary(h, "worker", { status: "unknown" });
+  expect(h.latest().content.status).toBe("running");
+  summary(h, "worker", { items: undefined });
+  expect(h.latest().content).toMatchObject({ status: "done", result: null });
+  summary(h);
+  expect(h.latest().content.result).toBe("OK");
+  summary(h, "worker", { status: "failed" });
+  expect(h.latest().content.status).toBe("done");
+});
+
+test("a different explicit root cannot bind or finish an activity", () => {
+  const h = setup();
+  activity(h, "worker");
+  h.notify("turn/started", {
+    threadId: "worker",
+    turn: { id: "old", rootTurnId: "previous", status: "inProgress" },
+  });
+  summary(h, "worker", { id: "old", rootTurnId: "previous" });
+  expect(h.revisions()).toHaveLength(1);
+  h.start("worker");
+  summary(h, "worker", { rootTurnId: "previous" });
+  expect(h.revisions()).toHaveLength(1);
+  summary(h, "worker", { rootTurnId: "turn" });
+  expect(h.revisions().map((r) => r.content.status)).toEqual(["running", "done"]);
+  expect(h.latest().content.result).toBe("OK");
+});
+
+test("a completed item can open a child and its turn can finish without a start", () => {
+  const h = setup();
+  h.notify("item/completed", {
+    threadId: "parent",
+    turnId: "turn",
+    item: { id: "call", type: "subAgentActivity", agentThreadId: "worker", kind: "started" },
+  });
+  expect(h.latest().content.status).toBe("running");
+  summary(h);
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+  h.start("worker");
+  expect(h.revisions()).toHaveLength(2);
+});
+
+test("a closing activity can precede the opening or finish a spawn alone", () => {
+  const h = setup();
+  activity(h, "worker", "completed");
+  activity(h, "worker");
+  expect(h.latest().content.status).toBe("done");
+  h.spawn("other");
+  const spawn = h.latest();
+  activity(h, "other", "completed");
+  expect(h.latest()).toMatchObject({ key: spawn.key, content: { status: "done" } });
+});
+
+test("activity fills a paired spawn's fields on the existing row", () => {
+  const h = setup();
+  h.spawn("worker");
+  const key = h.latest().key;
+  const fields = { agentPath: "/root/analyst", model: "small" };
+  activity(h, "worker", "started", fields);
+  activity(h, "worker", "started", fields);
+  expect(h.revisions()).toHaveLength(2);
+  expect(h.latest()).toMatchObject({ key, content: { name: "analyst", description: "small" } });
+});
+
+test("activity excludes malformed, parent, lookup, invalid, ambiguous and foreign children", () => {
+  const h = setup();
+  h.mapping.subagents.exclude("lookup");
+  for (const id of ["bad id", "parent", "lookup"]) activity(h, id);
+  expect(h.drops).toHaveLength(3);
+  h.notify("thread/started", { thread: { id: "invalid", parentThreadId: "invalid" } });
+  h.notify("thread/started", { thread: { id: "foreign", parentThreadId: "outside" } });
+  h.start("ambiguous");
+  h.start("ambiguous", "another");
+  h.start("outer");
+  h.call("nested", ["waiting"], {}, "outer");
+  for (const id of ["invalid", "ambiguous", "foreign", "waiting"]) activity(h, id);
+  expect(h.revisions()).toEqual([]);
+  h.call("outer", ["outer"]);
+  h.spawn("sibling");
+  h.call("child", ["nested"], {}, "sibling");
+  h.start("nested");
+  const before = h.revisions();
+  activity(h, "nested", "started", { agentPath: "/root/unrelated" });
+  activity(h, "nested", "completed");
+  expect(h.revisions()).toEqual(before);
+  h.finish();
+  h.next("later");
+  activity(h, "sibling", "completed", {}, "later");
+  expect(h.revisions()).toEqual(before);
+});
+
+test("pairing releases candidate and spawn capacity and preserves the waiting report", () => {
+  const h = setup();
+  h.call("pending", ["worker"], snapshot("kept", "spawnAgent"));
+  activity(h, "worker");
+  h.start("worker");
+  h.end("worker");
+  expect(h.latest().content.result).toBe("kept");
+  h.start("early", "early-turn");
+  activity(h, "early");
+  h.end("early", "completed", "wrong");
+  expect(h.latest().content.status).toBe("running");
+  h.end("early", "completed", "early-turn");
+  expect(h.latest().content.status).toBe("done");
+  for (let i = 0; i < 64; i++) h.call("hold" + i, ["held" + i]);
+  h.start("held63");
+  expect(h.latest().content.status).toBe("running");
+  for (let i = 0; i < 64; i++) h.start("candidate" + i);
+  h.call("pair", ["candidate63"]);
+  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(4);
+  h.start("filler");
+  h.start("candidate64");
+  h.call("omit", ["candidate64"]);
+  activity(h, "candidate64");
+  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(4);
+});

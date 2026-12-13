@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   checkFolder,
@@ -156,6 +156,32 @@ test("a recorder that throws makes `started` reject, ends the process and report
   }
   expect(added).toEqual([agent.pid]);
   expect(record.exits).toEqual([]);
+});
+
+test("agent input distinguishes written, skipped and failed writes", async () => {
+  const { options } = recording([]);
+  const make = (stdin: Writable) =>
+    new AgentProcess(
+      Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess,
+      options,
+    );
+  const input = new PassThrough();
+  const agent = make(input);
+  const write = (target: AgentProcess) => new Promise((resolve) => target.write("prompt", resolve));
+  const written = await write(agent);
+  input.end();
+  const skipped = await write(agent);
+  const failed = await write(
+    make(
+      new Writable({
+        write(_chunk, _encoding, done) {
+          done(new Error("write failed"));
+        },
+      }),
+    ),
+  );
+  expect([written, skipped, failed]).toEqual(["written", "skipped", "failed"]);
+  expect(input.read().toString()).toBe("prompt");
 });
 
 test("output held back is not read until it is let go", async () => {

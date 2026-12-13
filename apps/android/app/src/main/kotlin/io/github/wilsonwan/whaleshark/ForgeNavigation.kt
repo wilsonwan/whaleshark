@@ -57,6 +57,7 @@ internal class IssueProposal(
     private val key = DraftKey(machine.machineId, null)
     private val drafts = machine.drafts
     private val version = store.state.value.version
+    private val proposalRevision = store.state.value.proposalRevision
     private val connection = machine.connection
     var warning by mutableStateOf<String?>(null)
         private set
@@ -77,6 +78,7 @@ internal class IssueProposal(
                 !active() ||
                     !store.current() ||
                     version != store.state.value.version ||
+                    proposalRevision != store.state.value.proposalRevision ||
                     connection == null ||
                     connection !== machine.connection
             )

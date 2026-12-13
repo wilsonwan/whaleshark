@@ -36,10 +36,10 @@ internal fun githubLink(value: String?): String? {
 }
 
 @Composable
-private fun GitHub(url: String?) {
+internal fun GitHub(url: String?, tag: String = "forge-url") {
     val link = githubLink(url) ?: return
     var show by remember(link) { mutableStateOf(false) }
-    Action("Open on GitHub", "forge-url") { show = true }
+    Action("Open on GitHub", tag) { show = true }
     if (show) LinkDialog(link) { show = false }
 }
 
@@ -63,13 +63,34 @@ internal fun ForgeDetailPane(
     linked: (String) -> Unit,
 ) {
     val detail = view.detail
-    val row = if (view.tab == ForgeTab.ISSUES) detail else view.row
+    val selection = view.selection
+    val pull = selection.pull
+    val run = selection.run
+    val row =
+        when {
+            view.tab == ForgeTab.ISSUES -> detail
+            selection.runId != null -> run?.summary ?: view.row as? ForgeRun
+            else -> pull?.summary ?: view.row
+        }
     val cache =
         remember(store, view.repository, view.item, view.version, view.expanded?.id) {
             MarkdownCache()
         }
     val focus = remember { FocusRequester() }
-    val position = androidx.compose.runtime.retain.retain(store, view.item) { LazyListState() }
+    val positions =
+        androidx.compose.runtime.retain.retain(store, view.item) {
+            mutableMapOf<String, LazyListState>()
+        }
+    val position =
+        positions.getOrPut(if (selection.runId != null) "run" else selection.section.name) {
+            LazyListState()
+        }
+    val interactive =
+        enabled &&
+            Part.DETAIL !in view.busy &&
+            Part.RUN !in view.busy &&
+            Part.DETAIL !in view.errors &&
+            Part.RUN !in view.errors
     fun source(id: String, version: Long, text: String) =
         MarkdownSource(
             "${store.project.length}:${store.project}/${view.item}/$id",
@@ -78,6 +99,77 @@ internal fun ForgeDetailPane(
             false,
             reveal = true,
         )
+    @Composable
+    fun Comment(original: ForgeComment) {
+        val expanded = view.expanded?.takeIf { it.id == original.id }
+        val note = expanded ?: original
+        Column(Modifier.fillMaxWidth().testTag("comment-${note.id}")) {
+            HorizontalDivider()
+            Revealed("${note.author?.login ?: "ghost"} · ${forgeDate(note.createdAt)}")
+            if (note.fromApp == true) Text("Sent from Whaleshark")
+            Markdown(
+                source(
+                    "comment/${note.id}/${expanded!=null}",
+                    note.updatedAt,
+                    note.body,
+                ),
+                cache,
+            ) {}
+            if (note.cut) {
+                Text("Comment shortened")
+                if (expanded == null)
+                    Action(
+                        "Show the whole comment",
+                        "expand-${note.id}",
+                        interactive && Part.EXPAND !in view.busy,
+                    ) {
+                        store.expand(note.id)
+                    }
+            }
+        }
+    }
+    val folded =
+        androidx.compose.runtime.retain.retain(store, view.item, view.version) {
+            mutableStateMapOf<String, Boolean>()
+        }
+    @Composable
+    fun ThreadCard(thread: ForgeThread) {
+        val open = folded[thread.id] ?: !thread.resolved
+        val name = buildString {
+            append(thread.path + " · " + thread.side)
+            thread.line?.let { end ->
+                append(" line ")
+                thread.startLine?.let { append("$it–") }
+                append(end)
+            }
+            if (thread.outdated) append(" · Outdated")
+            append(if (thread.resolved) " · Resolved" else " · Unresolved")
+        }
+        Column {
+            ForgeButton(name + " · " + if (open) "Fold" else "Show", "thread-${thread.id}") {
+                folded[thread.id] = !open
+            }
+            if (open) {
+                for (note in thread.comments) Comment(note)
+                if (thread.commentsMore) Text("More comments on GitHub")
+            }
+        }
+    }
+    if (selection.log != null) {
+        Column(Modifier.fillMaxSize()) {
+            ForgeStatus(store, view, Part.RUN, enabled)
+            ForgeStatus(store, view, Part.DETAIL, enabled)
+            LogPane(store, view, interactive)
+        }
+        return
+    }
+    if (selection.path != null) {
+        Column(Modifier.fillMaxSize()) {
+            ForgeStatus(store, view, Part.DETAIL, enabled)
+            DiffPane(store, view, interactive) { ThreadCard(it) }
+        }
+        return
+    }
     PullToRefreshBox(
         Part.DETAIL in view.busy,
         { if (enabled) store.refresh() },
@@ -91,6 +183,27 @@ internal fun ForgeDetailPane(
         ) {
             item {
                 ForgeStatus(store, view, Part.DETAIL, enabled)
+                ForgeStatus(store, view, Part.RUN, enabled)
+                view.wrongKind?.let {
+                    Action(
+                        if (it == ForgeTab.PULLS) "Open pull request" else "Open issue",
+                        "forge-kind",
+                        enabled,
+                        store::switchKind,
+                    )
+                }
+                if (
+                    row != null && (!interactive || (pull == null && run == null && detail == null))
+                )
+                    Text("Showing previous data")
+                if (
+                    view.tab != ForgeTab.ISSUES &&
+                        view.list.page?.incomplete == false &&
+                        view.row == null &&
+                        Part.LIST !in view.busy &&
+                        Part.LIST !in view.errors
+                )
+                    Text("This item is no longer in the list.")
                 if (row != null) {
                     Text(
                         revealHidden(row.description().forgePlain()),
@@ -102,27 +215,86 @@ internal fun ForgeDetailPane(
                     )
                     LaunchedEffect(row.key) {
                         if (
-                            store.state.value.item == row.key && position.firstVisibleItemIndex == 0
+                            store.state.value.version == view.version &&
+                                store.state.value.item == row.key &&
+                                position.firstVisibleItemIndex == 0 &&
+                                position.firstVisibleItemScrollOffset == 0
                         )
                             focus.requestFocus()
                     }
-                    if (view.staleSummary != null)
+                    if (view.staleSummary != null && pull == null && run == null)
                         Text("Showing the previous summary. The refreshed list is incomplete.")
                     GitHub(row.url)
                     if (row is ForgePull)
-                        row.sessions.firstOrNull()?.let { id ->
-                            Action("Linked to a session", "forge-linked", enabled) { linked(id) }
+                        row.sessions.forEachIndexed { index, id ->
+                            Action(
+                                "Linked to a session ${index+1}",
+                                if (index == 0) "forge-linked" else "forge-linked-$index",
+                                enabled,
+                            ) {
+                                linked(id)
+                            }
                         }
-                } else if (view.tab != ForgeTab.ISSUES) {
-                    ForgeStatus(store, view, Part.LIST, enabled)
-                    if (
-                        Part.LIST !in view.busy &&
-                            Part.LIST !in view.errors &&
-                            view.list.page != null
+                }
+            }
+            if (run != null) runItems(store, view, run, interactive)
+            if (pull != null && selection.runId == null) {
+                item {
+                    val pr = pull.summary
+                    Revealed("Created ${forgeDate(pr.createdAt)} · ${pr.headCommit}")
+                    pr.milestone?.let { Revealed("Milestone ${it.title}".forgePlain()) }
+                    Revealed(
+                        "Requested reviewers " +
+                            pull.requestedReviewers.joinToString { it.login }.ifEmpty { "none" }
                     )
-                        if (view.list.page?.incomplete == true)
-                            Text("This item is outside the results shown so far.")
-                        else Text("This item is no longer in the list.")
+                    Text("Automatic merging " + if (pr.autoMerge) "on" else "off")
+                    Action(
+                        "Start session",
+                        "forge-start",
+                        interactive && Part.START !in view.busy,
+                    ) {
+                        proposal.prepare()
+                    }
+                    ForgeStatus(store, view, Part.START, enabled)
+                    proposal.warning?.let { Revealed(it) }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        for (tab in PullTab.entries) TextButton(
+                            onClick = { store.section(tab) },
+                            enabled = interactive,
+                            modifier =
+                                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("pull-$tab")
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = selection.section == tab
+                                    },
+                        ) {
+                            Text(tab.name)
+                        }
+                    }
+                }
+                when (selection.section) {
+                    PullTab.Conversation -> {
+                        item {
+                            Markdown(source("body", pull.summary.updatedAt, pull.body), cache) {}
+                            if (pull.cut) Text("Description shortened")
+                            ForgeStatus(store, view, Part.EXPAND, enabled)
+                        }
+                        items(pull.reviews) {
+                            Revealed(
+                                "${it.author?.login?:"ghost"} · ${it.state} · ${forgeDate(it.submittedAt)}"
+                            )
+                        }
+                        item {
+                            Text("Review threads")
+                            if (pull.threadsMore) Text("More threads on GitHub")
+                        }
+                        items(pull.threads.sortedBy { it.resolved }) { ThreadCard(it) }
+                        item { Text("Conversation comments") }
+                    }
+                    PullTab.Commits -> commitItems(pull)
+                    PullTab.Checks -> checkItems(store, pull, interactive)
+                    PullTab.Files -> fileItems(store, view, interactive)
                 }
             }
             if (detail != null) {
@@ -146,33 +318,15 @@ internal fun ForgeDetailPane(
                     if (detail.subIssuesMore) Text("More sub-issues on GitHub")
                     ForgeStatus(store, view, Part.EXPAND, enabled)
                 }
-                items(detail.commentPage.items) { original ->
-                    val expanded = view.expanded?.takeIf { it.id == original.id }
-                    val note = expanded ?: original
-                    Column(Modifier.fillMaxWidth().testTag("comment-${note.id}")) {
-                        HorizontalDivider()
-                        Revealed("${note.author?.login ?: "ghost"} · ${forgeDate(note.createdAt)}")
-                        if (note.fromApp == true) Text("Sent from Whaleshark")
-                        Markdown(
-                            source(
-                                "comment/${note.id}/${expanded!=null}",
-                                note.updatedAt,
-                                note.body,
-                            ),
-                            cache,
-                        ) {}
-                        if (note.cut) {
-                            Text("Comment shortened")
-                            if (expanded == null)
-                                Action(
-                                    "Show the whole comment",
-                                    "expand-${note.id}",
-                                    enabled && Part.EXPAND !in view.busy,
-                                ) {
-                                    store.expand(note.id)
-                                }
-                        }
-                    }
+            }
+            val comments = view.commentPage
+            if (
+                comments != null &&
+                    selection.section == PullTab.Conversation &&
+                    selection.runId == null
+            ) {
+                items(comments.items) { original ->
+                    Comment(original)
                 }
                 item {
                     ForgeStatus(store, view, Part.COMMENTS, enabled)
@@ -183,7 +337,7 @@ internal fun ForgeDetailPane(
                             enabled && Part.COMMENTS !in view.busy,
                             store::comments,
                         )
-                    else if (detail.commentPage.next != null || view.overflow)
+                    else if (comments.next != null || view.overflow)
                         Text("Showing the first 200 comments.")
                 }
             }

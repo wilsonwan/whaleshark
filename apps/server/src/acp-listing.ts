@@ -103,7 +103,7 @@ export async function isolatedAcp<T>(
   }
   const link = new AcpLink({
     clock,
-    write: (line, written) => agent?.write(line, written),
+    write: (line, written) => (agent ? agent.write(line, written) : written("skipped")),
     pauseOutput: () => agent?.pauseOutput(),
     resumeOutput: () => agent?.resumeOutput(),
     onCleanupError: () => {

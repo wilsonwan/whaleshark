@@ -165,6 +165,8 @@ export interface AdapterOpenOptions {
  * own agent configuration. The token works until release or session close and is never logged.
  */
 export interface AdapterTools {
+  /** Declare before connecting that the client never refreshes its tool list. */
+  listToolsOnce?: () => void;
   /** The endpoint's address: `http://127.0.0.1:<port>/mcp`. */
   url: string;
   /** Sent by the agent as `Authorization: Bearer <token>`: 43 characters of base64url. */

@@ -559,5 +559,33 @@ test("without a tool grant, direct and nested collaboration details stay out of 
   );
   expect(notifications.at(-1)).toMatchObject(["turn/completed", { turn: { items } }]);
   expect(raw).toHaveLength(3);
+  expect(JSON.parse(raw[0]!)).toEqual({
+    method: "item/completed",
+    params: { item: { type: "subAgentActivity", kind: "started" } },
+  });
   expect(raw.join("")).not.toContain("private");
+});
+
+test("activity logs keep completed and discard unrecognized kinds and details", () => {
+  const { rpc, raw } = setup(0, () => "parent");
+  for (const kind of ["completed", "private-kind"])
+    rpc.push(
+      JSON.stringify({
+        method: "item/started",
+        params: {
+          threadId: "parent",
+          item: {
+            type: "subAgentActivity",
+            kind,
+            model: "private-model",
+            agentPath: "private-path",
+            agentThreadId: "private-id",
+          },
+        },
+      }) + "\n",
+    );
+  expect(raw.map((line) => JSON.parse(line))).toEqual([
+    { method: "item/started", params: { item: { type: "subAgentActivity", kind: "completed" } } },
+    { method: "item/started", params: { item: { type: "subAgentActivity" } } },
+  ]);
 });
