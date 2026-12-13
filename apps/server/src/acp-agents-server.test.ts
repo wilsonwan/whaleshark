@@ -359,18 +359,21 @@ async function production(install?: AcpHooks) {
 }
 
 describe("the production server", () => {
-  test("Grok Build in ~/.local/bin offers only ask and starts idle", async () => {
+  test("Grok Build in ~/.local/bin offers auto and full access and starts idle", async () => {
     const { server, client, agents } = await production(grok);
     expect(agents.slice(0, -1).every((a) => a.state === "missing")).toBe(true);
     expect(agents.at(-1)).toEqual({
       ...listing(grok, "ready", "2.0.13"),
-      permissionModes: [{ mode: "ask", enforcedBy: "agent" }],
+      permissionModes: [
+        { mode: "auto", enforcedBy: "agent" },
+        { mode: "full-access", enforcedBy: "agent" },
+      ],
     });
     const project = await addProject(client);
     const { session } = await client.client.call("sessions.start", {
       project,
       agent: "grok",
-      mode: "ask",
+      mode: "auto",
     });
     expect(session.data).toMatchObject({ agent: "grok", state: "idle" });
     expect(await timeline(client, session.id)).toEqual([]);

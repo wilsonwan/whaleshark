@@ -17,7 +17,8 @@ export const acpTexts = {
   signedOutTurn: (name: string) =>
     `You are not signed in to ${name}. Sign in to ${name} in a terminal, then send the message again.`,
   unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
-  unconfirmed: (name: string) => `${name} did not confirm it will ask before acting.`,
+  unconfirmed: (name: string, mode: string, policy: string) =>
+    `${name} could not confirm ${mode}. It reported ${policy}.`,
   modeUnavailable: (name: string) => `${name} does not offer this mode now.`,
   modeChanged: (name: string) =>
     `${name} changed its permission mode. Whaleshark is restoring the session’s mode.`,

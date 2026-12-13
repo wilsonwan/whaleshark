@@ -184,6 +184,8 @@ export interface AdapterTools {
 export interface AdapterSession {
   /** A session shutting down that must be replaced before another turn. */
   readonly closing?: boolean;
+  /** A mode change waits for the turn and uses the replacement process's own opening deadline. */
+  readonly replacesProcessOnModeChange?: true;
   /**
    * Starts a turn with the user's text and the message's attachments, in the order sent. The
    * server calls it only when no turn runs, and with attachments only of the kinds the adapter's
@@ -220,7 +222,8 @@ export interface AdapterSession {
   answer(key: string, answer: Answer): void;
   /**
    * Switches the agent to a mode. The server calls it only with a mode the adapter offers, waits
-   * at most 10 seconds for the result, and never calls it again for the session while it runs.
+   * at most 10 seconds unless the adapter replaces its process, and never calls it again for the
+   * session while it runs.
    * It never rejects: an agent that refuses the mode gives `refused`, and a switch that could
    * not be made, because the agent's process ended or is closing or because the call failed for
    * a reason other than the agent refusing, gives `failed`, which narrows nothing.
@@ -229,7 +232,8 @@ export interface AdapterSession {
   /**
    * Switches the agent's model and thinking level together, each an id from its list or null for
    * the default. The server calls it only for an adapter whose capabilities have `models`, waits at
-   * most 10 seconds, and never calls it again for the session while it runs. A switch during a turn
+   * most 10 seconds, and never calls it again for the
+   * session while it runs. A switch during a turn
    * applies from the agent's next request to its model. It never rejects, and reports as
    * `setMode` does.
    */
@@ -341,7 +345,7 @@ export type AdapterEvent =
    */
   | { type: "commands"; commands: readonly ReportedCommand[] }
   /** The agent's process ended. The adapter session can do nothing more. */
-  | { type: "exited"; code: number | null; signal: string | null };
+  | { type: "exited"; code: number | null; signal: string | null; notice?: string };
 
 /** Per-window observation order before coalescing. Omit for immediate reports. */
 export type ReportedLimits = Limits & { observations?: ReadonlyMap<string, number> };

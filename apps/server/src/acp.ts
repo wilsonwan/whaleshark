@@ -27,7 +27,7 @@ import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
 import { listAcpModels } from "./acp-listing.ts";
-import { AcpOpening, advertised, authentication } from "./acp-opening.ts";
+import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { isObject } from "./acp-updates.ts";
@@ -218,7 +218,9 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       open.log(
         `Starting ${hooks.id} ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
-      return new AcpSession(open, program, hooks, clock);
+      const create = (options: AdapterOpenOptions) =>
+        new AcpSession(options, program, hooks, clock);
+      return hooks.opening ? launchSession(open, create) : create(open);
     },
     async check({ env, signal }) {
       const program = locate(env);
@@ -313,11 +315,10 @@ class AcpSession implements AdapterSession {
   #switching?: Promise<ModeSwitch>;
   #restoring?: Promise<void>;
   #opened = false;
-  #reopening = false;
   #opening: Promise<AcpFailure | undefined> | undefined;
   #stopAsked = false;
   #prompted = false;
-  #answersBetween = true;
+  #answersBetween: boolean;
   #deliberate = false;
   #cancelling?: Promise<void>;
   #closing: Promise<void> | undefined;
@@ -332,7 +333,7 @@ class AcpSession implements AdapterSession {
     this.#program = program;
     this.#hooks = hooks;
     this.#clock = clock;
-    if (hooks.opening) this.#evidence = new AcpOpening(hooks.opening, clock);
+    this.#answersBetween = !hooks.opening;
     this.#modes = new AcpModes(hooks, open.mode, clock);
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
@@ -381,7 +382,7 @@ class AcpSession implements AdapterSession {
     const opening = this.#phase.type === "idle";
     if (opening) {
       this.#mapping.beginTurn(manual);
-      this.#opening = this.#runOpen();
+      void this.prepare();
     }
     const failure = await this.#opening;
     if (failure !== undefined) throw new Error(failure.message);
@@ -528,10 +529,7 @@ class AcpSession implements AdapterSession {
   interrupt(): void {
     this.#requests.end();
     const phase = this.#phase;
-    if (
-      phase.type === "opening" &&
-      (this.#open.tools || this.#evidence?.reason === "mode-auto" || this.#reopening)
-    ) {
+    if (phase.type === "opening" && this.#open.tools) {
       this.#mapping.endTurn({ outcome: "interrupted" });
       void this.close();
       return;
@@ -574,11 +572,11 @@ class AcpSession implements AdapterSession {
     return result;
   }
 
-  async #select(mode: PermissionMode): Promise<ModeSwitch> {
+  async #select(mode: PermissionMode, limit = requestMs): Promise<ModeSwitch> {
     const link = this.#link;
     if (!link || !this.#sessionId || this.#ended())
       return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
-    const result = await this.#modes.select(mode, link, this.#sessionId, requestMs, (answer) =>
+    const result = await this.#modes.select(mode, link, this.#sessionId, limit, (answer) =>
       this.#models.observe(answer),
     );
     if (this.#ended()) return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
@@ -643,6 +641,21 @@ class AcpSession implements AdapterSession {
     await this.#exited;
   }
 
+  prepare() {
+    if (this.#hooks.opening)
+      this.#evidence = new AcpOpening(this.#hooks.opening, this.#clock, this.#modes.mode);
+    this.#opening = this.#runOpen();
+    return this.#opening;
+  }
+
+  #unconfirmed() {
+    return acpTexts.unconfirmed(
+      this.#hooks.name,
+      this.#modes.mode,
+      this.#evidence?.policy ?? "no policy",
+    );
+  }
+
   async #runOpen(): Promise<AcpFailure | undefined> {
     this.#phase = { type: "opening" };
     try {
@@ -651,11 +664,14 @@ class AcpSession implements AdapterSession {
       return undefined;
     } catch (error) {
       if (this.#deliberate) return undefined;
-      const refused = this.#evidence?.reason || this.#reopening;
-      if (this.#evidence && this.#evidence.state !== "accepted") this.#recordRefusal(false);
+      const refused = this.#evidence?.reason;
+      if (this.#evidence && this.#evidence.state !== "accepted")
+        this.#open.rawLog(
+          JSON.stringify({ refusal: refused ?? "missing", policy: this.#evidence.policy }),
+        );
       this.#tools.release(true);
       const failure = refused
-        ? new AcpFailure(acpTexts.unconfirmed(this.#hooks.name))
+        ? new AcpFailure(this.#unconfirmed())
         : error instanceof AcpFailure
           ? error
           : new AcpFailure(acpTexts.didNotStart(this.#hooks.name));
@@ -665,12 +681,7 @@ class AcpSession implements AdapterSession {
     }
   }
 
-  #recordRefusal(reopen: boolean) {
-    const refusal = this.#evidence?.reason ?? "missing";
-    this.#open.rawLog(JSON.stringify({ refusal, reopen }));
-  }
-
-  async #openProcess(reference = this.#open.reference): Promise<void> {
+  async #openProcess(): Promise<void> {
     const { name } = this.#hooks;
     const link = this.#startProcess();
     try {
@@ -691,43 +702,31 @@ class AcpSession implements AdapterSession {
     if (this.#hooks.images && !this.#facts.prompt.image) this.#open.log(acpTexts.noImage(name));
     const evidence = this.#evidence;
     evidence?.begin(requestMs, () => link.close());
-    const answer = await this.#startConversation(link, reference);
+    const answer = await this.#startConversation(link, this.#open.reference);
     if (evidence) {
       evidence.observe({ type: "reply", result: answer, sessionId: this.#sessionId! });
       await evidence.wait();
       await link.settled();
       if (this.#deliberate) return;
-      if (
-        reference === undefined &&
-        evidence.reason === "mode-auto" &&
-        this.#sessionId &&
-        !this.#ended()
-      ) {
-        this.#reopening = true;
-        link.close();
-        this.#link = undefined;
-        this.#requests.end();
-        await this.#agent?.close();
-        this.#recordRefusal(!this.#deliberate && !this.#stopAsked);
-        if (this.#deliberate) return;
-        if (this.#stopAsked) {
-          this.interrupt();
-          return;
-        }
-        this.#evidence = new AcpOpening(this.#hooks.opening!, this.#clock);
-        return this.#openProcess(this.#sessionId);
-      }
-      if (evidence.state !== "accepted") throw new AcpFailure(acpTexts.unconfirmed(name));
+      if (evidence.state !== "accepted") throw new AcpFailure(this.#unconfirmed());
       const event = evidence.confirmedEvent();
       if (event) link.writeRaw(event);
     }
     const fresh = this.#open.reference === undefined;
-    if (fresh && evidence) this.#open.report({ type: "reference", reference: this.#sessionId! });
     this.#models.observe(answer, fresh);
     const mode = this.#modes.mode;
     const result =
-      this.#modes.open(answer, evidence?.state === "accepted") ?? (await this.#select(mode));
+      this.#modes.open(answer, evidence?.state === "accepted") ??
+      (await this.#select(mode, evidence?.remaining));
+    if (evidence?.late) {
+      evidence.refuse("late");
+      throw new AcpFailure(this.#unconfirmed());
+    }
     if (result.outcome !== "switched") {
+      if (evidence) {
+        evidence.refuse("mode-other");
+        throw new AcpFailure(this.#unconfirmed());
+      }
       if (result.outcome === "refused")
         this.#open.report({ type: "mode-refused", mode, text: result.text });
       throw new AcpFailure(result.text);
@@ -739,6 +738,7 @@ class AcpSession implements AdapterSession {
       const choice = await this.#change(this.#open.model, this.#open.thinkingLevel);
       if (choice.outcome !== "switched") throw new AcpFailure(choice.text);
     }
+    if (fresh && evidence) this.#open.report({ type: "reference", reference: this.#sessionId! });
     this.#opened = true;
     await link.settled();
   }
@@ -748,7 +748,7 @@ class AcpSession implements AdapterSession {
     const evidence = this.#evidence;
     const refuse = () => {
       evidence?.refuse();
-      if (this.#opened) this.#fail(acpTexts.unconfirmed(this.#hooks.name));
+      if (this.#opened) this.#fail(this.#unconfirmed());
       else this.#link?.close();
     };
     let pendingReference = this.#hooks.referenceOnPrompt && open.reference === undefined;
@@ -764,7 +764,7 @@ class AcpSession implements AdapterSession {
         onNotification: (method: string, params: unknown, early: boolean) => {
           if (!evidence.observe({ type: "notification", method, params, early })) return false;
           if (evidence.state === "refused") {
-            if (evidence.reason !== "mode-auto") refuse();
+            refuse();
           } else {
             const event = evidence.confirmedEvent();
             if (event) link.writeRaw(event);
@@ -774,7 +774,7 @@ class AcpSession implements AdapterSession {
       }),
       token: open.tools?.token,
       write: (text, written) => {
-        if (evidence?.canWrite === false || this.#outputEnded || this.#exit || !this.#agent)
+        if (evidence?.state === "refused" || this.#outputEnded || this.#exit || !this.#agent)
           written("skipped");
         else this.#agent.write(text, written);
       },
@@ -795,7 +795,7 @@ class AcpSession implements AdapterSession {
         command: this.#program.command,
         args: [
           ...this.#program.args,
-          ...this.#hooks.args,
+          ...(this.#hooks.opening?.args(this.#modes.mode) ?? this.#hooks.args),
           ...this.#tools.args,
           ...(this.#isolation()?.args ?? []),
         ],
@@ -844,7 +844,7 @@ class AcpSession implements AdapterSession {
     const evidence = this.#evidence;
     evidence?.observe({ type: "initialize", result: answered.result });
     if (evidence?.state === "signed-out") throw new AcpFailure(acpTexts.signedOutTurn(name));
-    if (evidence?.state === "refused") throw new AcpFailure(acpTexts.unconfirmed(name));
+    if (evidence?.state === "refused") throw new AcpFailure(this.#unconfirmed());
   }
 
   #isolation() {
@@ -879,7 +879,7 @@ class AcpSession implements AdapterSession {
       if (sessionId === undefined) {
         this.#evidence?.refuse();
         throw new AcpFailure(
-          this.#evidence ? acpTexts.unconfirmed(name) : acpTexts.unreadableAnswer(name),
+          this.#evidence ? this.#unconfirmed() : acpTexts.unreadableAnswer(name),
         );
       }
       this.#sessionId = sessionId;
@@ -900,7 +900,7 @@ class AcpSession implements AdapterSession {
       if (replaying) link.finishReplay();
     }
     if ("error" in answered) {
-      if (!this.#reopening && answered.error.code === resourceNotFound) {
+      if (answered.error.code === resourceNotFound) {
         this.#sessionId = undefined;
         this.#open.report({ type: "conversation-gone" });
         throw new AcpFailure(acpTexts.conversationGone(name));
@@ -1005,7 +1005,11 @@ class AcpSession implements AdapterSession {
     if (error instanceof RequestError) {
       if (this.#phase.type !== "prompting") return;
       const limit = this.#phase.cancelSent ? undefined : quotaStop(this.#hooks.limitStop, error);
-      this.#promptAnswered({ error: { code: error.code, message: error.message }, limit });
+      const message =
+        this.#hooks.opening && isObject(error.data) && typeof error.data.message === "string"
+          ? error.data.message.replace(/\p{Cc}/gu, " ").trim() || error.message
+          : error.message;
+      this.#promptAnswered({ error: { code: error.code, message }, limit });
     } else if (
       (error instanceof PromptTooLarge || error instanceof TooManyRequests) &&
       this.#phase.type === "prompting"
@@ -1163,7 +1167,7 @@ class AcpSession implements AdapterSession {
     try {
       return { result: await link.request(method, params, limitMs) };
     } catch (error) {
-      if (this.#evidence?.state === "refused") throw new AcpFailure(acpTexts.unconfirmed(name));
+      if (this.#evidence?.state === "refused") throw new AcpFailure(this.#unconfirmed());
       if (error instanceof RequestError) {
         return { error: { code: error.code, message: error.message } };
       }

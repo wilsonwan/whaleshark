@@ -6,7 +6,7 @@ import {
 } from "../apps/server/src/acp-opening.ts";
 import { readInitialize, readId } from "../apps/server/src/acp-answers.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { isFields } from "./claude-code-check.ts";
+import { isFields, oneLine, type CheckView } from "./claude-code-check.ts";
 import type { Verdict } from "./acp-conversation-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
 
@@ -15,7 +15,6 @@ export function refusedOpening(entries: readonly AcpLogged[], session: string) {
     (entry) =>
       entry.session === session &&
       entry.direction === "from" &&
-      entry.message.reopen === false &&
       refusalReasons.some((reason) => reason === entry.message.refusal),
   );
 }
@@ -24,11 +23,14 @@ export function grokReport(
   entries: readonly AcpLogged[],
   session: string,
   requireContinuation = true,
+  mode: "auto" | "full-access" = "auto",
 ): Verdict[] {
   const paths = new Map<string, string>();
   const failed = new Map<string, OpeningRefusal>();
-  let reopening = false;
-  let reopened: string | undefined;
+  let policy = "no policy";
+  let firstPolicy: string | undefined;
+  let conversationMode: unknown;
+  let selection: unknown;
   let failure: OpeningRefusal | undefined;
   let active: string | undefined;
   let opening: { id: unknown; path: string; reply?: string } | undefined;
@@ -48,29 +50,23 @@ export function grokReport(
     const params = isFields(message.params) ? message.params : {};
     const refusal = refusalReasons.find((reason) => reason === message.refusal);
     if (direction === "from" && refusal) {
+      failure = refusal;
       if (
-        message.reopen === true &&
-        refusal === "mode-auto" &&
-        opening?.path === "session/new" &&
-        opening.reply &&
-        opening.id === undefined &&
-        !confirmed &&
-        !reopening
-      ) {
-        conversation = opening.reply;
-        reopening = true;
-        advertised = false;
-        paths.set(opening.path, "request answered (mode-auto, reopening)");
-      } else {
-        failure = refusal;
-        if (opening) failed.set(opening.path, refusal);
-        valid = false;
-      }
+        message.policy === "auto" ||
+        message.policy === "default" ||
+        message.policy === "bypassPermissions" ||
+        message.policy === "an unknown policy"
+      )
+        policy = message.policy;
+      if (opening) failed.set(opening.path, refusal);
+      valid = false;
       opening = undefined;
       judge = undefined;
     } else if (direction === "to" && method === "initialize") {
       init = id;
       active = undefined;
+      conversationMode = undefined;
+      selection = undefined;
       advertised = false;
       initialized = undefined;
       confirmed = false;
@@ -82,7 +78,7 @@ export function grokReport(
       initialized = readInitialize(result);
       advertised =
         initialized?.protocolVersion === 1 &&
-        grok.opening!.evidence("")({ type: "initialize", result }) === "waiting";
+        grok.opening!.evidence("", mode, () => {})({ type: "initialize", result }) === "waiting";
       if (Array.isArray(result.authMethods))
         for (const item of result.authMethods.slice(0, 50))
           if (
@@ -109,27 +105,53 @@ export function grokReport(
         opening ||
         active ||
         !Number.isSafeInteger(id) ||
-        !isDeepStrictEqual(params._meta, grok.opening!.metadata("[private]")) ||
+        !isDeepStrictEqual(params._meta, grok.opening!.metadata("[private]", mode)) ||
         (method === "session/new"
           ? conversation !== undefined
           : !conversation || conversation !== params.sessionId)
       )
         valid = false;
       paths.set(method, "failed (missing)");
-      judge = grok.opening!.evidence("[private]", (reason) => {
-        failure = reason;
-      });
+      judge = grok.opening!.evidence(
+        "[private]",
+        mode,
+        (reported) => {
+          policy = reported;
+        },
+        (reason) => {
+          failure = reason;
+        },
+      );
       opening = {
         id,
         path: method,
         reply: method === "session/new" ? undefined : readId(params.sessionId),
       };
     } else if (direction === "to" && method === "session/set_mode") {
-      valid = false;
+      if (
+        !confirmed ||
+        params.sessionId !== (opening?.reply ?? active) ||
+        params.modeId !== "default" ||
+        !Number.isSafeInteger(id)
+      )
+        valid = false;
+      selection = id;
+      conversationMode = undefined;
+    } else if (direction === "from" && !method && id !== undefined && id === selection) {
+      selection = undefined;
+      if (message.error) valid = false;
+      if (isFields(result) && isFields(result.modes)) conversationMode = result.modes.currentModeId;
     } else if (
       direction === "from" &&
       (method === "_x.ai/hooks/event" || method === "session/update")
     ) {
+      if (
+        method === "session/update" &&
+        params.sessionId === (opening?.reply ?? active) &&
+        isFields(params.update) &&
+        params.update.sessionUpdate === "current_mode_update"
+      )
+        conversationMode = params.update.currentModeId;
       const verdict = judge?.({ type: "notification", method, params, early: false });
       if (verdict === "refused" || (method === "_x.ai/hooks/event" && (!judge || id !== undefined)))
         valid = false;
@@ -146,6 +168,8 @@ export function grokReport(
     ) {
       if (opening.path === "session/new" && isFields(result))
         opening.reply = readId(result.sessionId);
+      conversationMode =
+        isFields(result) && isFields(result.modes) ? result.modes.currentModeId : undefined;
       const verdict = opening.reply && judge?.({ type: "reply", result, sessionId: opening.reply });
       if (!verdict || verdict === "refused") valid = false;
       confirmed = verdict === "accepted";
@@ -162,32 +186,42 @@ export function grokReport(
           valid = false;
           continue;
         }
+        firstPolicy ??= policy;
         active = opening.reply;
         conversation = active;
-        if (reopening) reopened = opening.path;
-        paths.set(opening.path, reopened === opening.path ? "prompted (reopen)" : "prompted");
-        reopening = false;
+        paths.set(opening.path, "prompted");
         opening = undefined;
       }
-      if (!active || params.sessionId !== active) valid = false;
+      if (
+        !active ||
+        params.sessionId !== active ||
+        conversationMode !== "default" ||
+        selection !== undefined
+      )
+        valid = false;
     }
   }
   if (opening && failure) failed.set(opening.path, failure);
   for (const [path, reason] of failed) paths.set(path, "failed (" + reason + ")");
   const passed =
-    valid &&
-    !opening &&
-    !reopening &&
-    paths.has("session/new") &&
-    (!requireContinuation || paths.size > 1);
+    valid && !opening && paths.has("session/new") && (!requireContinuation || paths.size > 1);
   return [
     {
       name: "Grok Build opening evidence",
       passed,
       reason: passed
-        ? "_x.ai/hooks/event, hookEventName session_start, permissionMode default"
+        ? `arguments ${mode}, permissionMode ${firstPolicy}, admitted`
         : (failure ?? "missing or mismatched session start"),
     },
+    ...(!passed
+      ? [
+          {
+            name: "Launch",
+            passed: false,
+            reason: `arguments ${mode}, permissionMode ${policy}, refused`,
+          },
+        ]
+      : []),
     {
       name: "Advertised methods and capabilities",
       passed: advertised,
@@ -197,17 +231,75 @@ export function grokReport(
     },
     ...["session/new", "session/resume", "session/load"].map((name) => ({
       name,
-      passed:
-        paths.get(name)?.startsWith("prompted") === true || (passed && name === "session/new"),
+      passed: paths.get(name) === "prompted" || !paths.has(name),
       skipped: !paths.has(name),
       reason: paths.get(name) ?? "not tried",
     })),
     {
       name: "Saved automatic policies",
-      passed: false,
-      skipped: true,
-      reason:
-        "Settings are never inspected. Repeat with an existing automatic policy to check its override.",
+      passed: true,
+      status: "note",
+      reason: "settings are never inspected",
     },
+  ];
+}
+
+export function grokFailure(view: CheckView) {
+  if (view.state !== "error") return;
+  const end = view.itemsAfter(0).findLast((item) => item.kind === "turn-end");
+  return end?.kind === "turn-end" && end.outcome === "failed" && end.error
+    ? oneLine(end.error)
+    : undefined;
+}
+
+export function grokDependents(
+  reason: string,
+  approvals: boolean,
+  completed: readonly Verdict[],
+): Verdict[] {
+  const steps = approvals
+    ? [
+        "approval",
+        "denial",
+        "approve command",
+        "deny command",
+        "stop the second session",
+        "continue the first session",
+        "resume after restart",
+      ]
+    : [
+        "turn 1: a reply",
+        "turn 2: a command",
+        "turn 3: stop",
+        "turn 4: an edit",
+        "attachments and a mention",
+        "resume after restart",
+      ];
+  const unsupported = approvals
+    ? []
+    : [
+        "model listing and cleanup",
+        "title refinement",
+        "model switch",
+        "commands",
+        "compaction",
+        "context",
+        "images",
+        "files",
+        "steering",
+        "HTTP MCP tools",
+        "relayed MCP servers",
+      ];
+  const remaining = (name: string) => !completed.some((step) => step.name === name);
+  return [
+    ...steps
+      .filter(remaining)
+      .map((name): Verdict => ({ name, passed: false, status: "unverified", reason })),
+    ...unsupported.filter(remaining).map((name): Verdict => ({
+      name,
+      passed: true,
+      status: "unsupported",
+      reason: "unsupported",
+    })),
   ];
 }

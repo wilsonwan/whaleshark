@@ -108,6 +108,7 @@ export class AcpModes {
   #mode: PermissionMode;
   #initial?: string;
   #selection?: Selection;
+  #openingMode: string | null | undefined;
   #verified = false;
 
   constructor(hooks: AcpHooks, mode: PermissionMode, clock: SessionClock) {
@@ -153,7 +154,7 @@ export class AcpModes {
   }
 
   #requiresPolicy(mode: PermissionMode) {
-    return this.#hooks.modeAllowed?.(mode, []) === false;
+    return !this.#hooks.opening && this.#hooks.modeAllowed?.(mode, []) === false;
   }
 
   #readPolicy(answer: unknown) {
@@ -186,8 +187,20 @@ export class AcpModes {
 
   open(answer: unknown, confirmed = false): ModeSwitch | undefined {
     if (this.#hooks.opening) {
-      this.#verified = confirmed && this.#hooks.modeAllowed?.(this.#mode, [], confirmed) === true;
-      return this.#verified ? { outcome: "switched" } : this.#refused();
+      const target = this.#target(this.#mode);
+      if (!confirmed || !target || !this.#hooks.modeAllowed?.(this.#mode, [], confirmed))
+        return this.#refused();
+      this.#targets.set(target, { type: "mode", modeId: target });
+      const current = this.#openingMode === undefined ? currentMode(answer) : this.#openingMode;
+      if (
+        current !== target &&
+        ((current !== "plan" && current !== "ask") ||
+          !isObject(answer) ||
+          !chooseMode({ modes: answer.modes }, target))
+      )
+        return this.#refused();
+      this.#verified = current === target;
+      return this.#verified ? { outcome: "switched" } : undefined;
     }
     if (this.#hooks.permissionOption) {
       this.#settings = answer;
@@ -215,7 +228,6 @@ export class AcpModes {
 
   /** True when the session must restore its mode. */
   update(update: Fields): boolean {
-    if (this.#hooks.opening) return false;
     if (this.#hooks.permissionOption) {
       if (update.sessionUpdate === "config_option_update") {
         this.#current = undefined;
@@ -238,6 +250,7 @@ export class AcpModes {
     if (update.sessionUpdate === "current_mode_update") id = readId(update.currentModeId) ?? null;
     else if (update.sessionUpdate === "config_option_update") {
       id = currentMode(update);
+      if (this.#hooks.opening && id === undefined) return false;
       if (id === undefined) {
         this.#readPolicy(update);
         for (const mode of permissionModes) {
@@ -251,8 +264,12 @@ export class AcpModes {
         this.#verified = false;
         return true;
       }
-      this.#readTargets(update, true);
+      if (!this.#hooks.opening) this.#readTargets(update, true);
     } else return false;
+    if (this.#hooks.opening && !this.#targets.size) {
+      this.#openingMode = id;
+      return false;
+    }
     const selection = this.#selection;
     if (selection) {
       this.#recordPolicy(selection);
