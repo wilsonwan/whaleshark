@@ -48,6 +48,7 @@ export type Action =
   | { action: "close"; id: number };
 
 export interface DesktopBrowser {
+  pane?: Pane;
   list(target: Target): Promise<Snapshot | undefined>;
   act(target: Target, action: Action): Promise<number | undefined>;
   onChange(listener: (revision: number) => void): () => void;
@@ -142,9 +143,16 @@ function snapshot(value: unknown, target: Target): value is Snapshot {
 
 export function readBrowser(value: unknown): DesktopBrowser | undefined {
   if (!value || typeof value !== "object") return;
-  const { request, onChange } = value as Record<string, unknown>;
+  const { request, onChange, onView } = value as Record<string, unknown>;
   if (typeof request !== "function" || typeof onChange !== "function") return;
   return {
+    pane:
+      typeof onView === "function"
+        ? readPane(
+            (value) => request(value),
+            (listener) => onView(listener),
+          )
+        : undefined,
     async list(target) {
       try {
         if (!valid(target)) return;
@@ -180,3 +188,135 @@ export function readBrowser(value: unknown): DesktopBrowser | undefined {
 
 export const windowsNotice =
   "The server connects to its own loopback ports. SSH forwarding rules do not govern these connections. Linux SSH forwards are independent.";
+
+export const messages = {
+  empty: "Choose a dev server.",
+  loading: "Loading…",
+  loaded: "Loaded",
+  failed: "Failed to load the dev server.",
+  unavailable: "Browser unavailable.",
+  offline: "Offline. Waiting for the connection.",
+  evicted: "Evicted. Choose a server to open it again.",
+  blocked: "This pane opens only the selected dev server.",
+  login: "This server requires sign-in. The browser cannot sign in.",
+  certificate:
+    "The browser could not verify the server certificate or supply a client certificate.",
+  timeout: "The server did not load within 30 seconds.",
+};
+export interface View extends Target {
+  state: keyof typeof messages;
+  view: number;
+  load: number;
+  title: string;
+  address: string;
+  back: boolean;
+  forward: boolean;
+  shortcut?: number | "escape";
+}
+type Control = "focus" | "dismiss" | "reload" | "back" | "forward";
+type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
+interface Pane {
+  watch(target: Target, bindings: unknown[], listener: (view: View) => void): () => void;
+  load(target: Target, connection: number, text: string): Promise<boolean>;
+  control(view: View, action: Control): void;
+  place(view: View, rect: Rect | null): void;
+}
+function scope(target: Target) {
+  const { machine, session, route } = target;
+  if (
+    machine === "local"
+      ? positive(route) && entityIdSchema.safeParse(session).success
+      : valid({ machine, session, route })
+  )
+    return { machine, session, route };
+}
+function isView(value: unknown, target: Target): value is View {
+  if (!value || typeof value !== "object") return false;
+  const v = value as View;
+  return (
+    v.machine === target.machine &&
+    v.route === target.route &&
+    v.session === target.session &&
+    positive(v.view) &&
+    positive(v.load) &&
+    typeof v.state === "string" &&
+    Object.hasOwn(messages, v.state) &&
+    typeof v.address === "string" &&
+    v.address.length <= 4096 &&
+    Array.from(v.address).length <= 2048 &&
+    typeof v.title === "string" &&
+    v.title.length <= 240 &&
+    Array.from(v.title).length <= 120 &&
+    typeof v.back === "boolean" &&
+    typeof v.forward === "boolean" &&
+    (v.shortcut === undefined ||
+      v.shortcut === "escape" ||
+      (Number.isSafeInteger(v.shortcut) && v.shortcut >= 0))
+  );
+}
+function readPane(
+  request: (value: unknown) => Promise<unknown>,
+  listen: (fn: (value: unknown) => void) => unknown,
+): Pane {
+  async function send(value: unknown) {
+    try {
+      return await request(value);
+    } catch {
+      return;
+    }
+  }
+  function control(v: View, action: Control | "place", rect?: Rect | null) {
+    const target = scope(v);
+    if (!target || !isView(v, target)) return;
+    void send({
+      ...target,
+      action,
+      view: v.view,
+      load: v.load,
+      ...(action === "place" && { rect }),
+    });
+  }
+  return {
+    watch(target, bindings, listener) {
+      let active = true,
+        latest = 0;
+      if (!scope(target)) return () => {};
+      const deliver = (value: unknown) => {
+        if (active && isView(value, target) && value.load >= latest) {
+          latest = value.load;
+          listener(value);
+        }
+      };
+      let off: unknown;
+      try {
+        off = listen(deliver);
+      } catch {
+        return () => {};
+      }
+      void send({ action: "bindings", bindings });
+      void send({ ...scope(target), action: "status" }).then((value) => {
+        if (!latest) deliver(value);
+      });
+      return () => {
+        active = false;
+        if (typeof off === "function") off();
+      };
+    },
+    async load(target, connection, text) {
+      if (
+        !scope(target) ||
+        !positive(connection) ||
+        typeof text !== "string" ||
+        text.length > 4096 ||
+        Array.from(text).length > 2048
+      )
+        return false;
+      return (await send({ ...scope(target), action: "load", connection, text })) === true;
+    },
+    control,
+    place(v, rect) {
+      if (rect && ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) rect = null;
+      control(v, "place", rect);
+    },
+  };
+}

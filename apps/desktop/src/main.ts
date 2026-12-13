@@ -1,3 +1,4 @@
+import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
 import { releaseFeed } from "./update/feed";
@@ -176,13 +177,17 @@ const registry = new MachineRegistry({
   log,
 });
 let browserChanged: ((revision: number) => void) | undefined;
+let panes: ReturnType<typeof browsers> | undefined;
 const forwards = new Forwards({
   registry,
   platform,
   commands: links.commands,
   log,
-  open: (url) => shell.openExternal(url),
-  changed: (revision) => browserChanged?.(revision),
+  open: (target, connection, text) => panes?.open(target, connection, text),
+  changed: (revision) => {
+    panes?.sync();
+    browserChanged?.(revision);
+  },
 });
 const setup = new Setup({
   home,
@@ -198,6 +203,7 @@ const helper = platform.sshMultiplexing
 const prepared = prompts.listen(links.folder, process.execPath, helper, platform);
 registry.start();
 app.on("will-quit", () => {
+  panes?.close();
   updater?.stop();
   forwards.close();
   registry.close();
@@ -255,7 +261,12 @@ async function openWindow() {
     log,
   });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
-  browserChanged = installBrowserBridge(ipcMain, window, (input) => forwards.request(input));
+  panes = browsers(
+    window,
+    forwards,
+    app.isPackaged || smoke ? 0 : Number(app.commandLine.getSwitchValue("web-dev-port")),
+  );
+  browserChanged = installBrowserBridge(ipcMain, window, panes.request);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   app.on(
     "before-quit",
