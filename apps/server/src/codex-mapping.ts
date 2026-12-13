@@ -208,14 +208,6 @@ export class CodexMapping {
   #pendingEnd: ReportedTurnEnd | undefined;
 
   constructor(sink: MappingSink, open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference">) {
-    const drop = sink.drop.bind(sink);
-    sink = {
-      ...sink,
-      drop(reason) {
-        countCodexDrop("unreadable", reason);
-        drop(reason);
-      },
-    };
     this.#usage = new CodexUsage(sink, open);
     this.subagents = new CodexSubagents(sink);
     this.#sink = sink;
@@ -328,9 +320,15 @@ export class CodexMapping {
     try {
       if (isFields(params)) {
         if (this.holdRequestNotification(method, params)) return;
+        if (
+          (method === "turn/started" || method === "turn/completed") &&
+          this.subagents.foreignRoot(params)
+        )
+          return;
         if (method === "turn/started" && this.subagents.repeated(params)) return;
         this.#sink.requests?.observe(method, params);
         this.subagents.observe(method, params);
+        if (method === "turn/started" && this.subagents.repeated(params)) return;
       }
       this.#map(method, params);
     } catch {

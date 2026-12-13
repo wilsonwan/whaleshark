@@ -98,14 +98,7 @@ export class CodexRpc {
   #ended = false;
 
   constructor(options: CodexRpcOptions) {
-    const drop = options.drop;
-    this.#options = {
-      ...options,
-      drop: (reason) => {
-        countCodexDrop("unreadable", reason);
-        drop(reason);
-      },
-    };
+    this.#options = options;
     let object: boolean | undefined;
     this.#lines = new LineSplitter(
       maxCodexLine,
@@ -115,7 +108,7 @@ export class CodexRpc {
       },
       () => {
         options.rawLog("(a line over 16 MiB was left out)");
-        this.#options.drop("a line from Codex over 16 MiB");
+        options.drop("a line from Codex over 16 MiB");
         if (object !== false) options.onOverflow?.();
         object = undefined;
       },

@@ -32,6 +32,8 @@ interface Run {
   baseline?: number;
   total?: number;
   end?: { status: End; duration: number };
+  announcedEnd?: boolean;
+  final?: Report;
 }
 
 interface Candidate {
@@ -40,6 +42,7 @@ interface Candidate {
   run?: Run;
   report?: { sender: string; value: Report };
   ambiguous?: boolean;
+  completed?: boolean;
 }
 
 interface Child {
@@ -49,7 +52,8 @@ interface Child {
   content: Subagent;
   updates: SubagentProgress;
   report?: Report;
-  activityTurn?: string;
+  parentTurn?: string;
+  activity?: boolean;
   reused: boolean;
   previousResult?: string | null;
 }
@@ -87,6 +91,12 @@ function toolName(item: Fields) {
     case "imageGeneration":
       return item.type;
   }
+}
+
+function childStatus(status: unknown): End | undefined {
+  if (status === "completed") return "done";
+  if (status === "interrupted") return "stopped";
+  if (status === "failed") return "failed";
 }
 
 function figures(run: Run): Subagent["progress"] {
@@ -150,7 +160,7 @@ export class CodexSubagents {
 
   finish() {
     for (const child of this.#children.values())
-      if (child.activityTurn === this.#turn && !child.run.end)
+      if (child.activity && child.parentTurn === this.#turn && !child.run.end)
         this.#end(child.run, "stopped", child);
     for (const spawn of this.#spawns.values()) if (!spawn.matched) spawn.show?.();
     if (this.#omitted.size) this.#sink.report(omittedSubagents(this.#omitted.size));
@@ -293,15 +303,6 @@ export class CodexSubagents {
     )
       return this.#sink.drop("an invalid subagent activity from Codex");
     const child = this.#children.get(id);
-    if (kind === "completed") {
-      if (child?.parent === this.#main && child.activityTurn === this.#turn)
-        this.#end(child.run, "done", child);
-      return;
-    }
-    if (child) {
-      if (!child.run.end && child.parent === this.#main) child.activityTurn = this.#turn;
-      return;
-    }
     const candidate = this.#candidates.get(id);
     const waiting = this.#waiting.get(id);
     if (
@@ -309,16 +310,40 @@ export class CodexSubagents {
       this.#omitted.has(id) ||
       candidate?.ambiguous ||
       (candidate?.parent && candidate.parent !== this.#main) ||
-      (waiting && waiting.spawn.sender !== this.#main)
+      (waiting && waiting.spawn.sender !== this.#main) ||
+      (child && (child.parent !== this.#main || child.parentTurn !== this.#turn))
     )
       return;
+    if (kind === "completed") {
+      if (child) this.#announceEnd(child);
+      else {
+        const pending = this.#candidate(id);
+        if (pending) pending.completed = true;
+      }
+      return;
+    }
+    const scrub = this.#scrubber({ senderThreadId: id });
+    const segment =
+      typeof agentPath === "string" ? agentPath.slice(agentPath.lastIndexOf("/") + 1) : "";
+    const name = segment.trim()
+      ? this.#text(segment, limits.name, scrub)
+      : (child?.content.name ?? candidate?.name ?? null);
+    const description =
+      typeof model === "string"
+        ? this.#text(model, limits.description, scrub)
+        : (child?.content.description ?? "");
+    if (child) {
+      child.activity = true;
+      if (child.content.name !== name || child.content.description !== description) {
+        child.content = { ...child.content, name, description };
+        this.#change(child);
+      }
+      return;
+    }
     if (waiting) this.#matched(waiting.spawn);
     this.#waiting.delete(id);
     this.#candidates.delete(id);
-    const scrub = this.#scrubber({ senderThreadId: id });
-    const name =
-      typeof agentPath === "string" ? agentPath.slice(agentPath.lastIndexOf("/") + 1) : "";
-    const run = candidate?.run ?? {
+    const run: Run = candidate?.run ?? {
       turn: "",
       start: this.#clock.now(),
       tools: new Set<string>(),
@@ -329,16 +354,75 @@ export class CodexSubagents {
       id,
       run,
       this.#main,
-      {
-        name: name.trim() ? this.#text(name, limits.name, scrub) : (candidate?.name ?? null),
-        description: typeof model === "string" ? this.#text(model, limits.description, scrub) : "",
-        depth: 1,
-      },
+      { name, description, depth: 1 },
       undefined,
-      waiting?.report,
+      run.final ?? waiting?.report,
     );
     const announced = this.#children.get(id);
-    if (announced) announced.activityTurn = this.#turn;
+    if (announced) {
+      announced.activity = true;
+      if (candidate?.completed) this.#announceEnd(announced);
+    }
+  }
+
+  #announceEnd(child: Child) {
+    if (child.run.end) return;
+    child.activity = true;
+    child.run.announcedEnd = true;
+    this.#end(child.run, "done", child);
+  }
+
+  foreignRoot({ threadId, turn }: Fields) {
+    if (
+      !validThread(threadId) ||
+      threadId === this.#main ||
+      !isFields(turn) ||
+      turn.rootTurnId == null
+    )
+      return false;
+    const child = this.#children.get(threadId);
+    const root = child && child.run.turn === turn.id ? child.parentTurn : this.#turn;
+    return root !== undefined && turn.rootTurnId !== root;
+  }
+
+  #finalAnswer(items: unknown, thread: string) {
+    if (!Array.isArray(items)) return;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item: unknown = items[i];
+      if (
+        isFields(item) &&
+        item.type === "agentMessage" &&
+        item.phase === "final_answer" &&
+        typeof item.text === "string"
+      ) {
+        return this.#report(item.text, this.#scrubber({ senderThreadId: thread }));
+      }
+    }
+  }
+
+  #turnCompleted(thread: string, turn: Fields, run: Run, child?: Child) {
+    if (!validId(turn.id)) return;
+    const status = childStatus(turn.status);
+    if (!status) return;
+    if (!run.turn && child?.activity) {
+      run.turn = structuredClone(turn.id);
+      this.#remember(this.#seen, JSON.stringify([thread, run.turn]));
+    }
+    if (turn.id !== run.turn) return;
+    if (run.end && !run.announcedEnd && (run.end.status !== "done" || status !== "done")) return;
+    if (status === "done" && (!child || child.activity) && !run.final) {
+      run.final = this.#finalAnswer(turn.items, thread);
+      if (child && run.final) {
+        child.report = run.final;
+        if (run.end) this.#change(child);
+      }
+    }
+    if (run.announcedEnd && run.end && child && status !== "done") {
+      run.end.status = status;
+      this.#change(child);
+    }
+    run.announcedEnd = false;
+    this.#end(run, status, child);
   }
 
   observe(method: string, params: Fields) {
@@ -400,32 +484,10 @@ export class CodexSubagents {
       this.#extraStarts.set(threadId, undefined);
     const run = child?.run ?? this.#candidates.get(threadId)?.run;
     if (!run) return;
-    if (
-      child?.activityTurn &&
-      method === "turn/completed" &&
-      isFields(turn) &&
-      turn.id === run.turn &&
-      turn.status === "completed" &&
-      Array.isArray(turn.items) &&
-      !child.report &&
-      (!run.end || run.end.status === "done")
-    ) {
-      const final: unknown = turn.items.findLast(
-        (i: unknown) => isFields(i) && i.type === "agentMessage" && i.phase === "final_answer",
-      );
-      if (isFields(final) && typeof final.text === "string") {
-        child.report = this.#report(final.text, this.#scrubber({ senderThreadId: threadId }));
-        if (run.end) this.#change(child);
-      }
-    }
+    if (method === "turn/completed" && isFields(turn))
+      return this.#turnCompleted(threadId, turn, run, child);
     if (run.end) return;
     if (method === "thread/closed") return this.#end(run, "stopped", child);
-    if (method === "turn/completed" && isFields(turn) && turn.id === run.turn) {
-      if (turn.status === "completed") this.#end(run, "done", child);
-      if (turn.status === "failed") this.#end(run, "failed", child);
-      if (turn.status === "interrupted") this.#end(run, "stopped", child);
-      return;
-    }
     if (turnId !== run.turn) return;
     if (method === "thread/tokenUsage/updated" && isFields(params.tokenUsage)) {
       const total = params.tokenUsage.total;
@@ -523,7 +585,8 @@ export class CodexSubagents {
     const verified = this.#starter(spawn);
     for (const id of ids) {
       const existing = this.#children.get(id);
-      if (existing?.activityTurn === turn && existing.parent === sender) this.#matched(spawn);
+      if (existing?.activity && existing.parentTurn === turn && existing.parent === sender)
+        this.#matched(spawn);
       if (
         id === this.#lookup ||
         this.#children.has(id) ||
@@ -685,6 +748,8 @@ export class CodexSubagents {
       run,
       parent,
       report,
+      parentTurn: this.#turn,
+      activity: old?.activity,
       reused: !!old,
       previousResult: old?.report?.result ?? old?.previousResult,
       updates: new SubagentProgress(this.#clock),

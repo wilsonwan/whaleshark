@@ -836,6 +836,8 @@ if (args[0] === "--version") {
     send({ method: "item/started", params: { threadId: thread, turnId: turn, item: user } });
     send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: user } });
     if (text.startsWith("Reply with the single word ok")) {
+      send({method:"item/started",params:{threadId:thread,turnId:turn,item:{id:"child-opening",type:"subAgentActivity",kind:"started",agentThreadId:"child"}}});
+      send({method:"turn/started",params:{threadId:"child",turn:{id:"child-turn",status:"inProgress",rootTurnId:turn}}});
       send({method:"item/started",params:{threadId:thread,turnId:turn,item:{id:"ignored",type:"subAgentActivity",kind:"unknown",agentThreadId:"child"}}});
       if (flag("hang-reply")) {
         running = { thread, turn };
@@ -881,7 +883,7 @@ if (args[0] === "--version") {
     else if (method === "config/read") send({id,result:{config:{},layers:[],origins:{}}});
     else if (method === "mcpServerStatus/list") send({id,result:{data:[{name:params.serverName,runtimeStatus:"connected"}]}});
     else if (method === "model/list") send({id,result:{data:[{model:"gpt-5.4-mini",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
-    else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[]}]}});
+    else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[{enabled:true,path:"/test/SKILL.md",name:"bad name"}]}]}});
     else if (method === "thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
     else if (method === "thread/start" && params.ephemeral) opened(id,"temporary");
     else if (method === "thread/start") {
@@ -1087,6 +1089,8 @@ describe("a whole run against a scripted codex", () => {
     expect(text).toContain("  thread/tokenUsage/updated:");
     expect(text).toContain("  userMessage:");
     expect(text).toContain("an invalid subagent activity from Codex: 1");
+    expect.soft(text).not.toContain("  turn/started:");
+    expect(text).toContain("a command that breaks the rules for a command: 2");
     expect(text).not.toContain("an item from Codex that does not match its schema");
     const threads = Object.keys(
       (JSON.parse(readFileSync(join(run.home, "fake-state.json"), "utf8")) as { threads: object })
@@ -2004,36 +2008,42 @@ test.each(["missing", undefined])(
   30000,
 );
 
-test("an answered approval without a question leaves later steps independent", async () => {
-  const run = setup();
-  const program = codexStandIn(codexStandInVersion);
-  writeFileSync(
-    join(run.programs, "codex"),
-    `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-  );
-  const lines: string[] = [];
-  const folder = join(run.home, ".codex-stand-in");
-  mkdirSync(folder);
-  const models = join(folder, "check-models");
-  writeFileSync(models, "");
-  const answers = ["allow-once", "deny", "deny"];
-  const code = await runCodexCheck({
-    approvals: true,
-    env: { ...run.env, CHECK_MODEL: "large" },
-    root: run.base,
-    timing,
-    out: (l) => lines.push(l),
-    ask: async () => answers.shift() ?? "",
-  });
-  const report = lines.join("\n");
-  expect(report).toContain("Model large");
-  expect(readFileSync(models, "utf8").trim().split("\n")).toEqual(["large", "large"]);
-  expect(report).toContain("skipped: one model chosen");
-  expect(report).toContain("unverified: the model did not use the question tool");
-  for (const step of ["allow", "deny", "edit", "command", "untrusted", "auto"])
-    expect(report).toContain("Pass " + step);
-  expect(code, report).toBe(0);
-}, 60000);
+test.each([true, false])(
+  "an answered approval without a question leaves later steps independent when the marker matches: %s",
+  async (matches) => {
+    const run = setup();
+    const program = codexStandIn(codexStandInVersion);
+    writeFileSync(
+      join(run.programs, "codex"),
+      `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+    );
+    const lines: string[] = [];
+    const folder = join(run.home, ".codex-stand-in");
+    mkdirSync(folder);
+    const models = join(folder, "check-models");
+    writeFileSync(models, "");
+    if (!matches) writeFileSync(join(folder, "start"), "missing-marker");
+    const answers = ["allow-once", "deny", "deny"];
+    const code = await runCodexCheck({
+      approvals: true,
+      env: { ...run.env, CHECK_MODEL: "large" },
+      root: run.base,
+      timing,
+      out: (l) => lines.push(l),
+      ask: async () => answers.shift() ?? "",
+    });
+    const report = lines.join("\n");
+    expect(report).toContain("Model large");
+    expect(readFileSync(models, "utf8").trim().split("\n")).toEqual(["large", "large"]);
+    expect(report).toContain("skipped: one model chosen");
+    expect(report).toContain("unverified: the model did not use the question tool");
+    expect(report).toContain(matches ? "Pass allow" : "FAIL allow");
+    for (const step of ["deny", "edit", "command", "untrusted", "auto"])
+      expect(report).toContain("Pass " + step);
+    expect(code, report).toBe(matches ? 0 : 1);
+  },
+  60000,
+);
 
 test("a failed command still runs stop, resume and compaction without printing replies", async () => {
   const run = setup();

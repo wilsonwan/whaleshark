@@ -399,11 +399,21 @@ export async function checkApprovals(run: Run) {
       await tools.recover(seq);
       throw error;
     }
+    const items = view.itemsAfter(since);
+    const question =
+      step === "allow" && items.some((i) => i.kind === "request" && i.details.kind === "question");
+    if (
+      step === "allow" &&
+      !question &&
+      items.some(
+        (i) => i.kind === "request" && i.details.kind === "approval" && i.outcome === "answered",
+      )
+    )
+      out("Question unverified: the model did not use the question tool");
     const entries = (await read()).filter((e) => e.session === session);
     if (step === "untrusted")
       check(!entries.length, "expected no Codex traffic for the untrusted project");
     const observed = step === "untrusted" ? undefined : judgeAccess(entries, mode, project);
-    const items = view.itemsAfter(since);
     const result = judgeApprovalStep(
       step,
       items,
@@ -413,11 +423,7 @@ export async function checkApprovals(run: Run) {
       await marker(path),
       observed?.review,
     );
-    if (step === "allow") {
-      if (items.some((i) => i.kind === "request" && i.details.kind === "question"))
-        out("Pass question, the reply matched the selected colour.");
-      else out("Question unverified: the model did not use the question tool");
-    }
+    if (question) out("Pass question, the reply matched the selected colour.");
     if (step === "untrusted") check(!(await marker(mcp)), "expected no MCP marker");
     const access = turnAccess(mode);
     out(

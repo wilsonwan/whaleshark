@@ -165,5 +165,28 @@ test("the activity announcement stays running through wait and receives the chil
     { id: first[0]!.id, seq: first[0]!.seq, status: "done", result: "OK" },
   ]);
   expect(last[0]!.rev).toBeGreaterThan(first[0]!.rev);
+  expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
+    { status: "done", tool: { name: "wait" } },
+  ]);
   expect(log()).not.toMatch(/check-child|report_ok|child-turn/u);
+});
+
+test("restart ignores the old activity and child turn but shows a fresh run on the same thread", async () => {
+  const { server, session, children, play, release } = await open();
+  const pending = play("subagent-check");
+  await vi.waitFor(async () => expect(await children()).toHaveLength(1), { timeout: 10000 });
+  release();
+  expect(await pending).toBe("done");
+  const [first] = await children();
+  expect(first).toMatchObject({ status: "done", result: "OK" });
+  await stop(server);
+  await start("codex");
+  const client = await connect();
+  await client.client.call("timeline.subscribe", { session });
+  expect(await turn(client, session, "activity-resume")).toBe("done");
+  const after = await children(client);
+  expect(after).toHaveLength(2);
+  expect(after[0]).toEqual(first);
+  expect(after[1]).toMatchObject({ status: "done", result: "new answer" });
+  expect(after[1]!.id).not.toBe(first!.id);
 });

@@ -79,6 +79,7 @@ export const startModes = [
   "switch-refused",
   "switch-fallback",
   "switch-exit",
+  "missing-marker",
 ] as const;
 
 export type StartMode = (typeof startModes)[number];
@@ -1053,6 +1054,41 @@ export const standInScripts: Record<string, StandInScript> = {
     await childReports(player, { "echo-child": token.slice(17) + " part two " + token });
     await finish(player);
   },
+  async "activity-resume"(player) {
+    await begin(player, "activity-resume");
+    const threadId = "check-child";
+    const run = async (rootTurnId: string, id: string, text: string) => {
+      const notify = (kind: string) =>
+        player.notify("item/started", {
+          threadId: player.thread,
+          turnId: rootTurnId,
+          item: {
+            id: kind === "started" ? "call_a" : "subagent-completed-" + id,
+            type: "subAgentActivity",
+            kind,
+            agentThreadId: threadId,
+          },
+        });
+      await notify("started");
+      await player.notify("turn/started", {
+        threadId,
+        turn: { id, rootTurnId, status: "inProgress" },
+      });
+      await player.notify("turn/completed", {
+        threadId,
+        turn: {
+          id,
+          rootTurnId,
+          status: "completed",
+          items: [{ type: "agentMessage", phase: "final_answer", text }],
+        },
+      });
+      await notify("completed");
+    };
+    await run("turn-1", "child-turn", "OK");
+    await run(player.turn, "fresh", "new answer");
+    await finish(player);
+  },
   async "subagent-check"(player) {
     await player.answerTurn();
     const rootTurnId = player.turn;
@@ -1359,7 +1395,12 @@ export const standInScripts: Record<string, StandInScript> = {
       const answer = await player.ask("item/fileChange/requestApproval", scope(player, id));
       granted = "result" in answer && (answer.result as Fields).decision === "accept";
     }
-    if (granted && file !== "outside.txt") await writeFile(path, "checked\n", { flag: "wx" });
+    if (
+      granted &&
+      file !== "outside.txt" &&
+      !(file === "allow.txt" && player.mode === "missing-marker")
+    )
+      await writeFile(path, "checked\n", { flag: "wx" });
     await item(player, "completed", edit(granted ? "completed" : "declined"));
     await finish(player);
   },
