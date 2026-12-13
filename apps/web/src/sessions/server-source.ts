@@ -420,6 +420,9 @@ export function createServerSource(
           branchPrefix,
           worktreeIdleDays,
           allowPortForwardStreams,
+          subagentDepth,
+          subagentsRunning,
+          subagentFailures,
           worktreeSweep,
         } = entity.data;
         const next = {
@@ -429,6 +432,9 @@ export function createServerSource(
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(subagentDepth !== undefined && { subagentDepth }),
+          ...(subagentsRunning !== undefined && { subagentsRunning }),
+          ...(subagentFailures !== undefined && { subagentFailures }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;

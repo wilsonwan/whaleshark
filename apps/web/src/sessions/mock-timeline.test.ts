@@ -300,12 +300,15 @@ describe("the default sample set", () => {
     expect(later.timelines?.s01?.[0]?.time).toBe((sample.timelines?.s01?.[0]?.time ?? 0) + 1000);
   });
 
-  test("each working session runs a command and an edit, streams a reply with a code block, then is done", async () => {
+  test("each working session without a hold runs a command and an edit, streams a reply with a code block, then is done", async () => {
     const mock = source();
     const working = sample.sessions
-      .filter((entry) => entry.state === "working")
+      .filter((entry) => entry.state === "working" && !entry.hold)
       .map((entry) => entry.id);
     expect(working).toEqual([...scriptedSessions]);
+    expect(
+      sample.sessions.filter((entry) => entry.state === "working" && entry.hold),
+    ).toMatchObject([{ id: "s11", parent: "s05", hold: { reason: "Waiting for the builds" } }]);
     const streamed = new Map<string, TimelineItem[]>();
     for (const id of working) {
       streamed.set(id, []);

@@ -14,6 +14,7 @@ export type SettingsPage =
   | "shortcuts"
   | "notifications"
   | "connections"
+  | "agent-tools"
   | "projects"
   | "dictation"
   | "word-list"

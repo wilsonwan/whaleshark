@@ -35,6 +35,9 @@ import type { Failure, FolderListing, ListFolderParams, Outcome } from "./projec
 */
 
 export interface MachineSettings {
+  subagentFailures?: number;
+  subagentsRunning?: number;
+  subagentDepth?: number;
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
@@ -57,6 +60,9 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { subagentFailures: number }
+  | { subagentsRunning: number }
+  | { subagentDepth: number }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }

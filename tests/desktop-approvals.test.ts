@@ -53,6 +53,9 @@ describe("approvals and permissions through a real server", () => {
       worktreeIdleDays: 14,
       worktreeSweep: false,
       allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
     });
 
     const started = await source.startSession({
@@ -155,6 +158,9 @@ describe("approvals and permissions through a real server", () => {
       worktreeIdleDays: 14,
       worktreeSweep: false,
       allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
     });
   }, 60_000);
 });

@@ -8,6 +8,7 @@ import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { captureStopTarget } from "../composer/StopDialog";
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
@@ -154,11 +155,13 @@ export function CommandPalette() {
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
+  const [sameStopTarget, setStopTarget] = useState<() => boolean>();
   const [download, setDownload] = useState<() => void>();
   const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
+      setStopTarget(() => captureStopTarget());
       const action = downloadAction();
       setDownload(() => action);
       setAvailable(new Set(commands.filter((command) => command.available())));
@@ -199,6 +202,10 @@ export function CommandPalette() {
     }
     if (item.kind === "command") {
       const { command } = item;
+      if (command.id === "session.stop" && !sameStopTarget?.()) {
+        closePalette();
+        return;
+      }
       runFromPalette(
         command.id === "update.download" && download ? { ...command, run: download } : command,
       );

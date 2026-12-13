@@ -1486,6 +1486,30 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   if (!packaged) {
     channel.step("Worktree");
     await checkWorktree();
+    channel.step("Subagents");
+    smokeSessionRow(document)!.click();
+    await until(
+      () => !!smokeSessionRow(document)?.hasAttribute("aria-current"),
+      "the original session",
+    );
+    await sendFromComposer("tools-subagent");
+    const disclosure = () =>
+      document.querySelector<HTMLButtonElement>('aside button[aria-label^="Show subagents of "]');
+    await until(() => !!disclosure(), "the fake parent disclosure", turnTimeoutMs);
+    disclosure()!.click();
+    const child = () =>
+      document.querySelector<HTMLButtonElement>(
+        'aside button[data-row-id][aria-label^="Check the folder,"]',
+      );
+    await until(() => !!child(), "the nested fake child", turnTimeoutMs);
+    child()!.click();
+    await until(
+      () =>
+        !!child()?.hasAttribute("aria-current") &&
+        !!document.querySelector(sessionViewSelector)?.textContent?.includes("Subagent of"),
+      "the child conversation",
+      turnTimeoutMs,
+    );
   }
   return instanceBadge();
 }

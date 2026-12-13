@@ -52,7 +52,7 @@ describe("settings window", () => {
     expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
-  test("shows App with General, Shortcuts and Notifications, Voice with Dictation and Word list, Workspace with Projects, Connections and Agents, and no empty category", async () => {
+  test("shows App with General, Shortcuts and Notifications, Voice with Dictation and Word list, Workspace with Projects, Connections, Agents and Agent Tools, and no empty category", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
@@ -74,6 +74,7 @@ describe("settings window", () => {
       "Projects",
       "Connections",
       "Agents",
+      "Agent Tools",
     ]);
   });
 
