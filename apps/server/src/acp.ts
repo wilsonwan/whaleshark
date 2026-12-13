@@ -725,7 +725,7 @@ class AcpSession implements AdapterSession {
       }),
       token: open.tools?.token,
       write: (text, written) => {
-        if (this.#outputEnded || this.#exit || !this.#agent) written();
+        if (this.#outputEnded || this.#exit || !this.#agent) written("skipped");
         else this.#agent.write(text, written);
       },
       pauseOutput: () => this.#agent?.pauseOutput(),
@@ -868,6 +868,7 @@ class AcpSession implements AdapterSession {
           const text = acpTexts.modeChanged(this.#hooks.name);
           this.#open.log(`${text} in session ${this.#open.sessionId}`);
           if (this.#phase.type === "prompting") this.#mapping.notice(text);
+          if (this.#modes.selectingSettings) return;
           this.#restoring = this.#restore().finally(() => {
             this.#restoring = undefined;
           });

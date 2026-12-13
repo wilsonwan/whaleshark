@@ -474,6 +474,7 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     );
     const items = await itemsOf(client, session);
     if (hooks.permissionOption) {
+      expect(items[1]).toMatchObject({ status: "declined" });
       expect(items[2]).toMatchObject({
         kind: "request",
         outcome: "answered",

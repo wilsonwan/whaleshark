@@ -699,7 +699,8 @@ test.each(["mode-refused", "mode-error"] as const)(
           line.includes('"method":"session/set_config_option"') ||
           line.includes('"sessionUpdate":"config_option_update"'),
       );
-      expect(evidence.slice(-4)).toEqual([
+      expect(evidence).toEqual([
+        expect.stringContaining('"id":"contextTier"'),
         expect.stringContaining('"value":"auto"'),
         expect.stringContaining('"currentValue":"auto"'),
         expect.stringContaining('"value":"off"'),

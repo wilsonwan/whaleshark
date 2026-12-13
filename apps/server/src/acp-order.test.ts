@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
+import { AcpModes } from "./acp-modes.ts";
 import { acpAdapter } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
@@ -10,7 +11,14 @@ import { antigravity } from "./antigravity.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
-import type { AgentProcessOptions } from "./agent-process.ts";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { Writable } from "node:stream";
+import {
+  AgentProcess,
+  type AgentWriteCallback,
+  type AgentProcessOptions,
+} from "./agent-process.ts";
 
 const fake = vi.hoisted(() => ({
   spawn: (_options: AgentProcessOptions): unknown => undefined,
@@ -31,8 +39,8 @@ function failingProcess(options: AgentProcessOptions) {
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string, written: () => void) {
-      written();
+    write(text: string, written: AgentWriteCallback) {
+      written("written");
       const message = JSON.parse(text) as { id: number; method: string };
       if (message.method !== "initialize") return;
       setImmediate(() => {
@@ -82,8 +90,8 @@ function lateWritingProcess(options: AgentProcessOptions, between: (id: number) 
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string, written: () => void) {
-      written();
+    write(text: string, written: AgentWriteCallback) {
+      written("written");
       const { id, method = "" } = JSON.parse(text) as { id?: number; method?: string };
       if (typeof id !== "number" || method === "") return;
       setImmediate(() => {
@@ -120,8 +128,8 @@ function answeringProcess(options: AgentProcessOptions) {
   return {
     pid: 1,
     started: Promise.resolve(),
-    write(text: string, written: () => void) {
-      written();
+    write(text: string, written: AgentWriteCallback) {
+      written("written");
       const message = JSON.parse(text) as { id?: number; method?: string };
       if (message.method === undefined || message.id === undefined) return;
       setImmediate(() => {
@@ -344,7 +352,7 @@ async function peer(
   method = "session/new",
   hooks = antigravity,
   initializeMeta?: object,
-  promptWrite?: (written: () => void) => void,
+  promptWrite?: (written: AgentWriteCallback, options: AgentProcessOptions, text: string) => void,
 ) {
   const sent: Message[] = [];
   let send: (lines: string) => void = () => {};
@@ -355,10 +363,10 @@ async function peer(
       send = options.onOutput;
       return {
         ...answeringProcess(options),
-        write(text: string, written: () => void) {
+        write(text: string, written: AgentWriteCallback) {
           const msg = JSON.parse(text) as Message;
-          if (msg.method === "session/prompt" && promptWrite) promptWrite(written);
-          else written();
+          if (msg.method === "session/prompt" && promptWrite) promptWrite(written, options, text);
+          else written("written");
           sent.push(msg);
           const { id } = msg;
           setImmediate(() => {
@@ -846,8 +854,160 @@ test.each([
   await run.session.close();
 });
 
+function copilotSettings(value: string) {
+  const plan = agentMode.replace("#agent", "#plan");
+  const availableModes = [
+    { id: agentMode, name: "Agent" },
+    { id: plan, name: "Plan" },
+    { id: agentMode.replace("#agent", "#autopilot"), name: "Autopilot" },
+  ];
+  const permission = {
+    id: "allow_all",
+    category: "permissions",
+    type: value === "not-select" ? "boolean" : "select",
+    currentValue: ["duplicate", "not-select"].includes(value) ? "off" : value,
+    options: ["off", "auto", "on"].map((value) => ({ value, name: value })),
+  };
+  return {
+    modes: { currentModeId: agentMode, availableModes },
+    configOptions: [
+      {
+        id: "mode",
+        category: "mode",
+        type: "select",
+        currentValue: agentMode,
+        options: availableModes.map(({ id, name }) => ({ value: id, name })),
+      },
+      ...["model", "reasoning_effort"].map((id) => ({
+        id,
+        type: "select",
+        currentValue: "one",
+        options: [{ value: "one", name: "One" }],
+      })),
+      ...(value === "missing"
+        ? []
+        : value === "duplicate"
+          ? [permission, permission]
+          : [permission]),
+    ],
+  };
+}
+
+test.each(["on", "auto", "missing", "duplicate", "not-select"])(
+  "Copilot waits for the late %s switch reply before restoring ask",
+  async (value) => {
+    const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+    const changes = () =>
+      run.sent.filter(
+        (m) => m.method === "session/set_config_option" || m.method === "session/set_mode",
+      );
+    await run.session.startTurn("work", []);
+    run.send(grant("pending"));
+    await vi.waitFor(() => expect(run.events.some((e) => e.type === "request")).toBe(true));
+    const pending = run.events.find((e) => e.type === "request")!;
+    const switching = run.session.setMode("auto");
+    await vi.waitFor(() => expect(changes()).toHaveLength(1));
+    run.send(changed(agentMode.replace("#agent", "#plan")) + chunk("after plan"));
+    await vi.waitFor(() => expect(JSON.stringify(run.events)).toContain("after plan"));
+    run.session.answer(pending.key, { kind: "approval", choice: "0" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(changes().map((m) => m.params.value)).toEqual(["auto"]);
+    expect(JSON.stringify(run.events)).toContain("restoring the session");
+    run.send(response(changes()[0]!.id, copilotSettings(value)));
+    if (value === "auto" || value === "on") {
+      await vi.waitFor(() => expect(changes()).toHaveLength(2));
+      expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+      expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+      run.send(response(changes()[1]!.id, copilotSettings("off")));
+      await vi.waitFor(() => expect(JSON.stringify(run.sent)).toContain('"selected"'));
+    } else {
+      await vi.waitFor(() =>
+        expect(run.events).toContainEqual(
+          expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+        ),
+      );
+      expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+    }
+    expect(await switching).toMatchObject({ outcome: "refused" });
+    expect(run.count("session/prompt")).toBe(1);
+    await run.session.close();
+  },
+);
+
+test("Copilot holds the next prompt until ask is restored after a late switch reply", async () => {
+  const run = await peer(
+    copilotSettings("off"),
+    ({ method, id }) =>
+      method === "session/prompt" ? response(id, { stopReason: "end_turn" }) : "",
+    "session/new",
+    copilot,
+  );
+  await run.session.startTurn("first", []);
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  const switching = run.session.setMode("auto");
+  const changes = () => run.sent.filter((m) => m.method === "session/set_config_option");
+  await vi.waitFor(() => expect(changes()).toHaveLength(1));
+  run.send(changed(agentMode.replace("#agent", "#plan")));
+  const next = run.session.startTurn("second", []);
+  await vi.waitFor(() => expect(run.count("_whaleshark/turn")).toBe(1));
+  run.clock.advance(1000);
+  run.send(response(changes()[0]!.id, copilotSettings("on")));
+  await vi.waitFor(() => expect(changes()).toHaveLength(2));
+  expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+  expect(run.count("session/prompt")).toBe(1);
+  run.send(response(changes()[1]!.id, copilotSettings("off")));
+  expect(await switching).toMatchObject({ outcome: "refused" });
+  await next;
+  await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
+  await run.session.close();
+});
+
+test("Copilot immediately withdraws verification on an unsolicited mode change", () => {
+  const modes = new AcpModes(copilot, "ask", new TestClock());
+  modes.open(copilotSettings("off"));
+  expect(modes.verified).toBe(true);
+  expect(
+    modes.update({
+      sessionUpdate: "current_mode_update",
+      currentModeId: agentMode.replace("#agent", "#plan"),
+    }),
+  ).toBe(true);
+  expect(modes.verified).toBe(false);
+});
+
+test.each(["failed", "skipped"] as const)(
+  "Copilot saves no reference for a %s prompt write",
+  async (result) => {
+    const stdin = new Writable({
+      write(_chunk, _encoding, done) {
+        done(new Error("write failed"));
+      },
+    });
+    if (result === "skipped") stdin.end();
+    const completed = vi.fn<AgentWriteCallback>();
+    const run = await peer(
+      ordinary(),
+      () => "",
+      "session/new",
+      copilot,
+      undefined,
+      (done, options, text) => {
+        const child = Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess;
+        new AgentProcess(child, options).write(text, (status) => {
+          done(status);
+          completed(status);
+        });
+      },
+    );
+    await run.session.startTurn("work", []);
+    await vi.waitFor(() => expect(completed).toHaveBeenCalledWith(result));
+    expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+    await run.session.close();
+  },
+);
+
 test("Copilot saves its reference only after the first prompt write completes", async () => {
-  const writes: (() => void)[] = [];
+  const writes: AgentWriteCallback[] = [];
   const run = await peer(
     ordinary(),
     () => "",
@@ -859,7 +1019,7 @@ test("Copilot saves its reference only after the first prompt write completes", 
   await run.session.startTurn("work", []);
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
-  writes[0]!();
+  writes[0]!("written");
   expect(run.events.filter((e) => e.type === "reference")).toEqual([
     { type: "reference", reference: "a1" },
   ]);
@@ -1445,8 +1605,8 @@ test("the last ten seconds of a listing are reserved for cleanup", async () => {
   const methods: string[] = [];
   fake.spawn = (options) => ({
     ...answeringProcess(options),
-    write(text: string, written: () => void) {
-      written();
+    write(text: string, written: AgentWriteCallback) {
+      written("written");
       const { id, method } = JSON.parse(text) as Message;
       methods.push(method);
       if (method === "initialize") {
@@ -1507,8 +1667,8 @@ async function toolPeer(hooks: AcpHooks = { ...acpTest, tools: true }) {
       peer = options;
       return {
         ...answeringProcess(options),
-        write(text: string, written: () => void) {
-          written();
+        write(text: string, written: AgentWriteCallback) {
+          written("written");
           const { id, method } = JSON.parse(text) as Message;
           if (!method) return;
           setImmediate(() => {

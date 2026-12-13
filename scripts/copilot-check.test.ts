@@ -50,6 +50,8 @@ test.each([
   "preauthorised",
   "other home",
   "approvals",
+  "auth",
+  "approvals auth",
   "approvals no-config",
   "no-config",
   "autopilot",
@@ -57,6 +59,7 @@ test.each([
 ])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
+    const auth = scenario.endsWith("auth");
     const approvals = scenario.startsWith("approvals");
     const noConfig = scenario.endsWith("no-config");
     const autopilot = scenario === "autopilot";
@@ -87,6 +90,7 @@ test.each([
     await writeFile(
       join(bin, "copilot"),
       `#!/bin/sh
+${auth ? 'if [ "$1" = "--acp" ]; then printf auth > stand-in-script; fi' : ""}
 ${autopilot ? 'if [ "$1" = "--acp" ]; then printf autopilot > stand-in-script; fi' : ""}
 ${noConfig ? 'if [ "$1" = "--acp" ]; then printf no-config > stand-in-script; fi' : ""}
 ${noCommands ? 'if [ "$1" = "--acp" ]; then printf no-commands > stand-in-script; fi' : ""}
@@ -137,8 +141,28 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
     expect(code, report).toBe(
-      interrupted ? 130 : preauthorised || noConfig || autopilot || denied || noCommands ? 1 : 0,
+      interrupted
+        ? 130
+        : auth || preauthorised || noConfig || autopilot || denied || noCommands
+          ? 1
+          : 0,
     );
+    if (auth) {
+      expect(report).toContain(
+        "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
+      );
+      expect(report).not.toMatch(/does not offer this mode|Authentication required|FAIL  /);
+      for (const step of approvals
+        ? ["approval", "denial", "question", "auto", "trusted"]
+        : ["reply", "command permission", "stop", "edit", "resume", "question"])
+        expect(
+          output.some(
+            (line) =>
+              line.startsWith("unverified  " + step + ":") && line.includes("not signed in"),
+          ),
+        ).toBe(true);
+      return;
+    }
     if (noConfig || autopilot) {
       expect(report).toContain("GitHub Copilot CLI does not offer this mode now.");
       expect(report).toContain(autopilot ? "Mode: Autopilot" : "Mode: Agent");
@@ -196,6 +220,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         output.indexOf("Running Copilot in ask"),
       );
       expect(report).toContain("pass  auto opening");
+      expect(report).toContain("Confirmed settings: ask, auto");
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
       if (noCommands) expect(report).not.toContain("Running compaction");

@@ -735,10 +735,10 @@ export async function runApprovalChecks(
   const marker = join(trustProject, "..", "mcp-started");
   let session: string | undefined;
   let currentMode: PermissionMode | undefined;
-  const refused = new Set<PermissionMode>();
+  const refused = new Map<PermissionMode, string>();
   const run = async (step: Step, mode: PermissionMode, id = main.id) => {
-    if (refused.has(mode))
-      return { ...skip(step, mode + " opening was refused"), unverified: true };
+    const reason = refused.get(mode);
+    if (reason) return { ...skip(step, reason), unverified: true };
     if (!modes.has(mode)) return skip(step, `${mode} is unavailable`);
     if (step === "switch") {
       if (!session || currentMode === mode) return skip(step, "no open session in a lower mode");
@@ -761,27 +761,31 @@ export async function runApprovalChecks(
       await tools.recover(seq);
       throw error;
     });
+    const items = view.itemsAfter(since);
+    const refusal =
+      view.state === "error" && probe && step !== "untrusted"
+        ? probe.openingRefusal(await readEntries(), session, items)
+        : undefined;
     if (
-      view.state === "error" &&
-      (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false
+      refusal ||
+      (view.state === "error" &&
+        (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false)
     ) {
-      const refusal = probe?.openingRefusal(await readEntries(), session);
       modes.delete(mode);
       session = undefined;
       currentMode = undefined;
       if (refusal) {
-        refused.add(mode);
+        refused.set(mode, refusal[0]!);
         return {
           name: step,
           passed: false,
           unverified: true,
           refusal,
-          reason: mode + " opening was refused",
+          reason: refusal[0]!,
         };
       }
       return skip(step, `${mode} was refused at launch`);
     }
-    const items = view.itemsAfter(since);
     if (
       items[0]?.kind !== "user" ||
       items.some(

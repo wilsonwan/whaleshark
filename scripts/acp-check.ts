@@ -795,7 +795,7 @@ export async function runTurns(
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
   if (hooks === copilot && view.state === "error") {
     const probe = await import("./copilot-check.ts");
-    const notes = probe.openingRefusal(await readEntries(), session.id);
+    const notes = probe.openingRefusal(await readEntries(), session.id, view.itemsAfter(0));
     if (notes) return { results, notes, session: session.id, agent, words: [] };
   }
   if (conversation) {
@@ -1116,6 +1116,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const results: Verdict[] = [];
     let words: string[];
     let session: string;
+    let autoSession: string | undefined;
     let version: string | null = null;
     try {
       const run = await runTurns(
@@ -1137,7 +1138,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           "resume",
           "question",
         ])
-          out("unverified  " + name + ": ask opening was refused");
+          out("unverified  " + name + ": " + run.notes[0]);
       }
       results.push(...run.results);
       if (probe && view.session) {
@@ -1156,10 +1157,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           checkReply,
         );
         const log = await readEntries();
-        const refusal = probe.openingRefusal(log, auto);
+        autoSession = auto;
+        const refusal = probe.openingRefusal(log, auto, view.itemsAfter(0));
         if (refusal) {
           for (const line of refusal) out(line);
-          out("unverified  reply: auto opening was refused");
+          out("unverified  reply: " + refusal[0]);
         }
         results.push(
           judgement(
@@ -1196,10 +1198,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const beforeLoad = probe ? (await readEntries()).length : 0;
       results.push(await runResumeTurn(connection.client, view, session, turns));
       if (probe && view.state === "error") {
-        const refusal = probe.openingRefusal((await readEntries()).slice(beforeLoad), session);
+        const refusal = probe.openingRefusal(
+          (await readEntries()).slice(beforeLoad),
+          session,
+          view.itemsAfter(beforeResume),
+        );
         if (refusal) {
           for (const line of refusal) out(line);
-          out("unverified  resume and question: ask opening was refused");
+          out("unverified  resume and question: " + refusal[0]);
           await reportSettings();
           return 1;
         }
@@ -1255,7 +1261,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
 
     const reading = readAcpRawLog(await rawLogFiles());
     if (probe) {
-      const report = probe.copilotReport(reading.entries, session);
+      const report = probe.copilotReport(reading.entries, session, autoSession);
       results.push(...report.checks);
       out(`GitHub Copilot CLI version: ${version ?? "not reported"}`);
       for (const check of results.slice(0, maxListed))

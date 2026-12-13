@@ -119,6 +119,9 @@ export class AcpModes {
   get mode() {
     return this.#mode;
   }
+  get selectingSettings() {
+    return this.#confirm !== undefined;
+  }
   get verified() {
     return this.#verified;
   }

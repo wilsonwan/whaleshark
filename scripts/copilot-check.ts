@@ -126,7 +126,11 @@ export function checkQuestion(
 }
 
 const fields = (value: unknown): Fields => (isFields(value) ? value : {});
-export function openingRefusal(log: readonly AcpLogged[], session: string) {
+export function openingRefusal(
+  log: readonly AcpLogged[],
+  session: string,
+  items: readonly TimelineItem[],
+) {
   let state: Fields = {};
   for (const entry of log) {
     if (entry.session !== session) continue;
@@ -136,6 +140,13 @@ export function openingRefusal(log: readonly AcpLogged[], session: string) {
     const body = fields(method === "session/update" ? fields(params).update : result);
     if ("modes" in body || "configOptions" in body) state = body;
   }
+  const signedOut = acpTexts.signedOutTurn(copilot.name);
+  if (
+    items.some(
+      (item) => item.kind === "turn-end" && item.outcome === "failed" && item.error === signedOut,
+    )
+  )
+    return [signedOut];
   const options = Array.isArray(state.configOptions) ? state.configOptions : [];
   return [
     acpTexts.modeUnavailable(copilot.name),
@@ -441,7 +452,7 @@ export function copilotApprovalTurn(
   );
 }
 
-export function copilotReport(log: readonly AcpLogged[], session: string) {
+export function copilotReport(log: readonly AcpLogged[], session: string, autoSession?: string) {
   const entries = log.filter((e) => e.session === session);
   const {
     sessionId,
@@ -474,7 +485,12 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
     `Capabilities: ${capabilities}`,
     `Explicit client classification: ${classification}`,
     `Background work: ${background ? "observed" : "not observed"}`,
-    ...approvalNotes(entries, copilot),
+    ...approvalNotes(
+      log.filter(
+        (e) => e.session === session || (autoSession !== undefined && e.session === autoSession),
+      ),
+      copilot,
+    ),
   ]
     .slice(0, maxListed)
     .map((note) => cut(note, maxTextLength));
