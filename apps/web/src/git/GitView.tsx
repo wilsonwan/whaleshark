@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { agentRunning } from "../sessions/current";
 import type { Session } from "../sessions/model";
 import { Badge } from "../ui/Badge";
@@ -252,11 +252,8 @@ function Body({
 
 export function GitView({ session, branch }: { session: Session; branch?: string }) {
   const source = useGitSource();
-  const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
-  const store = useMemo(
-    () => gitStoreFor(source, session.id, branch),
-    [source, machine, session.id, branch],
-  );
+  useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
+  const store = gitStoreFor(source, session.id, branch);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
   const agent = agentRunning(session);

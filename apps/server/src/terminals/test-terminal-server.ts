@@ -11,6 +11,10 @@ export let shell: string;
 
 const clients: TerminalClient[] = [];
 
+function prepareShell() {
+  shell = writeTestShell(join(root, "bin"));
+}
+
 /**
  * Registers the hooks of a file that starts servers with terminals: the session servers' folders,
  * the test shell, and after each test every process whose environment or command line holds the
@@ -18,9 +22,7 @@ const clients: TerminalClient[] = [];
  */
 export function useTerminalServers(): void {
   useSessionServers();
-  beforeEach(() => {
-    shell = writeTestShell(join(root, "bin"));
-  });
+  beforeEach(prepareShell);
   afterEach(async () => {
     for (const client of clients.splice(0)) client.close();
     killProcessesWith(root);

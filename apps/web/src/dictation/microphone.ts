@@ -1,4 +1,5 @@
 import { sampleRateHz } from "./pcm";
+// oxlint-disable-next-line import/default -- Vite generates the default URL export for ?worker&url.
 import workletUrl from "./recorder.worklet.ts?worker&url";
 
 export interface Microphone {

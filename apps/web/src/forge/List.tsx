@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Writes } from "./Writes";
 import { blockedKey } from "./keys";
 import { showView } from "../history/history";
@@ -111,8 +111,11 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     restore.current = undefined;
     fetchPage(fields, undefined, true);
   }
-  useLayoutEffect(() => {
+  const loadInitialPage = useEffectEvent(() => {
     fetchPage(fields);
+  });
+  useLayoutEffect(() => {
+    loadInitialPage();
     return () => clearTimeout(timer.current);
   }, []);
   useLayoutEffect(() =>

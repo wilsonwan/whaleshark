@@ -1,4 +1,11 @@
-import { useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
@@ -81,9 +88,12 @@ export function Writes({
     JSON.stringify([view.machine, view.project, repo, user, view.tab, view.item]);
   const key = keyFor(login);
   const entry: Work = work!.get(key) ?? { drafts: new Map() };
-  useLayoutEffect(() => {
+  const mountEntry = useEffectEvent(() => {
     mounted.current = entry;
     if (login) work!.set(key, entry);
+  });
+  useLayoutEffect(() => {
+    mountEntry();
     return () => {
       mounted.current = undefined;
     };
@@ -104,7 +114,7 @@ export function Writes({
       active.current = undefined;
     };
   }, [target, stale, login, form]);
-  useLayoutEffect(() => {
+  const checkAccount = useEffectEvent(() => {
     if (accepted.current === target) {
       setProblem("");
       return;
@@ -123,7 +133,8 @@ export function Writes({
     return () => {
       live = false;
     };
-  }, [target]);
+  });
+  useLayoutEffect(() => checkAccount(), [target]);
   useLayoutEffect(() => {
     let live = true;
     if (pending)

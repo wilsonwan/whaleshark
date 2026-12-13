@@ -1,4 +1,5 @@
 import { constants } from "node:os";
+// oxlint-disable-next-line import/default -- Node exposes the CommonJS module.exports as the default export.
 import serializeAddon from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
 import { spawn, type IPty } from "node-pty";

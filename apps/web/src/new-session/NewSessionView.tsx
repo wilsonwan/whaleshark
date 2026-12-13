@@ -1,5 +1,5 @@
 import { Fish, Folder, Mic } from "lucide-react";
-import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
+import { useLayoutEffect, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { Agents } from "../agents/Agents";
@@ -158,12 +158,24 @@ export function NewSessionView() {
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
-  const inputsKey = useMemo(
-    () => ({}),
-    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
-  );
-  const [retry, setRetry] = useState<{ request: StartRequest; inputsKey: object } | null>(null);
-  if (retry && retry.inputsKey !== inputsKey) setRetry(null);
+  const retryInputs = [
+    draft,
+    project,
+    agent,
+    mode,
+    model,
+    level,
+    tree.choice,
+    tree.connection,
+    tree.bases,
+    chips,
+  ] as const;
+  const [retry, setRetry] = useState<{
+    request: StartRequest;
+    retryInputs: typeof retryInputs;
+  } | null>(null);
+  if (retry && retryInputs.some((value, index) => !Object.is(value, retry.retryInputs[index])))
+    setRetry(null);
   const canStart =
     live &&
     !activeRecording(inputs) &&
@@ -204,7 +216,7 @@ export function NewSessionView() {
             ...request,
             worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
           },
-          inputsKey,
+          retryInputs,
         });
       } else if (code === "branch_exists" || code === "invalid_branch") tree.field.current?.focus();
       else reload();
