@@ -42,6 +42,7 @@ async function fakeTitle(
   { text, folder, signal, processes, env }: TitleOptions,
   answer: TitleAnswer,
   operation: "--title" | "--pull-request" | "--clean-up",
+  clock?: SessionClock,
 ): Promise<string> {
   signal.throwIfAborted();
   let chunks: string[] | undefined = [];
@@ -56,6 +57,7 @@ async function fakeTitle(
     env,
     folder,
     processes,
+    clock,
     sessionId: "a title",
     log: () => {},
     rawLog: () => {},
@@ -81,6 +83,8 @@ async function fakeTitle(
 
 export interface FakeOptions {
   clock?: SessionClock;
+  /** Overrides whether scripted turns sleep between chunks; inherits `WHALESHARK_FAKE_PACED` when omitted. */
+  paced?: boolean;
   limits?: "limits" | "limits-fail" | "limits-slow" | "spend-reset";
   titleAnswer?: TitleAnswer;
   /** The models it lists. The fake's own two when absent. */
@@ -116,10 +120,12 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       commands: true,
     },
     tools: "http",
-    title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title"),
-    cleanUp: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up"),
+    title: (request) =>
+      fakeTitle(request, options.titleAnswer ?? "normal", "--title", options.clock),
+    cleanUp: (request) =>
+      fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up", options.clock),
     pullRequestText: (request) =>
-      fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request"),
+      fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request", options.clock),
     check: async () => ({ state: "ready", version: null }),
     async readLimits({ signal }) {
       if (options.limits === "limits-fail")
@@ -239,12 +245,16 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
           thinkingLevel ?? "",
           ...(reference === undefined ? [] : [reference]),
         ],
-        env,
+        env:
+          options.paced === undefined
+            ? env
+            : { ...env, WHALESHARK_FAKE_PACED: options.paced ? "1" : "0" },
         folder,
         sessionId,
         log,
         rawLog,
         processes,
+        clock: options.clock,
         onOutput: (text) => lines.push(text),
         onExit: (exit) => {
           lines.end();

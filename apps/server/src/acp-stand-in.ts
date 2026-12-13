@@ -1,59 +1,67 @@
-import { once } from "node:events";
-import {
-  appendFileSync,
-  watch,
-  unlinkSync,
-  statSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { LineSplitter } from "./agent-process.ts";
-import { setTimeout as sleep } from "node:timers/promises";
-import {
-  askRequestId,
-  inspectServers,
-  playTitle,
-  authErrorText,
-  deafScripts,
-  modeRefusedText,
-  standInScriptName,
-  standInCommands,
-  copilotCommands,
-  standInScripts,
-  standInSessionId,
-  startScripts,
-  startupErrorText,
-  trustPermission,
-  writeRequestId,
-  type StandInOutcome,
-  type StandInPlayer,
-} from "./acp-stand-in-scripts.ts";
+import type { inspectServers, StandInOutcome, StandInPlayer } from "./acp-stand-in-scripts.ts";
 
 const [version = "0.0.0", signIn = "0", capabilityList = "none", ...hookArgs] =
   process.argv.slice(2);
-const capabilities = new Set(capabilityList.split(","));
-const grok = hookArgs.join(" ") === "agent --no-leader stdio";
-const copilot = hookArgs[0] === "--acp";
-const check = (copilot || grok) && capabilities.has("check");
 
-if (hookArgs.includes("--version")) {
-  if (hookArgs.includes("--acp") || hookArgs.includes("agent")) process.exit(1);
-  process.stdout.write(`${version}\n`);
-  if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
-  process.exit(0);
+if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
+  if (hookArgs.length === 1 && hookArgs[0] === "--version") {
+    process.stdout.write(`${version}\n`);
+    if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+    process.exit(0);
+  }
+
+  if (hookArgs.length === 2 && hookArgs[0] === "login" && hookArgs[1] === "--status") {
+    if (signIn === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+    process.stdout.write("Signed in as stand-in-secret@example.com\n", () =>
+      process.exit(Number(signIn)),
+    );
+    await new Promise(() => {});
+  }
 }
 
-if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
-  if (signIn === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
-  process.stdout.write("Signed in as stand-in-secret@example.com\n", () =>
-    process.exit(Number(signIn)),
-  );
-  await new Promise(() => {});
+const [
+  { once },
+  {
+    appendFileSync,
+    watch,
+    unlinkSync,
+    statSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+  },
+  { homedir },
+  { join },
+] = await Promise.all([
+  import("node:events"),
+  import("node:fs"),
+  import("node:os"),
+  import("node:path"),
+]);
+
+const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
+const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
+
+function turnsOf(sessionId: string): number | undefined {
+  try {
+    return Number(readFileSync(join(sessionsFolder, sessionId), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+if (
+  process.env.WHALESHARK_NO_FAST_PATH !== "1" &&
+  hookArgs.length === 2 &&
+  (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") &&
+  safeId(hookArgs[1] ?? "")
+) {
+  const id = hookArgs[1] as string;
+  if (hookArgs[0] === "forget" && turnsOf(id) !== 0) process.exit(1);
+  unlinkSync(join(sessionsFolder, id));
+  process.exit(0);
 }
 
 if (hookArgs[0] === "usage") {
@@ -82,10 +90,54 @@ if (hookArgs[0] === "usage") {
   process.exit(0);
 }
 
-const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
+const [
+  { LineSplitter },
+  { setTimeout: sleep },
+  {
+    askRequestId,
+    inspectServers: inspectAcpServers,
+    playTitle,
+    authErrorText,
+    deafScripts,
+    modeRefusedText,
+    standInScriptName,
+    standInCommands,
+    copilotCommands,
+    standInScripts,
+    standInSessionId,
+    startScripts,
+    startupErrorText,
+    trustPermission,
+    writeRequestId,
+  },
+] = await Promise.all([
+  import("./line-splitter.ts"),
+  import("node:timers/promises"),
+  import("./acp-stand-in-scripts.ts"),
+]);
+
+const capabilities = new Set(capabilityList.split(","));
+const grok = hookArgs.join(" ") === "agent --no-leader stdio";
+const copilot = hookArgs[0] === "--acp";
+const check = (copilot || grok) && capabilities.has("check");
+
+if (hookArgs.includes("--version")) {
+  if (hookArgs.includes("--acp") || hookArgs.includes("agent")) process.exit(1);
+  process.stdout.write(`${version}\n`);
+  if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+  process.exit(0);
+}
+
+if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
+  if (signIn === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+  process.stdout.write("Signed in as stand-in-secret@example.com\n", () =>
+    process.exit(Number(signIn)),
+  );
+  await new Promise(() => {});
+}
+
 const conversation = check || capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
-const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
 if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
   const id = hookArgs[1] ?? "";
   if (!safeId(id) || (hookArgs[0] === "forget" && turnsOf(id) !== 0)) process.exit(1);
@@ -245,14 +297,6 @@ function modeState(): Record<string, unknown> {
     ];
   }
   return state;
-}
-
-function turnsOf(sessionId: string): number | undefined {
-  try {
-    return Number(readFileSync(join(sessionsFolder, sessionId), "utf8"));
-  } catch {
-    return undefined;
-  }
 }
 
 function createSession(): string {
@@ -606,7 +650,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
     projectConfig = (params?._meta as Params)?.projectConfig;
-    handover = inspectServers(method, params?.mcpServers, process.argv, process.env);
+    handover = inspectAcpServers(method, params?.mcpServers, process.argv, process.env);
     if (!handover) return fail(id, -32602, "Invalid servers");
     if (title) {
       const { cwd, mcpServers: _, ...rest } = params ?? {};

@@ -1,3 +1,4 @@
+import { begin } from "../update/current";
 import {
   maxAttachmentNameLength,
   maxFileBytes,
@@ -92,9 +93,11 @@ export function addFiles(
         errors.push(`${cut(file.name, maxAttachmentNameLength)}: ${reason}`);
       continue;
     }
+    const finished = begin("upload");
+    if (!finished) return "Whaleshark will restart to finish updating.";
     const chip = { state: "uploading", file: info, controller: new AbortController() } as const;
     draft.update({ chips: [...draft.read().chips, chip] });
-    void upload(source, draft, file, chip);
+    void upload(source, draft, file, chip).finally(finished);
   }
   return errors.join(" ");
 }

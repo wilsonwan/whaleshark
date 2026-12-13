@@ -176,6 +176,7 @@ export async function isolatedCodex<T>(
           : { ...env, CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" },
       sessionId: purpose === "models" ? "the model listing" : "plan limits",
       processes: { add: () => {}, remove: () => {} },
+      clock,
       log: () => {},
       rawLog: () => {},
       onOutput: (text) => rpc.push(text),

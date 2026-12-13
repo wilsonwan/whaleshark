@@ -24,6 +24,8 @@ import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import {
   builtHelper,
+  keyName,
+  trustedKey,
   helperName,
   installerName,
   checkInstaller,
@@ -102,7 +104,22 @@ function linuxLayout(app: string) {
   return server;
 }
 
-export function checkRelease(resources: string, version: string, folder: string, list?: string) {
+export function checkKey(resources: string, release: boolean, source?: string) {
+  const expected = release ? trustedKey(source) : undefined;
+  const actual = trustedKey(resources);
+  if (expected ? !actual?.equals(expected) : actual !== undefined)
+    throw Error("Unexpected packaged release key");
+  return !!expected;
+}
+
+export function checkRelease(
+  resources: string,
+  version: string,
+  folder: string,
+  list?: string,
+  source?: string,
+) {
+  checkKey(resources, list !== undefined, source);
   const path = join(resources, releaseListFileName);
   if (list === undefined) {
     if (readdirSync(resources).includes(releaseListFileName))
@@ -214,9 +231,11 @@ export async function checkWindowsResources(
   version: string,
   list?: string,
   limit = 256 * 1024 * 1024,
+  source?: string,
 ) {
   const expected = ["app.asar", helperName];
   if (list !== undefined) {
+    if (checkKey(resources, true, source)) expected.push(keyName);
     expected.push(releaseListFileName);
     const actual = desktopRelease(join(resources, releaseListFileName), version);
     if (!actual.equals(desktopRelease(list, version)))

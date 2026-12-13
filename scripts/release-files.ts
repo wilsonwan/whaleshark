@@ -12,36 +12,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-const MiB = 1024 * 1024;
-export const limits = {
-  linux: 256 * MiB,
-  windows: 160 * MiB,
-  server: 160 * MiB,
-  android: 200 * MiB,
-  sidecar: 256,
-  list: 4096,
-  sums: 4096,
-};
-export const sumsName = "SHA256SUMS";
-export const signatureName = "SHA256SUMS.sig";
-
-export function payload(version: string, bounds = limits) {
-  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version) || version === "0.0.0")
-    throw new Error("Invalid draft version.");
-  const apk = `whaleshark-android-${version}.apk`;
-  return [
-    { group: "linux", name: `Whaleshark-${version}-x86_64.AppImage`, limit: bounds.linux },
-    { group: "windows", name: `Whaleshark-Setup-${version}-x64.exe`, limit: bounds.windows },
-    { group: "list", name: "server-release.json", limit: bounds.list },
-    { group: "android", name: apk, limit: bounds.android },
-    { group: "android", name: apk + ".sha256", limit: bounds.sidecar },
-    ...["arm64", "x64"].map((group) => ({
-      group,
-      name: `whaleshark-server-${version}-linux-${group}.tar.gz`,
-      limit: bounds.server,
-    })),
-  ];
-}
+import { limits, payload, readSums, sumsName, signatureName } from "./release-manifest.ts";
+export { limits, payload, sumsName, signatureName } from "./release-manifest.ts";
 
 function exactEntries(folder: string, names: string[]) {
   if (!lstatSync(folder).isDirectory()) throw new Error("Expected a release directory.");
@@ -137,7 +109,10 @@ export function checkFiles(
       .join(""),
   );
   if (sums.length > bounds.sums) throw new Error("Checksums too large.");
-  if (mode !== "payload" && !smallFile(join(folder, sumsName), bounds.sums).equals(sums))
-    throw new Error("SHA256SUMS does not match the release files.");
+  if (mode !== "payload") {
+    const actual = smallFile(join(folder, sumsName), bounds.sums);
+    if (!actual.equals(sums) || readSums(actual).version !== version)
+      throw new Error("SHA256SUMS does not match the release files.");
+  }
   return { sums, paths: names.map((name) => join(folder, name)) };
 }

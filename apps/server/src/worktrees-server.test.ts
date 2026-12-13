@@ -363,6 +363,8 @@ describe("settings.update with the worktree settings", () => {
     worktreeSweep: false,
     worktreeIdleDays: 14,
     allowPortForwardStreams: true,
+    agentSettingsAccess: "default",
+    agentAnswerScope: "started",
     defaultPermissionMode: "full-access",
     defaultProjectTrust: "ask",
   };
