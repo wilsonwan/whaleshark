@@ -154,9 +154,11 @@ export interface PageItem extends ItemFields {
 }
 
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
+export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
 export type TimelineItem =
   | AgentSwitch
+  | SubagentItem
   | (ItemFields & { kind: "notice"; text: string })
   | PageItem
   | UserMessage

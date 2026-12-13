@@ -15,6 +15,7 @@ import {
   maxPagesPerSession,
   maxSnoozeMs,
   sessionsSendParamsSchema,
+  sessionsStopSubagentParamsSchema,
   type Attachment,
 } from "@whaleshark/protocol";
 import {
@@ -254,6 +255,8 @@ export const sampleAgents: readonly Agent[] = [
       commands: true,
       images: true,
       files: true,
+      subagents: true,
+      stopSubagent: true,
     },
   },
   {
@@ -1474,6 +1477,19 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setModel,
     compact,
     stop,
+    async stopSubagent(session, item) {
+      if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const entry = find(session);
+      if (!entry) return noSuchSession(session);
+      if (!capabilitiesOf(entry).stopSubagent)
+        return failed(unsupportedText, errorCode.unsupported);
+      const run = latest(session, item);
+      if (run?.kind !== "subagent" || run.status !== "running")
+        return failed("This subagent is not running.", errorCode.notFound);
+      write(session, { ...run, status: "stopped" });
+      return done;
+    },
     answer,
     requestDetails,
     setMode,

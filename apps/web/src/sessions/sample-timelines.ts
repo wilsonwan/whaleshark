@@ -304,6 +304,16 @@ function longTimeline(start: number): ItemDraft[] {
 /** Every session's timeline. Sessions not listed here have none. */
 export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
   const ago = (time: number) => start - time;
+  const review = {
+    kind: "subagent",
+    name: "API reviewer",
+    time: ago(3 * hour),
+    depth: 1,
+    progress: null,
+    result: null,
+    resultCut: false,
+    duration: null,
+  } as const;
   return {
     s01: [
       {
@@ -498,6 +508,35 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         tokensBefore: 168_000,
         tokensAfter: 24_000,
         time: ago(3 * hour),
+      },
+      {
+        ...review,
+        id: "validate-examples",
+        description: "Validate the response examples",
+        status: "done",
+        result: "All **12 examples** match the response schema.",
+        duration: 4200,
+      },
+      {
+        ...review,
+        id: "preview",
+        description: "Check the hosted preview",
+        status: "failed",
+        error: "The preview timed out.",
+      },
+      {
+        ...review,
+        id: "links",
+        name: null,
+        description: "Check external links",
+        status: "stopped",
+      },
+      {
+        ...review,
+        id: "endpoints",
+        description: "Compare the documented endpoints with the router",
+        status: "running",
+        progress: { toolUses: 3, tokens: 740, lastTool: "Read", summary: "Checking route names" },
       },
     ],
     s11: [],

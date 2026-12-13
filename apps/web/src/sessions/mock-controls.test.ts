@@ -659,6 +659,8 @@ describe("the sample set", () => {
       commands: true,
       images: true,
       files: true,
+      subagents: true,
+      stopSubagent: true,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
       expect(agent.capabilities).toEqual(noCapabilities);

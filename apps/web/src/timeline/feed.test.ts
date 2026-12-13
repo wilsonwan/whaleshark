@@ -119,6 +119,17 @@ function heldSource() {
   return { source, pages, listener: () => listener! };
 }
 
+test("latest ignores an older revision queued after a newer one", () => {
+  const { source, listener } = heldSource();
+  const feed = openFeed(source, "a", { frame: manualFrames().frame });
+  const original = agentItem(1);
+  const newest = version(original, 3);
+  listener().item(newest);
+  listener().item(version(original, 2));
+  expect(feed.latest(original.id)).toBe(newest);
+  feed.close();
+});
+
 const ids = (feed: ReturnType<typeof openFeed>) =>
   feed.getView().timeline.items.map((item) => item.id);
 

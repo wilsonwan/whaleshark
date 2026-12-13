@@ -114,6 +114,18 @@ export function routed(
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
     stop: (id) => entity(id, (s, key) => s.stop(key)),
+    stopSubagent: (id, item) =>
+      entity(id, async (source, key) => {
+        const connection = source.getConnection();
+        const shown = directory.getState();
+        const current = source.getState()?.sessions.find((row) => row.id === key);
+        if (
+          !shown?.machines.some((row) => row.connection === connection) ||
+          current?.agent !== shown.sessions.find((row) => row.id === id)?.agent
+        )
+          return failed(appFailures.connection_lost);
+        return source.stopSubagent(key, item);
+      }),
     answer: (id, ...args) => entity(id, (s, key) => s.answer(key, ...args)),
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),

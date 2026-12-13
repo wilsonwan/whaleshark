@@ -184,6 +184,8 @@ export interface AgentCapabilities {
   commands: boolean;
   images: boolean;
   files: boolean;
+  subagents: boolean;
+  stopSubagent: boolean;
 }
 
 export const noCapabilities: AgentCapabilities = {
@@ -194,6 +196,8 @@ export const noCapabilities: AgentCapabilities = {
   commands: false,
   images: false,
   files: false,
+  subagents: false,
+  stopSubagent: false,
 };
 
 export type SetupEvent = Extract<
@@ -392,6 +396,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   compact: (session: string) => Promise<Outcome<void>>;
   /** Stops the reply that is running. The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
+  stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
   /**
     Answers one of the session's open requests. Only a person answers a request, so only the UI
     calls this, on the user's action. Fails with `requestClosedText` for a request that is no
