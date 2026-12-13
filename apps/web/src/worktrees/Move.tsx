@@ -19,7 +19,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { CopyReport } from "./CopyNotice";
 import { moveReason } from "../sessions/worktree-actions";
-import { registerMove } from "./move";
+import { registerMove } from "./move-command";
 import { WorktreeInput } from "./WorktreeInput";
 
 interface Target {

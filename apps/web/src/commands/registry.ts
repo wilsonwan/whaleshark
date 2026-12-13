@@ -1,4 +1,4 @@
-import { moveAvailable, moveOpened } from "../worktrees/move";
+import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
