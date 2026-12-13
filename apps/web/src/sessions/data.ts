@@ -3,6 +3,7 @@ import type {
   Agent as ProtocolAgent,
   KnownEvent,
   Notification,
+  PriceRow,
   Params,
   Result,
   SetupRun,
@@ -45,6 +46,7 @@ export interface MachineSettings {
   branchPrefix?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
+  priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
@@ -63,6 +65,7 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { priceOverrides: PriceRow[] }
   | { subagentFailures: number }
   | { subagentsRunning: number }
   | { subagentDepth: number }
@@ -384,7 +387,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   retain: (ids: readonly string[]) => void;
   /** Looks up a displayed reference without retaining it. Stop when it leaves the view. */
-  showReference: (id: string) => () => void;
+  showReference: (id: string, settled?: () => void) => () => void;
 
   switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
@@ -453,6 +456,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Changes the machine's default settings. The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
 
+  usageReport: (
+    ...args: [...T, params: Params<"usage.report">]
+  ) => Promise<Outcome<Result<"usage.report">>>;
   usageLimits: (
     ...args: [...T, params: Params<"usage.limits">]
   ) => Promise<Outcome<Result<"usage.limits">>>;
