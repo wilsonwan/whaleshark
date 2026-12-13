@@ -662,6 +662,8 @@ describe("the sample set", () => {
       limits: true,
       limitStop: true,
       spendReset: true,
+      subagents: true,
+      stopSubagent: true,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
       expect(agent.capabilities).toEqual({

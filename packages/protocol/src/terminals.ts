@@ -79,10 +79,15 @@ export const terminalInputSchema = z
 export const terminalStates = ["running", "exited", "lost"] as const;
 export const terminalStartedBy = ["user", "agent"] as const;
 
+export const jobNameSchema = boundedText(60)
+  .refine((name) => !/[\p{Cc}\p{Cs}]/u.test(name))
+  .meta({ minLength: 1, maxLength: 60 });
+
 export const terminalSchema = z
   .object({
     /** Made by the terminal host. */
     id: terminalIdSchema,
+    job: jobNameSchema.optional(),
     /** The target it was created for, as the client sent it. */
     target: terminalTargetSchema,
     /** `Terminal <n>`, with `n` the smallest number from 1 not used by the target's others. */
@@ -111,6 +116,7 @@ export const terminalSchema = z
     /** Milliseconds since the epoch. */
     createdAt: safeCount(),
   })
+  .refine((t) => !t.job || t.target.session !== undefined, { path: ["job"] })
   .refine((terminal) => (terminal.state === "exited") === (terminal.exit !== undefined), {
     path: ["exit"],
     message: "expected exit exactly when the state is exited",
@@ -131,11 +137,14 @@ export const terminalsListResultSchema = z.object({
   terminals: z.array(terminalSchema).max(maxTerminals),
 });
 
-export const terminalsCreateParamsSchema = z.object({
-  target: terminalTargetSchema,
-  cols: terminalColsSchema,
-  rows: terminalRowsSchema,
-});
+export const terminalsCreateParamsSchema = z
+  .object({
+    job: jobNameSchema.optional(),
+    target: terminalTargetSchema,
+    cols: terminalColsSchema,
+    rows: terminalRowsSchema,
+  })
+  .refine((t) => !t.job || t.target.session !== undefined, { path: ["job"] });
 export const terminalsCreateResultSchema = z.object({ terminal: terminalSchema });
 
 const snapshotBytesSchema = z.int().min(0).max(maxTerminalSnapshotBytes);

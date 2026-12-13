@@ -91,6 +91,22 @@ test("recorded limits, the server notice, automatic messages and another session
   expect(note.compareDocumentPosition(automatic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+test("a completed job is not labelled as a limit reset", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s")],
+    timelines: {
+      s: [{ id: "job", kind: "user", time: T0, text: "Job finished", automatic: "job-ended" }],
+    },
+  });
+  renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "s" }));
+  expect(screen.getByText("Job finished")).toBeTruthy();
+  const label = "Sent by Whaleshark after the limit reset";
+  expect(screen.queryByRole("article", { name: label })).toBeNull();
+  expect(screen.queryByText(label)).toBeNull();
+});
+
 test("the composer follows server actions and a cleared wait without sending or changing snooze", async () => {
   useFakeClock();
   const row = session("s", { state: "error", snoozedUntil: T0 + hour });

@@ -1,5 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { once } from "node:events";
+import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
+import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -41,6 +43,7 @@ afterEach(() => {
 
 function holding(...holds: ("grep" | "rev-parse")[]): HarnessOptions {
   return {
+    clock: "fake",
     environment: (base, root) => {
       const bin = join(root, "bin");
       bins.push(bin);
@@ -58,11 +61,17 @@ function holding(...holds: ("grep" | "rev-parse")[]): HarnessOptions {
 
 const pidFile = (h: Harness, name: string) => join(h.root, "bin", name);
 
-async function readPid(path: string): Promise<number> {
-  await vi.waitFor(() => {
-    expect(existsSync(path) && readFileSync(path, "utf8").endsWith("\n")).toBe(true);
-  });
-  return Number(readFileSync(path, "utf8"));
+async function readPid(path: string, signal: AbortSignal): Promise<number> {
+  const watcher = watch(dirname(path));
+  try {
+    for (;;) {
+      const pid = existsSync(path) ? readFileSync(path, "utf8") : "";
+      if (pid.endsWith("\n")) return Number(pid);
+      await once(watcher, "change", { signal });
+    }
+  } finally {
+    watcher.close();
+  }
 }
 
 function alive(pid: number): boolean {
@@ -74,8 +83,9 @@ function alive(pid: number): boolean {
   }
 }
 
-async function gone(...pids: number[]): Promise<void> {
-  await vi.waitFor(() => expect(pids.filter(alive)).toEqual([]));
+async function gone(signal: AbortSignal, ...pids: number[]): Promise<void> {
+  while (pids.some(alive)) await setImmediate(undefined, { signal });
+  expect(pids.filter(alive)).toEqual([]);
 }
 
 function repository(h: Harness): void {
@@ -84,13 +94,15 @@ function repository(h: Harness): void {
 }
 
 describe("the time limit of a search", () => {
-  test("a Git that never ends gives timed_out with the search's message, and leaves no process", async () => {
-    const h = harness({ ...holding("grep"), clock: "fake" });
+  test("a Git that never ends gives timed_out with the search's message, and leaves no process", async ({
+    signal,
+  }) => {
+    const h = harness(holding("grep"));
     repository(h);
     const search = h.search("needle");
     const settled = failure(search);
-    const grep = await readPid(pidFile(h, "grep.pid"));
-    const child = await readPid(pidFile(h, "grep-child.pid"));
+    const grep = await readPid(pidFile(h, "grep.pid"), signal);
+    const child = await readPid(pidFile(h, "grep-child.pid"), signal);
     h.fakeClock!.advance(14_999);
     expect(alive(grep)).toBe(true);
     h.fakeClock!.advance(1);
@@ -102,20 +114,20 @@ describe("the time limit of a search", () => {
     expect(searchTimedOutMessage).toBe(
       "The search took longer than 15 seconds. Search in a folder, or make the query longer.",
     );
-    await gone(grep, child);
+    await gone(signal, grep, child);
     expect(h.logs).toHaveLength(1);
     expect(h.logs[0]).toBe('files.search on project "p" failed with timed_out after 15000 ms');
-    await vi.waitFor(() => expect([h.files.running, h.files.waiting]).toEqual([0, 0]));
+    expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
   });
 
-  test("a Git that never answers its first command times out too", async () => {
-    const h = harness({ ...holding("rev-parse"), clock: "fake" });
+  test("a Git that never answers its first command times out too", async ({ signal }) => {
+    const h = harness(holding("rev-parse"));
     repository(h);
     const settled = failure(h.search("needle"));
-    const held = await readPid(pidFile(h, "rev-parse.pid"));
+    const held = await readPid(pidFile(h, "rev-parse.pid"), signal);
     h.fakeClock!.advance(15_000);
     expect((await settled).message).toBe(searchTimedOutMessage);
-    await gone(held);
+    await gone(signal, held);
     expect(existsSync(pidFile(h, "grep.pid"))).toBe(false);
   });
 
@@ -135,46 +147,48 @@ describe("the time limit of a search", () => {
     });
   });
 
-  test("the limit is 15 seconds from the request, spent waiting or running", async () => {
-    const h = harness({ ...holding("grep"), clock: "fake" });
+  test("the limit is 15 seconds from the request, spent waiting or running", async ({ signal }) => {
+    const h = harness(holding("grep"));
     repository(h);
     const settled = failure(h.search("needle"));
-    const grep = await readPid(pidFile(h, "grep.pid"));
+    const grep = await readPid(pidFile(h, "grep.pid"), signal);
     h.fakeClock!.advance(10_000);
     h.fakeClock!.advance(4_999);
     expect(h.logs).toEqual([]);
     h.fakeClock!.advance(1);
     expect((await settled).code).toBe(errorCode.timedOut);
-    await gone(grep);
+    await gone(signal, grep);
   });
 });
 
 describe("a search that a newer one replaces", () => {
-  test("a running search answers its signal's reason, and its process group is gone", async () => {
+  test("a running search answers its signal's reason, and its process group is gone", async ({
+    signal,
+  }) => {
     const h = harness(holding("grep"));
     repository(h);
     const controller = new AbortController();
     const settled = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
-    const grep = await readPid(pidFile(h, "grep.pid"));
-    const child = await readPid(pidFile(h, "grep-child.pid"));
+    const grep = await readPid(pidFile(h, "grep.pid"), signal);
+    const child = await readPid(pidFile(h, "grep-child.pid"), signal);
     const reason = superseded();
     controller.abort(reason);
     expect(await settled).toBe(reason);
-    await gone(grep, child);
-    await vi.waitFor(() => expect([h.files.running, h.files.waiting]).toEqual([0, 0]));
+    await gone(signal, grep, child);
+    expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
     expect(h.logs).toEqual([]);
   });
 
-  test("a search ended while Git answers its first command starts no grep", async () => {
+  test("a search ended while Git answers its first command starts no grep", async ({ signal }) => {
     const h = harness(holding("rev-parse"));
     repository(h);
     const controller = new AbortController();
     const settled = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
-    const held = await readPid(pidFile(h, "rev-parse.pid"));
+    const held = await readPid(pidFile(h, "rev-parse.pid"), signal);
     const reason = superseded();
     controller.abort(reason);
     expect(await settled).toBe(reason);
-    await gone(held);
+    await gone(signal, held);
     expect(existsSync(pidFile(h, "grep.pid"))).toBe(false);
     expect(h.gitRuns.count).toBe(1);
     expect(h.logs).toEqual([]);
@@ -202,7 +216,7 @@ describe("a search that a newer one replaces", () => {
     const h = harness({ folderGate: gate });
     repository(h);
     const running = Array.from({ length: 8 }, () => h.rawRead("a.txt"));
-    await vi.waitFor(() => expect(h.files.running).toBe(8));
+    expect(h.files.running).toBe(8);
     const controller = new AbortController();
     const waiting = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
     expect(h.files.waiting).toBe(1);
@@ -225,7 +239,7 @@ describe("a search that a newer one replaces", () => {
     const h = harness({ folderGate: gate });
     repository(h);
     const running = Array.from({ length: 8 }, () => h.rawRead("a.txt"));
-    await vi.waitFor(() => expect(h.files.running).toBe(8));
+    expect(h.files.running).toBe(8);
     const controller = new AbortController();
     const waiting = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
     const next = h.rawRead("a.txt");
@@ -236,12 +250,14 @@ describe("a search that a newer one replaces", () => {
     expect((await next).size).toBe(7);
   });
 
-  test("an error that is not a refusal fails the search as internal, and is logged", async () => {
+  test("an error that is not a refusal fails the search as internal, and is logged", async ({
+    signal,
+  }) => {
     const h = harness(holding("grep"));
     repository(h);
     const controller = new AbortController();
     const settled = h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error);
-    await readPid(pidFile(h, "grep.pid"));
+    await readPid(pidFile(h, "grep.pid"), signal);
     const reason = new Error("not a refusal");
     controller.abort(reason);
     expect(await settled).toBe(reason);
@@ -250,13 +266,25 @@ describe("a search that a newer one replaces", () => {
   });
 
   test("a search holds its place only while it opens the folder, not while Git runs", async () => {
-    const h = harness(holding("grep"));
-    repository(h);
     const controllers = Array.from({ length: 9 }, () => new AbortController());
+    let ready!: () => void;
+    const allGreps = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let greps = 0;
+    const h = harness({
+      ...holding("grep"),
+      wrapGit: (run) => (command) => {
+        if (command.args.includes("grep") && ++greps === controllers.length) ready();
+        return run(command);
+      },
+    });
+    repository(h);
     const searches = controllers.map((controller) =>
       h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error),
     );
-    await vi.waitFor(() => expect(h.gitRuns.count).toBe(searches.length * 2));
+    await allGreps;
+    expect(h.gitRuns.count).toBe(searches.length * 2);
     expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
     expect((await h.read("a.txt")).size).toBe(7);
     for (const controller of controllers) controller.abort(superseded());

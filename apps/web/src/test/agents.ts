@@ -27,6 +27,8 @@ export const allCapabilities: AgentCapabilities = {
   limits: true,
   limitStop: true,
   spendReset: true,
+  subagents: true,
+  stopSubagent: true,
 };
 
 const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
