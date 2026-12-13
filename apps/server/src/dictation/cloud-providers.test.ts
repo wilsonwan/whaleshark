@@ -184,7 +184,10 @@ test("a 64 KiB error message loses controls, repeated keys and everything beyond
     });
     response.writeHead(502).end(raw + " ".repeat(64 * 1024 - Buffer.byteLength(raw)));
   });
-  const detail = await send().catch((error: Error) => error.message);
+  const detail = await send().catch((error: unknown) => {
+    if (!(error instanceof Error)) throw error;
+    return error.message;
+  });
   expect(detail.includes(options.key())).toBe(false);
   expect(detail).toBe("Custom failed: " + "🐳".repeat(300));
 });

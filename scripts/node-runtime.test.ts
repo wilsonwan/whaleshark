@@ -120,7 +120,7 @@ test("a download with another SHA-256 is deleted and fails with both hashes", as
   const url = await serve((response) => response.end("the wrong file"));
   const pinned = sha("the right file");
   const error = await ensureArchive({ url, sha256: pinned, cacheDir: cache }).catch(
-    (caught: Error) => caught,
+    (caught: unknown) => caught,
   );
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toContain(sha("the wrong file"));
@@ -167,7 +167,7 @@ test("a damaged cached file is deleted and fails without a request", async () =>
   const file = join(cache, "node-v1.2.3-linux-x64.tar.xz");
   writeFileSync(file, "damaged");
   const error = await ensureArchive({ url, sha256: sha(body), cacheDir: cache }).catch(
-    (caught: Error) => caught,
+    (caught: unknown) => caught,
   );
   expect((error as Error).message).toContain(sha("damaged"));
   expect((error as Error).message).toContain(sha(body));

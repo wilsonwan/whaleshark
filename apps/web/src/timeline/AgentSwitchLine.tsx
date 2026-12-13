@@ -25,7 +25,7 @@ function CopyHandover({ text }: { text: string }) {
         </span>
       )}
       {status === "copied" && <span role="status">Copied</span>}
-      <Button onClick={copy}>Copy</Button>
+      <Button onClick={() => void copy()}>Copy</Button>
     </>
   );
 }

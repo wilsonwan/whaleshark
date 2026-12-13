@@ -751,7 +751,7 @@ test("a queued clone can be cancelled and a full shared runner reports git_busy"
       signal: controller.signal,
       maxStdout: 0,
       overflow: "drop",
-    }).catch((error) => error);
+    }).catch((error: unknown) => error);
   const others = Array.from({ length: 8 }, waiting);
   const queued = vi.fn(run);
   const { clones, finish } = harness(queued);

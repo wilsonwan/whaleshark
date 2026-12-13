@@ -1,3 +1,4 @@
+import { bestEffort } from "../best-effort.ts";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,10 +43,11 @@ beforeEach(() => {
 afterEach(async () => {
   client?.close();
   client = undefined;
-  if (host?.pid !== undefined) {
-    try {
-      process.kill(-host.pid, "SIGKILL");
-    } catch {}
+  const pid = host?.pid;
+  if (pid !== undefined) {
+    bestEffort(() => {
+      process.kill(-pid, "SIGKILL");
+    });
   }
   host = undefined;
   killProcessesWith(root);

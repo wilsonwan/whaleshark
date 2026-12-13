@@ -18,7 +18,10 @@ function watch(promise: Promise<WaitOutcome>): () => WaitOutcome | Error | undef
   let outcome: WaitOutcome | Error | undefined;
   promise.then(
     (value) => (outcome = value),
-    (error: Error) => (outcome = error),
+    (error: unknown) => {
+      if (!(error instanceof Error)) throw error;
+      outcome = error;
+    },
   );
   return () => outcome;
 }

@@ -144,7 +144,7 @@ export function approval(data: Fields, log: (line: string) => void) {
   if (
     !Array.isArray(resources) ||
     !resources.length ||
-    !resources.every((r) => exact(r) && r.trim() && !r.includes("[hidden]"))
+    !resources.every((r: unknown): r is string => exact(r) && !!r.trim() && !r.includes("[hidden]"))
   )
     return;
   let subject: ApprovalSubject | undefined;

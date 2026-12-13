@@ -705,6 +705,16 @@ test.each([
   work.resolve(latePage);
   await check;
 });
+test("a malformed page cannot advance the read offset", async () => {
+  const { wc, read } = await shown();
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({
+    text: "ok",
+    next: 3,
+    truncated: true,
+  });
+  await expect(read()).rejects.toMatchObject({ code: "browser_unavailable" });
+});
+
 test("one read occupies the pane until Chromium returns or the view is retired", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { b, wc, read, withdraw } = await shown();

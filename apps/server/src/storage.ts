@@ -222,5 +222,7 @@ function openFailure(
 function closeQuietly(db: DatabaseSync): void {
   try {
     db.close();
-  } catch {}
+  } catch {
+    return;
+  }
 }

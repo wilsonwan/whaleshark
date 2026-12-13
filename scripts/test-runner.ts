@@ -13,7 +13,9 @@ function makeWritable(path: string): void {
     } else {
       chmodSync(path, 0o600);
     }
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 /** Removes a directory tree, restoring permissions on read-only entries, without throwing. */
@@ -24,7 +26,9 @@ export function removeTree(path: string): void {
     makeWritable(path);
     try {
       rmSync(path, { recursive: true, force: true });
-    } catch {}
+    } catch {
+      return;
+    }
   }
 }
 

@@ -405,7 +405,7 @@ describe("requests of the adapter's own", () => {
     const next = made.link.request("session/set_mode", {});
     await sent(made, maxOwnRequests + 1);
     next.catch(() => {});
-    pending.forEach((request) => request.catch(() => {}));
+    pending.forEach((request) => void request.catch(() => {}));
   });
 
   test("a request that gets no answer within its limit rejects, and the late answer is dropped without a trace", async () => {

@@ -220,7 +220,9 @@ export class WindowsInstall {
     try {
       store.save({ windows: undefined, installed: this.version });
       if (previous) this.retire(previous);
-    } catch {}
+    } catch {
+      return "installed";
+    }
     return "installed";
   }
 }

@@ -1,5 +1,5 @@
 import type { Verify } from "./identity";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { draftFor, isCurrentDraft, newSessionKey } from "../composer/drafts";
 import { showView } from "../history/history";
 import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
@@ -19,8 +19,11 @@ export function useProposal(verify?: Verify, head?: string) {
     confirming.current = !!apply;
     showReplace(() => apply);
   }
-  useLayoutEffect(() => {
+  const cancelPreparation = useEffectEvent(() => {
     prepare.cancel();
+  });
+  useLayoutEffect(() => {
+    cancelPreparation();
     setProblem(undefined);
     setReplace(undefined);
   }, [head]);

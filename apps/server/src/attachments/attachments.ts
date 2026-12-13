@@ -1,3 +1,4 @@
+import { bestEffort } from "../best-effort.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, readdirSync, unlinkSync, writeSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -232,9 +233,10 @@ export class Attachments implements SessionAttachments {
         } finally {
           this.#uploads.delete(slot);
           if (fd !== undefined) {
-            try {
-              closeSync(fd);
-            } catch {}
+            const descriptor = fd;
+            bestEffort(() => {
+              closeSync(descriptor);
+            });
             this.#removePath(partial);
           }
         }
@@ -642,9 +644,10 @@ export class Attachments implements SessionAttachments {
   #fail(upload: Upload, reason: string, error?: MethodError): void {
     if (upload.done) return;
     if (upload.fd !== undefined) {
-      try {
-        closeSync(upload.fd);
-      } catch {}
+      const descriptor = upload.fd;
+      bestEffort(() => {
+        closeSync(descriptor);
+      });
       upload.fd = undefined;
     }
     try {

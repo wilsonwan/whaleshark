@@ -6,7 +6,7 @@ import { modelOptions } from "../apps/server/src/acp-models.ts";
 import { acpCommands } from "../apps/server/src/acp-input.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import type { AgentModel, ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
-import { maxListed, maxTextLength, type AcpLogged } from "./acp-check.ts";
+import { maxListed, maxTextLength, type AcpLogged } from "./acp-check-support.ts";
 import { answerUntil, type AnswerOptions } from "./acp-approvals-check.ts";
 import {
   cut,

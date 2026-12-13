@@ -60,7 +60,7 @@ export function releaseFeed(
           return Buffer.concat(chunks);
         }
         const sums = await read(sumsName, limits.sums);
-        const signature = await read(signatureName, signatureLimit).catch((error) => {
+        const signature = await read(signatureName, signatureLimit).catch((error: unknown) => {
           if (error instanceof Missing) throw new Unsigned();
           throw error;
         });

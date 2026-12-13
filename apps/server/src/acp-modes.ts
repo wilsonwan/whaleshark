@@ -65,7 +65,7 @@ export function permissionChoice(
   const base = chooseMode(answer, id);
   const actual = current ?? currentMode(answer);
   if (!actual || !base) return;
-  const options = answer.configOptions.filter(
+  const options: unknown[] = answer.configOptions.filter(
     (entry: unknown) => isObject(entry) && entry.id === setting.id,
   );
   const [option] = options;

@@ -457,7 +457,8 @@ function execute(
     child.stdin.end(input);
     const consume = async () => {
       try {
-        for await (const chunk of child.stdout) {
+        const streamBytes: AsyncIterable<Buffer> = child.stdout;
+        for await (const chunk of streamBytes) {
           if (stream) await untilAborted(stream.push(chunk), signal);
           else {
             size += chunk.length;
@@ -483,21 +484,22 @@ function execute(
       }
     });
     child.once("exit", stopGroup);
-    child.once("close", async (code) => {
-      await consumed;
-      signal.removeEventListener("abort", stop);
-      if (signal.aborted) reject(signal.reason);
-      else if (failure) reject(failure);
-      else {
-        const start = partialLine ? tail.indexOf(10) + 1 : 0;
-        const stderr = partialLine && start === 0 ? "" : tail.toString("utf8", start);
-        resolve({
-          code,
-          stdout: stream?.output() ?? Buffer.concat(chunks),
-          stderr,
-          streamed: stream?.streamed,
-        });
-      }
+    child.once("close", (code) => {
+      void consumed.then(() => {
+        signal.removeEventListener("abort", stop);
+        if (signal.aborted) reject(signal.reason);
+        else if (failure) reject(failure);
+        else {
+          const start = partialLine ? tail.indexOf(10) + 1 : 0;
+          const stderr = partialLine && start === 0 ? "" : tail.toString("utf8", start);
+          resolve({
+            code,
+            stdout: stream?.output() ?? Buffer.concat(chunks),
+            stderr,
+            streamed: stream?.streamed,
+          });
+        }
+      });
     });
   });
 }

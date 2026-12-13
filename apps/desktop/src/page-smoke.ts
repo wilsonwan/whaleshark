@@ -330,7 +330,7 @@ app
   .then(run)
   .then(
     () => app.exit(0),
-    (error) => {
+    (error: unknown) => {
       reportPageFailure(error);
       app.exit(1);
     },
@@ -439,7 +439,7 @@ async function capabilities(
     "The page exposed a restricted browser capability",
   );
   const ready = mode === "off" || mode === "handlers" ? once(partition, "will-download") : null;
-  const storage = await wc.executeJavaScript(
+  const storage: unknown = await wc.executeJavaScript(
     `(async()=>{
     window.open("about:blank");
     const a=document.createElement("a");

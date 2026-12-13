@@ -52,8 +52,13 @@ export function Repository({ project, machine }: { project: Project; machine: st
         show({ kind: "files", files });
         return;
       }
-    } catch {}
-    if (active.current === target) show({ kind: "error" });
+    } catch {
+      return fail();
+    }
+    fail();
+    function fail() {
+      if (active.current === target) show({ kind: "error" });
+    }
   }
   function open(entry: McpDefinition, file: string, opener: HTMLElement) {
     if (blocked || !directory) return;

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { opendir, realpath, rmdir, unlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -92,6 +93,15 @@ interface Options {
   fail: (error: unknown) => void;
   log: (line: string) => void;
 }
+
+const displacementSchema = z.object({
+  path: z.string(),
+  name: z.string(),
+  folder: z.string(),
+  previous: z.string().nullable(),
+  prepared: z.string().nullable(),
+});
+const leftoversSchema = z.array(z.number());
 
 function safeError(error: unknown) {
   if (!(error instanceof MethodError)) return unsafe();
@@ -549,10 +559,12 @@ export class SessionMoves {
           const move: RecordOfMove = {
             ...row,
             saved,
-            displacement: record.displacement ? JSON.parse(String(record.displacement)) : undefined,
+            displacement: record.displacement
+              ? displacementSchema.parse(JSON.parse(String(record.displacement)))
+              : undefined,
             indexCleared: Number(record.index_cleared),
             cleared: Number(record.cleared),
-            leftovers: JSON.parse(String(record.leftovers)),
+            leftovers: leftoversSchema.parse(JSON.parse(String(record.leftovers))),
           };
           const start = this.#options.clock.now();
           const budget = new Budget(this.#options, start + limitMs);

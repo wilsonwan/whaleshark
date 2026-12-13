@@ -534,7 +534,9 @@ export class ServerConnection {
     try {
       if (cut) this.#io.destroy();
       else this.#io.close();
-    } catch {}
+    } catch {
+      return;
+    }
   }
 
   #closeWithBye(reason: string, message: string): void {
@@ -547,7 +549,9 @@ export class ServerConnection {
     this.#closed();
     try {
       this.#io.close();
-    } catch {}
+    } catch {
+      return;
+    }
   }
 
   #closed(): void {

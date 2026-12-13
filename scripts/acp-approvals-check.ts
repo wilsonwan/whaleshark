@@ -33,7 +33,7 @@ import {
   permissionMethod,
   permissionObservations,
   type AcpLogged,
-} from "./acp-check.ts";
+} from "./acp-check-support.ts";
 import {
   cut,
   fileExists,

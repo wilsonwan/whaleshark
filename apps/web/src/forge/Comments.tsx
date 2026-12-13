@@ -1,4 +1,11 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
@@ -11,8 +18,11 @@ function useExpansion(revision: number) {
   const [selected, setSelected] = useState<string>();
 
   const expand = useRead();
-  useLayoutEffect(() => {
+  const cancelExpansion = useEffectEvent(() => {
     expand.cancel();
+  });
+  useLayoutEffect(() => {
+    cancelExpansion();
     setWhole(undefined);
     setSelected(undefined);
   }, [revision]);

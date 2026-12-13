@@ -1,3 +1,4 @@
+import { maxOpenItems, maxEarlyNotifications } from "./codex-mapping-limits.ts";
 import { CodexSubagents } from "./codex-subagents.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { CodexRequests } from "./codex-requests.ts";
@@ -17,10 +18,7 @@ import { cutString, fitContent } from "./item-size.ts";
 
 export const codexAuthor = "Codex";
 
-export const maxOpenItems = 1000;
-
-/** The most notifications held until the turn's id is known. The oldest go first, so that its end is kept. */
-export const maxEarlyNotifications = 10_000;
+export { maxOpenItems, maxEarlyNotifications };
 /** For all of them together, as JSON, in UTF-16 code units. */
 export const maxEarlyLength = 32 * 1024 * 1024;
 

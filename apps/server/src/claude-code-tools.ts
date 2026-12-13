@@ -36,11 +36,17 @@ export function preAllowed(
   );
 }
 
+function serverEntries(servers: unknown) {
+  if (!Array.isArray(servers)) return [];
+  return servers.filter(
+    (entry: unknown): entry is Record<string, unknown> =>
+      typeof entry === "object" && entry !== null && "name" in entry,
+  );
+}
+
 export function toolFailure(applied: boolean | undefined, servers: unknown): string | undefined {
   if (applied !== true) return "servers not applied";
-  const server = Array.isArray(servers)
-    ? servers.find((entry) => entry?.name === "whaleshark")
-    : undefined;
+  const server = serverEntries(servers).find((entry) => entry.name === "whaleshark");
   if (!server) return "server missing";
   if (server.status === "failed" || server.status === "needs-auth") return server.status;
   if (server.source === "user") return "a server from the user configuration took its place";
@@ -163,18 +169,17 @@ export class ClaudeServers {
   }
 
   check(servers: unknown) {
+    const entries = serverEntries(servers);
     for (const name of this.#confirmed) {
-      const matches = Array.isArray(servers)
-        ? servers.filter(
-            (item) => typeof item?.name === "string" && normalized(item.name) === normalized(name),
-          )
-        : [];
+      const matches = entries.filter(
+        (item) => typeof item.name === "string" && normalized(item.name) === normalized(name),
+      );
       const entry = matches[0];
       if (
         matches.length !== 1 ||
         entry.name !== name ||
         entry.source !== "dynamic" ||
-        !["connected", "pending"].includes(entry.status)
+        (entry.status !== "connected" && entry.status !== "pending")
       )
         this.#drop(name);
     }

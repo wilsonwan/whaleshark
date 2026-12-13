@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandBindings, nativeCommand } from "../commands/native";
 import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortcuts";
 import { placeNative } from "../shell/place-native";
@@ -96,6 +96,10 @@ export function Pane({
     if (action === "address") focus();
     else if (action && v && v.state !== "loading") pane?.control(v, action);
   }
+  const runShortcut = useEffectEvent(run);
+  function invalidateAttempt() {
+    attempt.current++;
+  }
   useLayoutEffect(() => {
     if (!pane) return;
     const registered = bindings();
@@ -107,23 +111,24 @@ export function Pane({
       }
       if (overlayOpen()) return;
       if (event.shortcut === "escape") focus();
-      else if (event.shortcut < controls.length) run(event.shortcut, event);
+      else if (event.shortcut < controls.length) runShortcut(event.shortcut, event);
       else {
         const combo = registered[event.shortcut];
         if (combo) nativeCommand(combo);
       }
     });
     return () => {
-      attempt.current++;
+      invalidateAttempt();
       off();
     };
   }, [machine, session, route, pane]);
   const viewId = active?.view,
     load = active?.load;
-  useLayoutEffect(() => {
+  const placeView = useEffectEvent(() => {
     if (!pane || !body.current || !active || !ready) return;
     return placeNative(body.current, (rect) => pane.place(active, rect));
-  }, [pane, viewId, load, ready]);
+  });
+  useLayoutEffect(() => placeView(), [pane, viewId, load, ready]);
   async function submit() {
     if (!connection || !pane || problem) return;
     const n = ++attempt.current;

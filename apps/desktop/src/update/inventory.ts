@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import {
   checkBundleVersion,
   maxReleaseListBytes,
@@ -13,9 +14,8 @@ import { readBoundedBytes } from "../bounded-file.ts";
 import { keyLimit, parseReleaseKey } from "./signature.ts";
 
 // Electron's patched fs treats app.asar as a directory.
-const fs: typeof nodeFs = process.versions.electron
-  ? createRequire(process.execPath)("original-fs")
-  : nodeFs;
+const loadFs: (name: "original-fs") => typeof nodeFs = createRequire(process.execPath);
+const fs = process.versions.electron ? loadFs("original-fs") : nodeFs;
 class InventoryError extends Error {}
 
 export const inventoryName = "whaleshark-inventory.json";
@@ -30,7 +30,6 @@ const keyName = "resources/release-key.pub";
 const listName = "resources/" + releaseListFileName;
 
 type Entry = { name: string; size: number; sha256: string };
-type Inventory = { version: string; files: Entry[] };
 
 export function inventoryPath(folder: string, name: string) {
   const path = join(folder, name);
@@ -245,14 +244,15 @@ function inspect(
     throw new InventoryError("Invalid inventory root");
   const stat = regular(path);
   const bytes = readBoundedBytes(path, inventoryLimit);
-  let inventory: Inventory;
+  let inventory: unknown;
   try {
     inventory = JSON.parse(bytes.toString());
   } catch {
     throw new InventoryError("Invalid inventory JSON");
   }
   if (
-    !inventory ||
+    !isRecord(inventory) ||
+    typeof inventory.version !== "string" ||
     !Array.isArray(inventory.files) ||
     (version !== undefined && version !== inventory.version)
   )
@@ -262,8 +262,9 @@ function inspect(
   const seen = new Set([inventoryName]);
   let total = bytes.length;
   let previous = "";
-  for (const entry of inventory.files) {
-    if (!entry) throw new InventoryError("Invalid inventory entry");
+  const entries: unknown[] = inventory.files;
+  for (const entry of entries) {
+    if (!isRecord(entry)) throw new InventoryError("Invalid inventory entry");
     const { name, size, sha256 } = entry;
     if (
       typeof name !== "string" ||
@@ -272,6 +273,7 @@ function inspect(
       !name.split("/").every(validPart) ||
       !allowedFile(name) ||
       seen.has(name.toLowerCase()) ||
+      typeof size !== "number" ||
       !Number.isSafeInteger(size) ||
       size < 1 ||
       typeof sha256 !== "string" ||

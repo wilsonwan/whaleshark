@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -35,9 +36,11 @@ function id(value: unknown) {
   return typeof value === "string" && /^\d+:\d+:\d+$/.test(value);
 }
 
-function validWindows(value: WindowsAttempt) {
+function validWindows(value: unknown): value is WindowsAttempt {
   if (
-    !value ||
+    !isRecord(value) ||
+    typeof value.version !== "string" ||
+    typeof value.source !== "string" ||
     !newer(value.version, value.source) ||
     !id(value.root) ||
     typeof value.token !== "string" ||
@@ -63,9 +66,9 @@ interface Saved {
 
 const limit = 16384;
 
-function validAttempt(value: Attempt) {
+function validAttempt(value: unknown): value is Attempt {
   return (
-    value &&
+    isRecord(value) &&
     Object.keys(value).length === 7 &&
     release(value.version) &&
     typeof value.digest === "string" &&
@@ -78,6 +81,25 @@ function validAttempt(value: Attempt) {
     value.original !== value.file &&
     typeof value.pending === "boolean"
   );
+}
+
+function validSaved(value: unknown): value is Saved {
+  if (
+    !isRecord(value) ||
+    typeof value.automatic !== "boolean" ||
+    Object.keys(value).some(
+      (key) => !["automatic", "started", "attempt", "installed", "windows"].includes(key),
+    ) ||
+    (value.started !== undefined &&
+      (typeof value.started !== "number" ||
+        !Number.isSafeInteger(value.started) ||
+        value.started < 0)) ||
+    (value.installed !== undefined && !release(value.installed)) ||
+    (value.windows !== undefined && !validWindows(value.windows)) ||
+    (value.attempt !== undefined && !validAttempt(value.attempt))
+  )
+    return false;
+  return true;
 }
 
 export class UpdateStore {
@@ -93,22 +115,10 @@ export class UpdateStore {
     if (!file) return { automatic: true };
     if (!file.isFile() || file.nlink !== 1 || !(file.mode & 0o200)) throw Error();
     const bytes = readBoundedBytes(this.path, limit);
-    const value: Saved = JSON.parse(
+    const value: unknown = JSON.parse(
       new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(bytes),
     );
-    if (
-      !value ||
-      typeof value.automatic !== "boolean" ||
-      Object.keys(value).some(
-        (key) => !["automatic", "started", "attempt", "installed", "windows"].includes(key),
-      ) ||
-      (value.started !== undefined &&
-        (!Number.isSafeInteger(value.started) || value.started < 0)) ||
-      (value.installed !== undefined && !release(value.installed)) ||
-      (value.windows !== undefined && !validWindows(value.windows)) ||
-      (value.attempt !== undefined && !validAttempt(value.attempt))
-    )
-      throw Error();
+    if (!validSaved(value)) throw Error();
     return value;
   }
 

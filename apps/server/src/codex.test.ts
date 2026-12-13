@@ -605,7 +605,10 @@ describe("open", () => {
       const opened = adapter.open(options(h.environment({ FAKE_HANG: "version" })));
       const failed = opened.then(
         () => "opened",
-        (error: Error) => error.message,
+        (error: unknown) => {
+          if (!(error instanceof Error)) throw error;
+          return error.message;
+        },
       );
       const pid = await pidOf(h.pidFile);
       clock.advance(9_999);

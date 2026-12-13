@@ -100,10 +100,11 @@ export class McpList {
     );
     for (const row of db.prepare("SELECT * FROM mcp_servers ORDER BY rowid").all()) {
       const id = String(row.id);
+      const transport: unknown = JSON.parse(String(row.transport));
       const definition = mcpDefinitionSchema.parse({
         name: row.name,
         enabled: row.enabled === 1,
-        transport: JSON.parse(String(row.transport)),
+        transport,
       });
       this.#servers.set(id, {
         id,

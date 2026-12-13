@@ -1,6 +1,7 @@
 import type { WebContents } from "electron";
 import {
   BrowserReadError,
+  checkedBrowserResult,
   type BrowserActInput,
   type BrowserOutlineItem,
   type BrowserReadResult,
@@ -333,11 +334,13 @@ export async function readPage(
     ? `(${controls.toString()})(${JSON.stringify(document)},true)`
     : "undefined";
   const code = `(${collect.toString()})(${from},${budget},${registry},${part === "outline"})`;
-  const result: Page = await wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
+  const result: unknown = await wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
   signal?.throwIfAborted();
   if (wc.isDestroyed() || wc.getURL() !== address) throw Error("Document changed");
-  if ("items" in result && document) return { ...page, part: "outline", document, ...result };
-  if ("text" in result) return { ...page, part: "text", ...result };
+  if (result && typeof result === "object") {
+    const checked = checkedBrowserResult({ ...page, ...result }, from);
+    if (checked) return checked;
+  }
   throw new BrowserReadError();
 }
 

@@ -1,3 +1,4 @@
+import { bestEffort } from "../best-effort.ts";
 import { fork, type ChildProcess } from "node:child_process";
 import { basename } from "node:path";
 import { serialize } from "node:v8";
@@ -193,9 +194,9 @@ export class ChildEngine implements SpeechEngine {
     live.closing = true;
     this.#clearTimers(live);
     this.#rejectAll(live, new EngineClosed());
-    try {
+    bestEffort(() => {
       live.process.send({ id: 0, op: "close" }, () => {});
-    } catch {}
+    });
     live.closeTimer = this.#clock.setTimeout(() => {
       this.#options.log(
         `The speech engine process ${live.pid} did not end within ${closeGraceMs / 1000} seconds of the close request, so it gets SIGKILL`,

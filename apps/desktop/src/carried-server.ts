@@ -41,8 +41,13 @@ export function carriedServer(
     ) {
       return { folder, version, entry };
     }
-  } catch {}
-  log("Cannot read a valid carried server manifest. Server installation is unavailable.");
+  } catch {
+    return unavailable();
+  }
+  unavailable();
+  function unavailable(): undefined {
+    log("Cannot read a valid carried server manifest. Server installation is unavailable.");
+  }
   return;
 }
 
@@ -141,6 +146,8 @@ export function carriedRelease(
       readBounded(join(resources, releaseListFileName), maxReleaseListBytes),
     );
     if (release.version === appVersion) return release;
-  } catch {}
+  } catch {
+    return;
+  }
   return;
 }

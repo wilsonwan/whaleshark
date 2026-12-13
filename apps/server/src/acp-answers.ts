@@ -111,7 +111,9 @@ export function chooseMode(answer: unknown, base: string): ModeChoice | undefine
   }
   const modes = answer.modes;
   if (isRecord(modes) && Array.isArray(modes.availableModes)) {
-    const matches = modes.availableModes.filter((mode) => isRecord(mode) && mode.id === base);
+    const matches: unknown[] = modes.availableModes.filter(
+      (mode) => isRecord(mode) && mode.id === base,
+    );
     const [entry] = matches;
     if (matches.length > 1 || (isRecord(entry) && excludedMode(base, entry.name))) return undefined;
     if (entry)

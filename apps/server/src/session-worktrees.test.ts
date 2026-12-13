@@ -3419,6 +3419,27 @@ describe("move snapshots and restart boundaries", () => {
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("to move");
   });
 
+  test.each(["displacement", "leftovers"])(
+    "recovery stops before clearing files with malformed %s",
+    async (column) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "pending");
+      scene.db.exec(
+        "CREATE TRIGGER partial BEFORE UPDATE OF index_cleared ON worktree_moves BEGIN SELECT RAISE(ABORT,'partial'); END",
+      );
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      scene.db.exec("DROP TRIGGER partial");
+      scene.db.prepare("UPDATE worktree_moves SET " + column + " = ?").run("{}");
+      const next = await open({ db: scene.db });
+      await vi.waitFor(() => expect(next.failed).toHaveLength(1));
+      expect(moveRow(next)?.phase).toBe("applied");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("pending");
+    },
+  );
+
   test.each(["index_cleared", "cleared"])(
     "recovery after the %s checkpoint distinguishes the two saved states and leaves later changes",
     async (column) => {

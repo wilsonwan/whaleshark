@@ -54,9 +54,10 @@ export function Actions({
       (schedule) => {
         if (!controller.signal.aborted) set({ row, schedule, version });
       },
-      (error: Error) => {
+      (error: unknown) => {
+        const failure = error instanceof Error ? error : new Error(String(error));
         if (!controller.signal.aborted) {
-          report(error.message);
+          report(failure.message);
           fail(true);
         }
       },

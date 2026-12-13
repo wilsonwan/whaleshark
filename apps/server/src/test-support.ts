@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  CallError,
   ClientConnection,
   encodeMessage,
   MessageReader,
@@ -45,7 +46,9 @@ function makeWritable(path: string): void {
     } else {
       chmodSync(path, 0o600);
     }
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 function removeTree(path: string): void {
@@ -55,7 +58,9 @@ function removeTree(path: string): void {
     makeWritable(path);
     try {
       rmSync(path, { recursive: true, force: true });
-    } catch {}
+    } catch {
+      return;
+    }
   }
 }
 
@@ -520,4 +525,9 @@ export function residentBytes(pid: number): number {
   const match = /^VmRSS:\s+(\d+) kB/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
   if (!match) throw new Error(`No VmRSS for process ${pid}`);
   return Number(match[1]) * 1024;
+}
+
+export function callFailure(error: unknown) {
+  if (!(error instanceof CallError) || error.failure.kind !== "error") throw error;
+  return error.failure;
 }

@@ -136,6 +136,32 @@ test("detached Current, Unicode branch length and branch errors", async () => {
     expect(document.activeElement).toBe(branch());
   }
 });
+test("changing permission mode and back while fetching invalidates the retry", async () => {
+  const source = setup(enabled());
+  const starting = deferred<StartOutcome>();
+  const start = vi.spyOn(source, "startSession").mockReturnValueOnce(starting.promise);
+  const { user } = renderApp({ source });
+  await user.type(message(), "hello");
+  await user.click(send());
+  expect(start.mock.calls[0]?.[0]).toMatchObject({
+    mode: "full-access",
+    worktree: { base: { kind: "remote", fetch: true } },
+  });
+  for (const name of [/Ask for everything/, /Full access/]) {
+    await user.click(picker("Permission mode"));
+    await user.click(await screen.findByRole("option", { name }));
+    expect(picker("Permission mode").textContent).toMatch(name);
+  }
+  await act(async () =>
+    starting.resolve({
+      outcome: "not-started",
+      failure: { code: "fetch_failed", message: "Sign in first" },
+    }),
+  );
+  expect(await screen.findByText("Sign in first")).toBeTruthy();
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+});
+
 test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
   const source = setup(enabled());
   const start = vi.spyOn(source, "startSession").mockResolvedValue({

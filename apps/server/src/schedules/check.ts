@@ -166,7 +166,7 @@ export function runCheck({ script, clock, signal, prepare, scrub }: Options) {
       }
       if (signal.aborted) return shutdown();
       prepare()
-        .then(launch, (error) => {
+        .then(launch, (error: unknown) => {
           if (done) return;
           cleanup();
           reject(error);

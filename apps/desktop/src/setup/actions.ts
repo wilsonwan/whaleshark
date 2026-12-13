@@ -248,7 +248,9 @@ export class Setup {
     job.report = undefined;
     try {
       await this.#probe(job, "background");
-    } catch {}
+    } catch {
+      return;
+    }
   }
 
   async #execute(job: Job): Promise<Reply> {

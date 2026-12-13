@@ -670,7 +670,7 @@ export class OpenCodeSession {
     void turn.requests?.release();
     if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
       this.#sendInterrupt(turn);
-    void turn.steering?.stop().catch((error) => this.#fail(error, turn));
+    void turn.steering?.stop().catch((error: unknown) => this.#fail(error, turn));
   }
 
   answer(key: string, answer: Answer) {
@@ -769,7 +769,7 @@ export class OpenCodeSession {
         reply.data.length > 200
       )
         break;
-      const latest = reply.data[0];
+      const latest: unknown = reply.data[0];
       if (
         !messages.length &&
         (turn.phase === "enqueued" || turn.phase === "running") &&

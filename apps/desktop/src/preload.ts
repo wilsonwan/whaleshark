@@ -18,8 +18,12 @@ import {
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
+function isListener(value: unknown): value is (event: unknown) => void {
+  return typeof value === "function";
+}
+
 function listen(channel: string, listener: unknown): () => void {
-  if (typeof listener !== "function") return () => {};
+  if (!isListener(listener)) return () => {};
   const forward = (_event: unknown, value: unknown) => listener(value);
   ipcRenderer.on(channel, forward);
   return () => {
@@ -69,7 +73,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       busy: (...args: unknown[]) =>
         ipcRenderer.sendSync(updates.busy, updatePage, ...args) === true,
       onChange: (listener: unknown) => {
-        if (typeof listener !== "function") return () => {};
+        if (!isListener(listener)) return () => {};
         const forward = (_event: unknown, page: unknown, value: unknown) => {
           if (page === updatePage) listener(value);
         };
@@ -101,7 +105,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     close: () => ipcRenderer.send(windowChannels.close),
     isMaximised: async () => (await ipcRenderer.invoke(windowChannels.isMaximised)) === true,
     onMaximisedChange: (listener: (maximised: boolean) => void) => {
-      if (typeof listener !== "function") return () => {};
+      if (!isListener(listener)) return () => {};
       const forward = (_event: unknown, maximised: unknown) => listener(maximised === true);
       ipcRenderer.on(windowChannels.maximisedChanged, forward);
       return () => {
@@ -160,7 +164,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
   },
   prompts: {
     onPrompt: (listener: unknown) => {
-      if (typeof listener === "function") listener(currentPrompt);
+      if (isListener(listener)) listener(currentPrompt);
       return listen(promptChannels.changed, listener);
     },
     answer: (machine: unknown, id: unknown, value: unknown) =>
@@ -229,7 +233,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       ipcRenderer.send(serverChannels.retry, machine, route, selection),
     onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
     onEvent: (listener: unknown) => {
-      if (typeof listener !== "function") return () => {};
+      if (!isListener(listener)) return () => {};
       const added = (event: unknown) => listener(event);
       eventListeners.add(added);
       return () => {

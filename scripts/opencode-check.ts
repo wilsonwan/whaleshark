@@ -169,10 +169,11 @@ async function respond(connection: ProtocolClient, session: string, settled: () 
             ? "Enter once or reject > "
             : 'Enter JSON answers such as [{"chosen":["Blue"],"written":null}] or null to dismiss > ';
         const line = await input.question(prompt, { signal: AbortSignal.timeout(180_000) });
+        const answers: unknown = details.kind === "approval" ? undefined : JSON.parse(line);
         const answer = answerSchema.parse(
           details.kind === "approval"
             ? { kind: "approval", choice: line }
-            : { kind: "question", answers: JSON.parse(line) },
+            : { kind: "question", answers },
         );
         await client.call("sessions.answer", { session, request, answer });
       } finally {
@@ -444,11 +445,15 @@ async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => 
   }
 }
 
+function firstSessionId(rows: unknown[]) {
+  const first = rows[0];
+  return fields(first) && typeof first.id === "string" ? first.id : undefined;
+}
 async function latestSession(http: OpenCodeHttp): Promise<string | undefined> {
   const reply = await http.get("/session?limit=1");
   if (!fields(reply) || !Array.isArray(reply.data))
     throw new Error("Could not check OpenCode history.");
-  return reply.data[0]?.id;
+  return firstSessionId(reply.data);
 }
 
 async function inspectListing(
@@ -491,7 +496,7 @@ async function inspectListing(
 async function snapshot(folder: string) {
   return inspectHistory(folder, async (http) => {
     const reply = await http.get("/session?limit=1&directory=" + encodeURIComponent(folder));
-    const id = fields(reply) && Array.isArray(reply.data) ? reply.data[0]?.id : undefined;
+    const id = fields(reply) && Array.isArray(reply.data) ? firstSessionId(reply.data) : undefined;
     if (typeof id !== "string" || !/^ses_[a-zA-Z0-9_-]{1,1020}$/.test(id))
       throw new Error("Could not find the check session.");
     const history = await http.get("/session/" + id + "/message?type=assistant&order=desc&limit=1");

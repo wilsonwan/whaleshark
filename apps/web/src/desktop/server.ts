@@ -1,3 +1,4 @@
+import { callable } from "./callable";
 import { maxEntries } from "../machines/fields";
 import type { DesktopMachines, MachineSummary } from "../machines/interface";
 import { validReport, type SetupReport } from "../machines/setup-report";
@@ -434,28 +435,27 @@ export function readServers(
     raw[name] = method as (...args: unknown[]) => unknown;
   }
   const install = canInstall && source.install;
-  const installer =
-    typeof install === "function"
-      ? {
-          install: async (): Promise<InstallResult> => {
-            try {
-              const result = record(await install());
-              if (
-                result?.ok === true ||
-                (result?.ok === false && typeof result.message === "string")
-              ) {
-                const checked = validReport(result.report) ? { report: result.report } : {};
-                return typeof result.message === "string"
-                  ? { ok: result.ok, message: result.message.slice(0, 4000), ...checked }
-                  : { ok: true, ...checked };
-              }
-            } catch {
-              return { ok: false, message: "Could not contact the installer." };
+  const installer = callable(install)
+    ? {
+        install: async (): Promise<InstallResult> => {
+          try {
+            const result = record(await install());
+            if (
+              result?.ok === true ||
+              (result?.ok === false && typeof result.message === "string")
+            ) {
+              const checked = validReport(result.report) ? { report: result.report } : {};
+              return typeof result.message === "string"
+                ? { ok: result.ok, message: result.message.slice(0, 4000), ...checked }
+                : { ok: true, ...checked };
             }
-            return { ok: false, message: "Could not read the installer’s reply." };
-          },
-        }
-      : {};
+          } catch {
+            return { ok: false, message: "Could not contact the installer." };
+          }
+          return { ok: false, message: "Could not read the installer’s reply." };
+        },
+      }
+    : {};
   const links = new Map<string, Link>();
   let listed = false;
   const machineOfMessage = (message: unknown) =>

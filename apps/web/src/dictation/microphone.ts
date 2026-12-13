@@ -1,5 +1,5 @@
 import { sampleRateHz } from "./pcm";
-import workletUrl from "./recorder.worklet.ts?worker&url";
+import { default as workletUrl } from "./recorder.worklet.ts?worker&url";
 
 export interface Microphone {
   inputs(): Promise<{ value: string; label: string }[]>;

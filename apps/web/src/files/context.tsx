@@ -35,7 +35,10 @@ let current: Stores | null = null;
 
 export function FilesProvider({ source, children }: { source?: FilesSource; children: ReactNode }) {
   const sessions = useSource();
-  const stores = useMemo(() => storesFor(source ?? createMockFilesSource({})), [source, sessions]);
+  const { stores } = useMemo(
+    () => ({ sessions, stores: storesFor(source ?? createMockFilesSource({})) }),
+    [source, sessions],
+  );
   useLayoutEffect(() => {
     current = stores;
     return () => {

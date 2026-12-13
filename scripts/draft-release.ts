@@ -13,9 +13,13 @@ function checkHistory(text: string, tag: string) {
   }
   if (!Array.isArray(history) || history.length > 1000)
     throw new Error("Incomplete release history.");
-  for (const release of history) {
+  const releases: unknown[] = history;
+  for (const release of releases) {
     if (
       !release ||
+      typeof release !== "object" ||
+      !("tagName" in release) ||
+      !("isDraft" in release) ||
       typeof release.tagName !== "string" ||
       !release.tagName ||
       typeof release.isDraft !== "boolean"

@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -829,10 +830,11 @@ describe("agent processes left by a killed server", () => {
 
   afterEach(() => {
     for (const child of leftovers.splice(0)) {
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {}
+      const pid = child.pid;
+      if (pid !== undefined) {
+        bestEffort(() => {
+          process.kill(-pid, "SIGKILL");
+        });
       }
     }
   });

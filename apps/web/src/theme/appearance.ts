@@ -80,7 +80,9 @@ export function loadAppearance(): Appearance {
 function save(appearance: Appearance) {
   try {
     storage()?.setItem(storageKey, JSON.stringify(appearance));
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 /** Writes the appearance to the document root. This is the only state it changes. */

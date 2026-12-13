@@ -1,3 +1,4 @@
+import { callable } from "../desktop/callable";
 import { maxEntries, maxNameCharacters } from "./fields";
 import {
   readState,
@@ -203,7 +204,7 @@ export function readMachines(
         return () => {};
       }
       return () => {
-        if (typeof unsubscribe === "function") unsubscribe();
+        if (callable(unsubscribe)) unsubscribe();
       };
     },
     save: async (entry) => {

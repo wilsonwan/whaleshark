@@ -142,7 +142,9 @@ export function removeSocket(path: string | undefined): void {
   if (!path) return;
   try {
     rmSync(path, { force: true });
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 export function trackSetup(child: ChildProcess, socket?: string) {

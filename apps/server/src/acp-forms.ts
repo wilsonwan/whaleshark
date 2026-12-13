@@ -50,7 +50,8 @@ function choices(schema: Fields, array: boolean): Field["options"] | undefined {
   if (values == null) return array ? undefined : [];
   if (!Array.isArray(values) || !values.length || values.length > maxOptions) return;
   const options: Field["options"] = [];
-  for (const item of values) {
+  const entries: unknown[] = values;
+  for (const item of entries) {
     const value = titled == null ? item : isObject(item) && item.const;
     const label = titled == null ? item : isObject(item) && item.title;
     if (

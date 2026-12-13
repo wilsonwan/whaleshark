@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   maxTerminalCols,
   maxTerminalRows,
@@ -294,11 +294,14 @@ export default function Screen({
   const theme = useAppearance();
   const dark = useShowsDark();
   useLayoutEffect(() => () => connection.current?.dispose(), []);
+  const openTerminal = useEffectEvent((port: TerminalPort) =>
+    connect(element.current!, port, record, list, progress, setSelected),
+  );
   useLayoutEffect(() => {
     if (!port) return;
     connection.current?.dispose();
     progress(null);
-    const active = connect(element.current!, port, record, list, progress, setSelected);
+    const active = openTerminal(port);
     connection.current = active;
     return active.stop;
   }, [port, attempt, list, context]);
