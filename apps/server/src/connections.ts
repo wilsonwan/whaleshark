@@ -233,7 +233,6 @@ export class ConnectionPool {
   }
 
   accept(socket: Socket): void {
-    // A socket error ends only that connection, and is not logged.
     socket.on("error", () => {});
     const output = new Output(socket, this.#held);
     const connection = new ServerConnection({

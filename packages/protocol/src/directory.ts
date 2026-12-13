@@ -348,6 +348,7 @@ export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown
   return Object.hasOwn(table, kind) ? table[kind]?.data : undefined;
 }
 
+/** A received kind is only checked to be a string. */
 const entityEnvelopeSchema = z.object({
   kind: z.string(),
   id: entityIdSchema,

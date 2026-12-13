@@ -95,7 +95,6 @@ export function databaseFiles(dbPath: string): DatabaseFiles {
   return { db: dbPath, wal: `${dbPath}-wal`, shm: `${dbPath}-shm` };
 }
 
-/** Which of the database's files existed when the server checked them. */
 export type ExistingFiles = Record<keyof DatabaseFiles, boolean>;
 
 /**

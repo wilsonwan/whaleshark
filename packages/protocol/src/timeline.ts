@@ -4,6 +4,8 @@ import { messageAttachmentsSchema } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 
+/** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
+
 import { maxItemBytes } from "./timeline-limits.ts";
 
 export { maxItemBytes };
@@ -90,7 +92,6 @@ export const toolSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("search"),
     query: z.string(),
-    /** Where it searched, or null. */
     path: z.string().nullable(),
     results: safeCount().nullable(),
     ...output,
@@ -120,7 +121,6 @@ export type ToolStatus = (typeof toolStatuses)[number];
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
-/** `manual`: the user asked for it. `auto`: the agent did it on its own. */
 export const compactionTriggers = ["manual", "auto"] as const;
 export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
 export const maxCompactionErrorLength = 4000;

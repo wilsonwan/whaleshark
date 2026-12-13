@@ -222,7 +222,6 @@ export const timelineFetchParamsSchema = z.object({
 export const timelineFetchResultSchema = z.object({
   /** The newest items in the range, oldest first, each in its latest version. */
   items: z.array(timelineItemSchema),
-  /** Whether items before the first one exist. */
   older: z.boolean(),
 });
 
@@ -433,5 +432,6 @@ export const sessionsGetParamsSchema = z.object({
 export const sessionsGetResultSchema = z.object({
   epoch: epochSchema,
   sessions: z.array(sessionEntitySchema).max(maxGetSessions),
+  /** The ids that name no session. */
   missing: z.array(entityIdSchema).max(maxGetSessions),
 });

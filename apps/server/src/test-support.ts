@@ -399,7 +399,6 @@ export function concatBytes(...parts: Uint8Array[]): Buffer {
   return Buffer.concat(parts);
 }
 
-/** The package's client connection on a socket, with every event it reports. */
 export interface ProtocolClient {
   client: ClientConnection;
   socket: Socket;

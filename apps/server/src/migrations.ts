@@ -17,6 +17,7 @@ export interface Migration {
 
 export const scheduleCheckMigration = 27;
 
+/** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
   {
     number: 1,

@@ -856,7 +856,6 @@ export const testSetups: Record<string, ServerSetup> = {
   "pi-missing": withAdapters([piAdapter(() => undefined)]),
   "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
   "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
-  // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
   four: withMigrations([first, table(2, "two"), table(3, "three"), table(4, "four")]),
@@ -910,7 +909,6 @@ export const testSetups: Record<string, ServerSetup> = {
   },
   two: withMigrations(migrations.slice(0, 2)),
   "agent-setup": withAdapters([setupAdapter]),
-  // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,
     handlers: (parts) =>

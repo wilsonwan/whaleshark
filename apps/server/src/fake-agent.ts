@@ -91,6 +91,10 @@ export interface FakeOptions {
   listing?: (options: CheckOptions) => Promise<void>;
 }
 
+/**
+ * The adapter of the scripted fake agent: deterministic, spending no model usage, run as a child
+ * process like a real agent.
+ */
 export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
   let banked = 2;
   return {

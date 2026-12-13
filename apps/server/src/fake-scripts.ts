@@ -49,7 +49,7 @@ export const compactionError = "The fake agent could not compact the conversatio
 
 export interface Player {
   emit(event: Record<string, unknown>): Promise<void>;
-  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  /** It throws when the turn is interrupted, unless the script ignores interrupts. */
   sleep(ms: number): Promise<void>;
   /** Throws when the turn is interrupted, unless the script ignores interrupts. */
   check(): void;

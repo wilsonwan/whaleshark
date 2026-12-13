@@ -3,6 +3,8 @@ import { cursorSchema, entityIdSchema, epochSchema } from "./directory.ts";
 import { safeCount } from "./messages.ts";
 import { timelineItemSchema } from "./timeline.ts";
 
+/** Field names are binding, because the Kotlin parser reads the same bytes. */
+
 /** The most timeline subscriptions one connection holds. */
 export const maxTimelineSubscriptions = 100;
 /** The most changed items a catch-up sends. A cursor further behind gets a reset. */

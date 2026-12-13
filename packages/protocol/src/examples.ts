@@ -4010,7 +4010,10 @@ const forgeExamples = {
   },
 };
 
-/** Example messages, as the JSON a peer sends. Each example is valid. */
+/**
+ * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and
+ * the Kotlin parser's fixtures are generated from them. Each example is valid.
+ */
 export const messageExamples: Record<MessageType, readonly unknown[]> = {
   hello: [
     {

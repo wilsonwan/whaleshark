@@ -62,7 +62,6 @@ export const modelDownloadSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("ready") }),
   z.object({
     state: z.literal("failed"),
-    /** An error code, such as `checksum_mismatch`. */
     code: boundedText(maxDownloadCodeLength),
     message: optionalText(maxDownloadMessageLength),
   }),

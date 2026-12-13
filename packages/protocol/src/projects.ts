@@ -3,7 +3,6 @@ import { entityIdSchema, entityKinds, maxProjectNameLength } from "./directory.t
 import { clientPathSchema } from "./paths.ts";
 import { projectTrustSchema } from "./permissions.ts";
 
-/** A control character: Unicode's general category Cc. */
 export const controlCharacter = /\p{Cc}/u;
 
 /**

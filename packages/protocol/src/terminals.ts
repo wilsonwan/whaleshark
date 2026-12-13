@@ -101,7 +101,6 @@ export const terminalSchema = z
       .object({
         /** The exit code, or null when a signal ended the shell. */
         code: z.int().nullable(),
-        /** The signal's name, or null. */
         signal: boundedText(32).nullable(),
       })
       .optional(),

@@ -671,9 +671,13 @@ export async function copyIgnored(options: {
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;
+  /** The project's folder, a real path. */
   source: string;
+  /** The session's folder inside the new worktree, a real path. */
   target: string;
+  /** The copy list, each entry already valid. */
   entries: readonly string[];
+  /** Asks Git in the project's repository; paths are relative to `source`. */
   ignored: IgnoredPaths;
 }): Promise<CopyResult> {
   return new Copier(options).run();
@@ -888,10 +892,14 @@ class Comparer implements Sink {
 export async function changedIgnored(options: {
   files: FilesSystem;
   clock: SessionClock;
+  /** A time of `clock` when the comparison must stop, incomplete. */
   deadline: number;
+  /** The session's folder inside the worktree, a real path. */
   worktree: string;
+  /** The project's folder, a real path. */
   project: string;
   entries: readonly string[];
+  /** Asks Git in the worktree; paths are relative to `worktree`. */
   ignored: IgnoredPaths;
   visit: (path: Buffer) => void;
 }): Promise<ChangedIgnored> {

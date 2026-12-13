@@ -65,6 +65,7 @@ export const logCommand = `journalctl --user -u ${journalTag}`;
 interface CommandResult {
   ok: boolean;
   stdout: string;
+  /** What went wrong, for a message: the command's own error output, or why it did not run. */
   problem: string;
 }
 

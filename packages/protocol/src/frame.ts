@@ -97,12 +97,13 @@ export type StreamError =
 export type DecodeResult = { frame: Frame } | { error: StreamError } | undefined;
 
 /**
- * It is incremental: `push` takes bytes in pieces of any size, split anywhere, and `next`
- * returns the frames in order. Call `next` until it returns undefined after every `push`, so
- * that at most one incomplete frame is held. A frame length out of bounds is reported as soon as
- * its 4 bytes are read, before any body. The memory used therefore grows with what has arrived,
- * never with what a length declares, and no piece is kept after it has been read. After an error
- * the decoder returns that error and reads nothing more.
+ * Decodes one side of a stream: the preamble, then frames. It is incremental: `push` takes bytes
+ * in pieces of any size, split anywhere, and `next` returns the frames in order. Call `next`
+ * until it returns undefined after every `push`, so that at most one incomplete frame is held. A
+ * frame length out of bounds is reported as soon as its 4 bytes are read, before any body. The
+ * memory used therefore grows with what has arrived, never with what a length declares, and no
+ * piece is kept after it has been read. After an error the decoder returns that error and reads
+ * nothing more.
  */
 export class FrameDecoder {
   /** The longest frame accepted, checked as each length is read. */

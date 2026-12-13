@@ -149,7 +149,6 @@ export interface AdapterOpenOptions {
   drop: (reason: string) => void;
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
-  /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */

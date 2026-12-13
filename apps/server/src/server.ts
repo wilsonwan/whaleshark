@@ -41,7 +41,6 @@ const stopWorkMs = 3500;
 export interface ServerSetup {
   migrations: readonly Migration[];
   handlers: (parts: ServerParts) => Handlers;
-  /** Where the machine's host name comes from, and how often it is read. */
   hostName: HostNameSetup;
   /** Clock for shutdown waits. Defaults to real time. */
   clock?: SessionClock;
@@ -254,7 +253,7 @@ function stopListener(
     );
     return;
   }
-  // Closing a Unix socket server also unlinks its path. Remove it here too, in case it did not.
+  // Closing a Unix socket server also unlinks its path.
   listener.server.close();
   try {
     if (isOurs()) unlinkSync(socketPath);
