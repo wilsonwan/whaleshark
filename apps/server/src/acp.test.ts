@@ -2695,6 +2695,7 @@ describe("Grok Build", () => {
     const run = await open("start-auto-late");
     const result = failure(run, "mode");
     await waitForMethod(run, "session/new", result);
+    await vi.waitUntil(() => run.raw.some((line) => line.includes('"currentModeId"')), wait);
     run.clock.jump(ms);
     writeFileSync(join(run.folder, "release-new"), "");
     if (ms === 30000) {

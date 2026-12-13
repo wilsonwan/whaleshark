@@ -43,7 +43,7 @@ test("migration 15 backs up version 14 and starts with an empty usage history", 
       { input: 90 },
       { input: 10 },
     ]);
-    expect(server.stderr()).toContain("an invalid usage model");
+    await server.waitForLog(/an invalid usage model/);
   } finally {
     db.close();
   }

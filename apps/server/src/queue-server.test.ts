@@ -465,7 +465,9 @@ describe("failures, restarts and clients", () => {
     const one = await connect();
     const two = await connect();
     const session = await startSession(one);
+    await one.client.call("sessions.rename", { session, title: "Queue visibility" });
     await send(one, session, "slow");
+    await waitForItem(one, session, (item) => item.kind === "agent", "slow's message");
     await send(one, session, "silent later", "queue");
     const changes = await until(
       async () => queueChanges(two, session),

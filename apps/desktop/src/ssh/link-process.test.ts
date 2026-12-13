@@ -616,10 +616,12 @@ describe("signing in over a saved connection", () => {
         expect(next.id).not.toBe(prompt.id);
         expect(new Set(tokens).size).toBe(2);
       }
-      await until(() => existsSync(join(bin, "answers.jsonl")), "the cancelled helper to exit");
-      expect(readFileSync(join(bin, "answers.jsonl"), "utf8")).toContain(
-        '{"correct":true,"status":1}',
+      const answers = join(bin, "answers.jsonl");
+      await until(
+        () => existsSync(answers) && readFileSync(answers, "utf8").endsWith("\n"),
+        "the cancelled helper's answer",
       );
+      expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
     },
   );
 

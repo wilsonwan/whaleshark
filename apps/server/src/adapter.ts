@@ -294,6 +294,7 @@ export type AdapterEvent =
       type: "item-added";
       key: string;
       content: ReportedContent;
+      outputPending?: boolean;
       replacesSubagent?: string;
       omittedSubagents?: number;
     }
@@ -301,7 +302,13 @@ export type AdapterEvent =
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
    * text appended to it has made, in place of the content's own.
    */
-  | { type: "item-changed"; key: string; content: ReportedContent; keepOutput?: boolean }
+  | {
+      type: "item-changed";
+      key: string;
+      content: ReportedContent;
+      keepOutput?: boolean;
+      outputPending?: boolean;
+    }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
   | ({ type: "turn-ended"; usagePending?: true } & ReportedTurnEnd)

@@ -93,6 +93,17 @@ export class CodexOutput {
     this.#boundary = undefined;
   }
 
+  #hold(event: Item, safe: string, send: Send) {
+    const tool = event.content.tool;
+    if (isFields(tool) && tool.kind === "command") {
+      send({ ...withText(event, safe), outputPending: true });
+      this.#waiting.push({
+        event: { type: "item-changed", key: event.key, content: event.content },
+        safe,
+      });
+    } else this.#waiting.push({ event, safe });
+  }
+
   #complete(event: Item, value: string, send: Send) {
     const previous = this.#boundary;
     const { text, tail, matched } = this.#split(value, previous);
@@ -102,7 +113,7 @@ export class CodexOutput {
       tail &&
       (tail.prefix.length > previous.prefix.length || tail.escape.length > previous.escape.length)
     ) {
-      this.#waiting.push({ event, safe: "" });
+      this.#hold(event, "", send);
       this.#boundary = tail;
       return;
     }
@@ -115,7 +126,7 @@ export class CodexOutput {
       : event;
     if (!tail) return send(final);
     this.#boundary = tail;
-    this.#waiting.push({ event: final, safe: visible });
+    this.#hold(final, visible, send);
   }
 
   report(event: AdapterEvent, send: Send) {
@@ -144,6 +155,14 @@ export class CodexOutput {
       const value = isFields(content.tool) ? content.tool.output : content.text;
       if (typeof value === "string" && value && !content.streaming && content.status !== "running")
         return this.#complete(event, value, send);
+    }
+    if (event.type === "item-added") {
+      for (const pending of this.#waiting) {
+        const item = pending.event;
+        if (item.type !== "item-added" || item.content.kind !== "agent") continue;
+        send({ ...item, content: { ...item.content, streaming: true, text: pending.safe } });
+        pending.event = { type: "item-changed", key: item.key, content: item.content };
+      }
     }
     if (event.type === "turn-ended" || event.type === "exited") {
       this.#flush(send);

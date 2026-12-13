@@ -127,3 +127,53 @@ test("the timeline keeps at most 64 subagents and makes room with a finished one
   expect(history.change("12", content, clock.now())).toBeDefined();
   expect(history.change("0", content, clock.now())).toBeUndefined();
 });
+
+test.each(["added", "changed"])(
+  "a completed command %s with pending output gets one output revision",
+  (phase) => {
+    const { db, timeline, published, stored } = setup();
+    const a = timeline("a");
+    const tool = {
+      kind: "command",
+      command: "two",
+      output: "tw",
+      outputTruncated: false,
+      exitCode: 0,
+    };
+    const done = { kind: "tool", status: "done", duration: 5, tool };
+    const running = {
+      ...done,
+      status: "running",
+      duration: null,
+      tool: { ...tool, exitCode: null, output: null },
+    };
+    if (phase === "added") expect(a.add("two", done, 1, undefined, true)).toBeUndefined();
+    else {
+      expect(a.add("two", running, 1)).toBeUndefined();
+      expect(a.change("two", done, 6, false, true)).toBeUndefined();
+    }
+    a.flushAll();
+    expect(a.change("two", running, 7)).toBeDefined();
+    const revised = { ...done, duration: 90, tool: { ...tool, output: "two", exitCode: 1 } };
+    expect(a.change("two", revised, 91)).toBeUndefined();
+    a.flushAll();
+    const versions = published.flatMap(({ batch }) => batch.versions);
+    expect(versions).toHaveLength(2);
+    expect(stored()).toHaveLength(1);
+    expect(db.prepare("SELECT id, rev, open, body FROM timeline_items").get()).toEqual({
+      id: versions[0]!.id,
+      rev: versions[1]!.rev,
+      open: 0,
+      body: versions[1]!.body,
+    });
+    expect(JSON.parse(versions[0]!.body)).toMatchObject(done);
+    expect(JSON.parse(versions[1]!.body)).toMatchObject({
+      ...done,
+      tool: { ...tool, output: "two" },
+      id: versions[0]!.id,
+      seq: versions[0]!.seq,
+    });
+    expect(versions[1]!.rev).toBeGreaterThan(versions[0]!.rev);
+    expect(a.change("two", revised, 92)).toBeDefined();
+  },
+);
