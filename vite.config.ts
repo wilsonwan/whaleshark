@@ -2,11 +2,9 @@ import { defineConfig } from "vite-plus";
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import {
   assignShards,
-  comparePaths,
   loadDurations,
   normalizeTestPath,
   resolveCiMaxWorkers,
-  resolveWeights,
   testFilePatterns,
 } from "./scripts/test-shards.ts";
 
@@ -26,18 +24,6 @@ class DurationSequencer extends BaseSequencer {
     }
     const assigned = assignShards([...byPath.keys()], loadDurations(), count)[index - 1] ?? [];
     return assigned.flatMap((rel) => byPath.get(rel) ?? []);
-  }
-
-  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const root = this.ctx.config.root;
-    const relBySpec = new Map(files.map((spec) => [spec, normalizeTestPath(spec.moduleId, root)]));
-    const weights = resolveWeights([...relBySpec.values()], loadDurations());
-    return [...files].sort((a, b) => {
-      const relA = relBySpec.get(a)!;
-      const relB = relBySpec.get(b)!;
-      const diff = (weights.get(relB) ?? 0) - (weights.get(relA) ?? 0);
-      return diff !== 0 ? diff : comparePaths(relA, relB);
-    });
   }
 }
 
