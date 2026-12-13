@@ -1,3 +1,4 @@
+import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
 import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
@@ -270,6 +271,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
       </div>
       <SessionLists fallbackFocus={() => search.current} />
+      <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
         <IconButton
           label="Settings"
@@ -336,10 +338,12 @@ function useFocusRescue(
 }
 
 export function Shell({
+  gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
   desktopWindow?: DesktopWindow;
   pages?: DesktopPages;
@@ -461,7 +465,9 @@ export function Shell({
   );
   return (
     <PageProvider desktop={pages} session={shown?.session ?? null}>
-      <WorktreeDialogs view={shown?.session.id}>{layout}</WorktreeDialogs>
+      <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
+        {layout}
+      </WorktreeDialogs>
     </PageProvider>
   );
 }

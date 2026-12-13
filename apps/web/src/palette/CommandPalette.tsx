@@ -1,3 +1,4 @@
+import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
 import { machineDescription } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
@@ -153,10 +154,13 @@ export function CommandPalette() {
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
+  const [download, setDownload] = useState<() => void>();
   const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
+      const action = downloadAction();
+      setDownload(() => action);
       setAvailable(new Set(commands.filter((command) => command.available())));
       setQuery("");
     }
@@ -172,6 +176,8 @@ export function CommandPalette() {
   }
   const canSwitch = useAgentPickerAvailable();
   const matched = commands.filter((command) => {
+    if (palette && command.id === "session.moveToWorktree")
+      return command.available() && commandMatches(command, query);
     const shown =
       palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
     return shown && commandMatches(command, query);
@@ -194,7 +200,10 @@ export function CommandPalette() {
       return;
     }
     if (item.kind === "command") {
-      runFromPalette(item.command);
+      const { command } = item;
+      runFromPalette(
+        command.id === "update.download" && download ? { ...command, run: download } : command,
+      );
     } else {
       const id = item.session.id;
       openSession(source, item.session);

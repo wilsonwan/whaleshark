@@ -25,12 +25,33 @@ export type DictationStatus =
 
 export type DictationEvent = Extract<
   KnownEvent,
-  { name: "dictation.notice" | "dictation.preview" | "dictation.text" | "dictation.ended" }
+  {
+    name:
+      | "dictation.notice"
+      | "dictation.preview"
+      | "dictation.text"
+      | "dictation.revised"
+      | "dictation.ended";
+  }
 >;
 export type DictationListener = (event: DictationEvent) => void;
 
 export type DictationChange = Params<"dictation.configure">;
 export type CloudSettings = NonNullable<MachineDictation["cloud"]>;
+
+export interface WordList {
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => Outcome<Result<"dictation.wordList">> | null;
+  refresh: () => void;
+}
+
+type WordListWrite<
+  M extends
+    | "dictation.addTerm"
+    | "dictation.updateTerm"
+    | "dictation.removeTerm"
+    | "dictation.addHeardAs",
+> = (params: Params<M>) => Promise<Outcome<Result<M>>>;
 
 /** No action changes the state itself: what it does reaches the UI as a new state. */
 export interface DictationSource {
@@ -41,7 +62,15 @@ export interface DictationSource {
   /** The same object until the next change. */
   state: () => DictationStatus;
   subscribe: (listener: () => void) => () => void;
-  begin: (listener: DictationListener) => Promise<Outcome<Result<"dictation.begin">>>;
+  wordList: (project: string | null) => WordList;
+  addTerm: WordListWrite<"dictation.addTerm">;
+  updateTerm: WordListWrite<"dictation.updateTerm">;
+  removeTerm: WordListWrite<"dictation.removeTerm">;
+  addHeardAs: WordListWrite<"dictation.addHeardAs">;
+  begin: (
+    listener: DictationListener,
+    params: Params<"dictation.begin">,
+  ) => Promise<Outcome<Result<"dictation.begin">>>;
   audio: (chunk: Params<"dictation.audio">) => Promise<Outcome<void>>;
   finish: (dictation: string) => Promise<Outcome<void>>;
   cancel: (dictation: string) => Promise<Outcome<void>>;

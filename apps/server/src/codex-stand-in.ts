@@ -1,37 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import { once } from "node:events";
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { setTimeout as sleep } from "node:timers/promises";
-import {
-  deafScripts,
-  finish,
-  loginStatusText,
-  notInitializedText,
-  standInModel,
-  standInScriptName,
-  standInScripts,
-  startModes,
-  standInStderrLine,
-  startupError,
-  threadError,
-  unknownThreadText,
-  type ClientAnswer,
-  type Fields,
-  type StandInPlayer,
-  type StartMode,
-  type ThreadRequest,
+import type {
+  ClientAnswer,
+  Fields,
+  StandInPlayer,
+  StartMode,
+  ThreadRequest,
 } from "./codex-stand-in-scripts.ts";
 
 /**
@@ -45,6 +17,74 @@ const [version = "0.0.0", loginStatus = "0"] = process.argv.slice(
   separator === -1 ? undefined : separator,
 );
 const programArguments = separator === -1 ? [] : process.argv.slice(separator + 1);
+
+if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
+  if (programArguments.length === 1 && programArguments[0] === "--version") {
+    if (version === "hang") {
+      setTimeout(() => process.exit(0), 60_000);
+      await new Promise(() => {});
+    }
+    process.stdout.write(version === "unreadable" ? "codex-cli\n" : `codex-cli ${version}\n`);
+    process.exit(0);
+  }
+
+  if (
+    programArguments.length === 2 &&
+    programArguments[0] === "login" &&
+    programArguments[1] === "status"
+  ) {
+    const statusText = "Logged in using ChatGPT as stand-in-secret@example.com";
+    process.stdout.write(`${statusText}\n`);
+    process.stderr.write(`${statusText}\n`);
+    if (loginStatus === "hang") {
+      setTimeout(() => process.exit(0), 60_000);
+      await new Promise(() => {});
+    }
+    process.exit(Number(loginStatus));
+  }
+}
+
+const [
+  { createHash, randomUUID },
+  { once },
+  {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    readdirSync,
+    statSync,
+    rmSync,
+    writeFileSync,
+  },
+  { homedir },
+  { join },
+  { createInterface },
+  { setTimeout: sleep },
+  {
+    deafScripts,
+    finish,
+    loginStatusText,
+    notInitializedText,
+    standInModel,
+    standInScriptName,
+    standInScripts,
+    startModes,
+    standInStderrLine,
+    startupError,
+    threadError,
+    unknownThreadText,
+  },
+] = await Promise.all([
+  import("node:crypto"),
+  import("node:events"),
+  import("node:fs"),
+  import("node:os"),
+  import("node:path"),
+  import("node:readline"),
+  import("node:timers/promises"),
+  import("./codex-stand-in-scripts.ts"),
+]);
 
 if (programArguments.includes("--version")) {
   if (version === "hang") {

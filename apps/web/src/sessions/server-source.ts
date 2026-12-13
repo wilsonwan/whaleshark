@@ -126,7 +126,11 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
-function sessionOf({ id, data }: SessionEntity, agentName: string, machine: string): Session {
+function sessionOf(
+  { id, data }: Pick<SessionEntity, "id" | "data">,
+  agentName: string,
+  machine: string,
+): Session {
   const fields = {
     id,
     machine,
@@ -1361,6 +1365,22 @@ export function createServerSource(
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
+    moveToWorktree: async (session, branch) => {
+      const machine = state.machine ?? "local";
+      const reply = await ask(
+        "sessions.moveToWorktree",
+        branch ? { session, branch } : { session },
+        { timeoutMs: 600_000 },
+      );
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      const { result } = reply;
+      if (result.session.id !== session) return failed(appFailures.invalid, "invalid");
+      return ok({
+        ...result,
+        session: sessionOf(result.session, nameOf(result.session.data.agent), machine),
+      });
+    },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
     cleanupPlan,
     cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),

@@ -3,24 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const titleAnswers = [
-  "normal",
-  "plain",
-  "retry",
-  "long",
-  "empty",
-  "failure",
-  "hang",
-  "held",
-  "swap",
-  "number",
-  "negation",
-  "added",
-  "reply",
-  "boundary",
-  "overflow",
-] as const;
-export type TitleAnswer = (typeof titleAnswers)[number];
+export { titleAnswers, type TitleAnswer } from "./title-answers.ts";
 
 export async function testTitle(
   answer: string,

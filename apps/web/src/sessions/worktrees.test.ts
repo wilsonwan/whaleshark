@@ -309,3 +309,47 @@ test("sample names use six words, fit forty bytes and distinguish typed names fr
   expect(await start("hi", "main")).toBe("branch_exists");
   expect(await start("hi", "topic")).toBe("topic");
 });
+
+test("a move sends only the opaque id and optional branch, keeps transport failures and never writes the directory", async () => {
+  const id = "/" + "🐋".repeat(199);
+  const { source, fake } = await liveSource({ entities: [sessionEntity(id, 1)] });
+  const before = source.getState();
+  const request = source.moveToWorktree(id);
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.moveToWorktree",
+    options: { timeoutMs: 600000 },
+  });
+  expect(fake.requests[0]?.params).toStrictEqual({ session: id });
+  const reply = {
+    session: sessionEntity(id, 2, { worktree }),
+    moved: { paths: 2, untrackedBytes: 17 },
+    copied,
+    left: { count: 1, paths: ["a"] },
+    submodules: { count: 0, paths: [] },
+  };
+  fake.reply(result(reply));
+  expect(await request).toMatchObject({
+    ok: true,
+    value: { ...reply, session: { id, project: "p1", worktree } },
+  });
+  expect(source.getState()).toBe(before);
+  for (const reason of ["not_connected", "connection_lost", "timeout", "invalid"] as const) {
+    const pending = source.moveToWorktree(id, "topic");
+    expect(fake.requests[0]?.params).toStrictEqual({ session: id, branch: "topic" });
+    fake.reply({ outcome: "failure", reason });
+    expect(await pending).toMatchObject({ ok: false, failure: { code: reason } });
+  }
+  const refused = source.moveToWorktree(id);
+  fake.reply({
+    outcome: "error",
+    code: "session_busy",
+    message: "Another project uses this checkout.",
+  });
+  expect(await refused).toEqual({
+    ok: false,
+    failure: { code: "session_busy", message: "Another project uses this checkout." },
+  });
+  const wrong = source.moveToWorktree(id);
+  fake.reply(result({ ...reply, session: sessionEntity("b", 2) }));
+  expect(await wrong).toMatchObject({ ok: false, failure: { code: "invalid" } });
+});

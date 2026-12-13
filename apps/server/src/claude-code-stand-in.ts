@@ -1,45 +1,18 @@
-import { testTitle, titleAnswers } from "./test-title.ts";
 import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-agent-sdk";
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
-import { once } from "node:events";
-import { MessageChannel } from "node:worker_threads";
-import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { setTimeout as sleep } from "node:timers/promises";
-import {
-  cancelQueuedCapabilities,
-  contextTokensBeforeCompaction,
-  contextWindow,
-  deafScripts,
-  init,
-  plainCapabilities,
-  refusedModel,
-  refusedModelText,
-  standInCommands,
-  standInModels,
-  interruptedResult,
-  lingerScripts,
-  modeErrorText,
-  modeErroringScripts,
-  modeRefusingScripts,
-  standInScriptName,
-  standInScripts,
-  startFoldersFile,
-  scriptsThatWriteInit,
-  scriptsWithoutInit,
-  type StandInAsked,
-  type StandInMessage,
-  type StandInPlayer,
-  type StandInPrompt,
-  type StandInResponse,
-  type StandInStart,
+import type {
+  StandInAsked,
+  StandInMessage,
+  StandInPlayer,
+  StandInPrompt,
+  StandInResponse,
+  StandInStart,
 } from "./claude-code-stand-in-scripts.ts";
+import { titleAnswers } from "./title-answers.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
-const behaviours = [
-  ...titleAnswers.map((answer) => "title-" + answer),
+const titleAnswerSet = new Set<string>(titleAnswers);
+const staticBehaviours = [
   "no-cancel",
   "keeps-queued",
   "no-limits",
@@ -55,6 +28,106 @@ const behaviours = [
   "mcp-needs-auth",
   "mute",
 ];
+const staticBehaviourSet = new Set(staticBehaviours);
+
+function neverSettles(): Promise<never> {
+  return new Promise(() => {});
+}
+
+function answerAuthStatus(authStatus: string): void {
+  if (authStatus === "hang") {
+    setTimeout(() => process.exit(0), 60_000);
+  } else if (authStatus === "signed-out") {
+    process.stdout.write(`${JSON.stringify({ loggedIn: false })}\n`, () => process.exit(1));
+  } else if (authStatus === "unreadable") {
+    process.stdout.write("Claude Code could not say who is signed in\n", () => process.exit(0));
+  } else {
+    const account = {
+      loggedIn: true,
+      email: "stand-in-secret@example.com",
+      orgName: "Stand-in secret org",
+    };
+    process.stdout.write(`${JSON.stringify(account)}\n`, () => process.exit(0));
+  }
+}
+
+if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
+  const [fastVersion = "0.0.0", ...rest] = process.argv.slice(2);
+  let fastAuth: string | undefined;
+  let index = 0;
+  while (index < rest.length) {
+    const flag = rest[index] as string;
+    if (authStatuses.includes(flag)) {
+      fastAuth ??= flag;
+      index++;
+    } else if (
+      staticBehaviourSet.has(flag) ||
+      (flag.startsWith("title-") && titleAnswerSet.has(flag.slice(6)))
+    ) {
+      index++;
+    } else {
+      break;
+    }
+  }
+  const fastArguments = rest.slice(index);
+  if (fastArguments.length === 1 && fastArguments[0] === "--version") {
+    process.stdout.write(`${fastVersion} (Claude Code)\n`);
+    process.exit(0);
+  }
+  if (
+    fastArguments[0] === "auth" &&
+    fastArguments[1] === "status" &&
+    (fastArguments.length === 2 || (fastArguments.length === 3 && fastArguments[2] === "--json"))
+  ) {
+    answerAuthStatus(fastAuth ?? "signed-in");
+    await neverSettles();
+  }
+}
+
+const [
+  { testTitle },
+  { once },
+  { MessageChannel },
+  { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync },
+  { homedir },
+  { join },
+  { createInterface },
+  { setTimeout: sleep },
+  {
+    cancelQueuedCapabilities,
+    contextTokensBeforeCompaction,
+    contextWindow,
+    deafScripts,
+    init,
+    plainCapabilities,
+    refusedModel,
+    refusedModelText,
+    standInCommands,
+    standInModels,
+    interruptedResult,
+    lingerScripts,
+    modeErrorText,
+    modeErroringScripts,
+    modeRefusingScripts,
+    standInScriptName,
+    standInScripts,
+    startFoldersFile,
+    scriptsThatWriteInit,
+    scriptsWithoutInit,
+  },
+] = await Promise.all([
+  import("./test-title.ts"),
+  import("node:events"),
+  import("node:worker_threads"),
+  import("node:fs"),
+  import("node:os"),
+  import("node:path"),
+  import("node:readline"),
+  import("node:timers/promises"),
+  import("./claude-code-stand-in-scripts.ts"),
+]);
+
+const behaviours = [...titleAnswers.map((answer) => "title-" + answer), ...staticBehaviours];
 const [version = "0.0.0", ...afterVersion] = process.argv.slice(2);
 const flags: string[] = [];
 while (
@@ -72,29 +145,8 @@ if (sdkArguments.includes("--version")) {
 }
 
 if (sdkArguments[0] === "auth" && sdkArguments[1] === "status") {
-  answerAuthStatus();
+  answerAuthStatus(authStatus);
   await neverSettles();
-}
-
-function neverSettles(): Promise<never> {
-  return new Promise(() => {});
-}
-
-function answerAuthStatus(): void {
-  if (authStatus === "hang") {
-    setTimeout(() => process.exit(0), 60_000);
-  } else if (authStatus === "signed-out") {
-    process.stdout.write(`${JSON.stringify({ loggedIn: false })}\n`, () => process.exit(1));
-  } else if (authStatus === "unreadable") {
-    process.stdout.write("Claude Code could not say who is signed in\n", () => process.exit(0));
-  } else {
-    const account = {
-      loggedIn: true,
-      email: "stand-in-secret@example.com",
-      orgName: "Stand-in secret org",
-    };
-    process.stdout.write(`${JSON.stringify(account)}\n`, () => process.exit(0));
-  }
 }
 
 /** The Agent SDK writes an option as `--name=value`. */

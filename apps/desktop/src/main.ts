@@ -1,3 +1,9 @@
+import { windowsUpdate } from "./update/windows";
+import { installation } from "./update/installation";
+import { releaseFeed } from "./update/feed";
+import { Updates } from "./update/controller";
+import { UpdateStore } from "./update/store";
+import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
 import { registerPageScheme } from "./page-view";
 import { installPages } from "./pages";
@@ -55,14 +61,6 @@ const platform = platformFor(
 const home = homedir();
 const dataDir = dataDirOrQuit();
 const instance = instanceFor(dataDir, home);
-startInstance(
-  app,
-  instance,
-  () => BrowserWindow.getAllWindows()[0],
-  (code) => process.exit(code),
-  platform,
-);
-if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const log = (line: string) => console.error(line);
 const nextConnection = connectionNumbers();
 function localConnection() {
@@ -76,13 +74,79 @@ function localConnection() {
     nextConnection,
   });
 }
-const connection = platform.localServer ? localConnection() : undefined;
 const carried = platform.localServer
   ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
   : undefined;
 const icon = join(process.resourcesPath, "icon.png");
-if (platform.localServer && app.isPackaged && instance.kind === "default")
-  desktopEntry("refresh", home, process.env, icon);
+const carriedList = () =>
+  carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried);
+const release = carriedList();
+const installed = (list: typeof release) =>
+  installation({
+    packaged: app.isPackaged,
+    smoke,
+    instance: instance.kind,
+    os: process.platform,
+    arch: process.arch,
+    version: app.getVersion(),
+    carried: list,
+    resources: process.resourcesPath,
+    executable: process.execPath,
+    env: process.env,
+  });
+const copy = installed(release);
+const windows =
+  copy?.platform === "windows" && platform.name === "windows"
+    ? windowsUpdate(
+        platform,
+        copy,
+        app.getPath("home"),
+        app.commandLine.getSwitchValue("update-token"),
+        (execPath) => {
+          app.relaunch({ execPath, args: [] });
+          process.exit(0);
+        },
+      )
+    : undefined;
+startInstance(
+  app,
+  instance,
+  () => BrowserWindow.getAllWindows()[0],
+  (code) => process.exit(code),
+  platform,
+);
+if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
+const connection = platform.localServer ? localConnection() : undefined;
+const store = new UpdateStore(app.getPath("userData"));
+const updater =
+  copy &&
+  new Updates({
+    version: copy.version,
+    feed: releaseFeed(copy.version, copy.key, copy.platform),
+    image: copy.image,
+    windows,
+    store,
+    eligible: () => {
+      const current = installed(carriedList());
+      return (
+        current?.platform === copy.platform &&
+        current.key === copy.key &&
+        current.version === copy.version &&
+        current.image?.path === copy.image?.path
+      );
+    },
+    restart: (execPath, token) => {
+      app.relaunch({ execPath, args: token ? ["--update-token=" + token] : [] });
+      app.quit();
+    },
+  });
+const attachUpdates = updater && updateBridge(ipcMain, updater);
+const refresh = () => desktopEntry("refresh", home, process.env, icon);
+if (platform.localServer && app.isPackaged && !smoke && instance.kind === "default") {
+  try {
+    if (!store.read().attempt) refresh();
+  } catch {}
+}
 const install =
   connection &&
   carried &&
@@ -125,7 +189,7 @@ const setup = new Setup({
   env: process.env,
   registry,
   commands: links.commands,
-  release: carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried),
+  release,
   local: carried && install ? { version: carried.version, install } : undefined,
 });
 const helper = platform.sshMultiplexing
@@ -134,6 +198,7 @@ const helper = platform.sshMultiplexing
 const prepared = prompts.listen(links.folder, process.execPath, helper, platform);
 registry.start();
 app.on("will-quit", () => {
+  updater?.stop();
   forwards.close();
   registry.close();
   links.close();
@@ -167,6 +232,7 @@ async function openWindow() {
       app: { version: app.getVersion() },
       carriedServer: carried && { version: carried.version },
       packaged: app.isPackaged,
+      ...(updater && { update: true }),
       platform: platform.name,
       localServer: platform.localServer,
       pairing,
@@ -174,6 +240,7 @@ async function openWindow() {
     }),
   );
   window.on("page-title-updated", (event) => event.preventDefault());
+  attachUpdates?.(window);
   installWindowControls(ipcMain, window);
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),
@@ -242,6 +309,7 @@ async function openWindow() {
     );
     installPermissions(window.webContents, pathToFileURL(file).href);
     await window.loadFile(file);
+    await updater?.loaded(refresh);
   }
 }
 app.whenReady().then(openWindow).catch(fail);

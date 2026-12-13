@@ -51,6 +51,9 @@ export const pullRequestSummarySchema = z.object({
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
+export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
+export const agentAnswerScopeSchema = z.enum(["started", "any"]);
+
 export const settingsEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
@@ -77,7 +80,7 @@ const price = z
   .min(0)
   .max(10_000)
   .refine((n) => Number(n.toFixed(6)) === n);
-const priceRowSchema = z.strictObject({
+export const priceRowSchema = z.strictObject({
   agent: agentIdSchema.nullable(),
   model: modelIdSchema,
   input: price,
@@ -299,6 +302,8 @@ export const entityKinds = {
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
       allowPortForwardStreams: z.boolean().optional(),
+      agentSettingsAccess: agentSettingsAccessSchema.optional(),
+      agentAnswerScope: agentAnswerScopeSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

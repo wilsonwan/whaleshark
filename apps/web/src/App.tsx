@@ -34,6 +34,7 @@ import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
+import { useOverlays } from "./shell/overlays";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -114,9 +115,11 @@ export function App({
   const target = state?.filter ?? "local";
   const open = (view.kind === "session" && splitId(view.id)?.machine) || target;
   const sessionSource = source.forMachine?.(open) ?? source;
-  const settingsSource = source.forMachine?.(target) ?? source;
+  const { wordList } = useOverlays();
+  const settingsTarget = wordList?.machine ?? target;
+  const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
-  const settings = workspace?.tools.get(target) ?? workspace?.fallback;
+  const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
   useRetainHistory(source);
   useEffect(() => keepConversations(source), [source]);
   const part = desktop.server ? desktop.machines : undefined;
@@ -147,6 +150,11 @@ export function App({
                     <TerminalProvider source={active?.terminals ?? terminals}>
                       <Voice source={active?.dictation}>
                         <Shell
+                          gitFor={(machine) =>
+                            workspace
+                              ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                              : git
+                          }
                           directory={source}
                           desktopWindow={desktop.window}
                           pages={desktop.pages}
