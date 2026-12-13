@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { draftFor, isCurrentDraft, newSessionKey } from "../composer/drafts";
 import { showView } from "../history/history";
 import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
@@ -12,10 +12,15 @@ export function useProposal() {
   const source = useSource();
   const prepare = useRead();
   const [problem, setProblem] = useState<string>();
-  const [replace, setReplace] = useState<() => void>();
+  const [replace, showReplace] = useState<() => void>();
+  const confirming = useRef(false);
+  function setReplace(apply?: () => void) {
+    confirming.current = !!apply;
+    showReplace(() => apply);
+  }
   const { machine, project } = view;
   function start() {
-    if (prepare.busy || replace || !current()) return;
+    if (prepare.pending() || confirming.current || !current()) return;
     setProblem(undefined);
     const draft = draftFor(newSessionKey, machine);
     const initial = draft.read();
@@ -46,7 +51,8 @@ export function useProposal() {
           kind: view.tab === "issues" ? "issue" : "pullRequest",
           number: Number(view.item),
         }),
-      ({ text }) => {
+      ({ text: proposal }) => {
+        const text = Array.from(proposal).slice(0, 16_384).join("");
         function apply() {
           if (!current()) return;
           setReplace(undefined);
@@ -59,7 +65,7 @@ export function useProposal() {
         }
         const reason = blocked();
         if (reason) return setProblem(reason);
-        if (draft.occupied || (!source.forMachine && remembered)) setReplace(() => apply);
+        if (draft.occupied || (!source.forMachine && remembered)) setReplace(apply);
         else apply();
       },
     );

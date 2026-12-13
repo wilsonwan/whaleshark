@@ -22,15 +22,23 @@ export type Read =
 export type Request<K extends Read> = Omit<Params<`forge.${K}`>, "target" | "forge">;
 export type Reply<K extends Read> = Result<`forge.${K}`>;
 export type ForgeSource = { [K in Read]: (params: Request<K>) => Promise<Outcome<Reply<K>>> };
+export type RoutedForge = ForgeSource & {
+  current?: () => boolean;
+};
 
 export function routeForge(
   project: string,
   lookup: (machine: string) => ArchivePart | undefined,
-): ForgeSource {
+): RoutedForge {
   const parsed = splitId(project);
   const part = parsed && lookup(parsed.machine);
-  const source = parsed && part?.source.forge(parsed.id);
-  const listed = () => part?.source.getState()?.projects.some((p) => p.id === parsed?.id);
+  const source: ForgeSource | undefined = parsed ? part?.source.forge(parsed.id) : undefined;
+  const member = () =>
+    !!(parsed && part?.source.getState()?.projects.some((p) => p.id === parsed.id));
+  const identity = () => parsed && part?.projectIdentity?.(parsed.id);
+  const original = member() ? identity() : undefined;
+  const listed = () =>
+    member() && (!part?.projectIdentity || (!!original && identity() === original));
   async function read<K extends Read>(key: K, params: Request<K>): Promise<Outcome<Reply<K>>> {
     if (!parsed || !part || !source || lookup(parsed.machine) !== part)
       return failed(missingMachine);
@@ -49,6 +57,7 @@ export function routeForge(
     return { ...row, sessions: row.sessions.map((id) => part!.translate.key(id)) };
   }
   return {
+    current: listed,
     account: (p) => read("account", p),
     issues: (p) => read("issues", p),
     issue: (p) => read("issue", p),

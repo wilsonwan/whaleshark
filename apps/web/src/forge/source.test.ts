@@ -169,3 +169,31 @@ test("the checked bridge accepts a 2 MiB comment page with escaped bodies and a 
   issue.body += "x";
   expect(readOutcome("forge.issue", frame).outcome).toBe("failure");
 });
+
+test.each(["route", "project", "connection"])(
+  "a read is bound to the original %s",
+  async (change) => {
+    const machine = "123456abcdef";
+    const source = createMockSource({ projects: [sampleProject(project)], sessions: [] });
+    const forge = createMockForgeSource(project);
+    source.forge = () => forge;
+    const request = vi.spyOn(forge, "issue");
+    let part = {
+      source,
+      translate: translated(machine),
+      name: "Build",
+      retired: new AbortController().signal,
+      ready: () => true,
+    };
+    const route = routeForge(machine + "/" + project, () => part);
+    const pending = route.issue({ number: 1 });
+    if (change === "route") part = { ...part };
+    if (change === "project") source.remove({ projects: [project] });
+    if (change === "connection") source.getConnection = () => ({ source: "sample" });
+    expect(await pending).toEqual(failed(appFailures.connection_lost));
+    if (change !== "connection") {
+      expect((await route.issue({ number: 1 })).ok).toBe(false);
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  },
+);

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState, useRef } from "react";
 import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
 import { connectionSummary } from "../connection/status";
 import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions/data";
@@ -23,9 +23,15 @@ let nextRoute = 0;
 export function Forge({ view, navigation }: { view: ForgeView; navigation: ForgeNavigation }) {
   const state = useSourceState();
   const visit = viewVisit();
+  const skipFocus = useRef<ForgeView>(undefined);
+  function redirect(next: ForgeView) {
+    if (!document.activeElement?.closest("[data-forge]")) skipFocus.current = next;
+    replaceView(next);
+  }
   useLayoutEffect(() => {
-    if (visit === viewVisit()) forgeFocus()?.focus();
-  }, [visit]);
+    if (visit === viewVisit() && skipFocus.current !== view) forgeFocus()?.focus();
+    skipFocus.current = undefined;
+  }, [visit, view]);
   const source = useSource();
   const connection = useConnection();
   const project = state?.projects.find((p) => p.id === view.project && p.machine === view.machine);
@@ -69,6 +75,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
             text={
               connection.source === "server" &&
               connection.state.state === "connected" &&
+              !connection.tooOld &&
               !connection.live
                 ? "Waiting for the directory"
                 : connectionSummary(connection).text
@@ -80,6 +87,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
           key={visit + "/" + key}
           view={view}
           connection={connection}
+          redirect={redirect}
           navigation={navigation}
         />
       )}
@@ -91,7 +99,9 @@ function Repository({
   view,
   connection,
   navigation,
+  redirect,
 }: {
+  redirect: (next: ForgeView) => void;
   view: ForgeView;
   connection: ConnectionStatus;
   navigation: ForgeNavigation;
@@ -104,6 +114,7 @@ function Repository({
     visit === viewVisit() &&
     currentView(getHistory()) === view &&
     source.getConnection() === connection &&
+    (forge.current?.() ?? true) &&
     (!source.forMachine || source.forMachine(view.machine) === source) &&
     !!source.getState()?.projects.some((p) => p.id === view.project && p.machine === view.machine);
   if (message)
@@ -113,7 +124,7 @@ function Repository({
       </p>
     );
   return (
-    <ForgeContext.Provider value={{ view, current, forge, unavailable }}>
+    <ForgeContext.Provider value={{ view, current, forge, unavailable, redirect }}>
       <Tabs
         aria-label="Forge lists"
         value={view.tab}

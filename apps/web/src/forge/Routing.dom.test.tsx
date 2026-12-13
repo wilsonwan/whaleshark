@@ -1,9 +1,9 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi, afterEach } from "vite-plus/test";
 import { draftFor, newSessionKey } from "../composer/drafts";
-import { currentView, getHistory, goBack, showView } from "../history/history";
+import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMachinesStore } from "../machines/store";
-import { getMemory } from "../new-session/memory";
+import { getMemory, remember, selectTarget } from "../new-session/memory";
 import { mergedSource } from "../sessions/merged-source";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
@@ -80,7 +80,7 @@ async function start() {
   await vi.advanceTimersByTimeAsync(1);
   const app = renderApp({ source: merged.root });
   cleanup.unshift(app.unmount);
-  return { here, there, machines };
+  return { here, there, machines, merged };
 }
 const tick = () => act(() => vi.advanceTimersByTimeAsync(101));
 const region = () => screen.getByRole("region", { name: "Forge" });
@@ -166,4 +166,99 @@ test("a late item reply after Back cannot move focus or navigate", async () => {
   await act(async () => held.resolve(failed("#1 is a pull request.", "not_found")));
   expect(document.activeElement).toBe(field);
   expect(issue()).toBeTruthy();
+});
+
+test("project removal invalidates Replace before the directory frame", async () => {
+  const { there } = await start();
+  await act(async () => openForge("issues"));
+  await click(issue());
+  const draft = draftFor(newSessionKey, forgeId);
+  draft.update({ text: "mine" });
+  await click(startButton());
+  const replace = screen.getByText("Replace");
+  await act(async () => {
+    there.source.remove({ projects: [raw] });
+    fireEvent.click(replace);
+  });
+  expect(draft.read().text).toBe("mine");
+  await tick();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+test.each(["confirmation", "reply"])(
+  "project id reuse in one frame drops the old %s and history",
+  async (mode) => {
+    const { there } = await start();
+    const draft = draftFor(newSessionKey, forgeId);
+    const held = deferred<Outcome<Reply<"startText">>>();
+    if (mode === "reply") vi.spyOn(there.forge, "startText").mockReturnValueOnce(held.promise);
+    else draft.update({ text: "mine" });
+    await act(async () => openForge("issues"));
+    await click(issue());
+    await click(startButton());
+    if (mode === "confirmation") expect(screen.getByRole("dialog")).toBeTruthy();
+    await act(async () => {
+      there.source.remove({ projects: [raw] });
+      there.source.put({ projects: [project(raw, "Replacement")] });
+      held.resolve(ok({ text: "late" }));
+    });
+    expect(draft.read().text).toBe(mode === "reply" ? "" : "mine");
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
+    await act(async () => openForge("issues"));
+    expect(issue()).toBeTruthy();
+  },
+);
+test("an outdated connected server asks for an update without reading", async () => {
+  const { there } = await start();
+  const status = there.source.getConnection();
+  if (status.source !== "server") throw Error();
+  there.source.getConnection = vi.fn().mockReturnValue({ ...status, tooOld: true, live: false });
+  await act(async () => openForge("issues"));
+  expect(region().textContent).toContain("Server needs an update");
+  expect(there.bind).not.toHaveBeenCalled();
+});
+test.each(["local", forgeId])(
+  "an outstanding start on %s blocks preparation for the remote project",
+  async (machine) => {
+    const { there } = await start();
+    const prepare = vi.spyOn(there.forge, "startText");
+    await act(async () => openForge("issues"));
+    await click(issue());
+    act(() => {
+      selectTarget(machine);
+      remember({ starting: true });
+      selectTarget("local");
+    });
+    await click(startButton());
+    expect(prepare).not.toHaveBeenCalled();
+    expect(region().textContent).toContain("outstanding session");
+  },
+);
+test("Forward after reconnect reads a fresh pull summary", async () => {
+  const { there } = await start();
+  const detail = vi.spyOn(there.forge, "pullRequest");
+  await act(async () => openForge());
+  await click(region().querySelector<HTMLElement>('[data-row="100"]')!);
+  expect(detail).not.toHaveBeenCalled();
+  await act(async () => goBack());
+  act(() => there.change(2));
+  await tick();
+  await act(async () => goForward());
+  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
+});
+test("retained forge sources stay invalid after a replacement reaches the directory", async () => {
+  const { there, merged } = await start();
+  const route = () => merged.forMachine(forgeId).forge(whole);
+  const old = route();
+  const read = vi.spyOn(there.forge, "issue");
+  await act(async () => {
+    there.source.remove({ projects: [raw] });
+    there.source.put({ projects: [project(raw, "New")] });
+  });
+  const during = route();
+  await tick();
+  for (const stale of [old, during]) expect((await stale.issue({ number: 1 })).ok).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  expect((await route().issue({ number: 1 })).ok).toBe(true);
 });

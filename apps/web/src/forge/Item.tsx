@@ -1,7 +1,7 @@
 import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
 import { useLayoutEffect, useState } from "react";
 import { githubAddress } from "../git/publish";
-import { showView, replaceView } from "../history/history";
+import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { useConnection } from "../sessions/data";
 import { Button } from "../ui/Button";
@@ -12,7 +12,7 @@ import { date, rowName, Summary } from "./Rows";
 import { useProposal } from "./Start";
 
 export function Item() {
-  const { forge, view } = useForge();
+  const { forge, view, redirect } = useForge();
   const connection = useConnection();
   const held = summaries.get(view);
   const [row, setRow] = useState<Row | ForgeIssue | undefined>(
@@ -33,7 +33,7 @@ export function Item() {
             failure.message !== "#" + number + " is a pull request."
           )
             return false;
-          replaceView({ ...view, tab: "pullRequests" });
+          redirect({ ...view, tab: "pullRequests" });
           return true;
         },
       );
@@ -50,7 +50,10 @@ export function Item() {
   }
   const url = githubAddress(row?.url);
   const issue = row && "subIssueItems" in row ? row : undefined;
-  const refresh = () => read(true);
+  const refresh = () => {
+    summaries.delete(view);
+    read(true);
+  };
   useLayoutEffect(() => {
     if (!row) read();
   }, []);

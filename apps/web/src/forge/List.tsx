@@ -42,7 +42,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   const [fields, setFields] = useState<Fields>(
     () => memory[tab] ?? (tab === "runs" ? {} : { state: "open", sort: "updated" }),
   );
-  const [page, setPage] = useState<Page>();
+  const [page, setPage] = useState<Page & { fields: Fields }>();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -76,7 +76,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           return;
         }
         const next = accumulate(value, previous);
-        setPage(next);
+        setPage({ ...next, fields: values });
         const anchor = restore.current;
         if (
           anchor &&
@@ -97,7 +97,6 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   function change(next: Fields, delay = false) {
     clearTimeout(timer.current);
     load.cancel();
-    setPage(undefined);
     restore.current = undefined;
     anchors.delete(view);
     memory[tab] = next;
@@ -200,8 +199,8 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           {page.capped && (
             <p>Only the first 1,000 results are available. Narrow the search to see others.</p>
           )}
-          {page.next && (
-            <Button disabled={load.busy} onClick={() => fetchPage(fields, page)}>
+          {page.next && page.fields === fields && (
+            <Button disabled={load.busy} onClick={() => fetchPage(page.fields, page)}>
               Load more
             </Button>
           )}

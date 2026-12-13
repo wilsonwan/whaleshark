@@ -63,6 +63,7 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       const projects = new Set(
         state?.projects.filter((p) => !change?.retired?.includes(p.machine)).map((p) => p.id),
       );
+      for (const id of change?.removedProjects ?? []) projects.delete(id);
       forge.prune((id) => projects.has(id));
       dropMissingViews(
         (id) => ids.has(id),

@@ -7,6 +7,7 @@ import type { ForgeView } from "./navigation";
 
 export interface Access {
   view: ForgeView;
+  redirect: (next: ForgeView) => void;
   forge: ForgeSource;
   current: () => boolean;
   unavailable: (message: string) => void;
@@ -17,10 +18,16 @@ export const useForge = () => useContext(ForgeContext)!;
 export function useRead() {
   const { current, forge, unavailable } = useForge();
   const serial = useRef(0);
-  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [busy, showBusy] = useState(false);
+  function setBusy(next: boolean) {
+    pending.current = next;
+    showBusy(next);
+  }
   const [error, setError] = useState<{ message: string; retry: () => void }>();
   useLayoutEffect(
     () => () => {
+      pending.current = false;
       serial.current++;
     },
     [],
@@ -64,6 +71,7 @@ export function useRead() {
   }
   return {
     read,
+    pending: () => pending.current,
     busy,
     cancel,
     status: busy ? (
