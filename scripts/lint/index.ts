@@ -1,3 +1,4 @@
+import realSleep from "./real-sleep.ts";
 import droppedError from "./dropped-error.ts";
 import suppressionreason from "./suppression-reason.ts";
 import { definePlugin } from "vite-plus/lint/plugins";
@@ -6,6 +7,7 @@ export default definePlugin({
   meta: { name: "workspace" },
   rules: {
     "app-boundary": boundary,
+    "real-sleep": realSleep,
     "dropped-error": droppedError,
     "suppression-reason": suppressionreason,
   },
