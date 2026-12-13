@@ -151,6 +151,35 @@ describe.each([antigravity, acpTest])("$name approvals", (hooks) => {
   });
 });
 
+test.each([undefined, {}, { CommandLine: 42 }, { CommandLine: "" }, { CommandLine: "   " }])(
+  "Antigravity cancels a title without a structured command %#",
+  async (rawInput) => {
+    const { requests } = harness(antigravity);
+    expect(
+      await requests.permission(
+        1,
+        ask({ kind: "execute", title: "pwd", rawInput }),
+        false,
+        false,
+        true,
+      ),
+    ).toEqual(cancelled);
+  },
+);
+
+test("generic approvals reject a title with unrelated structured input", async () => {
+  const { requests } = harness(acpTest);
+  expect(
+    await requests.permission(
+      1,
+      ask({ kind: "execute", title: "pwd", rawInput: { other: "pwd" } }),
+      false,
+      false,
+      true,
+    ),
+  ).toEqual(cancelled);
+});
+
 test("command details use the hook and preserve the whole command or cancel", async () => {
   const { requests, update, approval, events } = harness(antigravity);
   update({ kind: "execute", rawInput: { CommandLine: "echo hello" } });

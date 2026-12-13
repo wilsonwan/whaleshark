@@ -89,6 +89,7 @@ function setup(
     offered?: readonly OfferedMode[];
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
+    reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
     onEnvironment?: () => void;
     attachments?: Partial<AttachmentsOptions>;
@@ -122,7 +123,7 @@ function setup(
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
     db,
     directory,
-    adapters: [test.adapter],
+    adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
     limit: options.limit ?? maxSessions,
     projects,
     modes,
@@ -2302,6 +2303,28 @@ describe("a session's mode at start", () => {
       refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "full-access" }))
         .code,
     ).toBe("mode_unavailable");
+  });
+
+  test("saved modes change only as declared by the session adapter", () => {
+    const first = setup();
+    const { id } = first.sessions.start({ project: projectId, agent: "test", mode: "ask" }).session;
+    const plain = setup({ db: first.db });
+    expect(plain.directory.get("session", id)?.data.mode).toBe("ask");
+    expect(plain.items(id)).toEqual([]);
+    const unavailable = setup({
+      db: first.db,
+      offered: [{ mode: "ask", enforcedBy: "agent" }],
+      reopenMode: () => ({ mode: "auto", text: "Use auto." }),
+    });
+    expect(unavailable.directory.get("session", id)?.data.mode).toBe("ask");
+    expect(unavailable.items(id)).toEqual([]);
+    const mapped = setup({
+      db: first.db,
+      offered: [{ mode: "auto", enforcedBy: "agent" }],
+      reopenMode: (mode) => (mode === "ask" ? { mode: "auto", text: "Use auto." } : undefined),
+    });
+    expect(mapped.directory.get("session", id)?.data.mode).toBe("auto");
+    expect(mapped.items(id)).toMatchObject([{ kind: "notice", text: "Use auto." }]);
   });
 
   test("a stored session keeps its mode across a restart, and a mode off the ladder is read as ask", () => {

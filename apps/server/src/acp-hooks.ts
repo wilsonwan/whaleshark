@@ -1,5 +1,5 @@
 import type { FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
-import type { Usage } from "./adapter.ts";
+import type { AgentAdapter, Usage } from "./adapter.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
@@ -85,6 +85,8 @@ export interface AcpHooks {
   readonly titleDelete?: boolean;
   readonly models?: boolean;
   readonly inspectLevels?: boolean;
+  readonly reopenMode?: AgentAdapter["reopenMode"];
+  readonly sessionModelDefaults?: boolean;
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
   readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
   readonly compactCommand?: string;
@@ -115,6 +117,8 @@ export interface AcpHooks {
     metadata(token: string): Record<string, unknown>;
     receipt(update: Readonly<Record<string, unknown>>): string | undefined;
   };
+  readonly commandField?: string;
+  readonly omitInputFields?: readonly string[];
   readonly tool?: AcpToolHook;
   /**
    * The agent's mode selected in full access: the one that asks least while still asking before it

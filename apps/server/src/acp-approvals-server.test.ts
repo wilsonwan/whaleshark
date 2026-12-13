@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Answer, PermissionMode } from "@whaleshark/protocol";
@@ -50,7 +51,11 @@ afterEach(() => {
   expect(readdirSync(home).filter((name) => name !== ".acp-stand-in")).toEqual([]);
 });
 
-async function openSession(mode: PermissionMode = "ask", setup = "acp", hooks = antigravity) {
+async function openSession(
+  mode: PermissionMode = "accept-edits",
+  setup = "acp",
+  hooks = antigravity,
+) {
   const server = await begin(setup);
   const client = await connect();
   const project = await addProject(client);
@@ -79,6 +84,46 @@ function choose(item: RequestItem, allows: boolean): Answer {
   if (!choice) throw new Error("The approval is missing a choice");
   return { kind: "approval", choice: choice.id };
 }
+
+test("a saved ask session reopens in accept-edits with one notice", async () => {
+  const { server, session, client, project } = await openSession();
+  expect(await refusal(startSession(client, antigravity.id, project, "ask"))).toMatchObject({
+    code: "mode_unavailable",
+  });
+  const other = await startSession(client, copilot.id, project, "ask");
+  expect(await turn(client, session, "mode")).toBe("done");
+  await stop(server);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  db.prepare("UPDATE sessions SET mode = 'ask' WHERE id = ?").run(session);
+  db.close();
+  for (let i = 0; i < 2; i++) {
+    const next = await begin();
+    const peer = await connect();
+    expect((await entityData(peer, "session", other)).mode).toBe("ask");
+    expect(known(await timeline(peer, other))).toEqual([]);
+    expect((await entityData(peer, "session", session)).mode).toBe("accept-edits");
+    expect(
+      known(await timeline(peer, session)).filter((item) => item.kind === "notice"),
+    ).toMatchObject([{ text: expect.stringMatching(/ask.*accept-edits/) }]);
+    expect(await turn(peer, session, "mode")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe("default");
+    await stop(next);
+  }
+});
+
+test.each([true, false])("Antigravity command allowed %s", async (allow) => {
+  const { session, server, ask, finish } = await openSession();
+  const [request] = await ask("agy-command");
+  expect(approval(request).subject).toEqual({ kind: "command", command: "cat notes.txt" });
+  const items = await finish(request, choose(request, allow));
+  expect(lastAgentText(items)).toBe(askText(allow ? "allow_once" : "reject_once"));
+  expect(items.find((item) => item.kind === "tool")).toMatchObject({
+    status: allow ? "done" : "declined",
+  });
+  expect(JSON.stringify([items, rawEntries(session), server.stderr()])).not.toMatch(
+    /toolSummary|WaitMsBeforeAsync|summary-canary|987654321|update-canary|123456789/,
+  );
+});
 
 describe("permissions", () => {
   test("the two once choices follow their kinds and denying the command declines its tool", async () => {
@@ -384,7 +429,10 @@ describe("switching permission modes", () => {
   test.each(["acp", "acp-modes-only"])(
     "stored, live, and between-turn switches in %s",
     async (setup) => {
-      const { client, session, items, server, ask, finish } = await openSession("ask", setup);
+      const { client, session, items, server, ask, finish } = await openSession(
+        "accept-edits",
+        setup,
+      );
       const switchTo = (mode: PermissionMode) =>
         client.client.call("sessions.setMode", { session, mode });
       await switchTo("auto");
@@ -393,17 +441,21 @@ describe("switching permission modes", () => {
       expect(lastAgentText(await items())).toBe("auto");
       await switchTo("full-access");
       expect(await turn(client, session, "mode")).toBe("done");
-      expect(lastAgentText(await items())).toBe("accept-edits");
+      expect(lastAgentText(await items())).toBe("default");
+      await switchTo("auto");
       await client.client.call("sessions.send", { session, text: "slow" });
       const messages = async () =>
         (await items()).filter((item) => item.kind === "agent").map(agentText);
       await vi.waitFor(async () => expect((await messages()).at(-1)).toMatch(/^Working/u), {
         timeout: 10_000,
       });
-      await switchTo("ask");
-      await vi.waitFor(async () => expect(await messages()).toContain("default"), {
-        timeout: 10_000,
-      });
+      await switchTo("accept-edits");
+      await vi.waitFor(
+        async () => expect((await messages()).filter((text) => text === "default")).toHaveLength(2),
+        {
+          timeout: 10_000,
+        },
+      );
       await client.client.call("sessions.stop", { session });
       const [pending] = await ask("ask");
       expect(lastAgentText(await finish(pending, choose(pending, true)))).toBe(
@@ -458,7 +510,7 @@ describe("switching permission modes", () => {
       (await peer.client.call("agents.list", {})).agents
         .find((agent) => agent.id === antigravity.id)
         ?.permissionModes?.map((entry) => entry.mode);
-    expect(await modes(client)).toEqual(["ask", "accept-edits", "full-access"]);
+    expect(await modes(client)).toEqual(["accept-edits", "full-access"]);
     expect(await refusal(startSession(client, antigravity.id, project, "auto"))).toMatchObject({
       code: "mode_unavailable",
     });
@@ -466,7 +518,7 @@ describe("switching permission modes", () => {
     expect((await entityData(client, "session", next)).mode).toBe("accept-edits");
     await stop(server);
     await begin();
-    expect(await modes(await connect())).toEqual(["ask", "accept-edits", "auto", "full-access"]);
+    expect(await modes(await connect())).toEqual(["accept-edits", "auto", "full-access"]);
   });
 });
 
@@ -530,7 +582,11 @@ test.each([
 ] as const)(
   "a late mode change closes $name without committing the new mode",
   async (hooks, setup) => {
-    const { client, session, server, items } = await openSession("ask", setup, hooks);
+    const { client, session, server, items } = await openSession(
+      hooks === copilot ? "ask" : "accept-edits",
+      setup,
+      hooks,
+    );
     chooseStartScript("held-switch");
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
@@ -551,7 +607,9 @@ test.each([
     await waitForExit(server, session);
     await waitForState(client, session, "error");
     expect((await items()).at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed" });
-    expect((await entityData(client, "session", session)).mode).toBe("ask");
+    expect((await entityData(client, "session", session)).mode).toBe(
+      hooks === copilot ? "ask" : "accept-edits",
+    );
     expect(await turn(client, session, "mode")).toBe("done");
     expect(lastAgentText(await items())).toBe(hooks === copilot ? agentMode : "default");
   },

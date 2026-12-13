@@ -28,7 +28,7 @@ import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
 import { listAcpModels } from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
-import { AcpModes, offeredModes } from "./acp-modes.ts";
+import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { isObject } from "./acp-updates.ts";
 import { AcpMapping, promptAnswerEnd, toolId } from "./acp-mapping.ts";
@@ -182,6 +182,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     }),
     name,
     permissionModes: offeredModes(hooks),
+    reopenMode: hooks.reopenMode,
     capabilities: {
       models: hooks.models ?? false,
       compact: hooks.compactCommand !== undefined,
@@ -514,6 +515,7 @@ class AcpSession implements AdapterSession {
       this.#link,
       this.#sessionId,
       (answer) =>
+        (!this.#hooks.sessionModelDefaults || currentMode(answer) !== undefined) &&
         !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
         this.#modes.verified,
       () => this.#fail(text),
@@ -576,10 +578,20 @@ class AcpSession implements AdapterSession {
     const link = this.#link;
     if (!link || !this.#sessionId || this.#ended())
       return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
+    const prior = this.#hooks.sessionModelDefaults && this.#models.selection;
     const result = await this.#modes.select(mode, link, this.#sessionId, limit, (answer) =>
       this.#models.observe(answer),
     );
     if (this.#ended()) return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
+    if (
+      prior &&
+      (prior.model !== this.#models.selection?.model ||
+        prior.level !== this.#models.selection?.level)
+    ) {
+      const text = acpTexts.modelRefused(this.#hooks.name);
+      this.#fail(text);
+      return { outcome: "failed", text };
+    }
     if (this.#modes.verified) this.#requests.verified();
     return result;
   }
@@ -733,7 +745,9 @@ class AcpSession implements AdapterSession {
     }
     if (
       this.#hooks.models &&
-      (!fresh || this.#open.model !== null || this.#open.thinkingLevel !== null)
+      ((!fresh && !this.#hooks.sessionModelDefaults) ||
+        this.#open.model !== null ||
+        this.#open.thinkingLevel !== null)
     ) {
       const choice = await this.#change(this.#open.model, this.#open.thinkingLevel);
       if (choice.outcome !== "switched") throw new AcpFailure(choice.text);
@@ -780,6 +794,7 @@ class AcpSession implements AdapterSession {
       },
       pauseOutput: () => this.#agent?.pauseOutput(),
       resumeOutput: () => this.#agent?.resumeOutput(),
+      omitInputFields: this.#hooks.omitInputFields,
       rawLog: (text) => open.rawLog(evidence ? text.replaceAll(evidence.id, "[private]") : text),
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),

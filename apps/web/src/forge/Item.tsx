@@ -1,77 +1,130 @@
-import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
-import { useLayoutEffect, useState } from "react";
+import { verifyItem, type Verify } from "./identity";
+import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
+import { useLayoutEffect, useRef, useState } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
-import { useConnection } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { registerActions, summaries, type Row } from "./navigation";
-import { useForge, useRead } from "./reads";
+import { listFor, registerActions, repositoryKey } from "./navigation";
+import { ForgeContext, useForge, useRead } from "./reads";
 import { date, rowName, Summary } from "./Rows";
 import { useProposal } from "./Start";
+import { Comments, Conversation } from "./Comments";
+import { PullRequest } from "./PullRequest";
+import { Run } from "./Run";
+import type { Reply } from "./source";
 
+type Detail = ForgeIssue | ForgePullRequest | ForgeRun;
 export function Item() {
-  const { forge, view, redirect } = useForge();
-  const connection = useConnection();
-  const held = summaries.get(view);
-  const [row, setRow] = useState<Row | ForgeIssue | undefined>(
-    held?.connection === connection ? held.row : undefined,
-  );
+  const access = useForge();
+  const { forge, view, redirect } = access;
+  const [detail, setDetail] = useState<{
+    row: Detail;
+    revision: number;
+    repository: string;
+    verify: Verify;
+  }>();
+  const expectedRepository = useRef(view.repository);
+  const [job, selectJob] = useState(view.job);
+  const [mismatch, setMismatch] = useState(false);
   const load = useRead();
-  const proposal = useProposal();
+  const proposal = useProposal(
+    detail?.verify,
+    detail && "threads" in detail.row ? detail.row.headCommit : undefined,
+  );
   const number = Number(view.item);
+  const row = detail?.row;
   function read(refresh = false) {
+    if (load.pending()) return;
     const options = refresh ? { refresh: true } : {};
-    if (view.tab === "issues")
-      load.read(
-        () => forge.issue({ number, ...options }),
-        (r) => setRow(r.issue),
-        (failure) => {
-          if (
-            failure.code !== "not_found" ||
-            failure.message !== "#" + number + " is a pull request."
-          )
-            return false;
-          redirect({ ...view, tab: "pullRequests" });
-          return true;
-        },
-      );
-    else if (view.tab === "runs")
-      load.read(
-        () => forge.run({ run: view.item!, ...options }),
-        (r) => setRow(r.run),
-      );
-    else
-      load.read(
-        () => forge.pullRequest({ number, ...options }),
-        (r) => setRow(r.pullRequest),
-      );
+    const pull = view.tab === "pullRequests";
+    load.read<Reply<"issue" | "pullRequest" | "run">>(
+      () =>
+        view.tab === "runs"
+          ? forge.run({ run: view.item!, ...options })
+          : pull
+            ? forge.pullRequest({ number, ...options })
+            : forge.issue({ number, ...options }),
+      (result) => {
+        const next =
+          "run" in result ? result.run : "issue" in result ? result.issue : result.pullRequest;
+        const repository = repositoryKey(result.repository);
+        const expected = expectedRepository.current;
+        const { origin } = view;
+        const matches = "jobs" in next ? next.id === view.item : next.number === number;
+        if (
+          !matches ||
+          (expected && expected !== repository) ||
+          (origin &&
+            !(
+              "sessions" in next &&
+              (next.sessions.includes(origin.session) ||
+                origin.url?.toLowerCase() === `https://github.com/${repository}/pull/${number}`)
+            ))
+        ) {
+          setDetail(undefined);
+          setMismatch(true);
+          return;
+        }
+        expectedRepository.current = repository;
+        setMismatch(false);
+        setDetail({
+          verify: verifyItem(forge, result),
+          row: next,
+          revision: (detail?.revision ?? 0) + 1,
+          repository,
+        });
+      },
+      (failure) => {
+        if (view.origin && failure.code === "not_found") {
+          setDetail(undefined);
+          setMismatch(true);
+          return false;
+        }
+        if (
+          view.redirected ||
+          view.tab === "runs" ||
+          failure.code !== "not_found" ||
+          failure.message !== `#${number} is ${pull ? "an issue" : "a pull request"}.`
+        )
+          return false;
+        redirect({ ...view, tab: pull ? "issues" : "pullRequests", redirected: true });
+        return true;
+      },
+    );
   }
+  const refresh = () => read(true);
   const url = githubAddress(row?.url);
-  const issue = row && "subIssueItems" in row ? row : undefined;
-  const refresh = () => {
-    summaries.delete(view);
-    read(true);
-  };
+  const startable = row && !("jobs" in row);
   useLayoutEffect(() => {
-    if (!row) read();
+    read();
   }, []);
   useLayoutEffect(() =>
     registerActions({
       refresh,
       external: url ? () => window.open(url, "_blank", "noopener,noreferrer") : undefined,
-      start: issue ? proposal.start : undefined,
+      start: startable ? proposal.start : undefined,
+      search:
+        job && row
+          ? () => document.querySelector<HTMLInputElement>("[data-forge-log] input")
+          : undefined,
     }),
   );
   return (
     <>
       <h2 data-focus="" tabIndex={-1} className="text-title font-semibold">
-        {row ? <Revealed controls text={rowName(row)} /> : "Loading…"}
+        {row ? (
+          <Revealed controls text={rowName(row)} />
+        ) : load.busy ? (
+          "Loading…"
+        ) : (
+          "Item unavailable"
+        )}
       </h2>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={refresh}>Refresh</Button>
-        <Button onClick={() => showView({ ...view, item: undefined })}>Show list</Button>
+        <Button onClick={() => showView(listFor(view))}>Show list</Button>
         {url && (
           <a
             className="text-accent underline"
@@ -83,20 +136,49 @@ export function Item() {
             Open on GitHub
           </a>
         )}
-        {issue && proposal.controls}
+        {startable && proposal.controls}
       </div>
       {load.status}
+      {mismatch && (
+        <p role="alert">
+          Could not match this item to its original repository. The link has not changed.
+        </p>
+      )}
       {row && <Summary row={row} />}
-      {issue && <Issue issue={issue} restart={refresh} />}
+      {detail && (
+        <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
+          {"jobs" in detail.row ? (
+            <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
+          ) : (
+            <Conversation
+              key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
+              revision={detail.revision}
+            >
+              {"threads" in detail.row ? (
+                <PullRequest
+                  pull={detail.row}
+                  restart={refresh}
+                  repository={detail.repository}
+                  revision={detail.revision}
+                />
+              ) : (
+                <Issue issue={detail.row} restart={refresh} />
+              )}
+            </Conversation>
+          )}
+        </ForgeContext.Provider>
+      )}
     </>
   );
 }
-
 function Issue({ issue, restart }: { issue: ForgeIssue; restart: () => void }) {
   const { view } = useForge();
   function related(row: ForgeIssue["subIssueItems"][number]) {
     return (
-      <Button key={row.number} onClick={() => showView({ ...view, item: String(row.number) })}>
+      <Button
+        key={row.number}
+        onClick={() => showView({ ...view, redirected: undefined, item: String(row.number) })}
+      >
         <Revealed controls text={"#" + row.number + " " + row.title + " · " + row.state} />
       </Button>
     );
@@ -116,84 +198,5 @@ function Issue({ issue, restart }: { issue: ForgeIssue; restart: () => void }) {
       {issue.subIssuesMore && <p>More sub-issues are available.</p>}
       <Comments issue={issue} restart={restart} />
     </>
-  );
-}
-
-export function appendComments(before: ForgeComment[], page: ForgeIssue["commentPage"]) {
-  const room = 500 - before.length;
-  return {
-    items: before.concat(page.items.slice(0, room)),
-    next: page.next,
-    more: page.items.length > room || !!page.next,
-  };
-}
-function Comments({ issue, restart }: { issue: ForgeIssue; restart: () => void }) {
-  const { forge } = useForge();
-  const [page, setPage] = useState(() => appendComments([], issue.commentPage));
-  const [whole, setWhole] = useState<ForgeComment>();
-  const [selected, setSelected] = useState<string>();
-  const load = useRead();
-  const expand = useRead();
-  useLayoutEffect(() => {
-    load.cancel();
-    expand.cancel();
-    setWhole(undefined);
-    setSelected(undefined);
-    setPage(appendComments([], issue.commentPage));
-  }, [issue]);
-  function more() {
-    load.read(
-      () => forge.comments({ number: issue.number, cursor: page.next! }),
-      (next) => setPage(appendComments(page.items, next)),
-      (failure) => {
-        if (failure.code !== "invalid_params") return false;
-        restart();
-        return true;
-      },
-    );
-  }
-  return (
-    <section aria-label="Comments">
-      {page.items.map((item) => {
-        const comment = whole?.id === item.id ? whole : item;
-        return (
-          <article key={item.id} className="border-t border-line py-3">
-            <p className="text-small text-muted">
-              <Revealed controls text={comment.author?.login ?? "ghost"} /> ·{" "}
-              {date(comment.createdAt)}
-              {comment.fromApp === true && " · Sent from Whaleshark"}
-            </p>
-            <Markdown text={comment.body} reveal />
-            {comment.cut &&
-              (whole === comment ? (
-                <p>This comment is still cut short.</p>
-              ) : (
-                <Button
-                  disabled={selected === item.id && expand.busy}
-                  onClick={() => {
-                    setSelected(item.id);
-                    setWhole(undefined);
-                    expand.read(
-                      () => forge.comment({ id: item.id }),
-                      (r) => setWhole(r.comment),
-                    );
-                  }}
-                >
-                  Show the whole comment
-                </Button>
-              ))}
-            {selected === item.id && expand.status}
-          </article>
-        );
-      })}
-      {page.items.length === 500
-        ? page.more && <p>Showing the first 500 comments.</p>
-        : page.next && (
-            <Button disabled={load.busy} onClick={more}>
-              Load more comments
-            </Button>
-          )}
-      {load.status}
-    </section>
   );
 }

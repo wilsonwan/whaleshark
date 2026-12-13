@@ -1917,6 +1917,14 @@ export class Sessions implements ToolSessions {
   }
 
   #live(record: SessionRecord): Live {
+    const change = this.#adapters.get(record.agent)?.reopenMode?.(record.mode);
+    if (change && this.#options.modes.offers(record.agent, change.mode)) {
+      inTransaction(this.#options.db, () => {
+        this.#store.setMode(record.id, change.mode);
+        this.#recoverNotice(record, change.text, this.#clock.now());
+      });
+      record = { ...record, mode: change.mode, seq: record.seq + 1 };
+    }
     const feed = new TimelineFeed(record.id, this.#options.directory.epoch);
     const secrets = new GivenSecrets();
     const timeline = new Timeline({

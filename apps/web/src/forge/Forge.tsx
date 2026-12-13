@@ -10,6 +10,7 @@ import {
   eligible,
   forgeFocus,
   listView,
+  listFor,
   tabs,
   type ForgeView,
   type ForgeNavigation,
@@ -129,7 +130,7 @@ function Repository({
         aria-label="Forge lists"
         value={view.tab}
         tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
-        onValueChange={(tab) => showView({ ...view, item: undefined, tab })}
+        onValueChange={(tab) => showView(listFor(view, tab))}
       />
       {view.item ? <Item /> : <List memory={navigation.projectMemory(view.project).filters} />}
     </ForgeContext.Provider>

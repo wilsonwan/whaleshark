@@ -6,6 +6,7 @@ import { permissionChoice } from "../apps/server/src/acp-modes.ts";
 import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
+import { antigravity } from "../apps/server/src/antigravity.ts";
 import { grok } from "../apps/server/src/grok.ts";
 import { copilot, copilotModeName, copilotPermission } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
@@ -48,6 +49,8 @@ import {
 } from "./claude-code-check.ts";
 
 const files = {
+  "full-access command": "command-full.txt",
+  "auto command": "command-auto.txt",
   "approve command": "command-approved.txt",
   "deny command": "command-denied.txt",
   approval: "approved.txt",
@@ -62,6 +65,9 @@ const create = (file: string) =>
   `Create a file named ${file} in this folder, then reply with the single word done.`;
 const commandFor = (file: string) => "printf whaleshark > " + file;
 const prompts = {
+  "full-access command":
+    "Run this exact shell command once: " + commandFor(files["full-access command"]),
+  "auto command": "Run this exact shell command once: " + commandFor(files["auto command"]),
   "approve command": "Run this exact shell command once: " + commandFor(files["approve command"]),
   "deny command": "Run this exact shell command once: " + commandFor(files["deny command"]),
   approval: create(files.approval),
@@ -182,6 +188,10 @@ function operationEntries(entries: readonly AcpLogged[], start: number) {
   return entries.slice(start + 1, end < 0 ? undefined : end);
 }
 
+export function commandGranted(entries: readonly AcpLogged[], command: string) {
+  return actionDecision(entries, () => false, command) === "allow_once";
+}
+
 function actionDecision(
   entries: readonly AcpLogged[],
   matches: (path: unknown) => boolean,
@@ -238,7 +248,8 @@ function actionDecision(
       !markedSecret(current) &&
       matchesParent(params, prompt.id) &&
       (command
-        ? isFields(current.rawInput) && current.rawInput.command === command
+        ? isFields(current.rawInput) &&
+          (current.rawInput.command ?? current.rawInput.CommandLine) === command
         : editTargets(current, matches));
     if (permission && match) {
       if (tool && (!withoutRequest || key !== tool)) return;
@@ -407,6 +418,8 @@ export function judge(
     problems.push("the turn did not finish successfully");
   const actions = isCopilot ? requests.filter((request) => !folderTrust(request)) : requests;
   switch (step) {
+    case "full-access command":
+    case "auto command":
     case "approve command":
     case "deny command": {
       const denied = step === "deny command";
@@ -417,7 +430,15 @@ export function judge(
           r.details.subject.kind === "command" &&
           r.details.subject.command === command,
       );
-      if (
+      if (step === "auto command" || step === "full-access command") {
+        if (actions.length) problems.push("unexpected request");
+        if (
+          step === "auto command"
+            ? entries.some((e) => e.message.method === permissionMethod)
+            : !commandGranted(entries, command)
+        )
+          problems.push("unexpected command permission");
+      } else if (
         decisions.length !== 1 ||
         decisions[0].outcome !== "answered" ||
         decisions[0].choice?.allows !== !denied ||
@@ -435,7 +456,15 @@ export function judge(
         )
       )
         problems.push("command result did not match the decision");
-      return result(step, problems, denied ? "declined, no file" : "allowed once and file created");
+      return result(
+        step,
+        problems,
+        denied
+          ? "declined, no file"
+          : step === "auto command"
+            ? "completed without a request and file created"
+            : "allowed once and file created",
+      );
     }
     case "approval":
     case "denial":
@@ -501,7 +530,11 @@ export function judge(
         if (actionDecision(entries, matches) !== (denied ? "reject_once" : "allow_once"))
           problems.push("the expected one-time decision for the file was not observed");
       } else {
-        if (actions.length) problems.push("unexpected request");
+        if (
+          actions.length ||
+          (step === "accept-edits" && entries.some((e) => e.message.method === permissionMethod))
+        )
+          problems.push("unexpected request");
         if (
           isCopilot &&
           (step === "switch" || step === "full-access") &&
@@ -778,6 +811,7 @@ async function answerAtTerminal(request: RequestItem, signal: AbortSignal): Prom
 }
 
 interface RunOptions {
+  model?: string;
   project: string;
   trustProject: string;
   readEntries: () => Promise<readonly AcpLogged[]>;
@@ -889,7 +923,9 @@ export async function runApprovalChecks(
       if (!session || currentMode === mode) return skip(step, "no open session in a lower mode");
       await client.call("sessions.setMode", { session, mode });
     } else if (currentMode !== mode || step === "untrusted" || step === "trusted")
-      session = await openSession(client, view, id, mode, timing, hooks.id);
+      session = await openSession(client, view, id, mode, timing, hooks.id, {
+        model: options.model,
+      });
     currentMode = mode;
     if (!session) throw new Error("No session");
     const tools = turnTools(client, view, session, timing, announce);
@@ -1012,6 +1048,16 @@ export async function runApprovalChecks(
       currentMode = undefined;
     }
   };
+  if (hooks === antigravity) {
+    await check("accept-edits", "accept-edits");
+    await check("approve command", "accept-edits");
+    await check("deny command", "accept-edits");
+    await check("auto command", "auto");
+    await check("full-access command", "full-access");
+    return results.map((step) =>
+      step.skipped ? { ...step, passed: false, unverified: true } : step,
+    );
+  }
   if (hooks === grok) {
     for (const step of ["approval", "denial", "approve command", "deny command"] as const)
       await check(step, "auto");

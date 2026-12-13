@@ -147,12 +147,14 @@ function Loaded({
   status,
   moment,
   agent,
+  session,
 }: {
   store: GitStore;
   snapshot: GitSnapshot;
   status: GitStatus;
   moment: Moment;
   agent: boolean;
+  session: Session;
 }) {
   const { repository } = status;
   useEffect(() => {
@@ -164,6 +166,7 @@ function Loaded({
       <ScrollArea className={snapshot.form ? "flex-1" : "max-h-[70%] shrink-0"}>
         <Header repository={repository} />
         <PullRequestSection
+          session={session}
           store={store}
           snapshot={snapshot}
           repository={repository}
@@ -198,11 +201,13 @@ function Body({
   snapshot,
   connected,
   agent,
+  session,
 }: {
   store: GitStore;
   snapshot: GitSnapshot;
   connected: boolean;
   agent: boolean;
+  session: Session;
 }) {
   const { status } = snapshot;
   const moment: Moment = {
@@ -232,7 +237,14 @@ function Body({
         </div>
       ) : null}
       {shown ? (
-        <Loaded store={store} snapshot={snapshot} status={shown} moment={moment} agent={agent} />
+        <Loaded
+          session={session}
+          store={store}
+          snapshot={snapshot}
+          status={shown}
+          moment={moment}
+          agent={agent}
+        />
       ) : null}
     </>
   );
@@ -271,7 +283,13 @@ export function GitView({ session, branch }: { session: Session; branch?: string
   useEffect(focusPendingRequest);
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-      <Body store={store} snapshot={snapshot} connected={connected} agent={agent} />
+      <Body
+        session={session}
+        store={store}
+        snapshot={snapshot}
+        connected={connected}
+        agent={agent}
+      />
     </div>
   );
 }

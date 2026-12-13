@@ -20,14 +20,23 @@ import {
   turnTools,
 } from "./claude-code-check.ts";
 
-class CheckFailure extends Error {}
+class CheckSkipped extends Error {}
+export class ReportedPiFailure extends Error {}
 
 function check(ok: unknown, message: string): asserts ok {
-  if (!ok) throw new CheckFailure(message);
+  if (!ok) throw new Error(message);
 }
 
-export function piCheckFailure(error: unknown) {
-  return error instanceof CheckFailure ? error.message : "The Pi tools check could not finish.";
+export function piCheckFailure(error: unknown, log: PiCheckLog) {
+  let text = error instanceof Error ? error.message : String(error);
+  let clean = "";
+  for (let index = log.match(text); index >= 0; index = log.match(text)) {
+    clean += text.slice(0, index) + "[hidden]";
+    text = text.slice(index + 43);
+  }
+  clean += text;
+  if (log.dummy) clean = clean.replaceAll(log.dummy, "[hidden]");
+  return clean.replace(/\p{Cc}/gu, " ").slice(0, 200);
 }
 
 async function read(path: string, limit = 1024 * 1024) {
@@ -123,7 +132,7 @@ export class PiCheckLog extends ServerLog {
       this.match(label) < 0 && !label.includes(this.dummy || "\0")
         ? label.slice(0, 100).replace(/\p{Cc}/gu, " ")
         : "[hidden]";
-    throw new CheckFailure("Issued tool token in " + safe(name) + ", field " + safe(field) + ".");
+    throw new Error("Issued tool token in " + safe(name) + ", field " + safe(field) + ".");
   }
 
   get count() {
@@ -166,8 +175,13 @@ async function files(root: string) {
   return paths;
 }
 
-export async function checkPiProcesses(data: string, log: PiCheckLog, procRoot = "/proc") {
-  check(log.count >= 2, "Missing issued token hashes for the two sessions.");
+export async function checkPiProcesses(
+  data: string,
+  log: PiCheckLog,
+  procRoot = "/proc",
+  expected = 2,
+) {
+  check(log.count >= expected, "Missing issued token hashes for the sessions.");
   let count = 0;
   for (const path of await files(join(data, agentRecordsFolder))) {
     const record: unknown = JSON.parse((await read(path, 4096)).toString());
@@ -190,7 +204,7 @@ export async function checkPiProcesses(data: string, log: PiCheckLog, procRoot =
     }
     count++;
   }
-  check(count >= 2, "Could not inspect both session processes.");
+  check(count >= expected, "Could not inspect all session processes.");
 }
 
 export async function dummyValue(signal: AbortSignal) {
@@ -235,136 +249,208 @@ export async function exercisePiTools(
     ask: (signal: AbortSignal) => Promise<string>;
   },
 ) {
-  const pi = (await client.call("agents.list", {})).agents.find((agent) => agent.id === "pi");
-  const version = pi?.version && parseVersion(pi.version);
-  check(
-    pi?.state === "ready" && version && compareVersions(version, minimumVersions.pi) >= 0,
-    `Skipped the tools check. Pi is ${pi?.state ?? "missing"} or unsupported.`,
-  );
   const settings = join(folder, "settings.json");
   const mcp = join(folder, "mcp.json");
-  const before = await config(settings);
-  const servers = await config(mcp);
-  const configured = servers.data.mcpServers;
-  check(
-    !isFields(configured) || !Object.hasOwn(configured, "whaleshark"),
-    "A configured whaleshark server takes precedence. Skipped the tools check.",
-  );
-  check(
-    !Array.isArray(before.data.extensions) || !before.data.extensions.includes("-builtin:mcp"),
-    "Built-in MCP is disabled. Skipped the tools check.",
-  );
-  const own = isFields(configured)
-    ? Object.entries(configured).filter(
-        ([, value]) => isFields(value) && value.enabled !== false && value.exposure === "direct",
-      )
-    : [];
   const path = join(root, "tools");
   await mkdir(path);
-  const { project } = await client.call("projects.add", { path });
-  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const start = () => openSession(client, view, project.id, "full-access", defaultTiming, "pi");
-  const session = await start();
-  const tools = turnTools(client, view, session, defaultTiming, undefined);
-  const shown = await tools.observed(
-    "message",
-    "Show the text tools check using Whaleshark show_message. Then list the names of other visible MCP tools without calling them.",
-  );
-  check(
-    "items" in shown &&
-      shown.state === "done" &&
-      called(shown.items, "show_message") &&
-      shown.items.some((item) => item.kind === "notice" && item.text === "tools check"),
-    "No tools check notice. Check for a collision, disabled or replaced MCP, or a connection failure.",
-  );
-  out("Passed mcp__whaleshark__show_message");
-  for (const [name] of own)
-    check(
-      shown.items.some(
-        (item) => item.kind === "agent" && item.text.includes("mcp__" + name + "__"),
-      ),
-      "A configured direct MCP server was not visible.",
-    );
-  out(
-    own.length
-      ? "Pi reported tools from the configured direct servers."
-      : "No configured direct servers to check. Verify deferred or hidden servers in Pi.",
-  );
-  const { since, seq } = await tools.begin(
-    "secret",
-    "Find ask_for_secret through Whaleshark find_tools. Call it with label check for a dummy value. Reply with only its length as digits. Never repeat the value.",
-  );
-  const items = () => view.itemsAfter(since);
-  const request = () => items().find((i) => i.kind === "request" && i.outcome === "open");
-  const settled = tools.settledAfter(seq);
-  await view.waitFor("check", defaultTiming.turnMs, () => !!request() || settled());
-  const pending = request();
-  check(
-    pending?.kind === "request" &&
-      pending.details.kind === "secret" &&
-      pending.details.label === "check",
-    "Expected a secret request labelled check.",
-  );
-  const value = await ask(AbortSignal.timeout(defaultTiming.turnMs));
-  check(/^[A-Za-z0-9]{12,64}$/u.test(value), "Invalid dummy value.");
-  log.dummy = value;
-  await client.call("sessions.answer", {
-    session,
-    request: pending.request,
-    answer: { kind: "secret", value },
-  });
-  await view.waitFor("length", defaultTiming.turnMs, settled);
-  check(
-    view.state === "done" &&
-      called(items(), "find_tools") &&
-      called(items(), "ask_for_secret") &&
-      items()
-        .filter((i) => i.kind === "agent")
-        .at(-1)
-        ?.text.trim() === String(value.length),
-    "Expected both tools and just the length.",
-  );
-  out("Passed mcp__whaleshark__find_tools and mcp__whaleshark__ask_for_secret");
-  const next = await start();
-  const reply = "Reply with the single word ok";
-  const deadline = Date.now() + 120000;
-  const result = await turnTools(client, view, next, defaultTiming, undefined).observed(
+  const prompts = [
+    "Pi setup",
+    "show_message",
+    "configured tools",
+    "find_tools and ask_for_secret",
+    "title reply",
     "title",
-    reply,
-  );
-  check(
-    "items" in result &&
-      result.state === "done" &&
-      result.items.some((i) => i.kind === "agent" && i.text.trim().toLowerCase() === "ok"),
-    "Expected ok.",
-  );
-  await view.waitFor("title", Math.max(0, deadline - Date.now()), () => {
-    const title = view.session?.data.title;
-    return (
-      !!title &&
-      title !== reply &&
-      title.trim().split(/\s+/u).length >= 2 &&
-      Array.from(title).length <= 100
+  ];
+  let failure = "";
+  let sessions = 0;
+  let baseline: { settings: Buffer; mcp: Buffer } | undefined;
+  try {
+    const before = await config(settings);
+    const servers = await config(mcp);
+    baseline = { settings: before.bytes, mcp: servers.bytes };
+    const configured = servers.data.mcpServers;
+    if (isFields(configured) && Object.hasOwn(configured, "whaleshark"))
+      throw new CheckSkipped(
+        "A configured whaleshark server takes precedence. Skipped the tools check.",
+      );
+    if (Array.isArray(before.data.extensions) && before.data.extensions.includes("-builtin:mcp"))
+      throw new CheckSkipped("Built-in MCP is disabled. Skipped the tools check.");
+    const own = isFields(configured)
+      ? Object.entries(configured).filter(
+          ([, value]) => isFields(value) && value.enabled !== false && value.exposure === "direct",
+        )
+      : [];
+    const pi = (await client.call("agents.list", {})).agents.find((agent) => agent.id === "pi");
+    const version = pi?.version && parseVersion(pi.version);
+    if (pi?.state !== "ready" || !version || compareVersions(version, minimumVersions.pi) < 0)
+      throw new CheckSkipped(
+        `Skipped the tools check. Pi is ${pi?.state ?? "missing"} or unsupported.`,
+      );
+    prompts.shift();
+    const { project } = await client.call("projects.add", { path });
+    await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+    const start = () => openSession(client, view, project.id, "full-access", defaultTiming, "pi");
+    const session = await start();
+    sessions++;
+    const tools = turnTools(client, view, session, defaultTiming, undefined);
+    const shown = await tools.observed(
+      "message",
+      "Show the text tools check using Whaleshark show_message. Then list the names of other visible MCP tools without calling them.",
     );
-  });
-  check(Date.now() <= deadline, "The title arrived late.");
-  await checkPiProcesses(data, log);
-  out("Passed title and session process checks");
-  return async () => {
-    const history = await files(store);
-    check(history.length === 2, "Expected one Pi file per conversation and none for titles.");
-    for (const file of [...history, ...(await files(data)), ...(await files(path))]) {
-      const bytes = await read(file, 32 * 1024 * 1024);
-      if (bytes.subarray(0, 16).toString() === "SQLite format 3\0") inspectDatabase(file, log);
-      log.inspect(file, bytes.toString("utf8"));
-      check(history.includes(file) || !bytes.includes(value), "Dummy value in Whaleshark storage.");
-    }
-    check(!log.leaked, "Issued tool token or dummy value in server output.");
+    if ("failure" in shown) throw new Error(shown.failure.reason);
     check(
-      before.bytes.equals((await config(settings)).bytes) &&
-        servers.bytes.equals((await config(mcp)).bytes),
-      "Pi settings or MCP configuration changed.",
+      shown.state === "done" &&
+        called(shown.items, "show_message") &&
+        shown.items.some((item) => item.kind === "notice" && item.text === "tools check"),
+      "No tools check notice. Check for a collision, disabled or replaced MCP, or a connection failure.",
     );
-    out("Passed session count, storage, logs and configuration checks");
+    out("Passed mcp__whaleshark__show_message");
+    prompts.shift();
+    for (const [name] of own)
+      check(
+        shown.items.some(
+          (item) => item.kind === "agent" && item.text.includes("mcp__" + name + "__"),
+        ),
+        "A configured direct MCP server was not visible.",
+      );
+    out(
+      own.length
+        ? "Pi reported tools from the configured direct servers."
+        : "No configured direct servers to check. Verify deferred or hidden servers in Pi.",
+    );
+    prompts.shift();
+    const { since, seq } = await tools.begin(
+      "secret",
+      "Find ask_for_secret through Whaleshark find_tools. Call it with label check for a dummy value. Reply with only its length as digits. Never repeat the value.",
+    );
+    const items = () => view.itemsAfter(since);
+    const request = () => items().find((i) => i.kind === "request" && i.outcome === "open");
+    const settled = tools.settledAfter(seq);
+    await view.waitFor("check", defaultTiming.turnMs, () => !!request() || settled());
+    const pending = request();
+    check(
+      pending?.kind === "request" &&
+        pending.details.kind === "secret" &&
+        pending.details.label === "check",
+      "Expected a secret request labelled check.",
+    );
+    const value = await ask(AbortSignal.timeout(defaultTiming.turnMs));
+    check(/^[A-Za-z0-9]{12,64}$/u.test(value), "Invalid dummy value.");
+    log.dummy = value;
+    await client.call("sessions.answer", {
+      session,
+      request: pending.request,
+      answer: { kind: "secret", value },
+    });
+    await view.waitFor("length", defaultTiming.turnMs, settled);
+    check(
+      view.state === "done" &&
+        called(items(), "find_tools") &&
+        called(items(), "ask_for_secret") &&
+        items()
+          .filter((i) => i.kind === "agent")
+          .at(-1)
+          ?.text.trim() === String(value.length),
+      "Expected both tools and just the length.",
+    );
+    out("Passed mcp__whaleshark__find_tools and mcp__whaleshark__ask_for_secret");
+    prompts.shift();
+    const next = await start();
+    sessions++;
+    const reply = "Reply with the single word ok";
+    const deadline = Date.now() + 120000;
+    const result = await turnTools(client, view, next, defaultTiming, undefined).observed(
+      "title",
+      reply,
+    );
+    if ("failure" in result) throw new Error(result.failure.reason);
+    check(
+      result.state === "done" &&
+        result.items.some((i) => i.kind === "agent" && i.text.trim().toLowerCase() === "ok"),
+      "Expected ok.",
+    );
+    out("Passed title reply");
+    prompts.shift();
+    const remaining = Math.max(0, deadline - Date.now());
+    let arrived = true;
+    try {
+      await view.waitFor("title", remaining, () => {
+        const title = view.session?.data.title;
+        return (
+          !!title &&
+          title !== reply &&
+          title.trim().split(/\s+/u).length >= 2 &&
+          Array.from(title).length <= 100
+        );
+      });
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        error.message !== `timed out after ${remaining / 1000} seconds waiting for title`
+      )
+        throw error;
+      arrived = false;
+    }
+    out(
+      arrived && Date.now() <= deadline
+        ? "Passed title"
+        : "Title unverified: no title within the wait",
+    );
+  } catch (error) {
+    if (error instanceof CheckSkipped) throw error;
+    failure = (prompts.shift() + ": " + piCheckFailure(error, log)).slice(0, 195);
+    out("FAIL " + failure);
+    for (const pending of prompts) out((pending + " unverified: " + failure).slice(0, 200));
+  }
+  async function compare(name: string, run: () => Promise<void> | void) {
+    try {
+      await run();
+      out("Passed " + name);
+    } catch (error) {
+      const reason = (name + ": " + piCheckFailure(error, log)).slice(0, 195);
+      failure ||= reason;
+      out("FAIL " + reason);
+    }
+  }
+  if (sessions)
+    await compare("session processes", () => checkPiProcesses(data, log, "/proc", sessions));
+  else out(("Session processes unverified: " + failure).slice(0, 200));
+  const earlierFailure = failure;
+  return async () => {
+    failure = earlierFailure;
+    await compare("storage", async () => {
+      const history = sessions ? await files(store) : [];
+      if (sessions)
+        await compare("session count", () =>
+          check(
+            history.length === sessions,
+            "Expected one Pi file per conversation and none for titles.",
+          ),
+        );
+      else out(("Session count unverified: " + failure).slice(0, 200));
+      for (const file of [...history, ...(await files(data)), ...(await files(path))]) {
+        const bytes = await read(file, 32 * 1024 * 1024);
+        if (bytes.subarray(0, 16).toString() === "SQLite format 3\0") inspectDatabase(file, log);
+        log.inspect(file, bytes.toString("utf8"));
+        check(
+          history.includes(file) || !log.dummy || !bytes.includes(log.dummy),
+          "Dummy value in Whaleshark storage.",
+        );
+      }
+    });
+    await compare("logs", () =>
+      check(!log.leaked, "Issued tool token or dummy value in server output."),
+    );
+    const original = baseline;
+    if (!original) out(("Configuration unverified: " + failure).slice(0, 200));
+    else
+      await compare("configuration", async () => {
+        check(
+          original.settings.equals((await config(settings)).bytes) &&
+            original.mcp.equals((await config(mcp)).bytes),
+          "Pi settings or MCP configuration changed.",
+        );
+      });
+    if (failure) throw new ReportedPiFailure(failure);
   };
 }

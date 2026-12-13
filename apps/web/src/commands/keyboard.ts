@@ -16,6 +16,9 @@ export function handleShortcut(event: KeyboardEvent) {
     command.id.startsWith("forge.") &&
     (!(event.target instanceof HTMLElement) ||
       !event.target.closest("[data-forge]") ||
+      (command.id === "forge.search" &&
+        document.querySelector("[data-forge-log]") &&
+        !event.target.closest("[data-forge-log]")) ||
       !command.available() ||
       document.querySelector('[role="dialog"]:not([data-ending-style])'))
   )

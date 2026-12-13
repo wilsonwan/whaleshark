@@ -84,3 +84,25 @@ describe("history of views", () => {
     expect(withoutMissing(history, () => true)).toBe(history);
   });
 });
+test("forge history distinguishes the requested job, repository, originating session and URL", () => {
+  const run = {
+    kind: "forge",
+    machine: "local",
+    project: "p",
+    tab: "runs",
+    item: "9",
+    job: "2",
+    repository: "a/b",
+  } as const;
+  const pull = {
+    ...run,
+    tab: "pullRequests",
+    job: undefined,
+    origin: { session: "s", url: "https://github.com/a/b/pull/9" },
+  } as const;
+  for (const change of [{ job: "3" }, { repository: "b/a" }])
+    expect(through(run, { ...run, ...change }).index).toBe(2);
+  for (const change of [{ session: "other" }, { url: null }])
+    expect(through(pull, { ...pull, origin: { ...pull.origin, ...change } }).index).toBe(2);
+  expect(through(pull, { ...pull, origin: { ...pull.origin } }).index).toBe(1);
+});

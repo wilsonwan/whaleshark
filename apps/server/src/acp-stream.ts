@@ -52,6 +52,7 @@ type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
   token?: string;
+  omitInputFields?: readonly string[];
   onNotification?: (method: string, params: unknown, early: boolean) => boolean;
   onPromptWritten?: () => void;
   onInvalidLine?: () => void;
@@ -501,6 +502,18 @@ export class AcpLink {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
+      const omit = this.#options.omitInputFields;
+      if (omit && isRecord(parsed) && isRecord(parsed.params)) {
+        const call =
+          parsed.method === "session/request_permission"
+            ? parsed.params.toolCall
+            : parsed.params.update;
+        const input = isRecord(call) ? call.rawInput : undefined;
+        if (isRecord(input) && omit.some((key) => key in input)) {
+          for (const key of omit) delete input[key];
+          line = JSON.stringify(parsed);
+        }
+      }
       if (this.#output) {
         parsed = this.#output.incoming(parsed);
         if (parsed === undefined) {

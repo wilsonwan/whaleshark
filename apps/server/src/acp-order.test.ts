@@ -83,8 +83,8 @@ function lateWritingProcess(options: AgentProcessOptions, between: (id: number) 
     "session/new": () => ({
       sessionId: "a1",
       modes: {
-        currentModeId: "accept-edits",
-        availableModes: [{ id: "accept-edits", name: "Accept edits" }],
+        currentModeId: "default",
+        availableModes: [{ id: "default", name: "Default" }],
       },
     }),
   };
@@ -121,8 +121,8 @@ function answeringProcess(options: AgentProcessOptions) {
     "session/new": {
       sessionId: "a1",
       modes: {
-        currentModeId: "accept-edits",
-        availableModes: [{ id: "accept-edits", name: "Accept edits" }],
+        currentModeId: "default",
+        availableModes: [{ id: "default", name: "Default" }],
       },
     },
   };
@@ -324,7 +324,7 @@ const grant = (id: string, params: object = {}) =>
     method: "session/request_permission",
     params: {
       sessionId: "a1",
-      toolCall: { toolCallId: "tool", kind: "execute", title: "ls" },
+      toolCall: { toolCallId: "tool", kind: "execute", title: "ls", rawInput: { command: "ls" } },
       options: [
         { kind: "allow_once", name: "Allow", optionId: "yes" },
         { kind: "reject_once", name: "Deny", optionId: "no" },
@@ -348,11 +348,18 @@ const refused = (id: number) =>
   line({ id, error: { code: -32602, message: "Refused " + "x".repeat(1200) } });
 type Message = { method: string; id: number; params: Record<string, unknown>; result?: unknown };
 
+const switchHooks: AcpHooks = {
+  ...acpTest,
+  modes: { ask: "default", auto: "auto", "full-access": "app" },
+  fullAccessBase: "accept-edits",
+  modeAllowed: antigravity.modeAllowed,
+};
+
 async function peer(
   initial: object,
   reply: (message: Message) => string,
   method = "session/new",
-  hooks = antigravity,
+  hooks = switchHooks,
   initializeMeta?: object,
   promptWrite?: (written: AgentWriteCallback, options: AgentProcessOptions, text: string) => void,
 ) {
@@ -404,7 +411,7 @@ describe.each(["session/new", "session/resume", "session/load"])(
       ["missing base", modeState("default"), { ...antigravity, fullAccessBase: "missing" }],
       ["contradiction", { ...config("default"), ...modeState("accept-edits") }, antigravity],
       ["plan without a base", modeState("plan"), acpTest],
-      ["wrong config response", config("default"), antigravity],
+      ["wrong config response", config("default"), switchHooks],
     ] as const)("%s prevents input and grants", async (_, initial, hooks) => {
       const run = await peer(
         initial,
@@ -653,9 +660,10 @@ test("agent-enforced full access still sends a permission to the person", async 
 });
 
 test.each([
-  ["full-access", "accept-edits", "enableTerminalSandbox", true],
-  ["ask", "default", "toolPermission", "always-proceed"],
-  ["accept-edits", "accept-edits", "toolPermission", "proceed-in-sandbox"],
+  ["full-access", "default", "enableTerminalSandbox", true],
+  ["accept-edits", "default", "toolPermission", "always-proceed"],
+  ["accept-edits", "default", "toolPermission", "strict"],
+  ["accept-edits", "default", "toolPermission", "proceed-in-sandbox"],
   ["auto", "auto", "toolPermission", "strict"],
 ] as const)(
   "a reported policy incompatible with %s blocks launch",
@@ -663,6 +671,8 @@ test.each([
     const run = await peer(
       { configOptions: [...config(target).configOptions, { id, currentValue }] },
       () => "",
+      "session/new",
+      antigravity,
     );
     expect(await run.session.setMode(mode)).toEqual({ outcome: "switched" });
     await expect(run.session.startTurn("never", [])).rejects.toThrow();
@@ -1644,7 +1654,7 @@ test.each([sandboxHooks, antigravity])(
   "$name checks whether a child needs its own evidence",
   async (hooks) => {
     const run = await peer(
-      hooks === sandboxHooks ? ordinary() : modeState("accept-edits"),
+      hooks === sandboxHooks ? ordinary() : modeState("default"),
       () => "",
       "session/new",
       hooks,

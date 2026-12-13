@@ -16,6 +16,10 @@ export type ForgeView = {
   machine: string;
   tab: Tab;
   item?: string;
+  job?: string;
+  repository?: string;
+  origin?: { session: string; url: string | null };
+  redirected?: boolean;
 };
 export type Fields = Record<string, string>;
 export const rowId = (row: Row) => ("id" in row ? row.id : String(row.number));
@@ -53,7 +57,7 @@ export function createForgeNavigation(directory: SessionSource) {
     open(tab: Tab = "pullRequests") {
       const active = currentView(getHistory());
       if (active.kind === "forge" && active.project) {
-        showView({ ...active, tab, item: undefined });
+        showView(listFor(active, tab));
         return;
       }
       const options = eligible(directory.getState());
@@ -91,7 +95,9 @@ export const forgeActions = () => actions;
 export const forgeFocus = () => document.querySelector<HTMLElement>("[data-forge] [data-focus]");
 
 export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
-export const summaries = new WeakMap<
-  ForgeView,
-  { row: Row; connection: import("../sessions/data").ConnectionStatus }
->();
+export function listFor({ machine, project, tab }: ForgeView, selected = tab): ForgeView {
+  return { kind: "forge", machine, project, tab: selected };
+}
+export function repositoryKey({ owner, name }: { owner: string; name: string }) {
+  return (owner + "/" + name).toLowerCase();
+}

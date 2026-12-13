@@ -297,7 +297,14 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
         agent: copilot ? "copilot" : agent,
         usage: true,
         root: home,
-        env: { HOME: home, PATH: home, SHELL: shell, TMPDIR: home, STAND_IN_USAGE: "1" },
+        env: {
+          HOME: home,
+          PATH: home,
+          SHELL: shell,
+          TMPDIR: home,
+          STAND_IN_USAGE: "1",
+          ...(copilot && { CHECK_MODEL: "not-a-model" }),
+        },
         out: (line) => lines.push(line),
       });
       expect(code, lines.join("\n")).toBe(0);
@@ -311,6 +318,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       }
       if (copilot) expect(lines).toContain("Session 1 model: one");
       expect(lines.join("\n")).toContain("pass  Session and model reports");
+      if (copilot) expect(lines[0]).toContain("CHECK_MODEL is not applicable");
       expect(shown).toHaveLength(copilot ? 2 : 0);
       const texts = [...shown, ...lines];
       expect(texts.every((text) => text.length <= 600)).toBe(true);
