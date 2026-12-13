@@ -38,13 +38,20 @@ export class ContextReader {
     if (!this.#options.alive()) return;
     this.#running = true;
     const call = this.#options.read();
-    void this.#read(call).finally(async () => {
+    void this.#run(call);
+  }
+
+  async #run(call: Promise<ContextUsage>) {
+    try {
+      await this.#read(call);
+    } finally {
       await call.catch(() => {});
       this.#running = false;
-      if (!this.#again) return;
-      this.#again = false;
-      this.ask();
-    });
+      if (this.#again) {
+        this.#again = false;
+        this.ask();
+      }
+    }
   }
 
   async #read(call: Promise<ContextUsage>): Promise<void> {

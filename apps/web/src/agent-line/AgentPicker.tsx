@@ -241,7 +241,12 @@ export function AgentPicker({ session }: { session: Session }) {
             <Button ref={cancel} disabled={pending} onClick={() => setChoice(undefined)}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={disabled} aria-busy={pending} onClick={submit}>
+            <Button
+              variant="primary"
+              disabled={disabled}
+              aria-busy={pending}
+              onClick={() => void submit()}
+            >
               Switch
             </Button>
           </>

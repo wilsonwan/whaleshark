@@ -55,6 +55,11 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     return points.length <= 300 ? text : points.slice(0, 299).join("") + "…";
   }
   switch (item.kind) {
+    case "compaction":
+    case "page":
+    case "thinking":
+    case "unknown":
+      return;
     case "user":
       return quoted([
         "Message",
@@ -77,6 +82,8 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
       return quoted(["Switch", short(item.from.name), short(item.to.name)]);
     case "request": {
       switch (item.details.kind) {
+        case "secret":
+          return;
         case "approval":
           return quoted(["Approval", item.outcome, item.choice?.allows ?? null]);
         case "trust":

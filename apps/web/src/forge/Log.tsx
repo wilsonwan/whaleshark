@@ -126,6 +126,14 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     );
   }
   const start = Math.max(0, top - visible);
+  async function copyLines() {
+    try {
+      await navigator.clipboard.writeText(lines.map((l) => l.text).join("\n"));
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  }
   return (
     <section
       data-forge-log=""
@@ -178,18 +186,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
                   Load later
                 </Button>
               )}
-              <Button
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(lines.map((l) => l.text).join("\n"));
-                    setCopyError(false);
-                  } catch {
-                    setCopyError(true);
-                  }
-                }}
-              >
-                Copy lines
-              </Button>
+              <Button onClick={() => void copyLines()}>Copy lines</Button>
               {copyError && <p role="alert">Could not copy the lines.</p>}
             </>
           )}

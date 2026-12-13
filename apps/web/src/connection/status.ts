@@ -76,6 +76,7 @@ export function noticeText(
 ): NoticeText | undefined {
   const where = machine.local ? "this computer" : machine.name;
   switch (state.state) {
+    case "no-machine":
     case "connecting":
       return undefined;
     case "connected":

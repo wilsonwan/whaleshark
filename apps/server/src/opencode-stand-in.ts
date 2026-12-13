@@ -1,4 +1,4 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
 import type { OpenCodeScripts } from "./opencode-stand-in-scripts.ts";
 
@@ -154,7 +154,8 @@ async function serve() {
   let commands = [{ name: "review", description: "Review changes" }];
   let finishSteer: (() => void) | undefined;
   let usage = 0;
-  const server = createServer(async (req, res) => {
+  const server = createServer((req, res) => void handle(req, res));
+  async function handle(req: IncomingMessage, res: ServerResponse) {
     function json(value: unknown, status = 200) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(value));
@@ -418,7 +419,7 @@ async function serve() {
       return;
     }
     json({ message: "Unexpected route" }, 400);
-  });
+  }
   server.listen(Number(args[4]), "127.0.0.1", () => {
     const address = server.address();
     if (!address || typeof address === "string") process.exit(1);

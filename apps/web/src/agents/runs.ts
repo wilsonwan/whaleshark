@@ -271,6 +271,8 @@ export class Setups {
 
   #refused(failure: Failure, run?: Run) {
     switch (failure.code) {
+      case undefined:
+        break;
       case errorCode.notFound:
       case errorCode.notAllowed:
         if (run) forgetOwner(run);

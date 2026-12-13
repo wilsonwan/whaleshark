@@ -34,6 +34,11 @@ export default defineConfig({
     plugins: ["typescript", "import", "react", "unicorn", "oxc"],
     rules: {
       "import/no-cycle": "error",
+      "typescript/switch-exhaustiveness-check": [
+        "error",
+        { considerDefaultExhaustiveForUnions: true, allowDefaultCaseForExhaustiveSwitch: true },
+      ],
+      "typescript/no-misused-promises": "error",
       "typescript/no-floating-promises": "error",
       "no-unused-vars": [
         "error",
