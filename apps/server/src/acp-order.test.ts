@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { AcpModes } from "./acp-modes.ts";
-import { acpAdapter } from "./acp.ts";
+import { acpAdapter, requestMs } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
@@ -1040,6 +1040,191 @@ test("Copilot holds the next prompt until ask is restored after a late switch re
   await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
   await run.session.close();
 });
+
+const selections = (run: Awaited<ReturnType<typeof peer>>) =>
+  run.sent.filter((m) => m.method === "session/set_config_option");
+
+test.each(["no reply", "empty reply"])(
+  "a live Copilot switch with %s cannot reuse stale settings after timeout",
+  async (scenario) => {
+    const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+    await run.session.startTurn("work", []);
+    const switching = run.session.setMode("auto");
+    await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+    if (scenario === "empty reply") {
+      run.send(response(selections(run)[0]!.id, {}) + chunk("reply received"));
+      await vi.waitFor(() => expect(JSON.stringify(run.events)).toContain("reply received"));
+    }
+    run.clock.advance(requestMs);
+    expect(await switching).toMatchObject({
+      outcome: scenario === "empty reply" ? "refused" : "failed",
+    });
+    await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("exited"));
+    expect(run.events).toContainEqual(
+      expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+    );
+    expect(run.count("session/prompt")).toBe(1);
+    await run.session.close();
+  },
+);
+
+test("Copilot restores an updated setting after refusal before releasing a decision", async () => {
+  const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+  await run.session.startTurn("work", []);
+  run.send(grant("pending"));
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("request"));
+  const pending = run.events.find((e) => e.type === "request")!;
+  const switching = run.session.setMode("auto");
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+  run.session.answer(pending.key, { kind: "approval", choice: "0" });
+  run.send(policyChange(copilotSettings("auto")) + refused(selections(run)[0]!.id));
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(2));
+  expect(selections(run)[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+  expect(run.sent.filter((m) => m.result)).toEqual([]);
+  run.send(response(selections(run)[1]!.id, copilotSettings("off")));
+  expect(await switching).toMatchObject({ outcome: "refused" });
+  await vi.waitFor(() =>
+    expect(run.sent).toContainEqual(
+      expect.objectContaining({
+        id: "pending",
+        result: { outcome: { outcome: "selected", optionId: "yes" } },
+      }),
+    ),
+  );
+  await run.session.close();
+});
+
+const finishPrompts = ({ method, id }: Message) =>
+  method === "session/prompt"
+    ? response(id, { stopReason: "end_turn" })
+    : method === "_whaleshark/turn"
+      ? response(id, {})
+      : "";
+
+test("a prompt during automatic Copilot restoration waits and then runs", async () => {
+  const run = await peer(copilotSettings("off"), finishPrompts, "session/new", copilot);
+  await run.session.startTurn("first", []);
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  run.send(policyChange(copilotSettings("on")));
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+  const next = run.session.startTurn("second", []).then(
+    () => "started",
+    () => "failed",
+  );
+  await vi.waitFor(() => expect(run.count("_whaleshark/turn")).toBe(1));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(run.count("session/prompt")).toBe(1);
+  run.send(response(selections(run)[0]!.id, copilotSettings("off")));
+  expect(await next).toBe("started");
+  await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
+  await run.session.close();
+});
+
+test("a second answer cannot replace a queued Copilot denial", async () => {
+  const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+  await run.session.startTurn("work", []);
+  run.send(grant("decision"));
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("request"));
+  const decision = run.events.find((e) => e.type === "request")!;
+  const switching = run.session.setMode("auto");
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+  for (const choice of ["1", "0"]) run.session.answer(decision.key, { kind: "approval", choice });
+  expect(run.sent.filter((m) => m.result)).toEqual([]);
+  run.send(response(selections(run)[0]!.id, copilotSettings("auto")));
+  expect(await switching).toEqual({ outcome: "switched" });
+  await vi.waitFor(() =>
+    expect(run.sent.filter((m) => m.result).map((m) => m.result)).toEqual([
+      { outcome: { outcome: "selected", optionId: "no" } },
+    ]),
+  );
+  await run.session.close();
+});
+
+test("Antigravity denies immediately and cancels new requests during a mode switch", async () => {
+  const run = await peer(config("default"), () => "");
+  await run.session.setMode("ask");
+  await run.session.startTurn("work", []);
+  run.send(grant("pending"));
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("request"));
+  const pending = run.events.find((e) => e.type === "request")!;
+  const switching = run.session.setMode("auto");
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+  run.session.answer(pending.key, { kind: "approval", choice: "1" });
+  run.send(grant("during"));
+  await vi.waitFor(() =>
+    expect(run.sent.filter((m) => m.result)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "pending",
+          result: { outcome: { outcome: "selected", optionId: "no" } },
+        }),
+        expect.objectContaining({ id: "during", result: { outcome: { outcome: "cancelled" } } }),
+      ]),
+    ),
+  );
+  run.send(response(selections(run)[0]!.id, config("auto")));
+  expect(await switching).toEqual({ outcome: "switched" });
+  await run.session.close();
+});
+
+test("Copilot cancels a permission received during automatic restoration", async () => {
+  const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+  await run.session.startTurn("work", []);
+  run.send(policyChange(copilotSettings("on")));
+  await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+  run.send(grant("during"));
+  await vi.waitFor(() =>
+    expect(run.sent).toContainEqual(
+      expect.objectContaining({ id: "during", result: { outcome: { outcome: "cancelled" } } }),
+    ),
+  );
+  expect(run.events.some((e) => e.type === "request")).toBe(false);
+  run.send(response(selections(run)[0]!.id, copilotSettings("off")));
+  await run.session.close();
+});
+
+test.each(["session/new", "session/load"])(
+  "Copilot emits no duplicate reference across prompts after %s",
+  async (method) => {
+    const run = await peer(copilotSettings("off"), finishPrompts, method, copilot);
+    for (const text of ["first", "second"]) {
+      await run.session.startTurn(text, []);
+      await vi.waitFor(() =>
+        expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(
+          text === "first" ? 1 : 2,
+        ),
+      );
+    }
+    expect(run.count("session/prompt")).toBe(2);
+    expect(run.events.filter((e) => e.type === "reference")).toEqual(
+      method === "session/new" ? [{ type: "reference", reference: "a1" }] : [],
+    );
+    await run.session.close();
+  },
+);
+
+test.each(["session closes", "output ends"])(
+  "Copilot ignores a late prompt write after the %s",
+  async (end) => {
+    const write = vi.fn<(done: AgentWriteCallback, options: AgentProcessOptions) => void>();
+    const run = await peer(
+      copilotSettings("off"),
+      () => "",
+      "session/new",
+      copilot,
+      undefined,
+      write,
+    );
+    await run.session.startTurn("work", []);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    const [done, options] = write.mock.calls[0]!;
+    if (end === "session closes") await run.session.close();
+    else options.onOutputEnd!();
+    done("written");
+    expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+    await run.session.close();
+  },
+);
 
 test("Copilot immediately withdraws verification on an unsolicited mode change", () => {
   const modes = new AcpModes(copilot, "ask", new TestClock());
