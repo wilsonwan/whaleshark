@@ -135,7 +135,7 @@ async function fixture(
   });
   const listeners: Listener[] = [];
   const log = vi.fn();
-  const open = vi.fn(async (_url: string) => {});
+  const open = vi.fn();
   const events = new EventEmitter();
   const forwards = new Forwards({
     registry,
@@ -311,7 +311,7 @@ test("only a current session can reserve a valid remote port and open the curren
     await f.request({ ...open, ...values });
   expect(f.open).not.toHaveBeenCalled();
   await f.request(open);
-  expect(f.open).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:12345/");
+  expect(f.open).toHaveBeenCalledExactlyOnceWith(target, 1, "80");
   const close = { ...target, action: "close", id };
   await f.request(close);
   expect(f.listeners[0]?.listening).toBe(false);
@@ -1264,4 +1264,67 @@ test("Linux stops an oversized child read before writing to the client", async (
   await tick();
   expect(child.signals).toEqual(["SIGKILL"]);
   expect(write).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "a choice pins the session, route and live listener on Windows=%s",
+  async (windows) => {
+    const f = await fixture(windows, true);
+    const choose = (text: string) => f.forwards.select(target, 1, text);
+    expect(choose("80")).toBeUndefined();
+    const id = await f.request(create);
+    expect(choose("80")).toBeUndefined();
+    f.listeners[0]!.bound(43889);
+    const first = choose("00080")!;
+    expect(first.url.href).toBe("http://127.0.0.1:43889/");
+    expect(choose("https://localhost:43889/a?x#b")?.url.href).toBe("https://127.0.0.1:43889/a?x#b");
+    for (const text of ["http://127.0.0.1/", "43889", "0", "65536", "-1", " 80", "000080"])
+      expect(choose(text)).toBeUndefined();
+    expect(f.forwards.select({ ...target, session: "s/2" }, 1, "80")).toBeUndefined();
+    expect(f.forwards.select({ ...target, route: 2 }, 1, "80")).toBeUndefined();
+    expect(f.forwards.select(target, 2, "80")).toBeUndefined();
+    expect(first.current()).toBe(true);
+    if (windows) {
+      f.change(1, [policy(false)]);
+      expect(first.current()).toBe(false);
+      expect(choose("80")).toBeUndefined();
+      f.change(2, [policy(true)]);
+      await f.request({ ...target, action: "retry", connection: 1, id });
+    } else {
+      await f.request({ ...target, action: "close", id });
+      await f.request(create);
+    }
+    f.listeners[1]!.bound(43889);
+    expect(first.current()).toBe(false);
+    expect(choose("80")?.current()).toBe(true);
+  },
+);
+
+test("local choices stop when another session reserves their port and cannot open on Windows", async () => {
+  const f = await fixture(false, true);
+  const original = f.registry.target.bind(f.registry);
+  const local = { ...target, machine: "local" };
+  const client = { machine: "local", liveConnection: 7, directory: f.connection.directory };
+  vi.spyOn(f.registry, "target").mockImplementation((id) =>
+    id === "local"
+      ? { ...original(target.machine)!, connection: client as ServerConnection }
+      : original(id),
+  );
+  for (const value of ["0", "65536", "1e3", "000001"])
+    expect(f.forwards.select(local, 7, value)).toBeUndefined();
+  expect(f.forwards.select(local, 7, "1")?.url.port).toBe("1");
+  expect(f.forwards.select(local, 7, "65535")?.url.port).toBe("65535");
+  const choice = f.forwards.select(local, 7, "5173")!;
+  expect(choice.current()).toBe(true);
+  await f.request({ ...create, session: "s/2", remote: 5173 });
+  expect(choice.current()).toBe(false);
+  f.listeners[0]!.bound();
+  expect(f.forwards.select(local, 7, "http://localhost:5173/")).toBeUndefined();
+  const windows = await fixture(true, true);
+  const link = windows.registry.target(target.machine)!;
+  vi.spyOn(windows.registry, "target").mockReturnValue({
+    ...link,
+    connection: client as ServerConnection,
+  });
+  expect(windows.forwards.select(local, 7, "5173")).toBeUndefined();
 });

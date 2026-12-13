@@ -1,3 +1,4 @@
+import { Pane } from "./Pane";
 import { List } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
@@ -27,8 +28,7 @@ export function Browser({ session }: { session: Session | null }) {
   const machine = useMachines().machines.find((m) => m.id === session?.machine);
   const sample = useMachinesStore()?.sampleBrowser;
   if (!session) return <p className="m-auto p-4 text-muted">Open a session to forward a port.</p>;
-  if (session.machine === "local")
-    return <p className="m-auto p-4 text-muted">Ports on this computer need no forwarding.</p>;
+
   const parsed = splitId(session.id);
   const route = machine?.route ?? (sample ? 1 : undefined);
   const browser = desktop.browser ?? sample;
@@ -55,15 +55,30 @@ export function Browser({ session }: { session: Session | null }) {
         <p>{problem ?? "Port forwarding is unavailable in this app."}</p>
       </div>
     );
+  const target = { machine: parsed.machine, session: parsed.id, route };
+  const local = session.machine === "local";
   return (
-    <Forwards
+    <Pane
       key={route}
       browser={browser}
-      target={{ machine: parsed.machine, session: parsed.id, route }}
+      target={target}
       problem={problem}
       connection={connection}
       sample={browser === sample}
-    />
+    >
+      {local ? (
+        <p className="p-2 text-muted">{problem ?? "Ports on this computer need no forwarding."}</p>
+      ) : (
+        <Forwards
+          key={route}
+          browser={browser}
+          target={target}
+          problem={problem}
+          connection={connection}
+          sample={browser === sample}
+        />
+      )}
+    </Pane>
   );
 }
 

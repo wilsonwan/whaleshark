@@ -1,3 +1,4 @@
+import { browserSmoke } from "./browser/smoke";
 import { placeView } from "./view-placement";
 import { prepareResolver } from "./page-test-resolver";
 import { readdirSync } from "node:fs";
@@ -312,6 +313,7 @@ async function run() {
     }
     ports.close();
   }
+  await browserSmoke(win);
   dns.close();
   console.log("Agent page checks passed");
 }

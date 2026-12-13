@@ -67,4 +67,8 @@ export const mcpSignInChannels = {
   progress: "mcp-sign-in:progress",
 } as const;
 
-export const browserChannels = { request: "browser:request", changed: "browser:changed" } as const;
+export const browserChannels = {
+  request: "browser:request",
+  changed: "browser:changed",
+  view: "browser:view",
+} as const;

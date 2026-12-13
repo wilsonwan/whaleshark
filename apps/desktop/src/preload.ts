@@ -63,6 +63,7 @@ const startup = argument
 contextBridge.exposeInMainWorld("whaleshark", {
   browser: {
     request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
+    onView: (listener: unknown) => listen(browserChannels.view, listener),
     onChange: (listener: unknown) => listen(browserChannels.changed, listener),
   },
   app: startup?.app,
