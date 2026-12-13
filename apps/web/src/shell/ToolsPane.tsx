@@ -1,3 +1,4 @@
+import { Browser } from "../browser/Browser";
 import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -42,6 +43,11 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
       ),
+  },
+  {
+    value: "browser",
+    label: "Browser",
+    panel: (session) => <Browser key={session?.id} session={session} />,
   },
 ];
 

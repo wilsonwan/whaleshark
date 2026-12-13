@@ -52,6 +52,8 @@ type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
   token?: string;
+  onNotification?: (method: string, params: unknown, early: boolean) => boolean;
+  onInvalidLine?: () => void;
   write: (text: string, written: () => void) => void;
   pauseOutput: () => void;
   resumeOutput: () => void;
@@ -149,7 +151,8 @@ export class AcpLink {
   #replayed = 0;
   #closed = false;
   #ended = false;
-  #waiting: string[] = [];
+  #waiting: (string | { early: string })[] = [];
+  #openingWritten = false;
   #holding = false;
   #delivered = false;
   #paused = false;
@@ -179,8 +182,16 @@ export class AcpLink {
         const sent: unknown = JSON.parse(text);
         const replyId =
           isRecord(sent) && isId(sent.id) && !("method" in sent) ? sent.id : undefined;
-        if (replyId === undefined) options.write(text, () => {});
-        else {
+        if (replyId === undefined) {
+          const opening =
+            isRecord(sent) &&
+            (sent.method === "session/new" ||
+              sent.method === "session/load" ||
+              sent.method === "session/resume");
+          options.write(text, () => {
+            if (opening) this.#openingWritten = true;
+          });
+        } else {
           this.#writing.add(replyId);
           options.write(text, () => this.#writing.delete(replyId));
           this.#received.get(replyId)?.queued?.();
@@ -414,12 +425,15 @@ export class AcpLink {
   }
 
   #tooLong(): void {
+    this.#options.onInvalidLine?.();
     this.writeRaw(`(a line over ${maxLineBytes / 1024 / 1024} MiB was left out)`);
     this.#options.drop(`a line from the agent over ${maxLineBytes / 1024 / 1024} MiB`);
   }
 
   #line(line: string): void {
-    this.#waiting.push(line);
+    this.#waiting.push(
+      this.#options.onNotification && !this.#openingWritten ? { early: line } : line,
+    );
     this.#drain();
   }
 
@@ -466,7 +480,8 @@ export class AcpLink {
     this.#onFinished();
   }
 
-  #passToLibrary(line: string): boolean {
+  #passToLibrary(entry: string | { early: string }): boolean {
+    let line = typeof entry === "string" ? entry : entry.early;
     if (line.trim() === "") return false;
     if (Buffer.byteLength(line) > maxLineBytes) {
       this.#tooLong();
@@ -484,11 +499,24 @@ export class AcpLink {
         line = JSON.stringify(parsed);
       }
     } catch {
-      this.writeRaw(this.#output ? "(an unreadable line was left out)" : line);
+      this.#options.onInvalidLine?.();
+      this.writeRaw(
+        this.#output || this.#options.onInvalidLine ? "(an unreadable line was left out)" : line,
+      );
       this.#options.drop("a line from the agent that is not JSON");
       return false;
     }
     const message = classify(parsed);
+    if (
+      isRecord(parsed) &&
+      typeof parsed.method === "string" &&
+      this.#options.onNotification?.(
+        parsed.method,
+        message?.kind === "notification" || message?.kind === "update" ? parsed.params : undefined,
+        typeof entry !== "string",
+      )
+    )
+      return false;
     let logged = line;
     let params: unknown;
     if (

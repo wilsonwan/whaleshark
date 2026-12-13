@@ -37,11 +37,12 @@ import {
 const [version = "0.0.0", signIn = "0", capabilityList = "none", ...hookArgs] =
   process.argv.slice(2);
 const capabilities = new Set(capabilityList.split(","));
+const grok = hookArgs.join(" ") === "agent --no-leader stdio";
 const copilot = hookArgs[0] === "--acp";
-const check = copilot && capabilities.has("check");
+const check = (copilot || grok) && capabilities.has("check");
 
 if (hookArgs.includes("--version")) {
-  if (hookArgs.includes("--acp")) process.exit(1);
+  if (hookArgs.includes("--acp") || hookArgs.includes("agent")) process.exit(1);
   process.stdout.write(`${version}\n`);
   if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
   process.exit(0);
@@ -354,7 +355,9 @@ async function play(
     (check || message === "ask" || message === "question" || message.startsWith("copilot-"))
       ? "unavailable"
       : check
-        ? "check"
+        ? grok
+          ? "grok-check"
+          : "check"
         : conversation && message === "/compact" && startScript !== "no-compact"
           ? startScript === "limit-compact"
             ? "limit-stop"
@@ -484,6 +487,73 @@ async function replay(sessionId: string): Promise<void> {
 
 type Params = Record<string, unknown> | undefined;
 
+async function opened(id: unknown, sessionId: string, params: Params, fresh: boolean) {
+  const meta = params?._meta as Params;
+  const groups = (meta?.["x.ai/hooks"] as Params)?.SessionStart;
+  const ids =
+    Array.isArray(groups) && groups.length === 1
+      ? (groups[0] as Params)?.hookCallbackIds
+      : undefined;
+  const callback = Array.isArray(ids) && ids.length === 1 ? ids[0] : undefined;
+  if (typeof callback !== "string" || !/^[0-9a-f]{48}$/u.test(callback))
+    return fail(id, -32602, "Invalid registration");
+  const after =
+    startScript === "start-after" ||
+    startScript === "start-late" ||
+    startScript === "start-missing";
+  const reply = () =>
+    respond(id, {
+      ...(fresh && { sessionId }),
+      ...(startScript === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
+    });
+  if (startScript === "start-held-auto") {
+    process.on("SIGTERM", () => setTimeout(() => process.exit(0), 500));
+  }
+  if (after) await reply();
+  if (startScript === "start-missing") return;
+  if (startScript === "start-late") await untilReleased();
+  const policy =
+    meta?.autoMode === false &&
+    meta.yoloMode === false &&
+    startScript !== "start-no-auto" &&
+    startScript !== "start-no-yolo";
+  const mode = startScript?.slice(6) ?? "";
+  const event = (permissionMode: string) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "_x.ai/hooks/event",
+      params: {
+        hookCallbackId: startScript === "start-callback" ? "other" : callback,
+        hookEventName: "session_start",
+        sessionId: startScript === "start-session" ? "other" : sessionId,
+        permissionMode: startScript === "start-malformed" ? null : permissionMode,
+      },
+    });
+  if (startScript === "start-oversize" || startScript === "start-limit") {
+    const line = event("default");
+    const bytes = 16 * 1024 * 1024 + Number(startScript === "start-oversize");
+    const prefix = line.slice(0, -1) + ',"padding":"é';
+    await writeLine(prefix.padEnd(bytes - 3, "a") + '"}');
+    return reply();
+  }
+  await writeLine(
+    startScript === "start-differing"
+      ? event("default") + "\n" + event("auto")
+      : event(
+          !policy || startScript === "start-held-auto"
+            ? "auto"
+            : ["auto", "plan", "bypassPermissions"].includes(mode)
+              ? mode
+              : "default",
+        ),
+  );
+  if (startScript === "start-eof") {
+    process.stdout.end();
+    return;
+  }
+  if (!after) await reply();
+}
+
 function knownSession(params: Params): string | undefined {
   const id = params?.sessionId;
   return typeof id === "string" && turnsOf(id) !== undefined ? id : undefined;
@@ -546,6 +616,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
   }
   if (method === "initialize") {
+    if (startScript === "auth-initialize") return fail(id, -32000, "agent message");
     initializeParams = params;
     reportTitle("initialize");
     if (title === "early-question")
@@ -558,8 +629,15 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       process.exit(1);
     }
     await respond(id, {
+      ...(grok && {
+        _meta: { defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token" },
+      }),
       protocolVersion: startScript === "version2" ? 2 : 1,
       agentCapabilities: {
+        ...(grok &&
+          startScript !== "start-unadvertised" && {
+            _meta: { "x.ai/hooks": { blockingEvents: [] } },
+          }),
         loadSession: capabilities.has("load"),
         promptCapabilities: {
           image: capabilities.has("image") && startScript !== "no-image",
@@ -576,7 +654,20 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           ...(capabilities.has("close") || capabilities.has("deaf-close") ? { close: {} } : {}),
         },
       },
-      authMethods: [],
+      authMethods:
+        grok || startScript?.startsWith("auth-") || listing === "auth-meta"
+          ? Array.from(
+              {
+                length:
+                  startScript === "auth-missing" ? 0 : startScript === "auth-duplicate" ? 2 : 1,
+              },
+              () => ({
+                id: grok ? "cached_token" : "silent",
+                name: "Stored",
+                ...(startScript === "auth-terminal" && { type: "terminal" }),
+              }),
+            )
+          : [],
       agentInfo: { name: "stand-in", version },
     });
   } else if (method === "session/list") {
@@ -605,13 +696,22 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     await respond(id, listing === "bad-delete" ? [] : {});
   } else if (method === "authenticate") {
+    if (startScript === "auth-required") return fail(id, -32000, authErrorText);
+    if (startScript === "auth-refused") return fail(id, -32602, "Refused");
     authenticated = params?.methodId === "silent";
+    if (
+      (startScript === "auth-meta" || listing === "auth-meta") &&
+      (!authenticated || JSON.stringify(params?._meta) !== '{"headless":true}')
+    )
+      return fail(id, -32602, "Wrong metadata");
     await respond(id, {});
   } else if (method === "session/new") {
     if (startScript === "end-handover") {
       process.stdout.end();
       return;
     }
+    if ((startScript === "auth-meta" || listing === "auth-meta") && !authenticated)
+      return fail(id, -32000, authErrorText);
     if (startScript === "silent") return;
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
@@ -626,6 +726,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       return fail(id, -32000, authErrorText);
     if (listing === "unsafe") return respond(id, { sessionId: "--all", ...modeState() });
     const sessionId = createSession();
+    if (startScript === "start-question")
+      await ask("elicitation/create", {
+        requestId: id,
+        message: "Choose",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { note: { type: "string" } } },
+      });
     if (startScript === "trust-ask" || check || title === "early-permission") {
       const answer = await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
@@ -656,6 +763,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           }),
       );
     }
+    if (grok) return opened(id, sessionId, params, true);
     await respond(id, { sessionId, ...modeState() });
     if (conversation && startScript !== "no-commands")
       await notify(sessionId, {
@@ -673,6 +781,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         _meta: { requestId: id },
       });
     if (method === "session/load") await replay(sessionId);
+    if (grok) return opened(id, sessionId, params, false);
     await respond(id, modeState());
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
     const sessionId = knownSession(params);
@@ -783,4 +892,4 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-process.stdin.on("end", () => process.exit(0));
+if (startScript !== "start-held-auto") process.stdin.on("end", () => process.exit(0));

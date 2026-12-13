@@ -94,6 +94,22 @@ refuses to run when the service is already installed, and is not part of `pnpm c
 | `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket.                                 |
 | `pnpm fmt`              | Format the workspace.                                                                                                                                                                                                                              |
 
+## Moving a session into a worktree
+
+`sessions.moveToWorktree` moves the project’s staged, unstaged and untracked work
+to a new branch at the current commit. Finish other turns in the same checkout
+first. Ignored files stay in place and the usual copy list applies. Check the
+result for submodules and any paths left behind.
+
+An agent can call `worktree_list` or request `session_move_to_worktree` for its
+own session. The move runs when the turn finishes normally, before queued
+follow-ups. Check the notice for the outcome.
+
+Whaleshark saves both trees under `refs/whaleshark/moves/` before creating the
+branch and checks the new worktree before clearing the originals. On restart it
+retries unfinished moves. If it cannot safely finish, keep both folders and the
+private ref named in the server log for recovery.
+
 ## Tokens and cost
 
 The server records usage reported by agents for turns run in Whaleshark, including

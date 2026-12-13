@@ -11,6 +11,7 @@ export const minimumVersions: {
   readonly antigravity: Version;
   readonly pi: Version;
   readonly opencode: Version;
+  readonly grok: Version;
   readonly copilot: Version;
 } = {
   claudecode: [2, 1, 341],
@@ -18,6 +19,7 @@ export const minimumVersions: {
   antigravity: [1, 5, 29],
   pi: [1, 10, 0],
   opencode: [2, 5, 1],
+  grok: [2, 0, 13],
   copilot: [1, 0, 125],
 };
 
