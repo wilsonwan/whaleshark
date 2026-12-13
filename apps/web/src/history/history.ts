@@ -1,3 +1,4 @@
+import type { ForgeView } from "../forge/navigation";
 import { useSyncExternalStore } from "react";
 
 /*
@@ -6,6 +7,7 @@ import { useSyncExternalStore } from "react";
 */
 
 export type View =
+  | ForgeView
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "new" }
   | { kind: "session"; id: string };
@@ -21,6 +23,14 @@ export const historyLimit = 50;
 const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
+  if (a.kind === "forge")
+    return (
+      b.kind === "forge" &&
+      a.machine === b.machine &&
+      a.project === b.project &&
+      a.tab === b.tab &&
+      a.item === b.item
+    );
   if (a.kind === "schedules")
     return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "session") return b.kind === "session" && a.id === b.id;
@@ -54,8 +64,13 @@ export function withForward(history: ViewHistory): ViewHistory {
   Drops the views of sessions that no longer exist. The view shown becomes the New session view
   when its session is gone. Neighbouring views left the same are merged into one.
 */
-export function withoutMissing(history: ViewHistory, exists: (id: string) => boolean) {
-  const valid = (view: View) => view.kind !== "session" || exists(view.id);
+export function withoutMissing(
+  history: ViewHistory,
+  exists: (id: string) => boolean,
+  keepForge: (view: ForgeView) => boolean = () => true,
+) {
+  const valid = (view: View) =>
+    view.kind === "forge" ? keepForge(view) : view.kind !== "session" || exists(view.id);
   if (history.views.every(valid)) return history;
   const views: View[] = [];
   let index = 0;
@@ -68,6 +83,8 @@ export function withoutMissing(history: ViewHistory, exists: (id: string) => boo
   return { views, index };
 }
 
+let visit = 0;
+export const viewVisit = () => visit;
 let history: ViewHistory = initialHistory;
 const listeners = new Set<() => void>();
 
@@ -83,6 +100,7 @@ export function blockViewChange(ask: () => void) {
 function publish(next: ViewHistory) {
   if (next === history) return;
   if (onLeave && !sameView(currentView(history), currentView(next))) return onLeave();
+  if (currentView(history) !== currentView(next)) visit++;
   history = next;
   for (const listener of listeners) listener();
 }
@@ -106,6 +124,12 @@ export function showView(view: View) {
   publish(withView(history, view));
 }
 
+export function replaceView(view: View) {
+  const views = history.views.slice();
+  views[history.index] = view;
+  publish({ ...history, views });
+}
+
 export function canGoBack() {
   return history.index > 0;
 }
@@ -123,8 +147,11 @@ export function goForward() {
 }
 
 /** Drops the views of sessions the source no longer has. */
-export function dropMissingViews(exists: (id: string) => boolean) {
-  publish(withoutMissing(history, exists));
+export function dropMissingViews(
+  exists: (id: string) => boolean,
+  keepForge?: (view: ForgeView) => boolean,
+) {
+  publish(withoutMissing(history, exists, keepForge));
 }
 
 export function resetHistory() {

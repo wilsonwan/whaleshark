@@ -1,0 +1,97 @@
+import { currentView, getHistory, showView } from "../history/history";
+import type { SessionSource, SourceState } from "../sessions/data";
+import type { Project } from "../sessions/model";
+import type {
+  ForgePullRequestSummary,
+  ForgeIssueSummary,
+  ForgeRunSummary,
+} from "@whaleshark/protocol";
+
+export const tabs = { pullRequests: "Pull requests", issues: "Issues", runs: "Runs" };
+export type Tab = keyof typeof tabs;
+export type Row = ForgePullRequestSummary | ForgeIssueSummary | ForgeRunSummary;
+export type ForgeView = {
+  kind: "forge";
+  project: string;
+  machine: string;
+  tab: Tab;
+  item?: string;
+};
+export type Fields = Record<string, string>;
+export const rowId = (row: Row) => ("id" in row ? row.id : String(row.number));
+export function eligible(state?: SourceState) {
+  return state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? [];
+}
+export function listView(p: Project, tab: Tab): ForgeView {
+  return { kind: "forge", project: p.id, machine: p.machine, tab };
+}
+type ProjectMemory = { filters: Partial<Record<Tab, Fields>> };
+export function createForgeNavigation(directory: SessionSource) {
+  const projects = new Map<string, ProjectMemory>();
+  let lastSession: string | undefined;
+  let lastForge: string | undefined;
+  return {
+    projectMemory(id: string) {
+      let memory = projects.get(id);
+      if (!memory) {
+        memory = { filters: {} };
+        projects.set(id, memory);
+      }
+      return memory;
+    },
+    record() {
+      const view = currentView(getHistory());
+      if (view.kind === "session")
+        lastSession = directory.getState()?.sessions.find((s) => s.id === view.id)?.project;
+      if (view.kind === "forge" && view.project) lastForge = view.project;
+    },
+    prune(valid: (id: string) => boolean) {
+      for (const id of projects.keys()) if (!valid(id)) projects.delete(id);
+      if (lastSession && !valid(lastSession)) lastSession = undefined;
+      if (lastForge && !valid(lastForge)) lastForge = undefined;
+    },
+    open(tab: Tab = "pullRequests") {
+      const active = currentView(getHistory());
+      if (active.kind === "forge" && active.project) {
+        showView({ ...active, tab, item: undefined });
+        return;
+      }
+      const options = eligible(directory.getState());
+      const project =
+        options.find((p) => p.id === lastSession) ??
+        options.find((p) => p.id === lastForge) ??
+        options[0];
+      showView(project ? listView(project, tab) : { kind: "forge", project: "", machine: "", tab });
+    },
+  };
+}
+export type ForgeNavigation = ReturnType<typeof createForgeNavigation>;
+let navigation: ForgeNavigation | null = null;
+export function setForgeNavigation(next: ForgeNavigation | null) {
+  navigation = next;
+}
+export function openForge(tab?: Tab) {
+  navigation?.open(tab);
+}
+
+export interface Actions {
+  refresh: () => void;
+  search?: () => HTMLElement | null;
+  external?: () => void;
+  start?: () => void;
+}
+let actions: Actions | undefined;
+export function registerActions(next: Actions) {
+  actions = next;
+  return () => {
+    if (actions === next) actions = undefined;
+  };
+}
+export const forgeActions = () => actions;
+export const forgeFocus = () => document.querySelector<HTMLElement>("[data-forge] [data-focus]");
+
+export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
+export const summaries = new WeakMap<
+  ForgeView,
+  { row: Row; connection: import("../sessions/data").ConnectionStatus }
+>();

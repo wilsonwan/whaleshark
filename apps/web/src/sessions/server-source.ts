@@ -1,3 +1,4 @@
+import { createForgeServerSource } from "../forge/server-source";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -1378,6 +1379,7 @@ export function createServerSource(
   }
 
   return {
+    forge: (project) => createForgeServerSource(server, project),
     get cursor() {
       return cursor;
     },

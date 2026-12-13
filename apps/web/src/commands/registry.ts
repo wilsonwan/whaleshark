@@ -1,3 +1,4 @@
+import { openForge, forgeActions, forgeFocus, tabs, type Tab } from "../forge/navigation";
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -449,6 +450,47 @@ export const commands: readonly Command[] = [
       const target = cleanupTarget();
       if (target) openCleanup(target);
     },
+  },
+  {
+    id: "forge.open",
+    title: "Forge: Open",
+    available: always,
+    run: () => openForge(),
+    focusAfter: forgeFocus,
+  },
+  ...Object.entries(tabs).map(([tab, label]) => ({
+    id: "forge." + tab,
+    title: "Forge: " + label,
+    available: always,
+    run: () => openForge(tab as Tab),
+    focusAfter: forgeFocus,
+  })),
+  {
+    id: "forge.search",
+    title: "Forge: Search",
+    shortcut: "Ctrl+F",
+    available: () => !!forgeActions()?.search,
+    run: () => forgeActions()?.search?.()?.focus(),
+    focusAfter: () => forgeActions()?.search?.() ?? null,
+  },
+  {
+    id: "forge.refresh",
+    title: "Forge: Refresh",
+    shortcut: "F5",
+    available: () => !!forgeActions(),
+    run: () => forgeActions()?.refresh(),
+  },
+  {
+    id: "forge.external",
+    title: "Forge: Open on GitHub",
+    available: () => !!forgeActions()?.external,
+    run: () => forgeActions()?.external?.(),
+  },
+  {
+    id: "forge.start",
+    title: "Forge: Start session from this",
+    available: () => !!forgeActions()?.start,
+    run: () => forgeActions()?.start?.(),
   },
 ];
 

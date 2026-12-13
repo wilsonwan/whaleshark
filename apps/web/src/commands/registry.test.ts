@@ -50,6 +50,14 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Git: Refresh pull request", undefined],
   ["Git: Open pull request on GitHub", undefined],
   ["Clean up worktrees…", undefined],
+  ["Forge: Open", undefined],
+  ["Forge: Pull requests", undefined],
+  ["Forge: Issues", undefined],
+  ["Forge: Runs", undefined],
+  ["Forge: Search", "Ctrl+F"],
+  ["Forge: Refresh", "F5"],
+  ["Forge: Open on GitHub", undefined],
+  ["Forge: Start session from this", undefined],
 ];
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {
