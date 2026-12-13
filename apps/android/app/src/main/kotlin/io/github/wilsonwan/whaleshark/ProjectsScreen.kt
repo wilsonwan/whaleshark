@@ -1,0 +1,227 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+
+internal fun String.marked() = buildString {
+    for (char in this@marked) {
+        if (char.isISOControl() || char in hiddenCharacters) {
+            append("⟨U+")
+            append(char.code.toString(16).uppercase().padStart(4, '0'))
+            append("⟩")
+        } else append(char)
+    }
+}
+
+private val ProjectTrust.words
+    get() =
+        when (this) {
+            ProjectTrust.ASK -> "Ask first"
+            ProjectTrust.TRUSTED -> "Trusted"
+            ProjectTrust.UNTRUSTED -> "Not trusted"
+        }
+
+internal fun DirectorySnapshot.projects() =
+    entities.values
+        .mapNotNull {
+            Project(it.id, it.data as? EntityData.Project ?: return@mapNotNull null)
+        }
+        .sortedWith(
+            compareBy<Project, String>(String.CASE_INSENSITIVE_ORDER) { it.data.name }
+                .thenBy { it.id }
+        )
+
+@Composable
+internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
+    val state = machine.state()
+    val connection = state as? Connected
+    val directory = machine.directory()
+    val epoch = directory.cursor?.epoch
+    val projects = machine.sessions?.projects
+    val browser = projects?.browser
+    val list = rememberLazyListState()
+    Column(Modifier.fillMaxSize().testTag("projects")) {
+        Header(if (browser == null) "Projects" else "Add a project", back)
+        if (connection == null || epoch == null) ConnectionStatus(state, epoch != null)
+        if (browser != null) {
+            FolderScreen(browser, projects, connection, directory)
+        } else {
+            Action("Add a project", "add-project", connection != null && epoch != null) {
+                projects?.browse()
+            }
+            if (epoch != null && projects != null) {
+                val rows = remember(directory) { directory.projects() }
+                val highlighted = projects.highlight
+                val index = rows.indexOfFirst { it.id == highlighted }
+                LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
+                if (rows.isEmpty() && connection != null) {
+                    Text("No projects on ${directory.machineName(machine.entry.name,true)} yet.")
+                }
+                LazyColumn(Modifier.testTag("project-list"), state = list) {
+                    items(rows, key = { it.id }) { project ->
+                        ProjectRow(project, project.id == highlighted) {
+                            projects.open(project.id, epoch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val sheet = projects?.editor ?: return
+    val data = directory.project(sheet.id) ?: return
+    if (sheet.epoch == epoch)
+        Dialog(onDismissRequest = back) {
+            Surface(Modifier.testTag("project-sheet")) {
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    Action("Back", "sheet-back", onClick = back)
+                    Text(data.name.marked(), style = MaterialTheme.typography.titleMedium)
+                    Text(data.path.marked())
+                    val busy = projects.busy(sheet.id)
+                    val enabled = connection != null && !busy
+                    val draft = sheet.rename
+                    if (draft != null) {
+                        val name = projectName(draft.text)
+                        ProjectField(
+                            draft,
+                            "Name",
+                            "rename",
+                            !busy,
+                            sheet::edit,
+                            "Save",
+                            enabled && draft.attempted == null && name != null && name != data.name,
+                            draft.warning("Names", MAX_RENAME_INPUT)
+                                ?: if (name == null)
+                                    "Enter 1 to 100 characters with no control characters."
+                                else null,
+                        ) {
+                            connection?.let { projects.change(sheet, it) }
+                        }
+                    } else {
+                        Action("Rename", "rename-project", enabled) {
+                            sheet.error = null
+                            sheet.rename = Draft(data.name)
+                        }
+                        data.trust?.let { trust ->
+                            TrustControl(trust, enabled) { choice ->
+                                connection?.let { projects.change(sheet, it, choice) }
+                            }
+                        }
+                    }
+                    sheet.error?.let { MessageLine(it) }
+                    if (busy) LinearProgressIndicator()
+                }
+            }
+        }
+}
+
+@Composable
+private fun ProjectRow(project: Project, highlighted: Boolean, open: () -> Unit) {
+    val name = project.data.name.marked()
+    val path = project.data.path.marked()
+    val trust = project.data.trust?.words
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .background(if (highlighted) colors.secondaryContainer else colors.surface)
+            .testTag("project-row-${project.id}")
+            .clickable(onClick = open)
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull(name, path, trust).joinToString(", ")
+                selected = highlighted
+            }
+            .padding(12.dp)
+    ) {
+        Text(name, style = MaterialTheme.typography.titleMedium)
+        Text(path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        if (trust != null) Text(trust)
+    }
+}
+
+@Composable
+private fun TrustControl(current: ProjectTrust, enabled: Boolean, choose: (ProjectTrust) -> Unit) {
+    Text("Trust")
+    Column(Modifier.selectableGroup().semantics { contentDescription = "Trust" }) {
+        for (trust in ProjectTrust.entries) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("trust-${trust.wire}")
+                    .selectable(trust == current, enabled, Role.RadioButton) { choose(trust) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(trust == current, null, enabled = enabled)
+                Text(trust.words)
+            }
+        }
+    }
+    Text(
+        "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there."
+    )
+}
+
+@Composable
+internal fun ProjectField(
+    draft: Draft,
+    label: String,
+    tag: String,
+    enabled: Boolean,
+    edit: (String) -> Unit,
+    action: String,
+    canSubmit: Boolean,
+    problem: String?,
+    submit: () -> Unit,
+) {
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+        OutlinedTextField(
+            value = draft.text,
+            onValueChange = edit,
+            enabled = enabled,
+            label = { Text(label) },
+            singleLine = true,
+            modifier =
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).onPreviewKeyEvent {
+                    if (it.key != Key.Enter && it.key != Key.NumPadEnter) false
+                    else {
+                        if (
+                            it.type == KeyEventType.KeyDown &&
+                                it.nativeKeyEvent.repeatCount == 0 &&
+                                canSubmit
+                        )
+                            submit()
+                        true
+                    }
+                },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }),
+            isError = problem != null,
+        )
+    }
+    if (draft.text.any { it.isISOControl() || it in hiddenCharacters }) Text(draft.text.marked())
+    if (problem != null) MessageLine(problem)
+    Action(action, "$tag-submit", canSubmit, submit)
+}
