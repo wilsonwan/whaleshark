@@ -40,7 +40,9 @@ export class PageTabs {
   #tabs: PageTab[] = [];
   #listeners = new Set<() => void>();
   #used = 0;
-  constructor(machine: string, session: string, desktop?: DesktopPages) {
+  private readonly raw: string;
+  constructor(machine: string, session: string, desktop?: DesktopPages, raw = session) {
+    this.raw = raw;
     this.machine = machine;
     this.session = session;
     this.desktop = desktop;
@@ -110,7 +112,8 @@ export class PageTabs {
   load(tab: PageTab) {
     if (!this.desktop || !this.#tabs.includes(tab)) return;
     this.#release(tab);
-    const { machine, session } = this;
+    const { machine } = this;
+    const session = this.raw;
     tab.key = { machine, session, page: tab.page, load: ++serial, rev: tab.rev };
     tab.status = { state: "loading" };
     this.desktop.open(tab.key);

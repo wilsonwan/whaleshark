@@ -539,7 +539,7 @@ describe("Ctrl+Shift+M and the palette", () => {
   });
 });
 
-test("deleting a saved connection drops its drafts and cancels uploads, disconnecting keeps them", async () => {
+test("disconnecting or deleting a saved connection drops drafts and cancels uploads", async () => {
   const { machines } = await renderDesktop();
   const controller = new AbortController();
   const draft = draftFor("a", forgeId);
@@ -552,8 +552,9 @@ test("deleting a saved connection drops its drafts and cancels uploads, disconne
   act(() =>
     machines.set([localSummary(), sshSummary(forgeId, "Forge", undefined, { active: false })]),
   );
-  expect(draftFor("a", forgeId)).toBe(draft);
-  expect(controller.signal.aborted).toBe(false);
+  expect(draftFor("a", forgeId)).not.toBe(draft);
+  expect(controller.signal.aborted).toBe(true);
+  draftFor("a", forgeId).update({ text: "other" });
   act(() => machines.set([localSummary()]));
   expect(controller.signal.aborted).toBe(true);
   expect(draftFor("a", forgeId).occupied).toBe(false);

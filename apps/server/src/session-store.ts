@@ -31,6 +31,7 @@ export interface StoredPullRequest {
 
 /** A session as it is stored. */
 export interface SessionRecord {
+  schedule?: string;
   startedBy?: string | null;
   parent?: string | null;
   archiveGroup?: string | null;
@@ -126,6 +127,7 @@ export interface QueuedEntry {
   id: string;
   kind: QueueKind;
   at: number;
+  schedule?: string;
   origin?: { session: string; ceiling: PermissionMode; hops: number };
 }
 
@@ -183,7 +185,7 @@ const sessionColumns =
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
-  .concat("started_by", "parent_id", "archive_group", "pending_handover")
+  .concat("started_by", "parent_id", "archive_group", "pending_handover", "schedule_id")
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
@@ -213,6 +215,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     agent: String(row.agent),
     parent: typeof row.parent_id === "string" ? row.parent_id : null,
     archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
+    ...(typeof row.schedule_id === "string" && { schedule: row.schedule_id }),
     startedBy: typeof row.started_by === "string" ? row.started_by : null,
     title: String(row.title),
     state: String(row.state) as SessionState,
@@ -291,6 +294,7 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
     kind: String(row.kind) as QueueKind,
     at: Number(row.at),
   };
+  if (typeof row.schedule_id === "string") entry.schedule = row.schedule_id;
   if (typeof row.sender === "string") {
     entry.origin = {
       session: row.sender,
@@ -347,7 +351,7 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ? WHERE id = ?",
@@ -388,14 +392,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at, sender, ceiling, hops FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, sender, ceiling, hops, schedule_id FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, sender, ceiling, hops FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -544,6 +548,7 @@ export class SessionStore {
       session.thinkingLevel,
       session.startedBy ?? null,
       session.parent ?? null,
+      session.schedule ?? null,
     );
   }
 
@@ -742,6 +747,7 @@ export class SessionStore {
       entry.origin?.session ?? null,
       entry.origin?.ceiling ?? null,
       entry.origin?.hops ?? null,
+      entry.schedule ?? null,
     );
     this.#bumpQueue.run(sessionId);
   }

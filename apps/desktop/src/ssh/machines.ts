@@ -91,8 +91,8 @@ export class MachineRegistry {
     this.#problem = read.problem;
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
-    this.#current = this.#links.get(read.data.chosen ?? "") ?? this.#links.values().next().value;
-    if (!this.#current && read.data.chosen !== undefined) this.#persist([], undefined);
+    this.#current = this.#links.get(read.data.chosen ?? "");
+    if (!this.#current && read.data.chosen !== undefined) this.#persist(this.#entries(), undefined);
   }
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
@@ -191,7 +191,6 @@ export class MachineRegistry {
 
   #select(next: Link | undefined): void {
     if (next === this.#current) return;
-    this.#current?.connection.cancelTransfers();
     this.#selection++;
     this.#current = next;
     this.#changed();
@@ -259,10 +258,7 @@ export class MachineRegistry {
     const link = this.#link(id);
     if (!link?.entry) return { ok: false, message: gone };
     const entries = this.#entries().filter((entry) => entry.id !== link.id);
-    const next =
-      this.#current === link
-        ? [...this.#links.values()].find((other) => other !== link)
-        : this.#current;
+    const next = this.#current === link ? undefined : this.#current;
     if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
     this.#links.delete(link.id);
     link.off();
@@ -323,13 +319,9 @@ export class MachineRegistry {
 
   choose(id: unknown): void {
     const link = this.#link(id);
-    if (!link) return;
-    if (link.active && link.connection.state.state === "needs-person") void this.retry(id);
-    else this.#activate(link);
-    if (link === this.#current) return;
+    if ((!link && id !== null) || link === this.#current) return;
     this.#select(link);
-    const chosen = link.id;
-    this.#persist(this.#entries(), chosen);
+    this.#persist(this.#entries(), link?.id);
   }
 
   async describe(id: unknown): Promise<MachineView> {
@@ -364,7 +356,12 @@ export class MachineRegistry {
     selection: unknown,
     run: (connection: ServerConnection) => Promise<RequestOutcome>,
   ): Promise<RequestOutcome & { connection?: number }> {
-    if (!this.#current || typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    if (
+      !this.#links.size ||
+      typeof number !== "number" ||
+      !Number.isSafeInteger(number) ||
+      number < 1
+    )
       return {
         outcome: "failure",
         machine: this.#link(machine)?.id ?? "",

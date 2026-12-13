@@ -1,9 +1,10 @@
+import { machineDescription } from "../connection/status";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
-import { useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
@@ -39,10 +40,11 @@ function AddProjectButton() {
 */
 export function ProjectsPage() {
   const state = useSourceState();
+  const source = useSource();
   const { reveal } = useOverlays();
-  const projects = [...(state?.projects ?? [])].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-  );
+  const projects = [
+    ...(state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? []),
+  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const group = useRef<HTMLDivElement>(null);
   const shown = reveal !== null && projects.some((project) => project.id === reveal);
 
@@ -55,7 +57,9 @@ export function ProjectsPage() {
     revealed();
   }, [shown, reveal]);
 
-  const sessions = state?.sessions ?? [];
+  const counts = new Map<string, number>();
+  for (const row of state?.sessions ?? [])
+    if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
       {projects.length === 0 && <p className="text-muted">No projects</p>}
@@ -66,15 +70,12 @@ export function ProjectsPage() {
           <div ref={group}>
             <SettingsGroup title="Projects">
               {projects.map((project) => (
-                <ProjectRow
+                <SourceProvider
                   key={project.id}
-                  project={project}
-                  sessions={
-                    sessions.filter(
-                      (session) => session.project === project.id && session.archivedAt === null,
-                    ).length
-                  }
-                />
+                  source={source.forMachine?.(project.machine) ?? source}
+                >
+                  <ProjectRow project={project} sessions={counts.get(project.id) ?? 0} />
+                </SourceProvider>
               ))}
             </SettingsGroup>
           </div>
@@ -92,6 +93,7 @@ export function ProjectsPage() {
 const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
 
 function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
+  const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
   const [renaming, setRenaming] = useState(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
@@ -117,7 +119,8 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
             />
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
-              {project.name}
+              <span className="truncate">{project.name}</span>
+              {machine && <span className="text-muted"> · {machineDescription(machine)}</span>}
             </span>
           )}
           <span className="min-w-0 truncate text-small text-muted">

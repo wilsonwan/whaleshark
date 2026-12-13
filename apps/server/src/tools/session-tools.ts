@@ -300,14 +300,18 @@ const startInput = z.strictObject({
   branch: branchName(maxBranchNameBytes).optional(),
 });
 
-function startMode(
-  server: Conversation,
+export const noScheduleMode = "no permission mode at or below the one that made it";
+
+export function startMode(
+  server: Pick<Conversation, "modes">,
   agent: string,
   ceiling: PermissionMode,
   requested?: PermissionMode,
+  source: "tool" | "schedule" = "tool",
 ) {
   const below = (mode: PermissionMode) =>
     permissionModes.indexOf(mode) <= permissionModes.indexOf(ceiling);
+  if (source === "schedule" && requested && !below(requested)) requested = undefined;
   if (requested && !below(requested)) {
     throw new ActionError(
       errorCode.notAllowed,
@@ -318,6 +322,8 @@ function startMode(
     .offered(agent)
     .map((offer) => offer.mode)
     .filter(below);
+  if (source === "schedule" && offered.length === 0)
+    throw new ActionError(errorCode.notAllowed, noScheduleMode);
   if (requested && !offered.includes(requested)) {
     throw new ActionError(
       errorCode.modeUnavailable,

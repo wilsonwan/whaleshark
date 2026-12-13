@@ -56,8 +56,8 @@ export interface DesktopMachines {
   connect(id: string): void;
   disconnect(id: string): void;
   retry(id: string): void;
-  /** Also connects an inactive machine or retries one that needs a person. */
-  choose(id: string): void;
+  /** Null shows all machines. */
+  choose(id: string | null): void;
   chosen(): Promise<string | null>;
   describe(id: string): Promise<MachineView>;
   storeProblem(): Promise<string | null>;
@@ -236,9 +236,9 @@ export function readMachines(
       try {
         const chosen = await raw.chosen!();
         if (validMachine(chosen) && (localServer || chosen !== "local")) return chosen;
-        return localServer ? "local" : null;
+        return null;
       } catch {
-        return localServer ? "local" : null;
+        return null;
       }
     },
     describe: async (id) => {

@@ -14,7 +14,9 @@ export function useFileMatches(open: boolean, fileMode: boolean, query: string) 
   const view = currentView(useHistory());
   const session =
     view.kind === "session" && state?.sessions.some((s) => s.id === view.id) ? view.id : null;
-  const status = useConnection();
+  const fallback = useConnection();
+  const owner = state?.sessions.find((s) => s.id === session)?.machine;
+  const status = state?.machines.find((m) => m.id === owner)?.connection ?? fallback;
   const machine = machineOf(status);
   const connection = connectionId(status);
   const wanted = open && (fileMode || !!query);
