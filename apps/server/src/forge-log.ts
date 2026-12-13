@@ -1,0 +1,82 @@
+import { errorCode, type ParsedParams } from "@whaleshark/protocol";
+import type { ForgeRequest, Forges } from "./forge.ts";
+import { LogCache, type LogReader } from "./forge-log-cache.ts";
+import { logRange, logSearch } from "./forge-log-lines.ts";
+import { logDeadlineMs, logTimeout } from "./forge-log-stream.ts";
+import { resolveForge } from "./forge-read.ts";
+import { MethodError } from "./method-error.ts";
+import type { Call } from "./methods.ts";
+import type { SessionClock } from "./timeline.ts";
+
+type LogMethod = "forge.log" | "forge.logSearch";
+
+export class ForgeLogs {
+  #forges: Forges;
+  #clock: SessionClock;
+  #cache: LogCache;
+  #active = new Set<Promise<unknown>>();
+  #next = 0;
+
+  constructor(forges: Forges, clock: SessionClock, dataDir: string, uid: number) {
+    this.#forges = forges;
+    this.#clock = clock;
+    this.#cache = new LogCache(dataDir, uid);
+  }
+
+  async close() {
+    await Promise.allSettled(this.#active);
+    this.#cache.close();
+  }
+
+  readonly handlers = {
+    "forge.log": (params: ParsedParams<"forge.log">, call?: Call) =>
+      this.#run(params, call, (file, index, valid) =>
+        logRange(file, index, params.from, params.count, valid),
+      ),
+    "forge.logSearch": (params: ParsedParams<"forge.logSearch">, call?: Call) =>
+      this.#run(params, call, (file, index, valid) =>
+        logSearch(file, index, params.text, valid, this.#clock),
+      ),
+  };
+
+  async #run<T>(params: ParsedParams<LogMethod>, call: Call | undefined, read: LogReader<T>) {
+    const request = this.#forges.request();
+    const controller = new AbortController();
+    const stream = "forge.log/" + this.#next++;
+    call?.subscribe(stream, () =>
+      controller.abort(
+        new MethodError(errorCode.forgeFailed, "Reading the job log was cancelled."),
+      ),
+    );
+    request.signal = AbortSignal.any([request.signal, controller.signal]);
+    const timer = this.#clock.setTimeout(() => controller.abort(logTimeout()), logDeadlineMs);
+    const work = this.#read(params, request, read);
+    this.#active.add(work);
+    try {
+      return await work;
+    } finally {
+      this.#active.delete(work);
+      this.#clock.clearTimeout(timer);
+      call?.unsubscribe(stream);
+    }
+  }
+
+  async #read<T>(params: ParsedParams<LogMethod>, request: ForgeRequest, read: LogReader<T>) {
+    const { forge, repo } = await resolveForge(this.#forges, params.target, request);
+    const refresh = "refresh" in params && !!params.refresh;
+    const account = await forge.account(request, refresh);
+    if (account.state !== "signed-in")
+      throw new MethodError(
+        account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
+        account.message,
+      );
+    const end = request.startedAt + logDeadlineMs;
+    const check = () => {
+      forge.cache.checkLimit();
+      if (this.#clock.now() >= end) throw logTimeout();
+    };
+    check();
+    const context = { forge, repo, login: account.login, job: params.job, request, refresh, check };
+    return this.#cache.use(context, read);
+  }
+}
