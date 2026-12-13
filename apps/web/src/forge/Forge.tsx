@@ -18,6 +18,7 @@ import {
 } from "./navigation";
 import { ForgeContext } from "./reads";
 import { List } from "./List";
+import { createdNotices } from "./work";
 import { Item } from "./Item";
 
 let nextRoute = 0;
@@ -67,6 +68,11 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
           }}
         />
       </div>
+      {createdNotices.has(view) && (
+        <p role="status">
+          <Revealed controls text={createdNotices.get(view)!} />
+        </p>
+      )}
       {!project ? (
         <p>No projects are available. Add a project or choose another machine.</p>
       ) : !online ? (
@@ -118,6 +124,7 @@ function Repository({
     (forge.current?.() ?? true) &&
     (!source.forMachine || source.forMachine(view.machine) === source) &&
     !!source.getState()?.projects.some((p) => p.id === view.project && p.machine === view.machine);
+  const memory = navigation.projectMemory(view.project, forge.current);
   if (message)
     return (
       <p role="alert">
@@ -125,14 +132,23 @@ function Repository({
       </p>
     );
   return (
-    <ForgeContext.Provider value={{ view, current, forge, unavailable, redirect }}>
+    <ForgeContext.Provider
+      value={{
+        work: memory.work,
+        view,
+        current,
+        forge,
+        unavailable,
+        redirect,
+      }}
+    >
       <Tabs
         aria-label="Forge lists"
         value={view.tab}
         tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
         onValueChange={(tab) => showView(listFor(view, tab))}
       />
-      {view.item ? <Item /> : <List memory={navigation.projectMemory(view.project).filters} />}
+      {view.item ? <Item /> : <List memory={memory.filters} />}
     </ForgeContext.Provider>
   );
 }

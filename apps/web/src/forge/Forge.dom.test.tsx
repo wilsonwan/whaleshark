@@ -342,7 +342,12 @@ test("account retry, rate limiting, server messages and a non-forge remote", asy
     expect(list).toHaveBeenCalledTimes(1);
     await click(button("Try again"));
   }
-  expect(account).toHaveBeenLastCalledWith({ refresh: true });
+  expect(account.mock.calls).toEqual([
+    [{ refresh: true }],
+    [{ refresh: true }],
+    [{ refresh: true }],
+    [{}],
+  ]);
   expect(row(1)).toBeTruthy();
   list.mockResolvedValueOnce(failed("**Wait**\u202e", "forge_rate_limited"));
   await command("refresh");

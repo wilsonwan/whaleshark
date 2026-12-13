@@ -7,6 +7,7 @@ import type { ForgeSource } from "./source";
 import type { ForgeView } from "./navigation";
 
 export interface Access {
+  work?: ReturnType<typeof import("./work").projectWork>;
   verify?: Verify;
   view: ForgeView;
   redirect: (next: ForgeView) => void;
@@ -80,6 +81,7 @@ export function useRead(item?: Verify) {
     read,
     pending: () => pending.current,
     busy,
+    stale: busy || !!error,
     cancel,
     status: busy ? (
       <p role="status">Loading…</p>

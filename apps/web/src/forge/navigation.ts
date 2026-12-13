@@ -1,3 +1,4 @@
+import { projectWork } from "./work";
 import { currentView, getHistory, showView } from "../history/history";
 import type { SessionSource, SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
@@ -29,16 +30,20 @@ export function eligible(state?: SourceState) {
 export function listView(p: Project, tab: Tab): ForgeView {
   return { kind: "forge", project: p.id, machine: p.machine, tab };
 }
-type ProjectMemory = { filters: Partial<Record<Tab, Fields>> };
+type ProjectMemory = {
+  current?: () => boolean;
+  work: ReturnType<typeof projectWork>;
+  filters: Partial<Record<Tab, Fields>>;
+};
 export function createForgeNavigation(directory: SessionSource) {
   const projects = new Map<string, ProjectMemory>();
   let lastSession: string | undefined;
   let lastForge: string | undefined;
   return {
-    projectMemory(id: string) {
+    projectMemory(id: string, current?: () => boolean) {
       let memory = projects.get(id);
-      if (!memory) {
-        memory = { filters: {} };
+      if (!memory || memory.current?.() === false) {
+        memory = { filters: {}, work: projectWork(), current };
         projects.set(id, memory);
       }
       return memory;
@@ -78,6 +83,19 @@ export function openForge(tab?: Tab) {
   navigation?.open(tab);
 }
 
+export interface WriteActions {
+  newIssue?: () => void;
+  comment?: () => void;
+  rerunFailed?: () => void;
+}
+let writes: WriteActions | undefined;
+export const writeActions = () => writes;
+export function registerWrites(next: WriteActions) {
+  writes = next;
+  return () => {
+    if (writes === next) writes = undefined;
+  };
+}
 export interface Actions {
   refresh: () => void;
   search?: () => HTMLElement | null;
