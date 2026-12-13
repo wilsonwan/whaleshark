@@ -30,6 +30,7 @@ import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
+import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
@@ -379,6 +380,7 @@ function serverHandlers(
     runGit,
     clock: sessionClock,
   });
+  const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -508,7 +510,7 @@ function serverHandlers(
     sessions.pages.stop();
     sessions.usage.stop();
     terminals.stop();
-    await Promise.all([readers, sessions.close()]);
+    await Promise.all([readers, sessions.close(), logs.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -677,6 +679,7 @@ function serverHandlers(
     "schedules.delete": ({ id }) => schedules.delete(id),
     "schedules.runs": (params) => schedules.runs(params),
     "schedules.runNow": ({ id }) => schedules.runNow(id),
+    ...logs.handlers,
   };
 }
 

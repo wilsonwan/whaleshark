@@ -42,6 +42,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+function nextFrame() {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+}
+
 const button = (name: string) => screen.getByRole("button", { name });
 const tab = (name: string) => screen.getByRole("tab", { name });
 const toggle = () => button("Bottom pane");
@@ -261,7 +267,10 @@ test("xterm consumes split UTF-8 and escapes, never opens links or reads the cli
   expect(write).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
   expect(f.params("terminals.input")).toEqual([]);
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   await f.user.click(button("Terminal actions"));
+  expect(screen.queryByRole("menuitem", { name: "Select all" })).toBeNull();
+  nextFrame();
   const select = await screen.findByRole("menuitem", { name: "Select all" });
   expect(screen.getByRole("menuitem", { name: /Copy/ }).hasAttribute("data-disabled")).toBe(true);
   await f.user.click(select);
@@ -331,10 +340,11 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
     .spyOn(FitAddon.prototype, "proposeDimensions")
     .mockReturnValue({ cols: 10, rows: 1 });
   const f = await serverPane();
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   await f.attach();
-  await waitFor(() =>
-    expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 20, rows: 5 }]),
-  );
+  expect(f.params("terminals.resize")).toEqual([]);
+  nextFrame();
+  expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 20, rows: 5 }]);
   await act(async () =>
     f.emit({
       kind: "event",
@@ -352,9 +362,9 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
   input().focus();
   input().blur();
   input().focus();
-  await waitFor(() =>
-    expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 400, rows: 200 }]),
-  );
+  expect(f.params("terminals.resize")).toEqual([]);
+  nextFrame();
+  expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 400, rows: 200 }]);
   await act(async () =>
     f.replyTo("terminals.resize", { outcome: "error", code: "internal", message: "Cannot resize" }),
   );
@@ -663,10 +673,6 @@ test("resize samples one size per frame, follows remote changes and sends only t
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const request = vi.spyOn(window, "requestAnimationFrame");
   const cancel = vi.spyOn(window, "cancelAnimationFrame");
-  const nextFrame = () =>
-    act(() => {
-      vi.advanceTimersToNextFrame();
-    });
   await f.attach("");
   const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
   const focus = () => {
@@ -726,17 +732,13 @@ test("restoring focus after a resync does not echo a different client's size", a
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   await f.attach("");
   expect(document.activeElement).toBe(input());
-  act(() => {
-    vi.advanceTimersToNextFrame();
-  });
+  nextFrame();
   await act(async () => f.replyTo("terminals.resize", result({ terminal: record() })));
   act(() => {
     f.changed(record({ cols: 121, rows: 42 }));
     f.resync();
   });
   expect(document.activeElement).toBe(input());
-  act(() => {
-    vi.advanceTimersToNextFrame();
-  });
+  nextFrame();
   expect(f.params("terminals.resize")).toEqual([]);
 });
