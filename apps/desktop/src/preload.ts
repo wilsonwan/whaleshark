@@ -4,6 +4,7 @@ import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import {
+  browserChannels,
   mcpSignInChannels,
   setupChannels,
   pairingChannels,
@@ -88,6 +89,10 @@ contextBridge.exposeInMainWorld("whaleshark", {
       },
     },
   }),
+  browser: {
+    request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
+    onChange: (listener: unknown) => listen(browserChannels.changed, listener),
+  },
   app: startup?.app,
   platform: startup?.platform,
   localServer: startup?.localServer,

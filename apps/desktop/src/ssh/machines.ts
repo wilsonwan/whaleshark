@@ -338,6 +338,8 @@ export class MachineRegistry {
       name: link.entry?.name ?? localName,
       connection: link.connection,
       signal: link.route.signal,
+      route: link.routeNumber,
+      active: link.active,
       signInSignal: link.signIn.signal,
     };
   }

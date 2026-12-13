@@ -67,3 +67,5 @@ export const mcpSignInChannels = {
   cancel: "mcp-sign-in:cancel",
   progress: "mcp-sign-in:progress",
 } as const;
+
+export const browserChannels = { request: "browser:request", changed: "browser:changed" } as const;

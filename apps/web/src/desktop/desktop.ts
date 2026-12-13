@@ -1,4 +1,5 @@
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
+import { readBrowser, type DesktopBrowser } from "../browser/desktop";
 import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
 import { readPairing, type DesktopPairing } from "./pairing";
 import { readPages, type DesktopPages } from "../pages/desktop";
@@ -39,6 +40,7 @@ export interface Desktop {
   /** Speaks to this computer’s server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
+  browser?: DesktopBrowser;
   pages?: DesktopPages;
   notifications?: DesktopNotifications;
   setup?: DesktopSetup;
@@ -148,6 +150,7 @@ export function readDesktop(source: unknown): Desktop {
   };
   const update = part((value) => readUpdate(value, platform, app?.version), "update");
   const notifications = part(readNotifications, "notifications");
+  const browser = part(readBrowser, "browser");
   const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
   const setup = part(readSetup, "setup");
@@ -169,6 +172,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(server ? { server } : {}),
     ...(update && { update }),
     ...(notifications ? { notifications } : {}),
+    ...(browser ? { browser } : {}),
     ...(pages ? { pages } : {}),
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),

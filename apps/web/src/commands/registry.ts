@@ -1,4 +1,5 @@
 import { canCheck, check, downloadAction } from "../update/current";
+import { showToolsTab } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
@@ -291,6 +292,13 @@ export const commands: readonly Command[] = [
     words: ["install", "update", "sign in", "workspace"],
     available: always,
     run: () => openSettings("agents"),
+  },
+  {
+    id: "browser.show",
+    title: "Show browser",
+    words: ["port", "forward"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("browser"),
   },
   {
     id: "files.show",

@@ -376,7 +376,7 @@ class MachineSshTest {
         server.answer = {
             Reply.Success(it.id, JsonObject(mapOf("b" to JsonPrimitive("reply-4407"))))
         }
-        machine.call("folders.list", JsonObject(mapOf("path" to JsonPrimitive("params-4408"))))
+        machine.call("test.echo", JsonObject(mapOf("path" to JsonPrimitive("params-4408"))))
         server.links.receive().hangUp()
         assertEquals("stderr-4406", machine.reaches<MachineState.Reconnecting>().lastFailure)
         assertEquals(

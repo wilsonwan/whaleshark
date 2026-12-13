@@ -3,6 +3,7 @@ import { releaseFeed } from "./update/feed";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
 import { updateBridge } from "./update/bridge";
+import { Forwards } from "./browser/forwards";
 import { registerPageScheme } from "./page-view";
 import { installPages } from "./pages";
 import { installNotifications } from "./notifications";
@@ -27,6 +28,7 @@ import { instanceFor, startInstance } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
+  installBrowserBridge,
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
@@ -158,6 +160,15 @@ const registry = new MachineRegistry({
   online: () => !app.isReady() || net.online,
   log,
 });
+let browserChanged: ((revision: number) => void) | undefined;
+const forwards = new Forwards({
+  registry,
+  platform,
+  commands: links.commands,
+  log,
+  open: (url) => shell.openExternal(url),
+  changed: (revision) => browserChanged?.(revision),
+});
 const setup = new Setup({
   home,
   env: process.env,
@@ -173,6 +184,7 @@ const prepared = prompts.listen(links.folder, process.execPath, helper, platform
 registry.start();
 app.on("will-quit", () => {
   updater?.stop();
+  forwards.close();
   registry.close();
   links.close();
   prompts.close();
@@ -228,6 +240,7 @@ async function openWindow() {
     log,
   });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
+  browserChanged = installBrowserBridge(ipcMain, window, (input) => forwards.request(input));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   app.on(
     "before-quit",
