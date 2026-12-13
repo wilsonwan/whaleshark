@@ -704,6 +704,8 @@ export const standInScripts: Record<string, StandInScript> = {
         params: { sessionId, update: { sessionUpdate: "turn_completed", usage } },
       });
     await say(player, ["ok"], "reply");
+    if (player.words[0] === "after-close") await player.advance(1);
+    if (player.words[0] === "after-cancel") await interrupted(player.signal);
     await completed();
     player.after(completed);
     return {

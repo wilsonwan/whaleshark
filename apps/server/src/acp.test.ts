@@ -1980,6 +1980,44 @@ describe("Grok Build", () => {
     run.raw
       .filter((line) => line.startsWith("to the agent: "))
       .map((line) => (JSON.parse(line.slice(14)) as { method: string }).method);
+  function expectUnusedReply(run: Opened) {
+    const prompt = run.raw.find(
+      (line) => line.startsWith("to the agent: ") && line.includes('"session/prompt"'),
+    )!;
+    const { id, params } = JSON.parse(prompt.slice(14)) as {
+      id: number;
+      params: { sessionId: string };
+    };
+    const reply = run.raw.find((line) => line.includes('"stopReason":"end_turn"'))!;
+    const response = JSON.parse(reply) as { id: number; result: unknown };
+    expect(response.id).toBe(id);
+    expect(grok.promptTokens!(response.result, params.sessionId)).toMatchObject({ input: 16756 });
+    expect(run.events.filter((event) => event.type === "usage")).toEqual([]);
+  }
+
+  test("a successful Grok prompt reply after session close records no usage", async () => {
+    const run = await open(undefined, undefined, ["resume", "deaf-close"]);
+    await run.session.startTurn("grok-usage after-close", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toEqual(["ok"]), wait);
+    const closing = run.session.close();
+    await vi.waitFor(() => expect(sent(run)).toContain("session/close"), wait);
+    writeFileSync(join(run.folder, "step-1"), "");
+    await vi.waitFor(() => expect(run.raw.join("")).toContain("stopReason"), wait);
+    run.clock.advance(2000);
+    await closing;
+    expectUnusedReply(run);
+  });
+
+  test("a successful Grok prompt reply after cancellation records no usage", async () => {
+    const run = await open();
+    await run.session.startTurn("grok-usage after-cancel", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toEqual(["ok"]), wait);
+    run.session.interrupt();
+    await turnEnd(run);
+    expect(sent(run)).toContain("session/cancel");
+    expectUnusedReply(run);
+  });
+
   test("version, availability and trust are checked afresh", async () => {
     const clock = new TestClock();
     let current: AcpProgram | undefined;
