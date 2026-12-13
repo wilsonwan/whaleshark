@@ -33,7 +33,7 @@ export function judgeAcpUsage(
   const promptsSent = log.filter(
     (entry) => entry.direction === "to" && entry.message.method === "session/prompt",
   );
-  const { updates, completed, promptText, promptSelection } = conversationEvidence(log, session);
+  const { updates, completed, promptText, promptModel } = conversationEvidence(log, session);
   if (
     promptsSent.length !== 1 ||
     !completed ||
@@ -42,7 +42,7 @@ export function judgeAcpUsage(
     models.next !== null
   )
     return false;
-  let model = modelOptions(promptSelection)?.current?.id ?? null;
+  let model = promptModel ?? null;
   if (hooks.promptUsage) {
     const replies = log.filter(
       (entry) =>

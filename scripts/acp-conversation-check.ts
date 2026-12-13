@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { modelOptions } from "../apps/server/src/acp-models.ts";
 import { acpCommands } from "../apps/server/src/acp-input.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import type { AgentModel, ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
@@ -139,7 +140,7 @@ export function conversationEvidence(
   return {
     commands,
     updates,
-    promptSelection,
+    promptModel: modelOptions(promptSelection)?.current?.id,
     promptText,
     completed,
     accepted,
