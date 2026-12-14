@@ -58,7 +58,9 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   await waitFor(() => expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull());
   await user.click(button("Favorite models"));
   await user.click(button("Large"));
-  await user.click(await screen.findByRole("button", { name: "High" }));
+  const effort = await screen.findByRole("slider", { name: "Effort" });
+  effort.focus();
+  await user.keyboard("{End}");
   await user.click(button("Fast mode"));
   await user.click(button("Permission mode"));
   await user.click(await screen.findByRole("button", { name: /Ask for everything/ }));

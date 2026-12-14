@@ -1,3 +1,4 @@
+import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg";
 import claudecode from "@lobehub/icons-static-svg/icons/claude-color.svg";
@@ -348,33 +349,17 @@ export function ComposerPicker({
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2">
               {current && current.levels.length > 0 && (
-                <>
-                  <span className="px-1 text-muted">Effort</span>
-                  <div
-                    role="group"
-                    aria-label="Effort"
-                    className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-lg bg-canvas p-0.5"
-                  >
-                    {levelItems(current, null)
-                      .filter((item) => item.value || !current.defaultLevel)
-                      .map((item) => (
-                        <button
-                          key={item.value}
-                          disabled={disabled}
-                          aria-pressed={selectedLevel === item.value}
-                          className="flex-1 rounded-md px-1 py-1.5 text-meta whitespace-nowrap hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent"
-                          onClick={() =>
-                            update(
-                              item.value === current.defaultLevel ? null : toChoice(item.value),
-                              fast,
-                            )
-                          }
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                  </div>
-                </>
+                <EffortSlider
+                  key={current.id}
+                  items={levelItems(current, null).filter(
+                    (item) => item.value || !current.defaultLevel,
+                  )}
+                  selected={selectedLevel}
+                  disabled={disabled}
+                  onChoose={(value) =>
+                    update(value === current.defaultLevel ? null : toChoice(value), fast)
+                  }
+                />
               )}
               {!controls && current?.fast && (
                 <button
@@ -442,5 +427,66 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
         Try again
       </button>
     </div>
+  );
+}
+
+function EffortSlider({
+  items,
+  selected,
+  disabled,
+  onChoose,
+}: {
+  items: ReturnType<typeof levelItems>;
+  selected: string;
+  disabled: boolean;
+  onChoose: (value: string) => void;
+}) {
+  const [preview, setPreview] = useState<number | null>(null);
+  const index =
+    preview ??
+    Math.max(
+      0,
+      items.findIndex((item) => item.value === selected),
+    );
+  const last = items.length - 1;
+  return (
+    <Slider.Root
+      className="flex min-w-0 flex-1 items-center gap-3 px-2"
+      min={0}
+      max={Math.max(1, last)}
+      step={1}
+      value={index}
+      disabled={disabled || last === 0}
+      onValueChange={setPreview}
+      onValueCommitted={(next) => {
+        setPreview(null);
+        const item = items[next];
+        if (item && item.value !== selected) onChoose(item.value);
+      }}
+    >
+      <span className="w-18 shrink-0 truncate text-small text-muted">{items[index]?.label}</span>
+      <Slider.Control className="flex h-8 min-w-0 flex-1 touch-none items-center px-1.5 select-none">
+        <Slider.Track className="relative h-0.5 w-full rounded-full bg-line-strong">
+          <Slider.Indicator className="rounded-full bg-accent" />
+          {items.map((item, i) => (
+            <span
+              key={item.value}
+              aria-hidden
+              title={item.label}
+              className={cx(
+                "absolute top-1/2 size-1.5 -translate-1/2 rounded-full",
+                i <= index ? "bg-accent" : "bg-subtle",
+              )}
+              style={{ left: (100 * i) / Math.max(1, last) + "%" }}
+            />
+          ))}
+          <Slider.Thumb
+            aria-label="Effort"
+            getAriaValueText={(_, value) => items[value]?.label ?? ""}
+            className="size-3.5 rounded-full border-2 border-elevated bg-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
+          />
+        </Slider.Track>
+      </Slider.Control>
+    </Slider.Root>
   );
 }

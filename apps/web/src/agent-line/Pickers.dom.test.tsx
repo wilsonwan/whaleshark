@@ -64,7 +64,9 @@ describe("the model and thinking pickers of a session", () => {
     });
     await openSession();
     await user.click(await screen.findByRole("button", { name: /Agent and model, .*Large model/ }));
-    await user.click(await screen.findByRole("button", { name: "High" }));
+    const effort = await screen.findByRole("slider", { name: "Effort" });
+    effort.focus();
+    await user.keyboard("{End}");
     expect(source.setModel).toHaveBeenCalledWith("a", "large", "high");
     await user.click(screen.getByRole("button", { name: "Small model" }));
     expect(source.setModel).toHaveBeenCalledWith("a", "small", null);
