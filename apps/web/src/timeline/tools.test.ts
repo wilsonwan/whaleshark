@@ -111,14 +111,26 @@ describe("output", () => {
     const joins = vi.spyOn(Array.prototype, "join");
     const slices = vi.spyOn(String.prototype, "slice");
     const segments = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    const arrays = vi.spyOn(Array.prototype, "slice");
+    const iterate = Array.prototype[Symbol.iterator];
     let result;
     try {
+      Array.prototype[Symbol.iterator] = function () {
+        if (typeof this[0] === "string") work += this.length;
+        return iterate.call(this);
+      };
       result = cleanOutput(input);
+      Array.prototype[Symbol.iterator] = iterate;
+      for (const call of arrays.mock.results) {
+        if (call.type === "return") work += call.value.length;
+      }
       for (const call of [...joins.mock.results, ...slices.mock.results]) {
         if (call.type === "return") work += call.value.length;
       }
       for (const [value] of segments.mock.calls) work += value.length;
     } finally {
+      Array.prototype[Symbol.iterator] = iterate;
+      arrays.mockRestore();
       segments.mockRestore();
       slices.mockRestore();
       joins.mockRestore();
