@@ -1071,25 +1071,6 @@ const agentsList = {
           message:
             "The check of the Fake agent did not finish in 10 seconds. Try again in a moment.",
         },
-        {
-          id: "pi",
-          name: "Pi",
-          state: "ready",
-          version: "1.10.0",
-          message: null,
-          setup: {
-            install: null,
-            signIn: {
-              command: "pi auth login <provider> --no-browser",
-              docs: null,
-              provider: true,
-              providerMethods: {
-                canAdd: true,
-                apiKeyCommand: "pi auth login <provider> --api-key",
-              },
-            },
-          },
-        },
       ],
     },
     {
@@ -1281,6 +1262,29 @@ const agentsList = {
             images: false,
             files: true,
             commands: false,
+          },
+        },
+      ],
+    },
+    {
+      agents: [
+        {
+          id: "pi",
+          name: "Pi",
+          state: "ready",
+          version: "1.10.0",
+          message: null,
+          setup: {
+            install: null,
+            signIn: {
+              command: "pi auth login <provider> --no-browser",
+              docs: null,
+              provider: true,
+              providerMethods: {
+                canAdd: true,
+                apiKeyCommand: "pi auth login <provider> --api-key",
+              },
+            },
           },
         },
       ],
