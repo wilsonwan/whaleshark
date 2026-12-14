@@ -1,3 +1,4 @@
+import { catalog } from "./acp-catalog.ts";
 import { createHash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -31,6 +32,27 @@ function grokArgs(mode: string, model?: string) {
 
 export const grok: AcpHooks = {
   id: "grok",
+  models: true,
+  sessionModelDefaults: true,
+  initializeModels(reply) {
+    if (
+      !isObject(reply) ||
+      !isObject(reply._meta) ||
+      reply._meta.defaultAuthMethodId !== "cached_token" ||
+      !advertised(reply, "cached_token")
+    )
+      return [];
+    const state = reply._meta.modelState;
+    if (!isObject(state)) return [];
+    return catalog(state.availableModels, state.currentModelId, (row) => ({
+      id: row.modelId,
+      labelled: true,
+      levels:
+        isObject(row._meta) && row._meta.supportsReasoningEffort === true
+          ? row._meta.reasoningEfforts
+          : undefined,
+    }));
+  },
   name: "Grok Build",
   program: { file: "grok" },
   minimumVersion: "grok",

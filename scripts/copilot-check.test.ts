@@ -49,6 +49,7 @@ async function temporary() {
 
 test.each([
   "normal",
+  "round-trip",
   "command edit",
   "approvals command edit",
   "approvals automatic command edit",
@@ -131,7 +132,13 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const code = await runAcpCheck({
       agent: "copilot",
       approvals,
-      env: { SHELL: shell, HOME: home, PATH: bin, TMPDIR: home },
+      env: {
+        SHELL: shell,
+        HOME: home,
+        PATH: bin,
+        TMPDIR: home,
+        ...(scenario === "round-trip" && { CHECK_MODEL: "three", CHECK_SWITCH_MODEL: "two" }),
+      },
       root: home,
       signals,
       out: (line) => output.push(line),
@@ -170,6 +177,10 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(code, report).toBe(
       interrupted ? 130 : preauthorised || denied || wrong || missingMarker ? 1 : 0,
     );
+    if (scenario === "round-trip") {
+      expect(report).toContain("pass  model switch: two / medium → three / low");
+      return;
+    }
     if (auth) {
       expect(report).toContain(
         "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
@@ -213,7 +224,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "Session 4 model: one",
       ]);
     } else if (!interrupted)
-      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 3);
+      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 2);
     if (byCommand && !approvals) expect(report).toContain("unverified: the agent used a command");
     if (approvals) {
       if (byCommand) {
@@ -301,11 +312,16 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
       if (noCommands) expect(report).not.toContain("Running compaction");
-      for (const name of ["unchanged context tier", "attachments and a mention"])
-        expect(report).toContain("pass  " + name);
       for (const name of [
+        "model listing added no session",
+        "starting model and thinking level",
         "model listing and cleanup",
         "model switch",
+        "unchanged context tier",
+        "attachments and a mention",
+      ])
+        expect(report).toContain("pass  " + name);
+      for (const name of [
         "images",
         "files",
         "steering",

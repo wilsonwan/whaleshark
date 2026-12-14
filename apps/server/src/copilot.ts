@@ -1,4 +1,5 @@
-import { copilotUsage, copilotLimits } from "./copilot-usage.ts";
+import { catalog } from "./acp-catalog.ts";
+import { copilotQuery, copilotUsage, copilotLimits } from "./copilot-usage.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
@@ -45,6 +46,21 @@ export function copilotPolicy(options: readonly unknown[]): boolean {
 
 export const copilot: AcpHooks = {
   id: "copilot",
+  models: true,
+  sessionModelDefaults: true,
+  async headlessModels(run) {
+    const result = await copilotQuery(run, "models.list");
+    return catalog(result?.models, undefined, (row) => {
+      const supports = isObject(row.capabilities) ? row.capabilities.supports : undefined;
+      return {
+        id: row.id,
+        levels:
+          row.supportedReasoningEfforts ??
+          (isObject(supports) ? supports.reasoning_effort : undefined),
+        defaultLevel: row.defaultReasoningEffort,
+      };
+    });
+  },
   name: "GitHub Copilot CLI",
   program: { file: "copilot" },
   args: ["--acp"],
