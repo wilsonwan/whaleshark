@@ -419,41 +419,48 @@ export function Shell({
         <div className="flex min-h-0 flex-1">
           <main aria-label="Main" className="flex min-w-0 flex-1 flex-col bg-canvas">
             <TopBar desktop={desktop}>
-              {state.sidebar ? null : (
-                <>
-                  <AppMenu />
-                  <RegionToggle
-                    region="sidebar"
-                    label="Sidebar"
-                    icon={<PanelLeft />}
-                    shown={false}
-                  />
-                  <HistoryButtons />
-                </>
-              )}
-              {client ? null : shown ? (
-                <>
-                  <SessionTitle project={shown.project} title={shown.session.title} />
-                  <BranchMenu session={shown.session} />
-                </>
-              ) : (
-                <span className="min-w-0 truncate px-1.5 font-semibold">
-                  {view.kind === "forge"
-                    ? "Forge"
-                    : view.kind === "schedules"
-                      ? "Schedules"
-                      : "New session"}
-                </span>
-              )}
+              <div
+                className={
+                  instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
+                }
+              >
+                {state.sidebar ? null : (
+                  <>
+                    <AppMenu />
+                    <RegionToggle
+                      region="sidebar"
+                      label="Sidebar"
+                      icon={<PanelLeft />}
+                      shown={false}
+                    />
+                    <HistoryButtons />
+                  </>
+                )}
+                {client ? null : shown ? (
+                  <>
+                    <SessionTitle project={shown.project} title={shown.session.title} />
+                    <BranchMenu session={shown.session} />
+                  </>
+                ) : (
+                  <span className="min-w-0 truncate px-1.5 font-semibold">
+                    {view.kind === "forge"
+                      ? "Forge"
+                      : view.kind === "schedules"
+                        ? "Schedules"
+                        : "New session"}
+                  </span>
+                )}
+              </div>
               {instance?.kind === "other" ? (
-                <Badge variant="accent">
+                <Badge variant="accent" className="max-w-[30%]">
                   <span role="note" aria-label={`Instance ${instance.label}`}>
                     {instance.label}
                   </span>
                 </Badge>
               ) : null}
-              <div className="flex-1" />
-              {state.tools ? null : cluster}
+              <div className="flex flex-1 items-center justify-end">
+                {state.tools ? null : cluster}
+              </div>
             </TopBar>
             {client ? (
               loaded ? (
