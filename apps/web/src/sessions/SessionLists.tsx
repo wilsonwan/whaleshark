@@ -559,12 +559,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             </section>
           ) : null}
           {listed.length > 0 ? (
-            <>
-              <h2 className="px-4 pt-1 pb-1 text-micro text-subtle uppercase">Sessions</h2>
-              <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-2 pb-2">
-                {rows("sessions")}
-              </ul>
-            </>
+            <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-2 pb-2">
+              {rows("sessions")}
+            </ul>
           ) : null}
         </div>
       </ScrollArea>
