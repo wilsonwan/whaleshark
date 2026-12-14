@@ -23,7 +23,11 @@ export function piAdapter(
         command: "curl -fsSL https://pi.dev/install.sh | sh",
         docs: "https://docs.pi.dev/latest/quickstart",
       },
-      signIn: { program: locate, args: ["auth", "login", "{provider}", "--no-browser"] },
+      signIn: {
+        program: locate,
+        apiKeyArgs: ["auth", "login", "{provider}", "--api-key"],
+        args: ["auth", "login", "{provider}", "--no-browser"],
+      },
     },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     tools: "http",

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { agentSetupSchema } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
+import { piAdapter } from "../pi.ts";
 import { agents } from "../agents.ts";
 import { hookSets } from "../acp-server-support.ts";
 import { acpAdapter } from "../acp.ts";
@@ -226,4 +227,18 @@ test("each installer and its documentation match the vendor page", () => {
       "https://docs.x.ai/build/overview",
     ],
   ]);
+});
+
+test("only Pi declares the alternative login command, with no credential argument", () => {
+  const pi = piAdapter(() => ({ command: "/bin/pi", args: [] }));
+  const params = { agent: "pi", action: "signIn", provider: "studio", apiKey: true } as const;
+  expect(setupProgram(pi, params, {}).args).toEqual(["auth", "login", "studio", "--api-key"]);
+  expect(() => setupProgram(pi, { ...params, action: "install" }, {})).toThrow();
+  for (const adapter of agents)
+    if (adapter.id !== "pi") {
+      expect(adapter.setup?.signIn?.apiKeyArgs).toBeUndefined();
+      expect(() => setupProgram(adapter, { ...params, agent: adapter.id }, {})).toThrow(
+        "cannot sign in",
+      );
+    }
 });

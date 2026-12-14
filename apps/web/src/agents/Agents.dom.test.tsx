@@ -758,3 +758,93 @@ test("New session follows offers even when familiar names have different actions
   expect(screen.queryByRole("button", { name: "Sign in to Claude Code" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Install Codex" })).toBeNull();
 });
+
+const piAgent = {
+  ...target,
+  id: "pi",
+  name: "Pi",
+  setup: {
+    install: null,
+    signIn: { provider: true, command: "pi auth login <provider> --no-browser", docs: null },
+  },
+};
+const studio = { id: "studio", account: false, apiKey: true, removable: true };
+async function piDialog() {
+  const page = await pageWith(piAgent);
+  await act(async () => page.fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await page.user.click(button("Sign in"));
+  await act(async () =>
+    page.fake.replyTo(
+      "agents.piProviders",
+      result({ providers: [studio, { ...studio, id: "first", account: true, removable: false }] }),
+    ),
+  );
+  return page;
+}
+test("Pi defaults to account login when available", async () => {
+  const { user, fake } = await piDialog();
+  const picker = screen.getByRole("combobox", { name: "Provider" });
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: "first" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Account").checked).toBe(true);
+  expect(screen.queryByText("Remove provider")).toBeNull();
+  await user.click(button("Start"));
+  expect(fake.requests[0]?.params).toEqual({ agent: "pi", action: "signIn", provider: "first" });
+});
+test("Pi locks the input for a key-only provider", async () => {
+  const { user, fake, run } = await piDialog();
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  expect(screen.queryByLabelText("Account")).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("API key").checked).toBe(true);
+  expect(document.querySelector("pre")?.textContent).toBe("pi auth login studio --api-key");
+  await user.click(button("Start"));
+  expect(fake.requests[0]?.params).toEqual({
+    agent: "pi",
+    action: "signIn",
+    provider: "studio",
+    apiKey: true,
+  });
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  expect(screen.getByLabelText<HTMLInputElement>("Type into Pi").type).toBe("password");
+  expect(screen.queryByText("Hide what I type")).toBeNull();
+});
+test("adding a Pi provider starts key login immediately", async () => {
+  const { user, fake } = await piDialog();
+  await user.click(button("Add a provider"));
+  await user.type(screen.getByLabelText("Provider ID"), "local");
+  await user.type(screen.getByLabelText("Address"), "http://localhost:9000");
+  await user.type(screen.getByLabelText(/Model IDs/), "a, b");
+  await user.click(button("Add and sign in with API key"));
+  expect(fake.requests[0]?.params).toEqual({
+    action: "add",
+    provider: {
+      id: "local",
+      baseUrl: "http://localhost:9000",
+      api: "openai-completions",
+      models: ["a", "b"],
+    },
+  });
+  await act(async () =>
+    fake.replyTo("agents.piProviders", result({ providers: [{ ...studio, id: "local" }] })),
+  );
+  expect(fake.requests[0]?.params).toEqual({
+    agent: "pi",
+    action: "signIn",
+    provider: "local",
+    apiKey: true,
+  });
+});
+
+test("removal requires confirmation and clears the selected Pi provider", async () => {
+  const { user, fake } = await piDialog();
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  await user.click(button("Remove provider"));
+  expect(button("Start").disabled).toBe(true);
+  await user.click(button("Sign out and remove"));
+  expect(fake.requests[0]?.params).toEqual({ action: "remove", id: "studio" });
+  await act(async () => fake.replyTo("agents.piProviders", result({ providers: [] })));
+  expect(screen.queryByText("Remove provider")).toBeNull();
+  expect(button("Start").disabled).toBe(true);
+});

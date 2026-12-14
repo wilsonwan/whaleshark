@@ -16,6 +16,7 @@ export interface AgentAdapter {
   readonly setup?: {
     install?: { command: string | null; docs: string };
     signIn?: {
+      apiKeyArgs?: readonly string[];
       program(env: AgentEnvironment): { command: string; args: readonly string[] } | undefined;
       args: readonly string[];
     };

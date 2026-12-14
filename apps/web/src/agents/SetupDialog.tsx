@@ -1,3 +1,4 @@
+import { PiProviders } from "./PiProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
@@ -96,7 +97,7 @@ function RunInput({
           Type into {name}
           <Input
             mono
-            type={hide ? "password" : "text"}
+            type={run.apiKey || hide ? "password" : "text"}
             autoComplete="off"
             spellCheck={false}
             value={line}
@@ -120,7 +121,11 @@ function RunInput({
           Send
         </Button>
       </div>
-      <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
+      {run.apiKey ? (
+        <p>Enter your API key when Pi prompts you. Output stays hidden after you send it.</p>
+      ) : (
+        <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
+      )}
     </>
   );
 }
@@ -204,6 +209,7 @@ export function SetupDialog(props: Props) {
   const { selection, setups, select, machine, list, reload } = props;
   const { agent, action, run } = selection;
   const connection = useConnection();
+  const [apiKey, setApiKey] = useState(false);
   const [provider, setProvider] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
@@ -261,14 +267,15 @@ export function SetupDialog(props: Props) {
       if (!run.stopping) setConfirm(true);
     } else select(null);
   }
-  async function start() {
-    if (!before?.params || !current || starting || expired || reason) return;
+  async function start(added?: string) {
+    const params = added ? preview(agent, action, added)?.params : before?.params;
+    if (!params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
-    const result = await setups.start(before.params);
+    const result = await setups.start({ ...params, ...((apiKey || added) && { apiKey: true }) });
     if (!result) return select(null);
     setStarting(false);
-    setProvider("");
+    if (agent.id !== "pi" || result.ok) setProvider("");
     if (result.ok) select({ agent: current, action, run: result.value });
     else setError(result.failure.message);
   }
@@ -321,7 +328,13 @@ export function SetupDialog(props: Props) {
               : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
           </p>
           <pre className="rounded-md border border-line bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
-            <Revealed text={before.command} />
+            <Revealed
+              text={
+                apiKey && provider
+                  ? before.command.replace(/--no-browser$/, "--api-key")
+                  : before.command
+              }
+            />
           </pre>
           {before.docs && (
             <a
@@ -333,7 +346,18 @@ export function SetupDialog(props: Props) {
               From <Revealed text={before.docs} />
             </a>
           )}
-          {before.required && (
+          {before.required && agent.id === "pi" && (
+            <PiProviders
+              setups={setups}
+              disabled={starting || !!reason}
+              choose={(id, key) => {
+                setProvider(id);
+                setApiKey(key);
+              }}
+              added={(id) => void start(id)}
+            />
+          )}
+          {before.required && agent.id !== "pi" && (
             <label className="flex flex-col gap-1">
               Provider
               <Input

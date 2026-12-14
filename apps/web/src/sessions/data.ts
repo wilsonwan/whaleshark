@@ -220,6 +220,9 @@ export type SetupEvent = Extract<
 export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
 type Scope = [] | [machine: string];
 export interface SetupSource<T extends Scope = []> {
+  piProviders: (
+    ...args: [...T, params: Params<"agents.piProviders">]
+  ) => Promise<Outcome<Result<"agents.piProviders">["providers"]>>;
   setupStart: (...args: [...T, params: Params<"agents.setupStart">]) => Promise<Outcome<SetupRun>>;
   setupInput: (...args: [...T, params: Params<"agents.setupInput">]) => Promise<Outcome<void>>;
   setupStop: (...args: [...T, params: Params<"agents.setupStop">]) => Promise<Outcome<void>>;

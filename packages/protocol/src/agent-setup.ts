@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { agentStateSchema, httpsAddress } from "./agents.ts";
-import { agentIdSchema } from "./directory.ts";
+import { agentIdSchema, modelIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
 export const maxSetupTextBytes = 256 * 1024;
@@ -51,9 +51,67 @@ export const setupLineSchema = boundedText(4096).refine(
 const setupKey = z.enum(["enter", "up", "down"]);
 export type SetupKey = z.output<typeof setupKey>;
 
+export const piProviderId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
+export const piApiKinds = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+export const piProviderConfig = z
+  .strictObject({
+    id: piProviderId,
+    baseUrl: z
+      .string()
+      .max(2048)
+      .refine((value) => {
+        if (!/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value) || !URL.canParse(value))
+          return false;
+        const url = new URL(value);
+        return !url.username && !url.password && !url.search && !url.hash;
+      }),
+    api: z.enum(piApiKinds),
+    models: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(98)
+          .regex(/^[^\s\p{Cc}]+$/u),
+      )
+      .min(1)
+      .max(100)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .refine(({ id, models }) =>
+    models.every((model) => modelIdSchema.safeParse(id + "/" + model).success),
+  );
+export const piProviderList = z
+  .array(
+    z.object({
+      id: piProviderId,
+      account: z.boolean(),
+      apiKey: z.boolean(),
+      removable: z.boolean(),
+    }),
+  )
+  .max(512);
 export const setupMethods = {
+  "agents.piProviders": {
+    params: z.discriminatedUnion("action", [
+      z.strictObject({ action: z.literal("list") }),
+      z.strictObject({ action: z.literal("add"), provider: piProviderConfig }),
+      z.strictObject({ action: z.literal("remove"), id: piProviderId }),
+    ]),
+    result: z.object({ providers: piProviderList }),
+  },
   "agents.setupStart": {
-    params: z.object({ agent: agentIdSchema, action, provider: z.string().optional() }),
+    params: z.object({
+      agent: agentIdSchema,
+      action,
+      apiKey: z.literal(true).optional(),
+      provider: z.string().optional(),
+    }),
     result: changed,
   },
   "agents.setupInput": {

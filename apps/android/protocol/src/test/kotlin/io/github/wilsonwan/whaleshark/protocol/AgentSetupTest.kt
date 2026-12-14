@@ -152,6 +152,11 @@ class AgentSetupTest {
             validProvider(provider)
         )
         assertTrue(validProvider("0._-" + "A".repeat(60)))
+        assertTrue(setupStart("pi", SetupAction.SIGN_IN, "studio", true).params.flag("apiKey"))
+        assertFalse("apiKey" in setupStart("pi", SetupAction.SIGN_IN, "studio").params)
+        assertThrows(IllegalArgumentException::class.java) {
+            setupStart("fake", SetupAction.SIGN_IN, "studio", true)
+        }
         assertThrows(IllegalArgumentException::class.java) {
             setupStart("fake", SetupAction.INSTALL, "x")
         }

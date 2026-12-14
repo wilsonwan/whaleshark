@@ -168,3 +168,45 @@ test("a replacement is explicit and links exclude quotation marks and brackets",
   for (const end of ['"', "'", "<", ">", "\r"])
     expect(output.safeParse({ ...event, link: "https://example.org/b" + end }).success).toBe(false);
 });
+
+test("Pi providers fit both Pi setup and new session identifiers", () => {
+  const schema = setupMethods["agents.piProviders"].params;
+  const provider = {
+    id: "p",
+    api: "openai-completions",
+    baseUrl: link(2048),
+    models: Array.from({ length: 100 }, (_, i) => String(i).padStart(98, "a")),
+  };
+  const accepts = (change: Record<string, unknown>) =>
+    schema.safeParse({ action: "add", provider: { ...provider, ...change } }).success;
+  expect(accepts({})).toBe(true);
+  expect(
+    accepts({ id: "a".repeat(64), models: ["x".repeat(35)], baseUrl: "http://localhost:1234" }),
+  ).toBe(true);
+  for (const change of [
+    { id: "-x" },
+    { id: "x".repeat(65) },
+    { api: "unknown" },
+    { models: [] },
+    { models: ["a", "a"] },
+    { models: ["a b"] },
+    { models: ["a\n"] },
+    { models: ["x".repeat(99)] },
+    { models: [...provider.models, "a"] },
+    { apiKey: "unused" },
+    ...[
+      "https://",
+      "ftp://x",
+      "http://user:pass@x",
+      "https://x?q",
+      "http://x#part",
+      "http://x\n",
+      link(2049),
+    ].map((baseUrl) => ({ baseUrl })),
+  ])
+    expect(accepts(change)).toBe(false);
+  const row = { id: "pi", account: true, apiKey: false, removable: false };
+  const result = setupMethods["agents.piProviders"].result;
+  expect(result.safeParse({ providers: Array(512).fill(row) }).success).toBe(true);
+  expect(result.safeParse({ providers: Array(513).fill(row) }).success).toBe(false);
+});
