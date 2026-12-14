@@ -589,6 +589,8 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    models,
+    dataDir: parts.dataDir,
     checks,
     environments,
     sessions,
@@ -635,6 +637,7 @@ function serverHandlers(
         disconnect();
       };
     },
+    "agents.setupProviders": (params) => setups.providers(params),
     "agents.setupStart": (params, call) => setups.start(params, call),
     "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),

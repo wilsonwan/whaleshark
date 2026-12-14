@@ -596,6 +596,10 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         }
         break;
       case "get_available_models":
+        if (auth === "1" || auth === "2") {
+          respond({ models: [] });
+          break;
+        }
         respond({
           models:
             title && scenario !== "unpriced"

@@ -14,6 +14,7 @@ export interface Run {
   summary: SetupRun;
   text: string;
   link?: string;
+  apiKey?: boolean;
   owned: boolean;
   interrupted?: boolean;
   missing?: boolean;
@@ -312,7 +313,10 @@ export class Setups {
     const run = result.ok ? this.#track(result.value) : undefined;
     if (run && !known && run.summary.state !== "running") listAgents(this.source, true);
     this.#starting = undefined;
-    if (run) run.owned = true;
+    if (run) {
+      run.owned = true;
+      run.apiKey = params.apiKey;
+    }
     if (!result.ok) this.#refused(result.failure);
     this.#early.clear();
     for (const [id, item] of this.#runs) {

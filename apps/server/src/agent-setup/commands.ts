@@ -42,6 +42,16 @@ export function setupOffer(setup: Setup, env: AgentEnvironment) {
             ),
             docs: install?.docs ?? null,
             provider: signIn.args.includes(placeholder),
+            ...(signIn.providers &&
+              signIn.apiKeyArgs && {
+                providerMethods: {
+                  canAdd: signIn.providers.canAdd,
+                  apiKeyCommand: display(
+                    program,
+                    signIn.apiKeyArgs.map((arg) => (arg === placeholder ? "<provider>" : arg)),
+                  ),
+                },
+              }),
           }
         : null,
   });
@@ -58,11 +68,12 @@ export function unsupported(action: "install" | "signIn") {
 
 export function setupProgram(
   adapter: AgentAdapter,
-  { action, provider }: ParsedParams<"agents.setupStart">,
+  { action, provider, apiKey }: ParsedParams<"agents.setupStart">,
   env: AgentEnvironment,
 ): Program {
   const setup = adapter.setup;
   const signIn = action === "signIn" && setup?.signIn;
+  if (apiKey && (!signIn || !signIn.apiKeyArgs)) throw unsupported(action);
   const needsProvider = signIn && signIn.args.includes(placeholder);
   if (
     needsProvider
@@ -83,10 +94,11 @@ export function setupProgram(
       errorCode.agentUnavailable,
       setupMessage(adapter.name, "Install ", " first."),
     );
-  const args = signIn.args.map((arg) => (arg === placeholder ? provider! : arg));
+  const template = apiKey ? signIn.apiKeyArgs! : signIn.args;
+  const args = template.map((arg) => (arg === placeholder ? provider! : arg));
   if (
-    !usable(program, signIn.args) ||
-    !setupCommandSchema.safeParse(display(program, signIn.args)).success ||
+    !usable(program, template) ||
+    !setupCommandSchema.safeParse(display(program, template)).success ||
     !setupCommandSchema.safeParse(display(program, args)).success
   )
     throw unsupported(action);

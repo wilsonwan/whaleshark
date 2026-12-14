@@ -1126,6 +1126,7 @@ export function createServerSource(
   async function connectionCall<
     M extends
       | "sessions.stopSubagent"
+      | "agents.setupProviders"
       | "agents.setupStart"
       | "agents.setupInput"
       | "agents.setupStop"
@@ -1646,6 +1647,8 @@ export function createServerSource(
         return failed(uncertain, "uncertain");
       }
     },
+    setupProviders: (params) =>
+      connectionCall("agents.setupProviders", params, ({ providers }) => providers),
     setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
     setupInput: (params) => connectionCall("agents.setupInput", params, done),
     setupStop: (params) => connectionCall("agents.setupStop", params, done),
