@@ -105,6 +105,16 @@ describe("opening the New session view", () => {
     expect(field().placeholder).toBe("Describe a task or ask a question");
   });
 
+  test("Whaleshark returns home and focuses the unsent draft", async () => {
+    const { user } = start({ sessions: [session("s1")] });
+    await user.type(field(), "Unsent");
+    await show({ kind: "session", id: "s1" });
+    await user.click(sidebarButton("Whaleshark"));
+    expect(newSessionView()).toBeTruthy();
+    expect(field().value).toBe("Unsent");
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+  });
+
   test("the sidebar button shows it from a session and focuses the composer", async () => {
     const { user } = start({ sessions: [session("s1")] });
     await show({ kind: "session", id: "s1" });

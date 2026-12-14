@@ -227,9 +227,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
     <>
       <TopBar desktop={desktop}>
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
-        <span className="shrink-0 text-ui font-semibold tracking-[0.04em] uppercase">
+        <Button
+          title="Home"
+          onClick={() => runCommand(newSession)}
+          className="shrink-0 rounded-md px-1 py-1 text-ui font-semibold tracking-[0.04em] uppercase hover:bg-hover"
+        >
           Whaleshark
-        </span>
+        </Button>
         {instance?.kind === "other" ? (
           <Badge variant="accent">
             <span role="note" aria-label={`Instance ${instance.label}`}>
