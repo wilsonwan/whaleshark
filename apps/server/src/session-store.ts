@@ -50,6 +50,7 @@ export interface SessionRecord {
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
   fast?: boolean;
+  ultracode?: boolean;
   model: string | null;
   /** Null whenever `model` is. */
   thinkingLevel: string | null;

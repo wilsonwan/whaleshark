@@ -162,6 +162,7 @@ function sessionOf(
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
+    ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     hold: data.hold ?? null,
     worktree: data.worktree ?? null,
@@ -1261,6 +1262,7 @@ export function createServerSource(
     model,
     thinkingLevel,
     fast,
+    ultracode,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
     const startedOn = state.machine;
@@ -1286,6 +1288,7 @@ export function createServerSource(
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
         ...(fast && { fast }),
+        ...(ultracode && { ultracode }),
       },
       (result) => result,
       worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,
@@ -1482,10 +1485,10 @@ export function createServerSource(
           ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel) =>
+    setModel: (session, model, thinkingLevel, ultracode) =>
       call(
         "sessions.setModel",
-        { session, model, thinkingLevel },
+        { session, model, thinkingLevel, ...(ultracode !== undefined && { ultracode }) },
         () => undefined,
         modelCallTimeoutMs,
       ),

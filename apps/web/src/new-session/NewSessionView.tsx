@@ -110,6 +110,7 @@ function useRetryInputs(
   model: string | null,
   level: string | null,
   fast: boolean,
+  ultracode: boolean,
   tree: ReturnType<typeof useWorktreeChoice>,
   chips: ReturnType<typeof useDraft>["chips"],
 ) {
@@ -123,6 +124,7 @@ function useRetryInputs(
         model,
         level,
         fast,
+        ultracode,
         tree.fetchBeforeWorktree,
         tree.choice,
         tree.connection,
@@ -137,6 +139,7 @@ function useRetryInputs(
       model,
       level,
       fast,
+      ultracode,
       tree.fetchBeforeWorktree,
       tree.choice,
       tree.connection,
@@ -202,7 +205,20 @@ export function NewSessionView() {
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
   const fast = !!(choice?.fast && modelEntry?.fast);
-  const retryInputs = useRetryInputs(draft, project, agent, mode, model, level, fast, tree, chips);
+  const [ultraMachine, setUltraMachine] = useState<string | null>(null);
+  const ultracode = agent === "claudecode" && machine === ultraMachine;
+  const retryInputs = useRetryInputs(
+    draft,
+    project,
+    agent,
+    mode,
+    model,
+    level,
+    fast,
+    ultracode,
+    tree,
+    chips,
+  );
   const [retry, setRetry] = useState<{
     request: StartRequest;
     retryInputs: typeof retryInputs;
@@ -234,6 +250,7 @@ export function NewSessionView() {
       model,
       thinkingLevel: level,
       ...(fast && { fast }),
+      ...(ultracode && { ultracode }),
     };
     void startNewSession(source, request).then((outcome) => {
       if (outcome?.outcome !== "not-started" || tree.connection !== source.getConnection()) return;
@@ -357,6 +374,8 @@ export function NewSessionView() {
                 level={level}
                 mode={mode}
                 fast={fast}
+                ultracode={ultracode}
+                toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                 disabled={starting}
                 retryAgents={reload}
                 retryModels={reloadModels}

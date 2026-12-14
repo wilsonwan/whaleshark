@@ -77,6 +77,7 @@ export const sessionsStartParamsSchema = z.object({
   /** One of the model's levels. The model's default when absent. A level without a model fails. */
   thinkingLevel: thinkingLevelIdSchema.optional(),
   fast: z.boolean().optional(),
+  ultracode: z.boolean().optional(),
   /**
    * Starts the session in a new worktree on a new branch. The start then takes up to 420 seconds
    * from its arrival. Without it, the session runs in its project's folder.
@@ -117,6 +118,7 @@ export const sessionsSetModelParamsSchema = z
     session: entityIdSchema,
     model: modelIdSchema.nullable(),
     thinkingLevel: thinkingLevelIdSchema.nullable(),
+    ultracode: z.boolean().optional(),
   })
   .refine((params) => params.thinkingLevel === null || params.model !== null, {
     path: ["thinkingLevel"],

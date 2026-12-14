@@ -143,6 +143,7 @@ interface OpenChoices {
   tools?: AdapterTools;
   model?: string | null;
   thinkingLevel?: string | null;
+  ultracode?: boolean;
   flags?: StandInFlag[];
   adapter?: AgentAdapter;
 }
@@ -176,6 +177,7 @@ async function openSession(
     ...(choices.tools && { tools: choices.tools }),
     model: choices.model ?? null,
     thinkingLevel: choices.thinkingLevel ?? null,
+    ultracode: choices.ultracode,
     trusted,
     reference: undefined,
     report: (event) => events.push(event),
@@ -977,6 +979,25 @@ describe("steering", () => {
 });
 
 describe("models and effort", () => {
+  test("Ultracode can be enabled at launch and toggled independently of effort", async () => {
+    const run = await openSession("full-access", true, {
+      model: "default",
+      thinkingLevel: "high",
+      ultracode: true,
+    });
+    await turn(run, "models");
+    expect(texts(run.events)).toEqual(["model: default\neffort: high + Ultracode"]);
+    for (const enabled of [false, true]) {
+      expect(await run.session.setModel("default", "high", enabled)).toEqual({
+        outcome: "switched",
+      });
+      const since = run.events.length;
+      await turn(run, "models");
+      expect(texts(run.events.slice(since))).toEqual([
+        "model: default\neffort: high" + (enabled ? " + Ultracode" : ""),
+      ]);
+    }
+  });
   test("a model and level chosen at open are Claude Code's from the start, and none passes nothing", async () => {
     const chosen = await openSession("full-access", true, {
       model: "stand-in-refused",

@@ -116,6 +116,7 @@ export type UsageEvent = Usage<number> & {
 
 export interface AdapterOpenOptions {
   fast?: boolean;
+  ultracode?: boolean;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;
@@ -233,7 +234,11 @@ export interface AdapterSession {
    * applies from the agent's next request to its model. It never rejects, and reports as
    * `setMode` does.
    */
-  setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch>;
+  setModel(
+    model: string | null,
+    thinkingLevel: string | null,
+    ultracode?: boolean,
+  ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
    * more than once, never fails, and resolves once the process has ended. Items it

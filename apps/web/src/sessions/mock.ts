@@ -1160,6 +1160,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           mode: mode ?? entry.mode,
           model: null,
           thinkingLevel: null,
+          ultracode: undefined,
           context: null,
           limitWait: null,
         },
@@ -1172,12 +1173,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     session: string,
     model: string | null,
     level: string | null,
+    ultracode?: boolean,
   ): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry) return noSuchSession(session);
     const refused = modelRefusal(entry.agent, capabilitiesOf(entry), model, level);
     if (refused) return refusal(refused.message, refused.code);
-    publish({ sessions: [{ ...entry, model, thinkingLevel: level }] });
+    publish({
+      sessions: [
+        { ...entry, model, thinkingLevel: level, ultracode: ultracode ?? entry.ultracode },
+      ],
+    });
     return done;
   }
 
@@ -1217,6 +1223,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     mode: wanted,
     model,
     thinkingLevel,
+    ultracode,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
@@ -1269,6 +1276,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           queue: { count: 0, version: 0 },
           model,
           thinkingLevel,
+          ...(ultracode && { ultracode }),
           context: null,
           hold: null,
           worktree: created?.value ?? null,

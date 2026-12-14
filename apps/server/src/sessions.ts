@@ -826,6 +826,8 @@ export class Sessions implements ToolSessions {
       );
     }
     const adapter = this.adapter(params.agent);
+    if (params.ultracode !== undefined && adapter.id !== "claudecode")
+      throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
     if (params.fast && (adapter.id !== "codex" || !params.model))
       throw new MethodError(errorCode.invalidParams, "Fast mode needs a supported Codex model");
     if (params.thinkingLevel !== undefined && params.model === undefined) {
@@ -869,6 +871,7 @@ export class Sessions implements ToolSessions {
       reference: undefined,
       mode,
       queueVersion: 0,
+      ...(params.ultracode && { ultracode: true }),
       ...(params.fast && { fast: true }),
       model: params.model ?? null,
       thinkingLevel: params.thinkingLevel ?? null,
@@ -1143,6 +1146,9 @@ export class Sessions implements ToolSessions {
     const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
     this.#checkModels(adapter);
+    if (params.ultracode !== undefined && adapter.id !== "claudecode")
+      throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
+    const ultracode = params.ultracode ?? live.record.ultracode;
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
@@ -1156,8 +1162,8 @@ export class Sessions implements ToolSessions {
             ? "another model"
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
-          run: (opened) => opened.setModel(model, thinkingLevel),
-          store: () => this.#storeModel(live, model, thinkingLevel, !!source),
+          run: (opened) => opened.setModel(model, thinkingLevel, ultracode),
+          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -2522,6 +2528,7 @@ export class Sessions implements ToolSessions {
         reference: undefined,
         model: null,
         thinkingLevel: null,
+        ultracode: undefined,
         context: null,
         limit: undefined,
         continueAt: null,
@@ -2696,11 +2703,12 @@ export class Sessions implements ToolSessions {
     model: string | null,
     thinkingLevel: string | null,
     byAgent: boolean,
+    ultracode?: boolean,
   ): void {
     inTransaction(this.#options.db, () =>
       this.#store.setModel(live.record.id, model, thinkingLevel),
     );
-    live.record = { ...live.record, model, thinkingLevel };
+    live.record = { ...live.record, model, thinkingLevel, ultracode };
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
@@ -2769,6 +2777,7 @@ export class Sessions implements ToolSessions {
             ...(live.record.fast && !live.record.reference && { fast: true }),
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
+            ...(live.record.ultracode && { ultracode: true }),
             trusted: project.trust === "trusted",
             reference: live.record.reference,
             ...(granted && { tools: granted.tools }),
@@ -4657,6 +4666,7 @@ function session(
       mode: record.mode,
       model: record.model,
       thinkingLevel: record.thinkingLevel,
+      ...(record.ultracode && { ultracode: true }),
       context: record.context,
       request:
         oldest === undefined

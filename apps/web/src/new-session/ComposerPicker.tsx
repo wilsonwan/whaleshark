@@ -95,6 +95,8 @@ interface Props {
     changeMode: (mode: PermissionMode) => void;
   };
   fast: boolean;
+  ultracode: boolean;
+  toggleUltracode: () => void;
   disabled: boolean;
   retryAgents: () => void;
   retryModels: () => void;
@@ -108,6 +110,8 @@ export function ComposerPicker({
   level,
   mode,
   fast,
+  ultracode,
+  toggleUltracode,
   disabled,
   retryAgents,
   retryModels,
@@ -361,9 +365,21 @@ export function ComposerPicker({
                   }
                 />
               )}
+              {agent?.id === "claudecode" && (
+                <button
+                  type="button"
+                  aria-pressed={ultracode}
+                  disabled={disabled}
+                  title="Ultracode requires Claude Code Workflows and a supported model"
+                  className="ml-auto h-7 rounded-md border border-line-strong px-2 text-small hover:bg-hover aria-pressed:border-accent-border aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45"
+                  onClick={toggleUltracode}
+                >
+                  Ultracode
+                </button>
+              )}
               {!controls && current?.fast && (
                 <button
-                  className={cx(iconButton, "ml-auto")}
+                  className={cx(iconButton, agent?.id !== "claudecode" && "ml-auto")}
                   aria-label="Fast mode"
                   title="Fast mode"
                   aria-pressed={fast}
@@ -375,7 +391,10 @@ export function ComposerPicker({
               {agent && mode && (
                 <Popover.Root open={permissions} onOpenChange={setPermissions}>
                   <Popover.Trigger
-                    className={cx(iconButton, (!!controls || !current?.fast) && "ml-auto")}
+                    className={cx(
+                      iconButton,
+                      agent.id !== "claudecode" && (!!controls || !current?.fast) && "ml-auto",
+                    )}
                     aria-label="Permission mode"
                     title={modeName(mode)}
                   >
@@ -466,7 +485,7 @@ function EffortSlider({
     >
       <span className="w-18 shrink-0 truncate text-small text-muted">{items[index]?.label}</span>
       <Slider.Control className="flex h-8 min-w-0 flex-1 touch-none items-center px-1.5 select-none">
-        <Slider.Track className="relative h-0.5 w-full rounded-full bg-line-strong">
+        <Slider.Track className="relative h-2.5 w-full rounded-full bg-accent/25">
           <Slider.Indicator className="rounded-full bg-accent" />
           {items.map((item, i) => (
             <span
@@ -474,8 +493,8 @@ function EffortSlider({
               aria-hidden
               title={item.label}
               className={cx(
-                "absolute top-1/2 size-1.5 -translate-1/2 rounded-full",
-                i <= index ? "bg-accent" : "bg-subtle",
+                "absolute top-1/2 size-1 -translate-1/2 rounded-full",
+                i <= index ? "bg-accent-fg" : "bg-accent/70",
               )}
               style={{ left: (100 * i) / Math.max(1, last) + "%" }}
             />
@@ -483,7 +502,7 @@ function EffortSlider({
           <Slider.Thumb
             aria-label="Effort"
             getAriaValueText={(_, value) => items[value]?.label ?? ""}
-            className="size-3.5 rounded-full border-2 border-elevated bg-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
+            className="size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
           />
         </Slider.Track>
       </Slider.Control>

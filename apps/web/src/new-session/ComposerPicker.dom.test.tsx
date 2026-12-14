@@ -77,3 +77,34 @@ test("searches, favorites and starts with the selected model, effort, speed and 
     }),
   );
 });
+
+test("Ultracode is a Claude Code session choice", async () => {
+  const source = createMockSource(
+    { projects: [project("p1", "alpha")], sessions: [] },
+    {
+      agents: [
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: null,
+          message: null,
+          modes: [{ mode: "ask", enforcedBy: "agent" }],
+          capabilities: noCapabilities,
+        },
+      ],
+    },
+  );
+  const start = vi.spyOn(source, "startSession");
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code/ }));
+  const toggle = await screen.findByRole("button", { name: "Ultracode" });
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  await user.keyboard("{Escape}");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({ agent: "claudecode", ultracode: true }),
+  );
+});

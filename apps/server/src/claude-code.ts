@@ -389,6 +389,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#conversation = open.reference ?? randomUUID();
     const level = open.thinkingLevel;
     const options: Options = {
+      ...(open.ultracode && { settings: { ultracode: true } }),
       cwd: open.folder,
       pathToClaudeCodeExecutable: program.command,
       env: environment,
@@ -512,7 +513,11 @@ class ClaudeCodeSession implements AdapterSession {
     }
   }
 
-  async setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch> {
+  async setModel(
+    model: string | null,
+    thinkingLevel: string | null,
+    ultracode?: boolean,
+  ): Promise<ModelSwitch> {
     const target = model === null ? "its default model" : `the model ${model}`;
     if (!this.#alive()) return switchFailure(target, undefined, false);
     try {
@@ -521,7 +526,10 @@ class ClaudeCodeSession implements AdapterSession {
       return switchFailure(target, error, this.#alive());
     }
     try {
-      await this.#query.applyFlagSettings({ effortLevel: thinkingLevel as EffortLevel | null });
+      await this.#query.applyFlagSettings({
+        ...(ultracode !== undefined && { ultracode }),
+        effortLevel: thinkingLevel as EffortLevel | null,
+      });
     } catch (error) {
       const failure = switchFailure(target, error, this.#alive());
       await this.#restoreModel();

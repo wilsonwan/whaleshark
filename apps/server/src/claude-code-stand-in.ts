@@ -177,6 +177,7 @@ let refusingModes = false;
 let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
 let currentModel = argumentValue("--model") ?? "default";
+let ultracode = argumentValue("--settings")?.includes('"ultracode":true') ?? false;
 let currentEffort = argumentValue("--effort");
 let contextTokens = contextTokensBeforeCompaction;
 
@@ -417,6 +418,7 @@ async function play(message: Incoming): Promise<void> {
     content: message.content,
     model: () => currentModel,
     effort: () => currentEffort,
+    ultracode: () => ultracode,
     contextTokens: () => contextTokens,
     compactsAfterInit: flags.includes("compacts-after-init"),
     compacted: (tokens) => {
@@ -657,7 +659,8 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     currentModel = model;
     answer(requestId, {});
   } else if (request.subtype === "apply_flag_settings") {
-    const settings = (request.settings ?? {}) as { effortLevel?: unknown };
+    const settings = (request.settings ?? {}) as { effortLevel?: unknown; ultracode?: boolean };
+    if (settings.ultracode !== undefined) ultracode = settings.ultracode;
     const level = settings.effortLevel;
     if (typeof level === "string" && !knownEfforts.includes(level)) {
       return fail(requestId, `The stand-in does not know the effort level ${level}`);

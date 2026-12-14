@@ -65,6 +65,7 @@ interface SessionFields {
   model: string | null;
   /** The chosen thinking level's id, or null for the model's default. */
   thinkingLevel: string | null;
+  ultracode?: boolean;
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
   hold: SessionHold | null;

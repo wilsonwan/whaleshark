@@ -77,6 +77,7 @@ export interface StandInPlayer {
   readonly content: unknown;
   model(): string;
   effort(): string | undefined;
+  ultracode(): boolean;
   contextTokens(): number;
   /** Claude Code 2.1.345 starts a `/compact` before it writes that run's `init`. */
   readonly compactsAfterInit: boolean;
@@ -1760,7 +1761,10 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async models(player) {
-    await closeWith(player, `model: ${player.model()}\neffort: ${player.effort() ?? "default"}`);
+    await closeWith(
+      player,
+      `model: ${player.model()}\neffort: ${player.effort() ?? "default"}${player.ultracode() ? " + Ultracode" : ""}`,
+    );
   },
 
   async compact(player) {

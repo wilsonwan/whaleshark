@@ -282,6 +282,7 @@ export interface Model {
 }
 
 export interface StartRequest {
+  ultracode?: boolean;
   fast?: boolean;
   worktree?: { base: Base; branch?: string };
   project: string;
@@ -421,7 +422,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Switches the session's model and thinking level together. Resolves once the source has
     switched; the new values reach the UI through a change.
   */
-  setModel: (session: string, model: string | null, level: string | null) => Promise<Outcome<void>>;
+  setModel: (
+    session: string,
+    model: string | null,
+    level: string | null,
+    ultracode?: boolean,
+  ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
   /** The mock source ignores it unless one is running. */

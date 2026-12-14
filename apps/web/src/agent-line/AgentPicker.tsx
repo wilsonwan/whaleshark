@@ -211,6 +211,18 @@ export function AgentPicker({ session }: { session: Session }) {
         level={session.thinkingLevel}
         mode={permission.mode}
         fast={false}
+        ultracode={!!session.ultracode}
+        toggleUltracode={() => {
+          const draft = sessionDraft(source, session.id);
+          draft.update({ failure: null });
+          void action
+            .run(() =>
+              source.setModel(session.id, session.model, session.thinkingLevel, !session.ultracode),
+            )
+            .then((outcome) => {
+              if (!outcome.ok) draft.update({ failure: outcome.failure.message });
+            });
+        }}
         disabled={pending || connection === null || action.busy || permission.switching}
         retryAgents={reload}
         retryModels={models.reload}
