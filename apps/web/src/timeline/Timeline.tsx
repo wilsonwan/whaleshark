@@ -1,5 +1,11 @@
+import { readerRows } from "./reader";
+import { ReaderControls, useReader } from "./ReaderControls";
+import { Jobs } from "./Jobs";
+import { FileActivity, EditCards } from "./EditCards";
+import { Revealed } from "../ui/Revealed";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -18,8 +24,8 @@ import type { Session } from "../sessions/model";
 import { openFeed, type Feed, type FeedView } from "./feed";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
-import { isLine, isTurnPart, showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
-import type { SubagentItem, TimelineItem } from "./model";
+import { TimelineEntry, WorkingIndicator } from "./Items";
+import type { SubagentItem } from "./model";
 import { emptyTimeline } from "./merge";
 
 const intentWindow = 250;
@@ -107,16 +113,6 @@ const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-b
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-function drawnItems(items: readonly TimelineItem[]) {
-  let speaker: TimelineItem | undefined;
-  return items.map((item, index) => {
-    const header = item.kind === "agent" && showsHeader(speaker, item);
-    const tight = isLine(item) && isLine(items[index - 1]);
-    if (!isTurnPart(item)) speaker = item;
-    return { item, header, tight };
-  });
-}
-
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
@@ -127,6 +123,9 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items, loaded } = view.timeline;
   const now = useToday();
+  const reader = useReader(session.id);
+  const active = session.state === "working" || session.state === "needs-you";
+  const rows = useMemo(() => readerRows(items, reader.mode, active), [items, reader.mode, active]);
   const working = session.state === "working" || session.hold !== null;
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
@@ -178,10 +177,14 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const loadIfNearTop = useCallback(() => {
     const element = scroller.current;
     const oldest = entries()[0];
-    if (!element || !oldest) return;
+    if (!element) return;
+    if (!oldest) {
+      if (items.length) loadOlder();
+      return;
+    }
     const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
     if (fromTop > -element.clientHeight) loadOlder();
-  }, [loadOlder]);
+  }, [loadOlder, items.length]);
 
   const restoreAnchor = useCallback((element: HTMLElement) => {
     if (!anchor.current) return;
@@ -348,11 +351,20 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     [follow],
   );
 
-  const indicator = working ? <WorkingIndicator hold={session.hold} now={now} /> : null;
+  const busy =
+    reader.mode !== "Minimal" &&
+    items.some(
+      (item) =>
+        (item.kind === "tool" && item.status === "running") ||
+        ((item.kind === "agent" || item.kind === "thinking") && item.streaming),
+    );
+  const indicator =
+    working && (!busy || session.hold) ? <WorkingIndicator hold={session.hold} now={now} /> : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      <ReaderControls {...reader} />
       <section
         ref={scrollerRef}
         aria-label="Conversation"
@@ -372,7 +384,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             key="column"
             ref={content}
             data-column
-            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
+            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6 @max-[900px]:pt-11"
           >
             {view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">
@@ -383,19 +395,57 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             <KeepInPlaceContext.Provider value={keepInPlace}>
               <ScrollRootContext.Provider value={scrollRoot}>
                 <SubagentStopContext.Provider value={stop}>
-                  {drawnItems(items).map(({ item, header, tight }) => (
-                    <TimelineEntry
-                      key={item.id}
-                      item={item}
-                      header={header}
-                      tight={tight}
-                      now={now}
-                    />
-                  ))}
+                  {rows.map((row) => {
+                    if (row.kind === "changes")
+                      return <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />;
+                    if (row.kind === "files") {
+                      const first = row.calls[0]!;
+                      return (
+                        <div
+                          key={"files:" + first.id}
+                          data-seq={first.seq}
+                          className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
+                        >
+                          <FileActivity
+                            key={reader.mode}
+                            calls={row.calls}
+                            full={reader.mode === "Full"}
+                          />
+                        </div>
+                      );
+                    }
+                    const { item, tight, divider } = row;
+                    return (
+                      <Fragment key={"entry:" + item.id}>
+                        {divider && (
+                          <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                            <span className="max-w-[80%] truncate">
+                              <Revealed text={divider} />
+                            </span>
+                          </div>
+                        )}
+                        <TimelineEntry
+                          key={
+                            item.kind === "thinking"
+                              ? String(reader.reasoning)
+                              : item.kind === "tool"
+                                ? reader.mode
+                                : item.id
+                          }
+                          item={item}
+                          tight={tight}
+                          now={now}
+                          full={reader.mode === "Full"}
+                          reasoning={reader.reasoning}
+                        />
+                      </Fragment>
+                    );
+                  })}
                 </SubagentStopContext.Provider>
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
             {indicator}
+            <Jobs session={session.id} />
           </div>
         )}
       </section>

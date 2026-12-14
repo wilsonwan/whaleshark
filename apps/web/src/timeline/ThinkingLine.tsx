@@ -1,15 +1,15 @@
-import { Lightbulb, LoaderCircle } from "lucide-react";
+import { Lightbulb, Clock } from "lucide-react";
 import { useId, useState } from "react";
 import { Markdown } from "../markdown/Markdown";
 import { cx } from "../ui/classes";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import type { Thinking } from "./model";
 
-export function ThinkingLine({ item }: { item: Thinking }) {
-  const [open, setOpen] = useState(false);
+export function ThinkingLine({ item, expanded = false }: { item: Thinking; expanded?: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const keepInPlace = useKeepInPlace();
   const id = useId();
-  const name = item.streaming ? "Thinking" : "Thought";
+  const name = item.streaming ? "Thinking" : "Reasoning summary";
 
   const row = (
     <>
@@ -18,7 +18,7 @@ export function ThinkingLine({ item }: { item: Thinking }) {
         className="inline-flex shrink-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[2]"
       >
         {item.streaming ? (
-          <LoaderCircle data-status="running" className="animate-spin text-working" />
+          <Clock data-status="running" className="text-muted" />
         ) : (
           <Lightbulb className="text-muted" />
         )}

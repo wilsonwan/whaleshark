@@ -21,6 +21,7 @@ interface ItemFields {
 
 export interface UserMessage extends ItemFields {
   kind: "user";
+  turn?: { model: string | null; effort: string | null };
   automatic?: string;
   automaticId?: string;
   text: string;

@@ -1,4 +1,6 @@
-import { Check, CircleMinus, LoaderCircle, X } from "lucide-react";
+import { checkName } from "./reader";
+import { Elapsed } from "./Jobs";
+import { Check, CircleMinus, Clock, ChevronRight, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../ui/classes";
 import { useKeepInPlace } from "../ui/keep-in-place";
@@ -19,7 +21,7 @@ import {
 export type LineCall = ToolCall & { tool: Exclude<Tool, { kind: "edit" }> };
 
 const icons: Record<ToolStatus, React.ReactNode> = {
-  running: <LoaderCircle data-status="running" className="animate-spin text-working" />,
+  running: <Clock data-status="running" className="text-muted" />,
   done: <Check data-status="done" className="text-done" />,
   failed: <X data-status="failed" className="text-error" />,
   declined: <CircleMinus data-status="declined" className="text-muted" />,
@@ -165,10 +167,28 @@ function LineEnd({ call }: { call: LineCall }) {
 /**
   A line with input or output to show is a disclosure button that opens them below it.
 */
-export function ToolLine({ call }: { call: LineCall }) {
+export function ToolLine({ call, full = false }: { call: LineCall; full?: boolean }) {
   const { tool, status } = call;
-  const details = useMemo(() => toolDetails(tool), [tool]);
-  const [open, setOpen] = useState(false);
+  const details = useMemo(
+    () =>
+      toolDetails(tool) ??
+      (tool.kind === "command" ? { input: tool.command, output: null, outputCut: false } : null),
+    [tool],
+  );
+  const check = tool.kind === "command" ? checkName(tool.command) : undefined;
+  const failed =
+    status === "failed" ||
+    (tool.kind === "command" && tool.exitCode !== null && tool.exitCode !== 0);
+  const passed = tool.kind === "command" && status === "done" && tool.exitCode === 0;
+  const summary =
+    check === "Test"
+      ? details?.output
+          ?.split("\n")
+          .findLast((line) => /^\s*Tests?\s*:?\s+\d+ (passed|failed)\b/i.test(line))
+      : undefined;
+  const result = summary?.match(failed ? /\b[1-9]\d* failed\b/i : /\b[1-9]\d* passed\b/i)?.[0];
+  const [manual, setOpen] = useState<boolean>();
+  const open = manual ?? (full || failed);
   const keepInPlace = useKeepInPlace();
   const id = useId();
   const name = toolLineName(call);
@@ -176,14 +196,21 @@ export function ToolLine({ call }: { call: LineCall }) {
 
   const row = (
     <>
-      <StatusIcon status={status} />
-      <span className="shrink-0 text-muted">
-        <Revealed text={toolVerb(tool, status)} />
+      {details ? (
+        <ChevronRight
+          aria-hidden
+          className={cx("size-3 shrink-0 text-muted", open && "rotate-90")}
+        />
+      ) : (
+        <span className="size-3" />
+      )}
+      <span className="max-w-[35%] truncate text-small font-medium">
+        <Revealed text={check ?? toolVerb(tool, status)} />
       </span>
       <span data-subject className="min-w-0 flex-1 truncate">
         {subject.map((part, index) =>
           part.code ? (
-            <span key={index} className="font-code text-code text-primary">
+            <span key={index} className="font-code text-meta text-muted">
               <Revealed text={part.text} />
             </span>
           ) : (
@@ -193,7 +220,27 @@ export function ToolLine({ call }: { call: LineCall }) {
           ),
         )}
       </span>
-      <LineEnd call={call} />
+      {status === "running" ? (
+        <span className="flex items-center gap-1 text-meta text-muted">
+          <StatusIcon status={status} />
+          <Elapsed start={call.time} />
+        </span>
+      ) : check && (passed || failed) ? (
+        <span
+          className={cx(
+            "flex items-center gap-1 text-meta font-medium",
+            failed ? "text-error" : "text-diff-add-fg",
+          )}
+        >
+          <StatusIcon status={failed ? "failed" : "done"} />
+          {result ?? (failed ? "Failed" : "Passed")}
+        </span>
+      ) : (
+        <>
+          <StatusIcon status={failed ? "failed" : status} />
+          <LineEnd call={call} />
+        </>
+      )}
     </>
   );
   const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
@@ -207,7 +254,7 @@ export function ToolLine({ call }: { call: LineCall }) {
             aria-expanded={open}
             aria-controls={id}
             aria-label={name}
-            onClick={() => keepInPlace(() => setOpen((value) => !value))}
+            onClick={() => keepInPlace(() => setOpen(!open))}
             className={cx(rowClass, "text-left hover:bg-hover")}
           >
             {row}

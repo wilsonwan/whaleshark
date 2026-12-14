@@ -3686,6 +3686,7 @@ export class Sessions implements ToolSessions {
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
       if (input.kind === "message") {
+        const turn = { model: next.model, effort: next.thinkingLevel };
         this.#store.finishReport(input.report);
         this.#options.attachments.send(ids(input.attachments), now);
         next.continueAt = null;
@@ -3702,7 +3703,7 @@ export class Sessions implements ToolSessions {
           );
           firstSeq = live.timeline.addNow(
             randomUUID(),
-            { kind: "user", text: input.text, automatic: input.automatic },
+            { kind: "user", turn, text: input.text, automatic: input.automatic },
             now,
           ).seq;
         } else if (
@@ -3714,6 +3715,7 @@ export class Sessions implements ToolSessions {
             randomUUID(),
             {
               kind: "user",
+              turn,
               text: input.text,
               automatic: input.automatic,
               automaticId: input.automaticId,
@@ -3728,7 +3730,7 @@ export class Sessions implements ToolSessions {
         } else {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
-            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment)),
+            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment), turn),
           );
         }
       }

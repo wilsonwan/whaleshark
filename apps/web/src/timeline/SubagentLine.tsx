@@ -127,7 +127,7 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
             {item.depth !== null ? (
               <span className="shrink-0 text-meta text-muted">Depth {item.depth}</span>
             ) : null}{" "}
-            <Badge className="shrink-0" variant={item.status === "running" ? "accent" : "neutral"}>
+            <Badge className="shrink-0" variant="neutral">
               {item.status}
             </Badge>
           </span>{" "}

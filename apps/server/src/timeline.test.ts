@@ -177,3 +177,11 @@ test.each(["added", "changed"])(
     expect(a.change("two", revised, 92)).toBeDefined();
   },
 );
+
+test("the user message retains the model and effort at the start of a turn", () => {
+  const { timeline, clock, published } = setup();
+  const a = timeline("a");
+  const turn = { model: "opus", effort: "high" };
+  a.commit(() => a.addUser("hello", clock.now(), [], turn));
+  expect(JSON.parse(published[0]!.batch.versions[0]!.body)).toMatchObject({ kind: "user", turn });
+});
