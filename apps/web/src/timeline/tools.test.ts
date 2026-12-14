@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { Tool } from "./model";
 import {
   changeVerb,
@@ -98,6 +98,33 @@ describe("output", () => {
     expect(cleanOutput("ok 👍🏽\b!")).toBe("ok !");
     expect(cleanOutput("café\b\be")).toBe("cae");
     expect(cleanOutput("\b\bstart")).toBe("start");
+  });
+
+  test.each([
+    ["a long line, then backspaces", "A".repeat(500) + "B\b".repeat(250), "A".repeat(500)],
+    ["a backspace after every two characters", "AB\b".repeat(350), "A".repeat(350)],
+    ["a line erased one character at a time", "A".repeat(500) + "\b".repeat(500), ""],
+    ["a non-ASCII line erased", "é".repeat(500) + "\b".repeat(500), ""],
+    ["a progress bar redrawn on one line", "\r[####] 40%".repeat(100), "[####] 40%"],
+  ])("cleaning %s does linear work", (_name, input, expected) => {
+    let work = 0;
+    const joins = vi.spyOn(Array.prototype, "join");
+    const slices = vi.spyOn(String.prototype, "slice");
+    const segments = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    let result;
+    try {
+      result = cleanOutput(input);
+      for (const call of [...joins.mock.results, ...slices.mock.results]) {
+        if (call.type === "return") work += call.value.length;
+      }
+      for (const [value] of segments.mock.calls) work += value.length;
+    } finally {
+      segments.mockRestore();
+      slices.mockRestore();
+      joins.mockRestore();
+    }
+    expect(result).toBe(expected);
+    expect(work).toBeLessThanOrEqual(5 * input.length);
   });
 
   test("other control characters are removed, tabs are kept, and a final line break is dropped", () => {

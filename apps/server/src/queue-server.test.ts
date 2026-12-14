@@ -1,4 +1,3 @@
-import { callFailure } from "./test-support.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -341,7 +340,7 @@ describe("the queue's limits and removal", () => {
     await client.client.call("sessions.stop", { session: second });
   });
 
-  test("an unqueue that meets a follow-up as it drains: either the turn runs it and the unqueue is not_found, or it is removed and never runs", async () => {
+  async function heldFollowUp() {
     await start();
     const client = await connect();
     const session = await startSession(client, "fake", undefined, "ask");
@@ -349,25 +348,30 @@ describe("the queue's limits and removal", () => {
     const [request] = await waitForOpenRequests(client, session);
     await send(client, session, "silent once", "queue");
     const [entry] = await queueOf(client, session);
-    const [, outcome] = await Promise.all([
-      client.client.call("sessions.answer", {
+    const remove = () => client.client.call("sessions.unqueue", { session, entry: entry!.id });
+    const release = async () => {
+      await client.client.call("sessions.answer", {
         session,
         request: request!.request,
         answer: { kind: "approval", choice: "once" },
-      }),
-      client.client.call("sessions.unqueue", { session, entry: entry!.id }).then(
-        () => "removed",
-        (error: unknown) => callFailure(error).code,
-      ),
-    ]);
-    await waitForEmptyQueue(client, session);
-    const ran = userTexts(await items(client, session)).filter((text) => text === "silent once");
-    if (outcome === "removed") {
-      expect(ran).toEqual([]);
-    } else {
-      expect(outcome).toBe("not_found");
-      expect(ran).toEqual(["silent once"]);
-    }
+      });
+      await waitForEmptyQueue(client, session);
+    };
+    return { remove, release, messages: async () => userTexts(await items(client, session)) };
+  }
+
+  test("a follow-up removed before the queue drains never runs", async () => {
+    const { remove, release, messages } = await heldFollowUp();
+    expect(await remove()).toEqual({});
+    await release();
+    expect(await messages()).toEqual(["approval"]);
+  });
+
+  test("a follow-up drained before removal runs once and unqueue returns not_found", async () => {
+    const { remove, release, messages } = await heldFollowUp();
+    await release();
+    expect(await refusal(remove())).toMatchObject({ code: "not_found" });
+    expect(await messages()).toEqual(["approval", "silent once"]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { setUpFakeService, uid, type FakeService } from "./bundle/test-bundle.ts";
 import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
 import { listenFakeServer, temporaryFolder } from "./test-support.ts";
@@ -228,10 +228,28 @@ describe("status", () => {
 
   test("a socket that accepts and says nothing does not count as answering", async () => {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
-    server = createServer((connection) => connection.resume());
+    let accept!: () => void;
+    const accepted = new Promise<void>((resolve) => {
+      accept = resolve;
+    });
+    server = createServer((connection) => {
+      connection.resume();
+      accept();
+    });
     await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
-    expect(await status(context, dataDir())).toBe(1);
-    expect(out.at(-1)).toBe("Server answers: no");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const answer = status(context, dataDir());
+      await accepted;
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(out).not.toContain("Server answers: no");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(out.at(-1)).toBe("Server answers: no");
+      expect(await answer).toBe(1);
+    } finally {
+      vi.runAllTimers();
+      vi.useRealTimers();
+    }
   });
 
   test("reports a missing service and exits with 1 when nothing answers", async () => {

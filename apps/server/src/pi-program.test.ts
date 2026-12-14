@@ -220,9 +220,20 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
   try {
     await session.startTurn("stubborn", []);
     await withTimeout(ended, 5000, "Pi to settle");
-    await session.close();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const closing = session.close();
+    vi.advanceTimersByTime(1999);
+    expect(kill).not.toHaveBeenCalledWith(-pid, "SIGKILL");
+    vi.advanceTimersByTime(1);
+    expect(kill).toHaveBeenCalledWith(-pid, "SIGKILL");
+    vi.useRealTimers();
+    await closing;
     expect(kill.mock.calls.find(([target]) => Math.abs(target) === pid)).toEqual([-pid, "SIGKILL"]);
   } finally {
+    if (vi.isFakeTimers()) {
+      vi.runAllTimers();
+      vi.useRealTimers();
+    }
     kill.mockRestore();
     await session.close();
   }

@@ -1,9 +1,11 @@
+import { TerminalClient } from "../apps/server/src/terminals/test-terminal-client.ts";
+import { attach } from "../apps/server/src/terminals/test-terminal-server.ts";
 import { terminalProcesses } from "./smoke-terminals.ts";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   connectProtocolClient,
   isolatedEnvironment,
@@ -127,19 +129,20 @@ test.each(["success", "failure", "interruption"])(
   async (ending) => {
     let running: (() => number[]) | undefined;
     const run = runSmoke(async ({ dataDir, userData }) => {
-      const client = await connectProtocolClient(join(dataDir, "server.sock"));
+      const client = await TerminalClient.connect(join(dataDir, "server.sock"));
       try {
         const { entities } = await client.client.call("directory.subscribe", {});
         const project = entities.find((e) => e.kind === "project")!.id;
         const { session } = await client.client.call("sessions.start", { project, agent: "fake" });
-        await client.client.call("terminals.create", {
+        const { terminal } = await client.client.call("terminals.create", {
           target: { session: session.id },
           cols: 80,
           rows: 24,
         });
         const shell = join(userData, "bin", "test-shell");
         running = terminalProcesses(dataDir, shell).running;
-        await vi.waitFor(() => expect(running!()).toHaveLength(2));
+        await attach(client, terminal.id, 1);
+        expect(running()).toHaveLength(2);
         expect(terminalProcesses(root, shell + "-other").running()).toEqual([]);
         if (ending === "failure") throw Error("Stopped by the check");
         if (ending === "interruption") signals.emit("SIGINT", "SIGINT");

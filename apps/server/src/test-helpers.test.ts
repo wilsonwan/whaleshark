@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -479,8 +480,19 @@ describe("stand-in fast paths match the full program", () => {
 });
 
 describe("fake agent pacing", () => {
-  async function runTurn(paced: boolean, script: string): Promise<unknown[]> {
+  async function runTurn(paced: boolean, script: string) {
     const folder = tempFolder("ws-fake-pace-");
+    const probe = join(folder, "record-sleeps.cjs");
+    const calls = join(folder, "sleeps");
+    writeFileSync(calls, "");
+    writeFileSync(
+      probe,
+      `
+      const timers = require("node:timers/promises");
+      timers.setTimeout = async ms => require("node:fs").appendFileSync("sleeps", ms + "\\n");
+      require("node:module").syncBuiltinESMExports();
+    `,
+    );
     const events: AdapterEvent[] = [];
     let ended: () => void;
     const done = new Promise<void>((resolve) => {
@@ -501,7 +513,7 @@ describe("fake agent pacing", () => {
       drop: () => {},
       rawLog: () => {},
       log: () => {},
-      env: isolatedEnvironment() as Record<string, string>,
+      env: { ...isolatedEnvironment(), NODE_OPTIONS: "--require=" + probe },
       processes: new MemoryProcesses(),
     });
     try {
@@ -512,7 +524,7 @@ describe("fake agent pacing", () => {
           ? { ...event, key: event.key.replace(/^\d+-/u, "pid-") }
           : event,
       );
-      return normalized;
+      return { events: normalized, sleeps: readFileSync(calls, "utf8") };
     } finally {
       await session.close();
     }
@@ -523,7 +535,9 @@ describe("fake agent pacing", () => {
       runTurn(false, "default"),
       runTurn(true, "default"),
     ]);
-    expect(unpaced).toEqual(paced);
+    expect(unpaced.events).toEqual(paced.events);
+    expect(unpaced.sleeps).toBe("");
+    expect(paced.sleeps).toContain("50\n");
   });
 
   async function runFakeProgram(lines: readonly Record<string, unknown>[]) {
