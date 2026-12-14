@@ -240,19 +240,20 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-3 my-2 flex shrink-0 items-center rounded-lg border border-line bg-elevated p-0.5 transition-colors hover:border-line-strong focus-within:border-line-strong">
+      <div className="mx-3 my-2 flex shrink-0 items-center gap-1">
         <Button
           ref={search}
           aria-label="Search"
+          aria-haspopup="dialog"
           onClick={() => runCommand(palette)}
           className={cx(
-            "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5",
-            "text-left text-small text-subtle transition-colors hover:bg-hover hover:text-primary",
+            "mr-auto flex h-7 min-w-0 items-center gap-2 rounded-md px-2",
+            "text-left text-small text-primary transition-colors hover:bg-hover",
             "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
           )}
         >
           <Search />
-          <span className="min-w-0 flex-1 truncate">Search</span>
+          <span className="min-w-0 truncate">Search</span>
           <KeyHint>{palette.shortcut}</KeyHint>
         </Button>
         <IconButton

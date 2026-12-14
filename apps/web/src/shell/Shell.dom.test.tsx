@@ -52,6 +52,7 @@ describe("regions", () => {
     expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
     const search = button("Search", sidebar);
     expect(search.textContent).toContain("Ctrl+K");
+    expect(search.getAttribute("aria-haspopup")).toBe("dialog");
     expect(search.parentElement?.nextElementSibling).toBe(button("Forge", sidebar));
     expect(button("Settings", sidebar)).toBeTruthy();
     expect(button("Switch to dark mode", sidebar)).toBeTruthy();
