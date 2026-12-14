@@ -573,6 +573,26 @@ test.each(["route", "connection"])("changing only the %s retires the callback", 
   expect(attempt.methods()).toEqual(["mcp.signInStart"]);
 });
 
+test("the remaining deadline bounds cleanup while the browser opener is unresolved", async () => {
+  const { begin, browser, cancel } = await setup();
+  const attempt = await begin();
+  let opened!: () => void;
+  browser.open.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        opened = resolve;
+      }),
+  );
+  await attempt.grant();
+  await vi.advanceTimersByTimeAsync(599_999);
+  cancel();
+  expect(await attempt.done).toBe("cancelled");
+  opened();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
+});
+
 test("at the deadline cancellation sends once and retains no reply timer", async () => {
   const { begin } = await setup();
   const attempt = await begin();
