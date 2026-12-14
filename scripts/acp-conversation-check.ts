@@ -50,6 +50,8 @@ export function conversationEvidence(
   steer?: { word: string; hook: NonNullable<AcpHooks["steer"]> },
 ) {
   let selection: unknown;
+  let openingModel: string | undefined;
+  let setting: unknown;
   let promptSelection: unknown;
   let opening: unknown;
   let loading: unknown;
@@ -79,6 +81,8 @@ export function conversationEvidence(
         updates = [];
         completed = false;
       }
+      if (message.method === "session/set_config_option" && params.sessionId === reference)
+        setting = message.id;
       if (message.method === "session/new") opening = message.id;
       if (message.method === "session/load" || message.method === "session/resume") {
         loading = message.id;
@@ -118,12 +122,17 @@ export function conversationEvidence(
       continue;
     }
     if (message.method === undefined && message.id !== undefined) {
+      if (message.id === setting) {
+        selection = message.result;
+        setting = undefined;
+      }
       if (message.id === loading) {
         selection = message.result;
         loading = undefined;
       }
       if (message.id === opening && isFields(message.result)) {
         selection = message.result;
+        openingModel = modelOptions(selection)?.current?.id;
         reference = message.result.sessionId;
         opening = undefined;
       }
@@ -153,6 +162,8 @@ export function conversationEvidence(
   return {
     commands,
     updates,
+    openingModel,
+    promptLevel: modelOptions(promptSelection)?.current?.defaultThinkingLevel,
     promptModel: modelOptions(promptSelection)?.current?.id,
     promptText,
     completed,

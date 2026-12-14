@@ -1,3 +1,4 @@
+import { agentSessionIds } from "./acp-model-check.ts";
 import { reportFailure } from "./check-failure.ts";
 import { constants as flags } from "node:fs";
 import {
@@ -79,6 +80,7 @@ import { checkTools, refined } from "./acp-tools-check.ts";
 import type { AnswerOptions } from "./acp-approvals-check.ts";
 import {
   type Verdict,
+  conversationEvidence,
   conversationChecks,
   conversationReport,
   judgement,
@@ -834,9 +836,26 @@ export async function runTurns(
     results.push(
       judgement("model listing and cleanup", hooks.models ? models.length > 0 : "unsupported"),
     );
-  const first = options.pinned ?? models[0];
+  const sessionless = hooks === copilot || hooks === grok;
+  const candidate = sessionless
+    ? models
+        .toReversed()
+        .find(
+          (row) =>
+            !row.default &&
+            row.id !== "auto" &&
+            row.thinkingLevels.some((level) => level.id !== row.defaultThinkingLevel),
+        )
+    : undefined;
+  const first = options.pinned ?? candidate ?? models[0];
+  const level =
+    (sessionless
+      ? first?.thinkingLevels.find((row) => row.id !== first.defaultThinkingLevel)?.id
+      : undefined) ??
+    first?.defaultThinkingLevel ??
+    undefined;
   const { session } = await client.call("sessions.start", {
-    ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
+    ...(first && { model: first.id, thinkingLevel: level }),
     project: project.id,
     agent: hooks.id,
     mode: hooks === grok ? "auto" : hooks === copilot ? "ask" : "full-access",
@@ -859,6 +878,19 @@ export async function runTurns(
       return { results: results.slice(0, -1), notes, session: session.id, agent, words: [] };
   }
   const stopped = { results, notes: [], session: session.id, agent, words: [] };
+  if (sessionless && first && view.state !== "error") {
+    const evidence = conversationEvidence(await readEntries(), session.id);
+    results.push(
+      judgement(
+        "starting model and thinking level",
+        !!level &&
+          level !== first.defaultThinkingLevel &&
+          evidence.openingModel !== first.id &&
+          evidence.promptModel === first.id &&
+          evidence.promptLevel === level,
+      ),
+    );
+  }
   if (hooks === grok) {
     const name = replacementStep;
     const entries = await readEntries();
@@ -964,7 +996,7 @@ export async function runTurns(
         session.id,
         conversation,
         readEntries,
-        models,
+        first && sessionless ? [first, ...models.filter((row) => row.id !== first.id)] : models,
         options.announce,
         !!options.pinned,
       )
@@ -1120,7 +1152,19 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       (env.CHECK_MODEL !== undefined || (!options.approvals && !options.usage))
     ) {
       try {
+        const compare =
+          (isCopilot || checked.hooks === grok) && !options.approvals && !options.usage;
+        const sessions = () => agentSessionIds(checked.hooks, home, env, controller.signal);
+        const before = compare ? await sessions() : undefined;
         models = (await connection.client.call("agents.models", { agent: agentId })).models;
+        if (before) {
+          const after = await sessions();
+          if ([...after].some((id) => !before.has(id))) {
+            out("FAIL  model listing added a session");
+            return 1;
+          }
+          out("pass  model listing added no session");
+        }
       } catch (error) {
         const reason = modelListFailure(error);
         out(reason);

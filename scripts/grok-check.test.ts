@@ -216,14 +216,14 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     expect(exit, report).toBe(["default", "new-auto", "resume-bypass"].includes(script) ? 0 : 1);
     const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
-      expect(launches).toBe(2);
+      expect(launches).toBe(approvals ? 2 : 5);
       expect(report).toContain("FAIL  Grok Build opening evidence: missing");
       expect(report).toContain("unverified  resume after restart: opening refused (missing)");
       expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
       return;
     }
     if (script === "second-plan") {
-      expect(launches).toBe(approvals ? 2 : 3);
+      expect(launches).toBe(approvals ? 2 : 6);
       expect(report).toContain("First session");
       expect(report).toContain("Second session");
       expect(report.split("Second session").at(-1)).toContain(
@@ -251,7 +251,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       return;
     }
     if (script === "new-plan" || script === "first-plan") {
-      expect(launches).toBe(2);
+      expect(launches).toBe(approvals ? 2 : 5);
       expect(report.split("Second session")[0]).not.toContain("pass  session/new");
       expect(report).toContain("session/new: failed (mode-other)");
       expect(report).toContain("unverified  resume after restart: opening refused (mode-other)");
@@ -261,6 +261,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(lines[0]).toContain("test-model");
       expect(report).not.toContain("CHECK_MODEL is not applicable");
       expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
+        ...Array<string>(3).fill("agent --no-leader stdio"),
         "agent --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",

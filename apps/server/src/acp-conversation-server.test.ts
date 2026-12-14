@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -15,6 +15,7 @@ import {
   connect,
   entityData,
   folder,
+  home,
   known,
   refusal,
   startSession,
@@ -40,7 +41,7 @@ function finish() {
   for (const step of [1, 2, 3, 4]) signal("step-" + step);
 }
 
-test("Copilot reports live commands, context and corrected model names without offering isolated work", async () => {
+test("Copilot reports live commands, context and corrected model names and lists models without a session", async () => {
   await begin("copilot-conversation");
   const client = await connect();
   const agent = "copilot";
@@ -53,14 +54,16 @@ test("Copilot reports live commands, context and corrected model names without o
       commands: true,
       compact: true,
       contextUsage: true,
-      models: false,
+      models: true,
       steer: false,
       images: false,
       files: false,
       relayedServers: false,
     },
   });
-  expect((await refusal(client.client.call("agents.models", { agent }))).code).toBe("unsupported");
+  const listed = await client.client.call("agents.models", { agent });
+  expect(listed.models.map((row) => row.id)).toEqual(["one", "two", "three", "four", "auto"]);
+  expect(await client.client.call("agents.models", { agent })).toEqual(listed);
   expect(standInSessions()).toEqual([]);
   const session = await startSession(client, agent, undefined, "ask");
   expect(await turn(client, session, "copilot-model-fix")).toBe("done");
@@ -385,3 +388,97 @@ test("refusing the level restores the live pair and leaves the stored choice alo
   expect(await turn(client, session, "models")).toBe("done");
   expect(lastAgentText(await items(client, session))).toBe("one low");
 });
+
+test.each(["grok", "copilot"])(
+  "%s caches a bounded list without opening a session",
+  async (agent) => {
+    const grok = agent === "grok";
+    await begin(grok ? "grok" : "copilot-conversation");
+    const client = await connect();
+    const levels = [
+      "x".repeat(33),
+      "none",
+      "none",
+      "minimal",
+      ...Array.from({ length: 12 }, (_, i) => String(i)),
+    ];
+    const primary = "x".repeat(100);
+    const ids = [
+      "bad id",
+      primary + "x",
+      primary,
+      primary,
+      "other",
+      "auto",
+      ...Array.from({ length: 100 }, (_, i) => String(i)),
+    ];
+    const rows = ids.map((id) => ({
+      name: "M\n" + "a".repeat(200),
+      description: "D\t" + "b".repeat(1000),
+      ...(grok
+        ? {
+            modelId: id,
+            _meta: {
+              supportsReasoningEffort: id === primary,
+              reasoningEfforts: levels.map((value) => ({
+                value,
+                label: "L\r" + "c".repeat(100),
+                default: true,
+              })),
+            },
+          }
+        : {
+            id,
+            supportedReasoningEfforts: id === primary ? levels : undefined,
+            defaultReasoningEffort: id === primary ? "minimal" : "missing",
+            capabilities: { supports: { reasoning_effort: id === "auto" ? ["high"] : [] } },
+          }),
+    }));
+    const path = join(home, "models");
+    writeFileSync(
+      path,
+      JSON.stringify(
+        grok ? { currentModelId: primary, availableModels: rows } : { result: { models: rows } },
+      ),
+    );
+    const list = () => client.client.call("agents.models", { agent });
+    const { models } = await list();
+    expect(models).toHaveLength(100);
+    expect(models.at(-1)?.id).toBe("96");
+    expect(models.filter((row) => row.default).map((row) => row.id)).toEqual(grok ? [primary] : []);
+    expect(models[0]).toMatchObject({
+      id: primary,
+      name: "M " + "a".repeat(197) + "…",
+      description: "D " + "b".repeat(997) + "…",
+      defaultThinkingLevel: grok ? "none" : "minimal",
+    });
+    expect(models[0]?.thinkingLevels.map((row) => row.id)).toEqual([
+      "none",
+      "minimal",
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+    ]);
+    expect(models[0]?.thinkingLevels[0]?.name).toBe(grok ? "L " + "c".repeat(97) + "…" : "none");
+    expect(models[1]).toMatchObject({
+      id: "other",
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+    expect(models[2]).toMatchObject({
+      id: "auto",
+      thinkingLevels: grok ? [] : [{ id: "high", name: "high" }],
+      defaultThinkingLevel: null,
+    });
+    writeFileSync(path, "{}");
+    expect(await list()).toEqual({ models });
+    expect(standInSessions()).toEqual([]);
+    const reads = readFileSync(join(home, "model-reads"), "utf8");
+    expect(JSON.parse(reads)).toMatchObject({ method: grok ? "initialize" : "models.list" });
+  },
+);

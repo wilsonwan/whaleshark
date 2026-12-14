@@ -47,7 +47,7 @@ function* entries(options: unknown[]) {
   }
 }
 
-function label(value: unknown, limit: number) {
+export function label(value: unknown, limit: number) {
   return typeof value === "string" && value
     ? cutString(value, limit).replace(/\p{Cc}/gu, " ")
     : null;
@@ -122,12 +122,21 @@ export class AcpModels {
   readonly #show: (id?: string, name?: string) => void;
   #state?: Options;
   #initial?: Pair;
+  #catalog?: AgentModel[];
   #selectedDefault?: Pair;
   #check?: (state: Options | undefined, answer: unknown) => void;
 
   constructor(hooks: AcpHooks, show: (id?: string, name?: string) => void) {
     this.#hooks = hooks;
     this.#show = show;
+  }
+
+  initialize(reply: unknown) {
+    this.#catalog = this.#hooks.initializeModels?.(reply);
+  }
+
+  get resetOnResume() {
+    return !this.#hooks.sessionModelDefaults || this.#catalog?.some((row) => row.default);
   }
 
   get selection() {
@@ -155,10 +164,15 @@ export class AcpModels {
     const refused = { outcome: "refused", text } as const;
     const failed = { outcome: "failed", text } as const;
     const prior = effective(this.#state);
-    const target = model ?? this.#initial?.model ?? this.#hooks.defaults?.model;
+    const target =
+      model ??
+      this.#catalog?.find((row) => row.default)?.id ??
+      this.#initial?.model ??
+      this.#hooks.defaults?.model;
     if (!prior || !target || !this.#state?.models.some((row) => row.id === target)) return refused;
     const desired =
       level ??
+      this.#catalog?.find((row) => row.id === target)?.defaultThinkingLevel ??
       (this.#initial?.model === target
         ? this.#initial.level
         : this.#selectedDefault?.model === target

@@ -1079,6 +1079,7 @@ export const standInScripts: Record<string, StandInScript> = {
         }
         break;
       default:
+        if (player.prompt === "Reply with just ok.") await say(player, ["ok"], "reply");
         if (player.prompt === "/compact") return standInScripts.compact!(player);
         if (player.prompt.includes("mentioned.txt")) await say(player, ["nautilus"], "mention");
         if (player.prompt.includes("the new word")) await say(player, ["deux"], "resume");
@@ -1981,6 +1982,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "no-compact",
   "no-delete",
   "model-drift",
+  "model-permission",
   "held-model",
   "hang-model",
   "end-model",

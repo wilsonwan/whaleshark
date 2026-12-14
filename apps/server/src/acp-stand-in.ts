@@ -206,6 +206,7 @@ const ids = agy
       "three",
       "four",
       ...(copilot ? ["auto"] : []),
+      ...(grok && check ? ["test-model"] : []),
     ];
 function modelState() {
   const choices = ids.map((value) => ({
@@ -221,7 +222,7 @@ function modelState() {
       name: "Model",
       currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
-        agy || copilot || startScript === "flat"
+        agy || copilot || grok || startScript === "flat"
           ? choices
           : [0, 2].map((index) => ({
               group: String(index),
@@ -363,7 +364,7 @@ function modeState(): Record<string, unknown> {
   };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
-      ...((agy || conversation) && startScript !== "no-model" ? modelState() : []),
+      ...((agy || grok || conversation) && startScript !== "no-model" ? modelState() : []),
       {
         id: "mode",
         name: "Mode",
@@ -682,6 +683,7 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   const reply = () =>
     respond(id, {
       ...(fresh && { sessionId }),
+      configOptions: modelState(),
       ...(script === "start-plan-both" && {
         configOptions: [
           {
@@ -823,6 +825,17 @@ async function concurrent(
 }
 
 async function handle(id: unknown, method: string, params: Params): Promise<void> {
+  if (grok && existsSync(join(homedir(), "models"))) {
+    appendFileSync(
+      join(homedir(), "model-reads"),
+      JSON.stringify({ method, pid: process.pid }) + "\n",
+    );
+    if (listing === "hold") return;
+    if (listing === "oversize") {
+      process.stdout.write("x".repeat(16 * 1024 * 1024 + 1) + "\n");
+      return;
+    }
+  }
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
     projectConfig = (params?._meta as Params)?.projectConfig;
@@ -850,7 +863,26 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     await respond(id, {
       ...(grok && {
-        _meta: { defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token" },
+        _meta: {
+          defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token",
+          modelState: existsSync(join(homedir(), "models"))
+            ? JSON.parse(readFileSync(join(homedir(), "models"), "utf8"))
+            : {
+                currentModelId: "one",
+                availableModels: ids.map((modelId) => ({
+                  modelId,
+                  name: "Model " + modelId,
+                  _meta: {
+                    supportsReasoningEffort: modelId !== "four",
+                    reasoningEfforts: ["low", "medium", "high"].map((value) => ({
+                      value,
+                      label: value.toUpperCase(),
+                      default: value === "low",
+                    })),
+                  },
+                })),
+              },
+        },
       }),
       protocolVersion: startScript === "version2" ? 2 : 1,
       agentCapabilities: {
@@ -1032,7 +1064,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (
-      (agy || conversation) &&
+      (agy || grok || conversation) &&
       params?.configId !== "allow_all" &&
       params?.configId !== "mode" &&
       method === "session/set_config_option"
@@ -1067,6 +1099,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       )
         level = value;
       else return fail(id, -32602, "Unavailable");
+      if (startScript === "model-permission") allowAll = "on";
       if (startScript === "model-drift") modeSet = copilot ? modeUri("plan") : "plan";
       if (startScript === "missing-mode-reply") modeSet = "auto";
       const configOptions = (modeState().configOptions as Record<string, unknown>[]).filter(

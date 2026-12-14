@@ -1,3 +1,4 @@
+import { modelOptions } from "../apps/server/src/acp-models.ts";
 import { reportFailure } from "./check-failure.ts";
 import { lstat } from "node:fs/promises";
 import { userInfo } from "node:os";
@@ -326,6 +327,7 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
     tierChanged ||= choices.length !== 1 || !current || (tier !== undefined && tier !== current);
     tier ??= current;
   }
+  let modelWrite: unknown;
   let model: string | undefined;
   let firstTurn:
     | {
@@ -366,7 +368,18 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
         fields(fields(message.result).outcome).outcome === "selected"
       )
         safe = false;
-      if (modeSelection(method)) {
+      if (method === "session/set_config_option") {
+        const state = modelOptions(settings);
+        if (
+          state &&
+          (params.configId === state.modelId ||
+            (state.levelId && params.configId === state.levelId))
+        ) {
+          safe &&= verified && params.sessionId === sessionId;
+          modelWrite = id;
+        }
+      }
+      if (modeSelection(method) && id !== modelWrite) {
         safe &&= !waiting;
         evidence = new SelectionEvidence();
         confirmation = undefined;
@@ -489,6 +502,12 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
       if (creating) sessionId = readId(body.sessionId);
       resumed = !creating && !!target;
       verified = !!target && choice?.current === true;
+    } else if (modelWrite !== undefined && id === modelWrite) {
+      modelWrite = undefined;
+      settings = body;
+      observeTier(body);
+      observeModel(body);
+      safe &&= succeeded && verified && policyChoice(body)?.current === true;
     } else if (modeSelection(request.method)) {
       const params = fields(request.params);
       if (succeeded && params.sessionId === sessionId) observeModel(body);

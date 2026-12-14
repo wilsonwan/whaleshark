@@ -213,7 +213,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "Session 4 model: one",
       ]);
     } else if (!interrupted)
-      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 3);
+      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 2);
     if (byCommand && !approvals) expect(report).toContain("unverified: the agent used a command");
     if (approvals) {
       if (byCommand) {
@@ -301,11 +301,16 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
       if (noCommands) expect(report).not.toContain("Running compaction");
-      for (const name of ["unchanged context tier", "attachments and a mention"])
-        expect(report).toContain("pass  " + name);
       for (const name of [
+        "model listing added no session",
+        "starting model and thinking level",
         "model listing and cleanup",
         "model switch",
+        "unchanged context tier",
+        "attachments and a mention",
+      ])
+        expect(report).toContain("pass  " + name);
+      for (const name of [
         "images",
         "files",
         "steering",

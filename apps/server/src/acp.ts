@@ -18,7 +18,7 @@ import type {
   ModelSwitch,
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
-import { acpLimits, quotaStop } from "./acp-limits.ts";
+import { acpLimits, headlessCommand, quotaStop } from "./acp-limits.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { acpInput, acpCommands, checkedHooks } from "./acp-input.ts";
 import { badCommandReason } from "./agent-commands.ts";
@@ -26,7 +26,7 @@ import { AcpTools } from "./acp-tools.ts";
 import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
-import { listAcpModels } from "./acp-listing.ts";
+import { listAcpModels, sessionlessFailure } from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
@@ -156,6 +156,11 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     await versionOf(program, env, folder, signal);
     return program;
   }
+  async function prepareCommand(options: CheckOptions) {
+    if (!hooks.limitsEnv) return { program: locate(options.env), env: options.env };
+    const env = { ...options.env, ...hooks.limitsEnv };
+    return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
+  }
   const title = titleOperation(
     hooks,
     clock,
@@ -166,11 +171,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   return {
     ...(title && { title }),
     ...(hooks.readLimits && {
-      readLimits: acpLimits(hooks.readLimits, async (options) => {
-        if (!hooks.limitsEnv) return { program: locate(options.env), env: options.env };
-        const env = { ...options.env, ...hooks.limitsEnv };
-        return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
-      }),
+      readLimits: acpLimits(hooks.readLimits, prepareCommand),
     }),
     ...(hooks.tools && { tools: "http" }),
     id: hooks.id,
@@ -200,6 +201,16 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     },
     listModels: async (options) => {
       if (!hooks.models) return [];
+      if (hooks.headlessModels) {
+        try {
+          const run = await headlessCommand(options, prepareCommand);
+          const models = await hooks.headlessModels(run);
+          if (!models.length || options.signal.aborted) throw new Error(sessionlessFailure);
+          return models;
+        } catch {
+          throw new Error(sessionlessFailure);
+        }
+      }
       return listAcpModels(
         hooks,
         options,
@@ -254,7 +265,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
 }
 
 class AcpFailure extends Error {}
-function initializeParams(hooks: AcpHooks) {
+export function initializeParams(hooks: AcpHooks) {
   const capabilities: ClientCapabilities = { ...clientCapabilities };
   if (hooks.clientMeta) capabilities._meta = { ...capabilities._meta, ...hooks.clientMeta };
   return {
@@ -264,7 +275,7 @@ function initializeParams(hooks: AcpHooks) {
   };
 }
 
-function validateInitialize(hooks: AcpHooks, result: unknown) {
+export function validateInitialize(hooks: AcpHooks, result: unknown) {
   const { name } = hooks;
   const initialized = readInitialize(result);
   if (initialized === undefined) throw new AcpFailure(acpTexts.unreadableAnswer(name));
@@ -751,7 +762,7 @@ class AcpSession implements AdapterSession {
     }
     if (
       this.#hooks.models &&
-      ((!fresh && !this.#hooks.sessionModelDefaults) ||
+      ((!fresh && this.#models.resetOnResume) ||
         this.#open.model !== null ||
         this.#open.thinkingLevel !== null)
     ) {
@@ -862,6 +873,7 @@ class AcpSession implements AdapterSession {
       throw new AcpFailure(this.#agentText(answered.error.message) ?? acpTexts.didNotStart(name));
     }
     this.#facts = validateInitialize(this.#hooks, answered.result);
+    this.#models.initialize(answered.result);
     const evidence = this.#evidence;
     evidence?.observe({ type: "initialize", result: answered.result });
     if (evidence?.state === "signed-out") throw new AcpFailure(acpTexts.signedOutTurn(name));

@@ -6,7 +6,7 @@ import {
   type LimitWindow,
   type Limits,
 } from "@whaleshark/protocol";
-import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpCommand, AcpHooks } from "./acp-hooks.ts";
 import type { AcpProgram } from "./acp.ts";
 import type { CheckOptions } from "./adapter.ts";
 import { cutString } from "./item-size.ts";
@@ -48,31 +48,35 @@ function checked(value: Limits): Limits {
   };
 }
 
-export function acpLimits(
-  read: NonNullable<AcpHooks["readLimits"]>,
-  prepare: (
-    options: CheckOptions,
-  ) => Promise<{ program: AcpProgram | undefined; env: CheckOptions["env"] }>,
-) {
-  return async ({ env, signal }: CheckOptions) => {
+type Prepare = (
+  options: CheckOptions,
+) => Promise<{ program: AcpProgram | undefined; env: CheckOptions["env"] }>;
+
+export async function headlessCommand(
+  options: CheckOptions,
+  prepare: Prepare,
+): Promise<AcpCommand> {
+  const { signal } = options;
+  signal.throwIfAborted();
+  const { program, env } = await prepare(options);
+  if (!program) throw new Error(failed);
+  return (args, exchange) =>
+    limitsCommand(
+      program.command,
+      [...program.args, ...args],
+      signal,
+      "whaleshark-acp-",
+      () => env,
+      "utf-8",
+      exchange,
+    );
+}
+
+export function acpLimits(read: NonNullable<AcpHooks["readLimits"]>, prepare: Prepare) {
+  return async (options: CheckOptions) => {
     try {
-      signal.throwIfAborted();
-      const { program, env: environment } = await prepare({ env, signal });
-      if (!program) throw new Error(failed);
-      const result = await read(
-        (args, exchange) =>
-          limitsCommand(
-            program.command,
-            [...program.args, ...args],
-            signal,
-            "whaleshark-acp-",
-            () => environment,
-            "utf-8",
-            exchange,
-          ),
-        signal,
-      );
-      signal.throwIfAborted();
+      const result = await read(await headlessCommand(options, prepare), options.signal);
+      options.signal.throwIfAborted();
       return checked(result);
     } catch {
       throw new Error(failed);
