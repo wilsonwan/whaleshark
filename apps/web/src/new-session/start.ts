@@ -1,3 +1,4 @@
+import { linkIssue } from "../sessions/issue-link";
 import {
   clearNewSessionAttachments,
   draftFor,
@@ -79,6 +80,7 @@ export async function startNewSession(
   const connection = source.getConnection();
   const machine = machineOf(connection);
   const draft = draftFor(newSessionKey, machine);
+  const issue = draft.read().issue;
   const files = readyFiles(draft.read().chips);
   remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
@@ -104,6 +106,7 @@ export async function startNewSession(
   const failure = outcome.outcome === "not-sent" ? outcome.failure : null;
   if (failure !== null) draft.update({ failure: failure.message, chips: uploaded(files, failure) });
   const id = outcome.session;
+  if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
   stopWaiting = whenListed(
     source,
     id,

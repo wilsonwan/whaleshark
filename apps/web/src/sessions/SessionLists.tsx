@@ -11,7 +11,10 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { Badge } from "../ui/Badge";
+import { SessionActions } from "./SessionActions";
+import { ProjectBranch } from "./ProjectBranch";
+import { useSidebarGrouping } from "./sidebar-grouping";
+import { ready } from "./merged-source";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -29,7 +32,7 @@ import {
   type ArchivedList,
   type SessionSource,
 } from "./data";
-import { arrange, sectionOf, type Section, type Session } from "./model";
+import { arrange, orders, folderOwner, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
 import { RenamingRow, SessionRow } from "./SessionRow";
@@ -238,20 +241,55 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const shownDrawer =
     layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
   const [expanded, setExpanded] = useState(new Set<string>());
+  const grouping = useSidebarGrouping();
+  const listed = useMemo(
+    () => [...arranged.sessions, ...arranged["needs-you"]].sort(orders.sessions),
+    [arranged],
+  );
   const lines = useMemo(() => {
     const build = (rows: readonly Session[]) => treeLines(rows, tree, expanded, openId);
+    const main = build(listed);
+    const groups = new Map<string, typeof main>();
+    let current = "";
+    for (const line of main) {
+      if (line.depth === 0) {
+        const row = line.row;
+        current =
+          grouping === "none" || !row ? "" : row.pinnedAt !== null ? "pinned" : row[grouping];
+      }
+      const group = groups.get(current) ?? [];
+      group.push(line);
+      groups.set(current, group);
+    }
+    const grouped = Array.from(groups, ([key, rows]) => {
+      if (!key) return rows;
+      const label =
+        key === "pinned"
+          ? "Pinned"
+          : grouping === "project"
+            ? projects.get(key)
+            : state?.machines.find((m) => m.id === key)?.name;
+      return [
+        {
+          key: "group:" + key,
+          label: label ?? key,
+          depth: 0,
+          expanded: false,
+          expandable: false,
+          elsewhere: false,
+        },
+        ...rows,
+      ];
+    }).flat();
     return {
-      "needs-you": build(arranged["needs-you"]),
-      sessions: build(arranged.sessions),
+      sessions: grouped,
       snoozed: build(arranged.snoozed),
       archived: build(archivedRows),
     };
-  }, [arranged, archivedRows, tree, expanded, openId]);
-  const visible = [
-    ...lines["needs-you"],
-    ...lines.sessions,
-    ...(shownDrawer ? lines[shownDrawer] : []),
-  ].flatMap((line) => (line.row ? [line.row.id] : []));
+  }, [listed, grouping, projects, state, arranged, archivedRows, tree, expanded, openId]);
+  const visible = [...lines.sessions, ...(shownDrawer ? lines[shownDrawer] : [])].flatMap((line) =>
+    line.row ? [line.row.id] : [],
+  );
   const references = new Map<string, SessionSource>();
   for (const row of [
     ...arranged.sessions,
@@ -351,10 +389,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (rename && renameSection !== rename.section) setRename(null);
   }, [rename, renameSection]);
 
-  const openMenu = (session: Session, section: Section, anchor: Anchor) => {
-    setRename(null);
+  const menuTarget = (session: Session, section: Section, anchor: Anchor): MenuState => {
     const target = source.forMachine?.(session.machine) ?? source;
-    setMenu({
+    return {
       id: session.id,
       source: target,
       connection: target.getConnection(),
@@ -364,7 +401,38 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       index: latest.current.visible.indexOf(session.id),
       open: true,
       renaming: false,
+    };
+  };
+  const openMenu = (session: Session, section: Section, anchor: Anchor) => {
+    setRename(null);
+    setMenu(menuTarget(session, section, anchor));
+  };
+  const [undo, setUndo] = useState<{ target: MenuState; action: "archive" | "snooze" }>();
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+  function perform(target: MenuState, until?: number) {
+    const action = until === undefined ? "archive" : "snooze";
+    if (!currentRoute(target)) return;
+    void run(target.session, action, async () => {
+      const result = await (until === undefined
+        ? target.source.archive(target.id)
+        : target.source.snooze(target.id, until));
+      if (result.ok) setUndo({ target, action });
+      return result;
     });
+  }
+  const archiveSession = (target: MenuState) => {
+    if (!currentRoute(target)) return;
+    const live = archiveTree(target);
+    if (!live) return;
+    if (live.descendants.has(target.id) || live.unresolved.has(target.session.machine)) {
+      setArchive(target);
+      return;
+    }
+    perform(target);
   };
 
   const startRename = (id: string, section: Section) => {
@@ -404,8 +472,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (target !== undefined) rowElement(target)?.focus();
   };
 
-  const rows = (section: Section) =>
-    lines[section].map((line) => {
+  const [branches, setBranches] = useState(new Map<string, string | undefined>());
+  const report = useCallback(
+    (project: string, branch: string | undefined) =>
+      setBranches((old) => (old.get(project) === branch ? old : new Map(old).set(project, branch))),
+    [],
+  );
+  const projectRuns = new Map<string, boolean>();
+  const rows = (list: keyof typeof lines) =>
+    lines[list].map((line) => {
       const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
       const style = { paddingInlineStart: depth * 10 };
       if (!session)
@@ -414,6 +489,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <bdi>{label}</bdi>
           </li>
         );
+      const section = sectionOf(session, now);
       const running = runningBelow(tree, session.id);
       const toggle = (next: boolean) => {
         if (next === open) return;
@@ -435,8 +511,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         });
       };
       const project = projects.get(session.project) ?? "Unknown project";
+      const machine = state?.machines.find((m) => m.id === session.machine);
+      const target = source.forMachine?.(session.machine) ?? source;
+      const online = ready(machine?.connection ?? target.getConnection());
+      const worktree = folderOwner(session, state?.sessions).worktree;
+      if (!worktree && online && projects.has(session.project))
+        projectRuns.set(
+          session.project,
+          !!projectRuns.get(session.project) || session.state === "working",
+        );
+      const actions = online && section === "sessions" && rename?.id !== session.id;
+      const actionTarget = () =>
+        menuTarget(session, section, rowElement(session.id) ?? pointAnchor(0, 0));
       const common = {
-        machine: state?.machines.find((m) => m.id === session.machine),
+        branch: worktree?.branch ?? branches.get(session.project),
+        machine,
         session,
         project,
         section,
@@ -482,7 +571,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
             </Button>
           )}
-          <div className="min-w-0 flex-1">
+          <SessionActions
+            enabled={actions}
+            active={common.current}
+            busy={busy.has(session.id)}
+            canArchive={session.state !== "working" && !session.hold && !running.length}
+            snooze={(until) => perform(actionTarget(), until)}
+            archive={() => archiveSession(actionTarget())}
+          >
             {rename?.id === session.id && rename.section === section ? (
               <RenamingRow
                 {...common}
@@ -513,13 +609,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 }}
               />
             )}
-          </div>
+          </SessionActions>
         </li>
       );
     });
 
-  const needsYou = arranged["needs-you"];
-  const listed = arranged.sessions;
   const dismissNotice = () => {
     dismiss();
     const { tabbable: row } = latest.current;
@@ -544,20 +638,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
-          {needsYou.length > 0 ? (
-            <section
-              data-block="needs-you"
-              className="mx-2 mb-2 rounded-lg border border-line bg-surface-2 p-1"
-            >
-              <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 pb-1">
-                <h2 className="text-micro uppercase">Needs you</h2>
-                <Badge variant="approval">{needsYou.length}</Badge>
-              </div>
-              <ul aria-label="Needs you" className="flex flex-col gap-1">
-                {rows("needs-you")}
-              </ul>
-            </section>
-          ) : null}
           {listed.length > 0 ? (
             <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-2 pb-2">
               {rows("sessions")}
@@ -565,6 +645,26 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ) : null}
         </div>
       </ScrollArea>
+      {undo && currentRoute(undo.target) && (
+        <div
+          role="status"
+          className="mx-2 flex items-center justify-between rounded-md bg-elevated px-2 py-1 text-small"
+        >
+          {undo.action === "archive" ? "Session archived" : "Session snoozed"}
+          <Button
+            onClick={() => {
+              const { target, action } = undo;
+              setUndo(undefined);
+              if (!currentRoute(target)) return;
+              if (action === "archive")
+                void run(target.session, "unarchive", () => target.source.unarchive(target.id));
+              else void run(target.session, "wake", () => target.source.wake(target.id));
+            }}
+          >
+            Undo
+          </Button>
+        </div>
+      )}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {drawers.length > 0 ? (
         <div className="flex shrink-0 flex-col px-2 py-1.5">
@@ -601,6 +701,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           )}
         </div>
       ) : null}
+      {Array.from(projectRuns, ([project, running]) => (
+        <ProjectBranch key={project} project={project} running={running} report={report} />
+      ))}
       {archive && chosen && confirming && (
         <Dialog
           open
@@ -617,7 +720,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 onClick={() => {
                   setArchive(null);
                   if (!archiveTree(archive)) return;
-                  void run(chosen, "archive", () => archive.source.archive(chosen.id));
+                  perform(archive);
                 }}
               >
                 Archive
@@ -641,14 +744,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             invoker={() => focusTarget(menu.id, menu.index)}
             run={(action, call) => {
               if (!currentRoute(menu)) return;
-              if (action === "archive") {
-                const live = archiveTree(menu);
-                if (!live) return;
-                if (live.descendants.has(menu.id) || live.unresolved.has(menuSession.machine)) {
-                  setArchive(menu);
-                  return;
-                }
-              }
+              if (action === "archive") return archiveSession(menu);
               void run(menuSession, action, call);
             }}
             onRename={() => {

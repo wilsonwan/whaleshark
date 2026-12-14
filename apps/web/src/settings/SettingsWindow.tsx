@@ -184,7 +184,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
 
 const searchTerms: Partial<Record<SettingsPage, string>> = {
   general:
-    "appearance theme light dark security permissions session defaults worktrees fetch updates about",
+    "appearance theme light dark sidebar group sessions security permissions session defaults worktrees fetch updates about",
   shortcuts: "keyboard hotkeys",
   connections: "machines local remote ssh",
   dictation: "microphone speech",

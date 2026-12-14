@@ -1,18 +1,22 @@
 import {
   Check,
   CircleAlert,
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  Clock,
-  GitBranch,
+  CirclePlay,
+  Circle,
+  Cloud,
+  Folder,
   GitMerge,
-  Eye,
+  GitPullRequest,
+  GitPullRequestDraft,
   GitPullRequestClosed,
-  LoaderCircle,
-  Pin,
+  Monitor,
   Square,
+  CircleDot,
+  CircleCheck,
+  CircleOff,
 } from "lucide-react";
+import { AgentMark } from "../agent-line/AgentMark";
+import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { machineDescription, directorySummary } from "../connection/status";
 import type { SourceMachine } from "./data";
@@ -21,7 +25,6 @@ import { Tooltip } from "../ui/Tooltip";
 import { PathText } from "../git/PathText";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
-import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { requestLabels } from "../requests/model";
 import type { Section, Session } from "./model";
@@ -38,8 +41,6 @@ const stateLabels = {
   stopped: "Stopped",
   idle: "Idle",
 } as const;
-
-const agentNameBound = 100;
 
 /** The isolate keeps a bidirectional control in a title from reordering the rest of its line. */
 export function TitleText({ title }: { title: string }) {
@@ -77,21 +78,39 @@ export function rowTime(session: Session, section: Section, now: number): string
   return sinceText(session.lastActivity, now);
 }
 
-const stateIcons: Record<string, ReactNode> = {
-  working: <LoaderCircle className="animate-spin text-working" data-icon="working" />,
-  error: <CircleAlert className="text-error" data-icon="error" />,
-  done: <Check className="text-done" data-icon="done" />,
-  stopped: <Square className="text-muted" data-icon="stopped" />,
-};
+function DecisionIcon(props: React.ComponentProps<"svg">) {
+  return (
+    <svg
+      {...props}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <path d="M12 2 22 12 12 22 2 12zM12 8v5m0 3v.2" />
+    </svg>
+  );
+}
+const states = {
+  working: [CirclePlay, "Running", "text-working"],
+  "needs-you": [DecisionIcon, "Needs you", "text-appr-badge-fg"],
+  done: [Check, "Done", "text-done"],
+  stopped: [Square, "Stopped", "text-muted"],
+  idle: [Circle, "Idle", "text-muted"],
+  error: [CircleAlert, "Error", "text-error"],
+} as const;
 
 function StateDisplay({ session }: { session: Session }) {
-  if (session.state === "needs-you") {
-    return <Badge variant="approval">{requestLabels[session.request.kind]}</Badge>;
-  }
+  const [Icon, label, color] = states[session.state];
   return (
-    <span className="flex shrink-0 items-center gap-1 text-meta text-muted [&_svg]:size-3 [&_svg]:stroke-2">
-      {stateIcons[session.state]}
-      {stateLabels[session.state]}
+    <span
+      title={stateText(session)}
+      className={cx("ml-auto flex shrink-0 items-center gap-1 text-meta font-medium", color)}
+    >
+      <Icon aria-hidden data-icon={session.state} className="size-3.5" />
+      {label}
     </span>
   );
 }
@@ -105,52 +124,70 @@ export interface RowKeys {
   onMenuKey: (row: HTMLElement) => void;
 }
 
-const rowBase = cx(
-  "flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-left",
-  "transition-colors outline-offset-[-2px]",
-);
-
-function rowLook(section: Section, current: boolean) {
-  if (current) return "border-line-strong bg-active";
-  return section === "needs-you"
-    ? "border-transparent bg-elevated hover:bg-hover"
-    : "border-transparent hover:bg-hover";
+const rowBase =
+  "flex w-full min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2.5 text-left transition-colors outline-offset-[-2px]";
+function rowLook(current: boolean) {
+  return current ? "bg-active shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
 }
 
-function TitleLine({
+function ProjectLine({
   session,
-  time,
-  children,
+  project,
+  machine,
 }: {
   session: Session;
-  time: string;
-  children: ReactNode;
+  project: string;
+  machine?: SourceMachine;
 }) {
+  const local = machine ? machine.kind === "local" : session.machine === "local";
+  const Machine = local ? Monitor : Cloud;
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {session.unread ? (
-        <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
-      ) : null}
+    <span className="flex w-full items-center gap-1 text-meta text-muted">
       {session.pinnedAt !== null ? (
-        <Pin aria-hidden data-pinned className="size-3 shrink-0 stroke-2 text-muted" />
-      ) : null}
+        <svg data-pinned aria-hidden className="size-3 shrink-0 fill-current" viewBox="0 0 24 24">
+          <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
+        </svg>
+      ) : (
+        <Folder aria-hidden className="size-3 shrink-0" />
+      )}
+      <span className="session-project min-w-0 truncate">
+        <Revealed text={project} />
+      </span>
+      <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
+        <Machine className="size-3 shrink-0" aria-hidden />
+        <span className="truncate">
+          <Revealed text={local ? "Local" : (machine?.name ?? session.machine)} />
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function TitleLine({ session, children }: { session: Session; children: ReactNode }) {
+  return (
+    <span className="flex w-full items-center gap-1.5">
+      {session.unread && (
+        <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+      )}
       {children}
-      <span className="ml-auto shrink-0 pl-1 text-meta text-subtle">{time}</span>
+      <StateDisplay session={session} />
     </span>
   );
 }
 
 type Summary = NonNullable<Session["pullRequest"]>;
-
 const pullRequestIcons = {
-  none: <CircleDashed className="text-muted" data-icon="none" />,
-  pending: <Clock className="text-working" data-icon="pending" />,
-  failed: <CircleX className="text-error" data-icon="failed" />,
-  passed: <CircleCheck className="text-done" data-icon="passed" />,
-  merged: <GitMerge className="text-done" data-icon="merged" />,
-  closed: <GitPullRequestClosed className="text-muted" data-icon="closed" />,
+  open: GitPullRequest,
+  draft: GitPullRequestDraft,
+  merged: GitMerge,
+  closed: GitPullRequestClosed,
 };
-
+const linkColors = {
+  open: "text-[light-dark(#1a7f37,#3fb950)]",
+  merged: "text-[light-dark(#8250df,#ab7df8)]",
+  closed: "text-[light-dark(#cf222e,#f85149)]",
+  draft: "text-muted",
+};
 function pullRequestDescription({ number, state, checks, failed, pending, watch }: Summary) {
   const status = {
     none: "no checks",
@@ -163,50 +200,48 @@ function pullRequestDescription({ number, state, checks, failed, pending, watch 
   return `pull request ${number}, ${state}, ${status[checks]}${suffix}`;
 }
 
-function PullRequestBadge({ summary }: { summary: Summary }) {
-  const { number, state, checks } = summary;
-  const icon = state === "merged" || state === "closed" ? state : checks;
+function Details({ session, branch, time }: { session: Session; branch?: string; time: string }) {
+  const pr = session.pullRequest;
+  const Pull = pr && pullRequestIcons[pr.state];
+  const issue = useIssueLink(session);
+  const Issue =
+    issue?.state === "open" ? CircleDot : issue?.state === "completed" ? CircleCheck : CircleOff;
+  const link = "inline-flex shrink-0 items-center gap-0.5 font-medium [&_svg]:size-3";
   return (
-    <Badge className="shrink-0">
-      <span aria-hidden className="flex items-center gap-1 [&_svg]:size-3">
-        {pullRequestIcons[icon]}#{number}
-        {(summary.watch?.state === "on" || summary.watch?.state === "paused") && (
-          <Eye data-icon="watched" />
-        )}
+    <span className="flex w-full items-center gap-1.5 text-meta text-muted">
+      <span data-agent title={session.agentName} className="flex shrink-0 items-center">
+        <AgentMark agent={session.agent} />
       </span>
-    </Badge>
-  );
-}
-
-function Details({ session, project }: { session: Session; project: string }) {
-  return (
-    <>
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className="flex min-w-0">
-            <Badge>{project}</Badge>
-          </span>
-          <span data-agent className="min-w-0 shrink-[1000] truncate text-meta text-subtle">
-            <Revealed text={cut(session.agentName, agentNameBound)} />
-          </span>
-        </span>
-        {session.startedBy && <Badge className="shrink-0">Agent</Badge>}
-        {session.worktree && <GitBranch aria-hidden className="size-3 shrink-0 text-muted" />}
-        {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
-        <StateDisplay session={session} />
+      <span className="min-w-0 flex-1 truncate" title={branch}>
+        {branch && <PathText text={branch} />}
       </span>
-      {session.hold ? (
-        <span className="text-meta text-muted wrap-anywhere">
-          In the background: <Revealed text={session.hold.reason} />
+      {issue && (
+        <span
+          title={"Issue #" + issue.number + " · " + issue.state}
+          className={cx(
+            link,
+            linkColors[
+              issue.state === "open" ? "open" : issue.state === "completed" ? "merged" : "draft"
+            ],
+          )}
+        >
+          <Issue />#{issue.number}
         </span>
-      ) : null}
-    </>
+      )}
+      {pr && Pull && (
+        <span title={pullRequestDescription(pr)} className={cx(link, linkColors[pr.state])}>
+          <Pull data-icon={pr.state} />#{pr.number}
+        </span>
+      )}
+      <span className="min-w-6 shrink-0 text-right text-subtle">{time}</span>
+    </span>
   );
 }
 
 export interface SessionRowProps {
   subagents?: { open: boolean; elsewhere: boolean; count: number; waiting: boolean } | undefined;
   machine?: SourceMachine;
+  branch?: string;
   session: Session;
   project: string;
   section: Section;
@@ -222,6 +257,7 @@ export interface SessionRowProps {
 export function SessionRow({
   subagents,
   machine,
+  branch,
   session,
   project,
   section,
@@ -276,15 +312,16 @@ export function SessionRow({
       }}
       className={cx(
         rowBase,
-        rowLook(section, current),
+        rowLook(current),
         "cursor-default select-none",
         machine && directorySummary(machine).tone !== "connected" && "text-muted [&_*]:text-muted",
       )}
     >
-      <TitleLine session={session} time={rowTime(session, section, now)}>
+      <ProjectLine session={session} machine={machine} project={project} />
+      <TitleLine session={session}>
         <span
           className={cx(
-            "min-w-0 flex-1 truncate font-medium",
+            "min-w-0 flex-1 truncate text-ui font-semibold",
             session.title ? "text-primary" : "text-muted",
           )}
         >
@@ -306,10 +343,7 @@ export function SessionRow({
           </Badge>
         )}
       </TitleLine>
-      <Details session={session} project={project} />
-      {machine && (
-        <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
-      )}
+      <Details session={session} branch={branch} time={rowTime(session, section, now)} />
       {machine || session.pullRequest || tree || started || subagents ? (
         <span id={descriptionId} className="sr-only">
           {[
@@ -354,6 +388,7 @@ export function SessionRow({
 /** Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
   machine,
+  branch,
   session,
   project,
   section,
@@ -378,8 +413,9 @@ export function RenamingRow({
     else onCancel();
   };
   return (
-    <div data-row-id={session.id} className={cx(rowBase, rowLook(section, current))}>
-      <TitleLine session={session} time={rowTime(session, section, now)}>
+    <div data-row-id={session.id} className={cx(rowBase, rowLook(current))}>
+      <ProjectLine session={session} machine={machine} project={project} />
+      <TitleLine session={session}>
         <input
           ref={field}
           aria-label="Session title"
@@ -398,10 +434,7 @@ export function RenamingRow({
           className="-my-px h-5 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
         />
       </TitleLine>
-      <Details session={session} project={project} />
-      {machine && (
-        <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
-      )}
+      <Details session={session} branch={branch} time={rowTime(session, section, now)} />
     </div>
   );
 }

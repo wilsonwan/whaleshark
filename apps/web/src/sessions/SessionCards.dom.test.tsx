@@ -1,0 +1,73 @@
+import claude from "@lobehub/icons-static-svg/icons/claude-color.svg";
+import { act, screen, within, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { renderApp } from "../test/app";
+import { project, session, needing } from "../test/sessions";
+import { createMockSource } from "./mock";
+import { linkIssue, rememberIssue } from "./issue-link";
+import { setSidebarGrouping } from "./sidebar-grouping";
+
+function start() {
+  const source = createMockSource({
+    projects: [project("p1", "whaleshark"), project("p2", "pilotfish")],
+    sessions: [
+      session("pinned", {
+        title: "Pinned work",
+        pinnedAt: 1,
+        agent: "claudecode",
+        agentName: "Claude Code",
+        state: "done",
+        lastActivity: 1,
+        worktree: { branch: "ui/cards", state: "ready" },
+        pullRequest: { number: 184, state: "merged", checks: "passed", failed: 0, pending: 0 },
+      }),
+      session("plain", { title: "Restore", state: "idle", lastActivity: 20 }),
+      needing("waiting", "approval", 10, { title: "Review", project: "p2", lastActivity: 10 }),
+    ],
+  });
+  return { ...renderApp({ source }), source };
+}
+function card(title: string) {
+  return screen.getByRole("button", { name: new RegExp("^" + title + ",") });
+}
+test("session cards keep pinned rows first and show project, branch, machine and optional links", async () => {
+  start();
+  const list = screen.getByRole("list", { name: "Sessions" });
+  expect(
+    [...list.querySelectorAll("[data-row-id]")].map((row) => row.getAttribute("data-row-id")),
+  ).toEqual(["pinned", "plain", "waiting"]);
+  const pinned = card("Pinned work");
+  expect(pinned.querySelector("[data-pinned]")).toBeTruthy();
+  expect(pinned.querySelector("[data-agent] img")?.getAttribute("src")).toBe(claude);
+  expect(pinned.textContent).toContain("whalesharkLocal");
+  expect(pinned.textContent).toContain("ui/cards");
+  expect(pinned.querySelector('[data-icon="merged"]')).toBeTruthy();
+  expect(card("Review").textContent).toContain("Needs you");
+  expect(await within(card("Restore")).findByText("main")).toBeTruthy();
+  expect(card("Restore").textContent).not.toContain("#");
+  act(() => {
+    rememberIssue("p1", { number: 97, state: "open", stateReason: null });
+    linkIssue("p1", "plain", 97);
+  });
+  expect(within(card("Restore")).getByTitle("Issue #97 · open")).toBeTruthy();
+  act(() => setSidebarGrouping("project"));
+  expect(within(list).getByText("Pinned")).toBeTruthy();
+  act(() => setSidebarGrouping("none"));
+});
+test("session card actions snooze and archive without opening the session", async () => {
+  const { source, user } = start();
+  const snooze = vi.spyOn(source, "snooze");
+  const archive = vi.spyOn(source, "archive");
+  const row = card("Restore");
+  await user.hover(row);
+  await user.click(within(row.parentElement!).getByRole("button", { name: "Snooze" }));
+  await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+  await waitFor(() => expect(snooze).toHaveBeenCalledWith("plain", expect.any(Number)));
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(card("Restore")).toBeTruthy();
+  const pinned = card("Pinned work");
+  await user.hover(pinned);
+  await user.click(within(pinned.parentElement!).getByRole("button", { name: "Archive" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledWith("pinned"));
+  expect(screen.queryByRole("button", { name: /^Pinned work,/ })).toBeNull();
+});

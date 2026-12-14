@@ -125,7 +125,7 @@ function requestTime(session: Session) {
   return session.state === "needs-you" ? session.request.at : 0;
 }
 
-const orders: Record<Section, (a: Session, b: Session) => number> = {
+export const orders: Record<Section, (a: Session, b: Session) => number> = {
   "needs-you": (a, b) => requestTime(a) - requestTime(b) || byId(a, b),
   sessions: (a, b) => {
     const pinned = (b.pinnedAt ?? -Infinity) - (a.pinnedAt ?? -Infinity);

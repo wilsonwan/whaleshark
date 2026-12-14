@@ -1,3 +1,8 @@
+import {
+  groupingItems,
+  useSidebarGrouping,
+  setSidebarGrouping,
+} from "../sessions/sidebar-grouping";
 import { UpdateSettings } from "../update/Updates";
 import { ForwardSetting } from "./ForwardSetting";
 import { appVersionLabel } from "./app-version";
@@ -131,6 +136,7 @@ function SecurityDefaults() {
 export function GeneralPage() {
   const { app } = useDesktop();
   const appearance = useAppearance();
+  const grouping = useSidebarGrouping();
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -156,6 +162,19 @@ export function GeneralPage() {
               items={fontItems}
               value={appearance.font}
               onValueChange={(font) => setAppearance({ font })}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Group sessions by"
+          description="Organize the sidebar below pinned sessions."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={groupingItems}
+              value={grouping}
+              onValueChange={setSidebarGrouping}
             />
           )}
         />

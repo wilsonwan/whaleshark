@@ -1,13 +1,7 @@
 import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
-import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg";
-import claudecode from "@lobehub/icons-static-svg/icons/claude-color.svg";
-import codex from "@lobehub/icons-static-svg/icons/openai.svg";
-import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
-import grok from "@lobehub/icons-static-svg/icons/grok.svg";
-import opencode from "@lobehub/icons-static-svg/icons/opencode.svg";
-import pi from "./pi.svg";
-import { Bot, Check, Search, Shield, Star, Zap } from "lucide-react";
+import { AgentMark } from "../agent-line/AgentMark";
+import { Check, Search, Shield, Star, Zap } from "lucide-react";
 import { useState } from "react";
 import { findModel, levelItems, modelItems, toChoice } from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
@@ -20,28 +14,8 @@ import { canRun } from "./choose";
 import { remember } from "./memory";
 import type { ModelList } from "./models";
 
-const marks = new Map(
-  Object.entries({ antigravity, claudecode, codex, copilot, grok, opencode, pi }),
-);
-
 function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
-}
-
-function Mark({ agent }: { agent: Agent }) {
-  const src = marks.get(agent.id);
-  const className = "size-4 shrink-0";
-  if (!src) return <Bot aria-hidden className={className} />;
-  if (src === pi) return <img alt="" className={cx(className, "scale-[1.7]")} src={src} />;
-  if (src === antigravity || src === claudecode)
-    return <img alt="" className={className} src={src} />;
-  return (
-    <span
-      aria-hidden
-      className={cx(className, "bg-current")}
-      style={{ mask: `url("${src}") center / contain no-repeat` }}
-    />
-  );
 }
 
 interface Favorite {
@@ -211,7 +185,7 @@ export function ComposerPicker({
         aria-label={`Agent and model, ${agent ? agentName(agent) : ""} ${title} ${effort?.name ?? ""}`}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
       >
-        {agent && <Mark agent={agent} />}
+        {agent && <AgentMark agent={agent.id} />}
         <span className="truncate">
           <Revealed text={title} />
         </span>
@@ -259,7 +233,7 @@ export function ComposerPicker({
                       if (item.id !== agent?.id) choose(item.id, null);
                     }}
                   >
-                    <Mark agent={item} />
+                    <AgentMark agent={item.id} />
                   </button>
                 ))}
               </div>
@@ -327,7 +301,7 @@ export function ComposerPicker({
                             title={owner ? agentName(owner) + " · " + item.name : item.name}
                             onClick={() => choose(item.agent, toChoice(item.model))}
                           >
-                            {stars && owner && <Mark agent={owner} />}
+                            {stars && owner && <AgentMark agent={owner.id} />}
                             <span className="min-w-0 flex-1 truncate">
                               <Revealed text={item.name} />
                             </span>

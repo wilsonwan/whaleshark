@@ -68,7 +68,14 @@ export function useProposal(verify?: Verify, head?: string) {
           const reason = blocked();
           if (reason) return setProblem(reason);
           selectTarget(machine, project);
-          draft.update({ text, spans: [], copied: undefined, dictation: undefined, failure: null });
+          draft.update({
+            text,
+            issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
+            spans: [],
+            copied: undefined,
+            dictation: undefined,
+            failure: null,
+          });
           if (!source.forMachine) remember({ draft: text });
           showView({ kind: "new" });
         }

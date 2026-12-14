@@ -1,3 +1,4 @@
+import { rememberIssue } from "../sessions/issue-link";
 import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
 import { createdNotices } from "./work";
@@ -41,6 +42,9 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   );
   const number = Number(view.item);
   const row = detail?.row;
+  useLayoutEffect(() => {
+    if (row && "stateReason" in row) rememberIssue(view.project, row);
+  }, [row, view.project]);
   useLayoutEffect(() => {
     if (!detail || !("threads" in detail.row)) return remember();
     const { sessions, number, state } = detail.row;

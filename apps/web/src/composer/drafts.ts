@@ -48,6 +48,7 @@ export interface Insertion {
 }
 
 interface DraftState {
+  issue?: { project: string; number: number };
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -87,6 +88,7 @@ export class Draft {
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
+        ...(!change.text && { issue: undefined }),
         insertion: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
       }),

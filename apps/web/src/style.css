@@ -139,6 +139,18 @@
   font-variant-ligatures: none;
 }
 
+.session-card:has(.quick-actions):is(:hover, :has(:focus-visible), [data-actions]) {
+  .quick-actions {
+    display: flex;
+  }
+  .session-machine {
+    visibility: hidden;
+  }
+  .session-project {
+    max-width: calc(100% - 110px);
+  }
+}
+
 @keyframes ultracode-shimmer {
   to {
     background-position: -200% 0;
