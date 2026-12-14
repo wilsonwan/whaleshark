@@ -119,3 +119,18 @@ describe("the security and session defaults", () => {
     expect(within(group).getByText("Connect to the machine to change these.")).toBeTruthy();
   });
 });
+
+test.each([true, false])("General explains the sandbox only when off (%s)", async (sandboxOff) => {
+  const { user } = renderApp({
+    source: createMockSource({ projects: [], sessions: [] }),
+    desktop: { app: { version: "1.0.0" }, sandboxOff },
+  });
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "General" });
+  const line = within(dialog).queryByText(/sandbox/i);
+  if (sandboxOff)
+    expect(line?.textContent).toBe(
+      "Chromium’s sandbox is off because this system blocks user namespaces.",
+    );
+  else expect(line).toBeNull();
+});

@@ -9,9 +9,11 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
   expect(platform.localServer).toBe(!windows);
   expect(platform.name).toBe(windows ? "windows" : "linux");
   let sandbox = true;
+  let blocked = false;
   const app = {
     commandLine: {
-      hasSwitch: (name: string) => name === "no-sandbox" && !sandbox,
+      hasSwitch: (name: string) =>
+        (name === "no-sandbox" && !sandbox) || (name === "whaleshark-userns-blocked" && blocked),
       appendSwitch: vi.fn(),
       getSwitchValue: () => "",
     },
@@ -23,7 +25,7 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
     on: vi.fn(),
   };
   const window = { isMinimized: () => true, restore: vi.fn(), focus: vi.fn() };
-  const start = () =>
+  const start = (packaged = false) =>
     startInstance(
       app,
       { kind: "default" },
@@ -32,8 +34,9 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
         throw Error("exit " + code);
       },
       platform,
+      packaged,
     );
-  start();
+  expect(start()).toBe(false);
   expect(app.setPath).toHaveBeenCalledExactlyOnceWith("userData", join("profile", "whaleshark"));
   expect(app.setPath).toHaveBeenCalledBefore(app.requestSingleInstanceLock);
   if (windows) {
@@ -53,5 +56,17 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
   sandbox = false;
   expect(start).toThrow("exit 1");
   expect(log).toHaveBeenCalledWith(expect.stringContaining("sandbox"));
+  expect(() => start(true)).toThrow("exit 1");
+  blocked = true;
+  expect(() => start()).toThrow("exit 1");
   expect(app.requestSingleInstanceLock).toHaveBeenCalledTimes(2);
+  app.requestSingleInstanceLock.mockReturnValue(true);
+  log.mockClear();
+  if (windows) expect(() => start(true)).toThrow("exit 1");
+  else {
+    expect(start(true)).toBe(true);
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "Chromium’s sandbox is off because this system blocks user namespaces.",
+    );
+  }
 });
