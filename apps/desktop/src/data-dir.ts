@@ -1,6 +1,6 @@
 import { join, resolve, sep } from "node:path";
 
-export const socketFileName = "server.sock";
+const socketFileName = "server.sock";
 
 const dataDirSwitch = "--data-dir=";
 

@@ -11,7 +11,7 @@ export function oneLine(text: string): string {
   return plainText(text).replaceAll("\n", "?");
 }
 
-export const maxMessageLines = 5;
+const maxMessageLines = 5;
 export const maxMessageLineCharacters = 300;
 
 export function boundedMessage(stderr: string): string {

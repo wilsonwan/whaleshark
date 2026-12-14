@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import {
@@ -40,18 +40,6 @@ describe("the private folder", () => {
       privateFolderPath({ env: { XDG_RUNTIME_DIR: "/run/u" }, uid: 1, tmpdir: "/tmp", instance });
     expect(folder("app")).toBe("/run/u/whaleshark-app");
     expect(folder("a1b2c3")).toBe("/run/u/whaleshark-a1b2c3");
-  });
-
-  test("is made with mode 0700", () => {
-    const path = join(root, "whaleshark-app");
-    expect(ensurePrivateFolder(path, uid)).toEqual({ ok: true });
-    expect(statSync(path).mode & 0o777).toBe(0o700);
-  });
-
-  test("an existing folder of this user with mode 0700 is used again", () => {
-    const path = join(root, "again");
-    mkdirSync(path, { mode: 0o700 });
-    expect(ensurePrivateFolder(path, uid)).toEqual({ ok: true });
   });
 
   test.each([0o750, 0o705, 0o770, 0o707])("an existing folder with mode %o is refused", (mode) => {

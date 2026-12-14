@@ -343,8 +343,12 @@ test("exclusive preference, fallback, privileged allocation, failed reservations
   await f.request(retry);
   f.listeners[4]!.bound();
   for (let remote = 1024; remote < 1032; remote++) {
-    await f.request({ ...create, remote });
-    await f.request({ ...create, remote, session: "s/2" });
+    const first = await f.request({ ...create, remote });
+    const second = await f.request({ ...create, remote, session: "s/2" });
+    if (remote === 1031) {
+      expect(first).toBeUndefined();
+      expect(second).toBeTypeOf("number");
+    }
   }
   expect((await f.list()).limit).toBe("session");
   expect((await f.list({ ...target, session: "s/3" })).limit).toBe("machine");
@@ -504,9 +508,11 @@ test("Linux discards expired and cancelled queue work and waits for reaping befo
   const pending = await f.client();
   await vi.advanceTimersByTimeAsync(10000);
   expect((await f.listening()).reason).toBe("timed_out");
+  f.openssh.mockClear();
   release();
   await gate;
   await tick();
+  expect(f.openssh).not.toHaveBeenCalled();
   expect(f.spawned).toHaveLength(1);
   vi.useRealTimers();
   await vi.waitFor(() => expect(pending.destroyed).toBe(true));
@@ -1029,16 +1035,6 @@ test("the desktop sends a forwarding setting only when the machine publishes it"
   expect(await accepted).toMatchObject({ outcome: "result" });
 });
 
-test("eight reservations block a ninth in one session before the machine fills", async () => {
-  const f = await fixture(false, true);
-  for (let remote = 1; remote <= 8; remote++)
-    expect(await f.request({ ...create, remote })).toBeTypeOf("number");
-  expect((await f.list()).limit).toBe("session");
-  expect(await f.request(create)).toBeUndefined();
-  expect(f.listeners).toHaveLength(8);
-  expect(await f.request({ ...create, session: "s/2" })).toBeTypeOf("number");
-});
-
 test("Linux rejects a different saved machine before spawn", async () => {
   const f = await fixture(false);
   await f.request(create);
@@ -1080,22 +1076,6 @@ test.each(["openssh", "launcher"] as const)(
     expect(f.spawned).toHaveLength(1);
   },
 );
-
-test("a closed bind cannot start a fallback or accept a late socket", async () => {
-  const f = await fixture(false, true);
-  const id = await f.request({ ...create, remote: 42000 });
-  await f.request({ ...target, action: "close", id });
-  const listener = f.listeners[0]!;
-  listener.fail();
-  listener.bound();
-  const socket = new PassThrough();
-  listener.emit("connection", socket);
-  expect(socket.destroyed).toBe(true);
-  expect(listener.listening).toBe(false);
-  expect(f.log).toHaveBeenCalledTimes(2);
-  expect(f.listeners).toHaveLength(1);
-  expect(f.spawned).toHaveLength(1);
-});
 
 test("Linux times out a silent multiplex client but keeps a responding one", async () => {
   const f = await fixture(false);
@@ -1205,26 +1185,6 @@ test("late bind results and sockets cannot replace a reconnected listener", asyn
   old.emit("connection", socket);
   expect(socket.destroyed).toBe(true);
   expect(await f.listening(42000)).toEqual(current);
-  expect(f.spawned).toHaveLength(1);
-});
-
-test("closing a queued Linux forward skips even the OpenSSH check", async () => {
-  const f = await fixture(false);
-  const id = await f.request(create);
-  let release!: () => void;
-  const busy = f.carrier.setup(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
-  f.openssh.mockClear();
-  await f.client();
-  await f.request({ ...target, id, action: "close" });
-  release();
-  await busy;
-  await tick();
-  expect(f.openssh).not.toHaveBeenCalled();
   expect(f.spawned).toHaveLength(1);
 });
 

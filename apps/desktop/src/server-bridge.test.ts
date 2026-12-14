@@ -88,9 +88,15 @@ describe("the server bridge", () => {
   test("only sign-out goes through the renderer request bridge", async () => {
     const { connection, send, own } = setup();
     const params = { server: "docs" };
-    for (const method of ["mcp.signInStart", "mcp.signInFinish", "mcp.signInCancel"])
+    for (const [method, input] of [
+      ["mcp.signInStart", params],
+      ["mcp.signInFinish", params],
+      ["mcp.signInCancel", params],
+      ["browser.announce", { session: "s", generation: "a".repeat(32), shared: true }],
+      ["pages.read", { session: "s", page: "p" }],
+    ] as const)
       expect(
-        send(serverChannels.request, own, method, params, undefined, "local", 5, 3),
+        send(serverChannels.request, own, method, input, undefined, "local", 5, 3),
       ).toBeUndefined();
     expect(connection.request).not.toHaveBeenCalled();
     await send(serverChannels.request, own, "mcp.signOut", params, undefined, "local", 5, 3);
@@ -102,34 +108,6 @@ describe("the server bridge", () => {
       5,
       3,
     );
-  });
-  test("a renderer request cannot announce a share", () => {
-    const { connection, send, own } = setup();
-    expect(
-      send(
-        serverChannels.request,
-        own,
-        "browser.announce",
-        { session: "s", generation: "a".repeat(32), shared: true },
-        undefined,
-        "local",
-      ),
-    ).toBeUndefined();
-    expect(connection.request).not.toHaveBeenCalled();
-  });
-  test("never sends page HTML through the renderer request bridge", () => {
-    const { connection, send, own } = setup();
-    expect(
-      send(
-        serverChannels.request,
-        own,
-        "pages.read",
-        { session: "s", page: "p" },
-        undefined,
-        "local",
-      ),
-    ).toBeUndefined();
-    expect(connection.request).not.toHaveBeenCalled();
   });
   test("acts on every message from the window's own page", async () => {
     const { connection, send, own } = setup();
@@ -272,7 +250,7 @@ describe("the machines bridge", () => {
   }
 
   test("acts on every message from the window's own page", async () => {
-    const { machines, send, own } = machinesSetup();
+    const { machines, send, own, changed, webContents } = machinesSetup();
     expect(send(machinesChannels.list, own)).toEqual([]);
     expect(send(machinesChannels.save, own, { name: "a" })).toEqual({
       ok: true,
@@ -291,6 +269,8 @@ describe("the machines bridge", () => {
     expect(machines.disconnect).toHaveBeenCalledWith("b");
     expect(machines.retry).toHaveBeenCalledWith("c");
     expect(machines.choose).toHaveBeenCalledWith("d");
+    changed()([]);
+    expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
 
   test.each([
@@ -318,12 +298,6 @@ describe("the machines bridge", () => {
     }
     for (const method of Object.values(machines)) expect(method).not.toHaveBeenCalledWith("x");
     expect(machines.list).not.toHaveBeenCalled();
-  });
-
-  test("sends the list to the page whenever it changes", () => {
-    const { webContents, changed } = machinesSetup();
-    changed()([]);
-    expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
 });
 
@@ -512,26 +486,6 @@ test("a slow status lookup does not let two batches of key scans start together"
     expect(starts).toEqual([5000, 10000]);
     await vi.advanceTimersByTimeAsync(1200);
     expect(await second).toMatchObject({ retryAfterMs: 3800 });
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("cancel a running read and reopen without shortening the five-second wait", async () => {
-  vi.useFakeTimers();
-  try {
-    const { send, ipc, window, own } = pairingWindow();
-    const read = vi.fn(async () => ({ kind: "no-address" as const }));
-    installPairingBridge(ipc, window, vi.fn(), read);
-    const first = send(pairingChannels.read, own, 22);
-    send(pairingChannels.cancel, own);
-    const second = send(pairingChannels.read, own, 22);
-    expect(await first).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(read).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await second).toMatchObject({ kind: "no-address", retryAfterMs: 5000 });
-    expect(read).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

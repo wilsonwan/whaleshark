@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { startInstance } from "./instance";
+import { sandboxMessage, startInstance } from "./instance";
 import { platformFor } from "./platform";
 
 test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) => {
@@ -8,14 +8,17 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
   const windows = os === "win32";
   expect(platform.localServer).toBe(!windows);
   expect(platform.name).toBe(windows ? "windows" : "linux");
+  let smoke = false;
   let sandbox = true;
   let blocked = false;
   const app = {
     commandLine: {
       hasSwitch: (name: string) =>
-        (name === "no-sandbox" && !sandbox) || (name === "whaleshark-userns-blocked" && blocked),
+        (name === "smoke" && smoke) ||
+        (name === "no-sandbox" && !sandbox) ||
+        (name === "whaleshark-userns-blocked" && blocked),
       appendSwitch: vi.fn(),
-      getSwitchValue: () => "",
+      getSwitchValue: (name: string) => (name === "smoke-user-data" ? "/override" : ""),
     },
     setAppUserModelId: vi.fn(),
     setDesktopName: vi.fn(),
@@ -51,11 +54,16 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
   app.on.mock.calls[0]![1]();
   expect(window.restore).toHaveBeenCalledBefore(window.focus);
   app.requestSingleInstanceLock.mockReturnValue(false);
+  smoke = true;
+  app.on.mockClear();
   expect(start).toThrow("exit 0");
+  expect(app.setPath).toHaveBeenLastCalledWith("userData", "/override");
+  expect(app.on).not.toHaveBeenCalled();
+  smoke = false;
   using log = vi.spyOn(console, "error").mockImplementation(() => {});
   sandbox = false;
   expect(start).toThrow("exit 1");
-  expect(log).toHaveBeenCalledWith(expect.stringContaining("sandbox"));
+  expect(log).toHaveBeenCalledWith(windows ? expect.stringContaining("sandbox") : sandboxMessage);
   expect(() => start(true)).toThrow("exit 1");
   blocked = true;
   expect(() => start()).toThrow("exit 1");

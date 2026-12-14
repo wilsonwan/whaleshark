@@ -1,6 +1,6 @@
 const external = new Set(["http:", "https:", "mailto:"]);
 
-export function isExternalLink(url: string): boolean {
+function isExternalLink(url: string): boolean {
   try {
     return external.has(new URL(url).protocol);
   } catch {

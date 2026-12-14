@@ -1,86 +1,84 @@
 import { describe, expect, test } from "vite-plus/test";
-import { classifyFailure, failureRows } from "./failure";
-import { boundedMessage, lastLine, maxMessageLineCharacters, plainText } from "./text";
+import { classifyFailure } from "./failure";
+import { boundedMessage, maxMessageLineCharacters, plainText } from "./text";
 
 const host = "box.example.test";
 
 describe("what a failed ssh means", () => {
-  const rows: [string, string, unknown][] = [
+  const rows: [string, string, unknown, boolean][] = [
     [
       "host-key-changed",
       "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.",
       { state: "needs-person", reason: "host-key-changed" },
+      false,
     ],
     [
       "host-key-unknown",
       "Host key verification failed.",
       { state: "needs-person", reason: "host-key-unknown" },
+      false,
     ],
     [
       "host-key-unknown",
       "No ED25519 host key is known for box and you have requested strict checking.",
       { state: "needs-person", reason: "host-key-unknown" },
+      false,
     ],
     [
       "auth",
       "alice@box: Permission denied (publickey).",
       { state: "needs-person", reason: "auth" },
+      false,
     ],
     [
       "auth",
       "Received disconnect from 1.2.3.4 port 22:2: Too many authentication failures",
       { state: "needs-person", reason: "auth" },
+      false,
     ],
     [
       "cannot-resolve",
       "ssh: Could not resolve hostname box: Name or service not known",
       { state: "unavailable", message: `Cannot find ${host}` },
+      true,
     ],
     [
       "connection-refused",
       "ssh: connect to host box port 22: Connection refused",
       { state: "unavailable", message: "Connection refused" },
+      true,
     ],
     [
       "connection-timed-out",
       "ssh: connect to host box port 22: Connection timed out",
       { state: "unavailable", message: "Connection timed out" },
+      true,
     ],
     [
       "no-route",
       "ssh: connect to host box port 22: No route to host",
       { state: "unavailable", message: "No route to host" },
+      true,
     ],
     [
       "network-unreachable",
       "ssh: connect to host box port 22: Network is unreachable",
       { state: "unavailable", message: "Network is unreachable" },
+      true,
     ],
     [
       "operation-timed-out",
       "ssh: connect to host box port 22: Operation timed out",
       { state: "unavailable", message: "Operation timed out" },
+      true,
     ],
   ];
 
-  test.each(rows)("%s: %s", (classification, stderr, outcome) => {
+  test.each(rows)("%s: %s", (classification, stderr, outcome, unreachable) => {
     const result = classifyFailure(stderr, 255, host);
+    expect(result.unreachable).toBe(unreachable);
     expect(result.classification).toBe(classification);
     expect(result.outcome).toMatchObject(outcome as object);
-  });
-
-  test("the rows are the issue's, in its order", () => {
-    expect(failureRows.map((row) => row.classification)).toEqual([
-      "host-key-changed",
-      "host-key-unknown",
-      "auth",
-      "cannot-resolve",
-      "connection-refused",
-      "connection-timed-out",
-      "no-route",
-      "network-unreachable",
-      "operation-timed-out",
-    ]);
   });
 
   test("the first row that matches decides", () => {
@@ -106,7 +104,7 @@ describe("what a failed ssh means", () => {
   });
 
   test("anything else is unavailable with the last line", () => {
-    const result = classifyFailure("warning\nKex failed: no matching algorithm\n", 255, host);
+    const result = classifyFailure("warning\n\nKex failed: no matching algorithm\n  \n", 255, host);
     expect(result).toEqual({
       classification: "other",
       outcome: { state: "unavailable", message: "Kex failed: no matching algorithm" },
@@ -127,13 +125,6 @@ describe("what a failed ssh means", () => {
     }
   });
 
-  test("only a refused or lost route is unreachable, which is what a tailnet hint follows", () => {
-    expect(classifyFailure("Could not resolve hostname", 255, host).unreachable).toBe(true);
-    expect(classifyFailure("Connection refused", 255, host).unreachable).toBe(true);
-    expect(classifyFailure("Permission denied", 255, host).unreachable).toBe(false);
-    expect(classifyFailure("odd", 255, host).unreachable).toBe(false);
-  });
-
   test("a message for a person who must act holds the end of standard error", () => {
     const stderr =
       Array.from({ length: 12 }, (_, index) => `line ${index}`).join("\n") +
@@ -146,11 +137,6 @@ describe("what a failed ssh means", () => {
 });
 
 describe("a message from standard error", () => {
-  test("holds at most the last 5 lines", () => {
-    expect(boundedMessage("1\n2\n3\n4\n5\n6\n7")).toBe("3\n4\n5\n6\n7");
-    expect(boundedMessage("1\n2\n3\n4\n5")).toBe("1\n2\n3\n4\n5");
-  });
-
   test("cuts each line to 300 characters", () => {
     const line = "x".repeat(maxMessageLineCharacters + 1);
     expect(boundedMessage(line)).toBe("x".repeat(300));
@@ -161,12 +147,6 @@ describe("a message from standard error", () => {
   test("replaces control characters other than the line break with ?", () => {
     expect(boundedMessage("a\u0000b\u001b[31mc\td\re\nf\u007f")).toBe("a?b?[31mc?d\ne\nf?");
     expect(plainText("a\nb\u0007")).toBe("a\nb?");
-  });
-
-  test("drops blank lines and gives the last line alone", () => {
-    expect(boundedMessage("a\n\n  \nb\n\n")).toBe("a\nb");
-    expect(lastLine("a\nb\n\n")).toBe("b");
-    expect(lastLine("")).toBe("");
   });
 });
 

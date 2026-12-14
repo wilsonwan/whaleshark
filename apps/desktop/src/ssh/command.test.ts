@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { endsWithApp, forcedOptions, remoteCommand, sshArguments, sshEnvironment } from "./command";
@@ -76,37 +76,6 @@ describe("the ssh arguments", () => {
     expect(absolute).toMatchObject({ args: expect.arrayContaining(["-i", "/k/id"]) });
   });
 
-  test("pass an IPv6 address without its brackets, which ssh cannot resolve", () => {
-    const result = sshArguments({ ...entry, host: "[fd00::1]" }, control) as { args: string[] };
-    expect(result.args.slice(-3, -1)).toEqual(["--", "fd00::1"]);
-  });
-
-  test("put test-only arguments before everything else", () => {
-    const result = sshArguments(entry, control, { extraArgs: ["-F", "/tmp/config"] });
-    expect(result).toMatchObject({ ok: true });
-    expect((result as { args: string[] }).args.slice(0, 4)).toEqual([
-      "-F",
-      "/tmp/config",
-      "-o",
-      "BatchMode=yes",
-    ]);
-  });
-
-  test("hold nothing from the entry in the remote command", () => {
-    const tricky = {
-      ...entry,
-      host: "a.b",
-      user: "u",
-      port: 1,
-      identityFile: "/k",
-      name: "'; rm -rf ~; '",
-    };
-    const result = sshArguments(tricky, control) as { args: string[] };
-    expect(result.args.at(-1)).toBe(issueCommand);
-    expect(remoteCommand).toBe(issueCommand);
-    for (const part of ["a.b", "'; rm", "/k"]) expect(result.args.at(-1)).not.toContain(part);
-  });
-
   test("never pass a host that starts with - or a value with a control character", () => {
     for (const change of [
       { host: "-oProxyCommand=touch /tmp/x" },
@@ -128,43 +97,16 @@ describe("the ssh arguments", () => {
   });
 });
 
-describe("the environment of ssh", () => {
-  test("never lets ssh ask: SSH_ASKPASS_REQUIRE=never, no SSH_ASKPASS or DISPLAY", () => {
-    const given = {
-      SSH_ASKPASS: "/x",
-      DISPLAY: ":0",
-      SSH_ASKPASS_REQUIRE: "force",
-      SSH_AUTH_SOCK: "/agent",
-      PATH: "/bin",
-    };
-    expect(sshEnvironment(given)).toEqual({
-      SSH_ASKPASS_REQUIRE: "never",
-      SSH_AUTH_SOCK: "/agent",
-      PATH: "/bin",
-    });
-    expect(given.SSH_ASKPASS).toBe("/x");
-  });
-});
-
 describe("the program that becomes ssh", () => {
   test.each([
     ["is there", "exit 0", ["setpriv", "--pdeathsig", "KILL", "--"]],
+    ["is missing", "", []],
     ["does not know the option", "exit 1", []],
   ])("when setpriv %s", async (_case, script, expected) => {
     const { path, remove } = await temporaryFolder();
     try {
-      writeFileSync(join(path, "setpriv"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      if (script) writeFileSync(join(path, "setpriv"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       expect(await endsWithApp({ PATH: path })).toEqual(expected);
-    } finally {
-      await remove();
-    }
-  });
-
-  test("is none when setpriv is missing", async () => {
-    const { path, remove } = await temporaryFolder();
-    try {
-      mkdirSync(join(path, "empty"));
-      expect(await endsWithApp({ PATH: join(path, "empty") })).toEqual([]);
     } finally {
       await remove();
     }

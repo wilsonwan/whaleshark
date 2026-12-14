@@ -1,6 +1,7 @@
 import {
   chmodSync,
   linkSync,
+  unlinkSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -98,6 +99,12 @@ test("requires the packaged default x64 release, matching list, mounted image an
 test("rejects other owners, extra writers, read-only folders, links and unsafe Linux paths", () => {
   expect(linuxImage(path, uid).path).toBe(path);
   expect(() => linuxImage(path, uid + 1)).toThrow();
+  for (const foreign of [root, path]) {
+    probe.foreign = foreign;
+    expect(() => linuxImage(path, uid)).toThrow();
+  }
+  probe.foreign = "";
+  expect(() => linuxImage(root + "/./example.AppImage", uid)).toThrow();
   for (const mode of [0o600, 0o720, 0o702]) {
     chmodSync(path, mode);
     expect(() => linuxImage(path, uid)).toThrow();
@@ -121,6 +128,9 @@ test("rejects other owners, extra writers, read-only folders, links and unsafe L
   expect(() => linuxPath("/" + "é".repeat(2048))).toThrow();
   const dir = join(root, "dir");
   mkdirSync(dir);
+  linkSync(path, join(root, "other"));
+  expect(() => linuxImage(path, uid)).toThrow();
+  unlinkSync(join(root, "other"));
   renameSync(path, join(dir, "file"));
   symlinkSync(join(dir, "file"), path);
   symlinkSync(dir, join(root, "linked"));
@@ -143,19 +153,4 @@ test("Windows requires the canonical per-user executable and bounds UTF-16 paths
   expect(windowsInstalled(largest + exe, largest, yes)).toBe(true);
   expect(windowsInstalled(largest + "a" + exe, largest + "a", yes)).toBe(false);
   expect(windowsInstalled("relative" + exe, "relative", yes)).toBe(false);
-});
-
-test("the AppImage and its folder must each belong to the user", () => {
-  for (const foreign of [root, path]) {
-    probe.foreign = foreign;
-    expect(() => linuxImage(path, uid)).toThrow();
-  }
-  probe.foreign = "";
-  expect(linuxImage(path, uid).path).toBe(path);
-});
-
-test("only the canonical path to a singly linked executable is eligible", () => {
-  expect(() => linuxImage(root + "/./example.AppImage", uid)).toThrow();
-  linkSync(path, join(root, "other"));
-  expect(() => linuxImage(path, uid)).toThrow();
 });

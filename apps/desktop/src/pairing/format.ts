@@ -77,7 +77,7 @@ export function pairingText({ name, user, port }: Computer, pins: Pin[]): string
     const host = isIPv6(address) ? `[${address}]` : address;
     text += `addr ${host} ${port} ${type} ${encoded}\n`;
   }
-  return Buffer.byteLength(text) <= 2048 ? text : undefined;
+  return text;
 }
 
 // A version 25 symbol at level M holds 997 bytes in byte mode.
