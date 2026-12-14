@@ -90,6 +90,7 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
       ) : checked && base ? (
         <>
           <BasePicker
+            searchable
             bases={bases}
             value={base}
             disabled={starting}

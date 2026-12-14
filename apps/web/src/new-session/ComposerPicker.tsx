@@ -6,7 +6,7 @@ import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
 import grok from "@lobehub/icons-static-svg/icons/grok.svg";
 import opencode from "@lobehub/icons-static-svg/icons/opencode.svg";
 import pi from "./pi.svg";
-import { Bot, Check, ChevronDown, Search, Shield, Star, Zap } from "lucide-react";
+import { Bot, Check, Search, Shield, Star, Zap } from "lucide-react";
 import { useState } from "react";
 import { findModel, levelItems, modelItems, toChoice } from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
@@ -180,7 +180,6 @@ export function ComposerPicker({
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && <Zap aria-label="Fast mode" className="size-3.5 fill-current text-amber-500" />}
-        <ChevronDown className="size-3.5 shrink-0 text-muted" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">

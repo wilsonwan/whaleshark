@@ -29,9 +29,13 @@ function enabled() {
   bases.defaults.worktreeByDefault = true;
   return bases;
 }
-test("the project default, tab order and grouped bases", async () => {
+test("the project default, tab order and searchable branches", async () => {
   const bases = enabled();
   bases.default = { kind: "remote", remote: "elsewhere", branch: "old", fetch: false };
+  bases.local = [
+    ...bases.local,
+    ...Array.from({ length: 10 }, (_, i) => ({ branch: "feature-" + i })),
+  ];
   bases.truncated = true;
   bases.omitted = 2;
   const source = setup(bases);
@@ -47,11 +51,15 @@ test("the project default, tab order and grouped bases", async () => {
     expect(document.activeElement).toBe(element);
   }
   await user.click(picker());
-  for (const name of ["Current", "Local branches", "Remote branches"])
-    expect(await screen.findByRole("group", { name })).toBeTruthy();
+  const search = await screen.findByPlaceholderText("Search branches…");
   expect(screen.getByText(/More branches not shown.*2 names/)).toBeTruthy();
-  expect(await screen.findByRole("option", { name: "Current · main" })).toBeTruthy();
-  await user.click(await screen.findByRole("option", { name: "main" }));
+  expect(screen.getAllByRole("option", { name: /^main/ })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "main Current" })).toBeTruthy();
+  await user.type(search, "feature-9");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "feature-9" })).toBeTruthy();
+  await user.clear(search);
+  await user.click(screen.getByRole("option", { name: "main Current" }));
   expect(screen.queryByRole("checkbox", { name: "Fetch first" })).toBeNull();
   const start = vi.spyOn(source, "startSession").mockResolvedValue({
     outcome: "not-started",
