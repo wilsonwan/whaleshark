@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   FolderPlus,
+  Menu as MenuIcon,
   Moon,
   PanelBottom,
   PanelLeft,
@@ -55,6 +56,7 @@ import { SessionLists } from "../sessions/SessionLists";
 import { switchShownScheme, useShowsDark } from "../theme/scheme";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
+import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
@@ -189,6 +191,18 @@ function ControlCluster({
   );
 }
 
+function AppMenu() {
+  return (
+    <Menu trigger={<IconButton label="Main menu" icon={<MenuIcon />} />}>
+      {["File", "Edit", "View", "Help"].map((label) => (
+        <MenuItem key={label} disabled>
+          {label}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
 function HistoryButtons() {
   useHistory();
   const back = commandById("history.back");
@@ -226,11 +240,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   return (
     <>
       <TopBar desktop={desktop}>
+        <AppMenu />
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
         <Button
           title="Home"
           onClick={() => runCommand(newSession)}
-          className="shrink-0 rounded-md px-1 py-1 text-ui font-semibold tracking-[0.04em] uppercase hover:bg-hover"
+          className="min-w-0 truncate rounded-md px-1 py-1 text-ui font-semibold tracking-[0.04em] uppercase hover:bg-hover"
         >
           Whaleshark
         </Button>
@@ -413,6 +428,7 @@ export function Shell({
             <TopBar desktop={desktop}>
               {state.sidebar ? null : (
                 <>
+                  <AppMenu />
                   <RegionToggle
                     region="sidebar"
                     label="Sidebar"

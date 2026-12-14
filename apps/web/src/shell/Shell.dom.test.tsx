@@ -67,6 +67,25 @@ describe("regions", () => {
 });
 
 describe("sidebar", () => {
+  test("the main menu precedes the sidebar toggle in both layouts", async () => {
+    const { user } = renderApp();
+    for (const area of ["Sidebar", "Main"]) {
+      const container = region(area)!;
+      const menu = button("Main menu", container);
+      const toggle = button("Sidebar", container);
+      expect(menu.nextElementSibling).toBe(toggle);
+      await user.click(menu);
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+        "File",
+        "Edit",
+        "View",
+        "Help",
+      ]);
+      await user.keyboard("{Escape}");
+      await user.click(toggle);
+    }
+  });
+
   test("its toggle hides it, and the toggle then sits in the centre top bar", async () => {
     const { user } = renderApp();
     const toggle = button("Sidebar", region("Sidebar")!);
