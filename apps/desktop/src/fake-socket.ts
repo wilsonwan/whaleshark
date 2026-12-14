@@ -9,7 +9,6 @@ import type { CarrierEvents } from "./server-connection";
 
 export class FakeSocket {
   readonly events: CarrierEvents;
-  readonly openedAt = Date.now();
   readonly received: Message[] = [];
   closed = false;
   readonly frames: { transfer: number; data: Uint8Array }[] = [];

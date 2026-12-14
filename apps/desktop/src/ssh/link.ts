@@ -31,8 +31,6 @@ export interface SshLinkOptions {
   extraArgs?: readonly string[];
   spawn?: Spawn;
   home?: string;
-  uid?: number;
-  tmpdir?: string;
 }
 
 export interface SshLinks {
@@ -48,14 +46,14 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
   const spawn = options.spawn ?? nodeSpawn;
   const platform = options.platform ?? linux;
   const env = sshEnvironment(options.env, undefined, platform);
-  const uid = options.uid ?? process.getuid?.() ?? 0;
+  const uid = process.getuid?.() ?? 0;
   const queries = new AbortController();
   const gate = new OpenSshGate(env, spawn, platform, queries.signal);
   const folder = platform.sshMultiplexing
     ? privateFolderPath({
         env: options.env,
         uid,
-        tmpdir: options.tmpdir ?? tmpdir(),
+        tmpdir: tmpdir(),
         instance: options.instance ?? "app",
       })
     : "";

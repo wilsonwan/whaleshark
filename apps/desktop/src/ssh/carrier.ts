@@ -11,13 +11,13 @@ import { classifyFailure, usageExit } from "./failure";
 import { windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
 
-export const statusPrefix = "WHALESHARK-ATTACH ";
+const statusPrefix = "WHALESHARK-ATTACH ";
 /** A machine's login script can print before the status line. */
 export const maxBytesBeforeStatus = 64 * 1024;
 export const maxStatusLineBytes = 128;
 export const statusDeadlineMs = 30_000;
 export const maxStderrBytes = 16 * 1024;
-export const killAfterMs = 2_000;
+const killAfterMs = 2_000;
 const drainAfterExitMs = 2_000;
 
 const marker = Buffer.from(statusPrefix);
@@ -29,7 +29,7 @@ export type StatusScan =
   | { kind: "too-much-output" }
   | { kind: "line-too-long" };
 
-export class StatusReader {
+class StatusReader {
   #buffer: Buffer = Buffer.alloc(0);
   #discarded = 0;
 
@@ -68,7 +68,7 @@ export type Status =
   | { kind: "unusable"; code?: string }
   | { kind: "unknown" };
 
-export function parseStatus(line: string): Status {
+function parseStatus(line: string): Status {
   const reason = line.startsWith(`${statusPrefix}1 `) ? line.slice(statusPrefix.length + 2) : "";
   if (reason === "ok" || reason === "not-running" || reason === "not-installed") {
     return { kind: reason };

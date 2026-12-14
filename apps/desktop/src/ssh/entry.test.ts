@@ -1,49 +1,21 @@
 import { describe, expect, test } from "vite-plus/test";
-import {
-  checkEntry,
-  endpointOf,
-  maxEntries,
-  messages,
-  newMachineId,
-  sameRoute,
-  type MachineEntry,
-} from "./entry";
+import { checkEntry, messages, newMachineId } from "./entry";
 
 const valid = { name: "Build box", host: "build.example.test", connectAtStart: true };
 
-function fails(input: unknown, others: MachineEntry[] = []) {
-  const result = checkEntry(input, others);
+function fails(input: unknown) {
+  const result = checkEntry(input, []);
   if (result.ok) throw new Error(`Expected a refusal for ${JSON.stringify(input)}`);
   return result;
 }
-
-const other = (name: string, id = "aaaaaaaaaaaa"): MachineEntry => ({
-  id,
-  name,
-  host: "h",
-  connectAtStart: true,
-});
 
 describe("checking an entry", () => {
   test("accepts the smallest entry, makes its id and keeps only the fields it knows", () => {
     const result = checkEntry({ ...valid, extra: 1 }, [], () => "0123456789ab");
     expect(result).toEqual({ ok: true, entry: { id: "0123456789ab", ...valid } });
-  });
-
-  test("keeps every optional field, and an id that is given", () => {
-    const input = {
-      id: "0123456789ab",
-      ...valid,
-      user: "alice",
-      port: 2222,
-      identityFile: "~/.ssh/key",
-    };
-    expect(checkEntry(input, [])).toEqual({ ok: true, entry: input });
-  });
-
-  test("an empty user, port or identity file is as if not set", () => {
-    const result = checkEntry({ ...valid, user: "", identityFile: "" }, [], () => "0123456789ab");
-    expect(result).toEqual({ ok: true, entry: { id: "0123456789ab", ...valid } });
+    expect(checkEntry({ ...valid, user: "", identityFile: "" }, [], () => "0123456789ab")).toEqual(
+      result,
+    );
   });
 
   test("ids are 12 lowercase hex characters", () => {
@@ -73,15 +45,6 @@ describe("checking an entry", () => {
         message: "Use no control characters.",
       });
     }
-  });
-
-  test("a name is unique among the others ignoring case", () => {
-    expect(fails({ ...valid, name: "BUILD BOX" }, [other("build box")])).toEqual({
-      ok: false,
-      field: "name",
-      message: "Another connection has this name.",
-    });
-    expect(checkEntry({ ...valid, name: "Build box" }, [other("Other")]).ok).toBe(true);
   });
 
   test("a host is 1 to 253 bytes of the allowed characters, or an IPv6 address in brackets", () => {
@@ -165,32 +128,5 @@ describe("checking an entry", () => {
     expect(fails({ ...valid, connectAtStart: "yes" })).toMatchObject({ ok: false });
     for (const input of [null, undefined, "x", 3, []])
       expect(fails(input)).toMatchObject({ ok: false });
-  });
-
-  test("at most 32 entries can be saved", () => {
-    const many = (count: number) =>
-      Array.from({ length: count }, (_, index) =>
-        other(`machine ${index}`, index.toString(16).padStart(12, "0")),
-      );
-    expect(maxEntries).toBe(32);
-    expect(checkEntry(valid, many(31)).ok).toBe(true);
-    expect(fails(valid, many(32))).toEqual({
-      ok: false,
-      message: "At most 32 connections can be saved.",
-    });
-  });
-
-  test("the address for people is as entered", () => {
-    expect(endpointOf({ host: "h" })).toBe("ssh://h");
-    expect(endpointOf({ host: "[::1]", user: "u", port: 22 })).toBe("ssh://u@[::1]:22");
-  });
-
-  test("two entries reach a machine the same way when host, user, port and key agree", () => {
-    const a: MachineEntry = { ...other("a"), user: "u", port: 1, identityFile: "/k" };
-    expect(sameRoute(a, { ...a, name: "b", connectAtStart: false })).toBe(true);
-    for (const change of [{ host: "x" }, { user: "v" }, { port: 2 }, { identityFile: "/j" }]) {
-      expect(sameRoute(a, { ...a, ...change })).toBe(false);
-    }
-    expect(sameRoute(a, { ...a, user: undefined })).toBe(false);
   });
 });

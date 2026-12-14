@@ -28,9 +28,9 @@ export type MachineResult =
   | { ok: false; field?: EntryField; message: string };
 
 export const localName = "This computer";
-export const saveFailedMessage = "The connection could not be saved.";
+const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
-export const onlinePollMs = 2_000;
+const onlinePollMs = 2_000;
 
 export interface Machines {
   list(): MachineSummary[];

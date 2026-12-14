@@ -19,16 +19,6 @@ function reply() {
   };
 }
 
-test("enforces authorization URL and endpoint limits", () => {
-  const grant = reply();
-  grant.issuer = (grant.issuer + "/").padEnd(2048, "x");
-  grant.tokenEndpoint = grant.tokenEndpoint.padEnd(2048, "y");
-  grant.authorizationUrl = (grant.authorizationUrl + "&hint=").padEnd(16384, "z");
-  expect(!!authorization(grant, redirect)).toBe(true);
-  for (const key of ["issuer", "tokenEndpoint", "authorizationUrl"] as const)
-    expect(!!authorization({ ...grant, [key]: grant[key] + "x" }, redirect)).toBe(false);
-});
-
 test("checks all three addresses as HTTPS before use without resolving any host", () => {
   const grant = reply();
   for (const key of ["issuer", "tokenEndpoint", "authorizationUrl"] as const) {

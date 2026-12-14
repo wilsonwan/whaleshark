@@ -215,8 +215,10 @@ test("only five distinct asset hops are allowed, never to an unapproved destinat
   replies.push(...hops, redirect(asset + 6));
   await expect(run()).rejects.toThrow();
   expect(calls).not.toContain(asset + 6);
-  replies.push(redirect(asset), redirect(asset));
-  await expect(run()).rejects.toThrow();
+  replies.push(redirect(asset), redirect(asset), text("good"));
+  await expect(run()).rejects.toBeInstanceOf(Unreadable);
+  expect(calls.filter((url) => url === asset)).toHaveLength(1);
+  expect(replies.pop()).toEqual(text("good"));
   for (const url of [
     asset.replace("https", "http"),
     asset.replace("https://", "https://user@"),
@@ -259,6 +261,9 @@ test("checks framing and counts chunked bytes even without a stated length", asy
     "Content-Length: 1\r\nContent-Length: 1\r\n\r\na",
     "Content-Length: 1\r\n" + chunked + "1\r\na\r\n0\r\n\r\n",
     "Content-Range: bytes 1-2/3\r\n\r\na",
+    "Content-Encoding: identity\r\n".repeat(2) + "Content-Length: 4\r\n\r\ngood",
+    "Transfer-Encoding: chunked\r\n" + chunked + "4\r\ngood\r\n0\r\n\r\n",
+    "X: a\r\n".repeat(2001) + "Content-Range: bytes 1-2/3\r\n\r\nok",
     "Content-Encoding: gzip\r\n\r\na",
     "X-Large: " + "a".repeat(16385) + "\r\n\r\na",
     "\r\n12345",
@@ -338,40 +343,4 @@ test("cancellation closes an in-flight response before another hop", async () =>
   await disconnected.promise;
   expect(receive).toHaveBeenCalledOnce();
   expect(calls).toEqual([origin + linux]);
-});
-
-test("an asset redirect cycle stops before requesting a repeated URL", async () => {
-  replies.push(redirect(asset), redirect(asset + "2"), redirect(asset), text("ok"));
-  await expect(transport.file(origin + linux, signal, 4, async () => {})).rejects.toBeInstanceOf(
-    Unreadable,
-  );
-  expect(calls).toEqual([origin + linux, asset, asset + "2"]);
-});
-
-test.each([
-  ["content-encoding", "identity"],
-  ["transfer-encoding", "chunked"],
-])("duplicate %s fields are refused before the first byte", async (header, value) => {
-  const receive = vi.fn(async () => {});
-  connect.mockImplementationOnce((url, options) => {
-    const req = loopback(url, options);
-    req.on("response", (response) => {
-      response.headersDistinct[header] = [value, value];
-    });
-    return req;
-  });
-  replies.push("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nok");
-  await expect(transport.file(origin + linux, signal, 4, receive)).rejects.toBeInstanceOf(
-    Unreadable,
-  );
-  expect(receive).not.toHaveBeenCalled();
-});
-
-test("the header count cannot hide a field inside the byte limit", async () => {
-  replies.push(
-    "HTTP/1.1 200 OK\r\n" + "X: a\r\n".repeat(2001) + "Content-Range: bytes 1-2/3\r\n\r\nok",
-  );
-  await expect(transport.file(origin + linux, signal, 4, async () => {})).rejects.toBeInstanceOf(
-    Unreadable,
-  );
 });

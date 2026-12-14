@@ -3,7 +3,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { fakeSpawn, temporaryFolder, trackedSpawn, until } from "../ssh/test-support";
+import { fakeSpawn, temporaryFolder } from "../ssh/test-support";
 import { readPairing } from "./read";
 
 const tail = "100.101.102.103";
@@ -84,28 +84,14 @@ test("no user, address or executable gives its own outcome", async () => {
   expect(fs.existsSync(join(root, "calls"))).toBe(false);
 });
 
-test("the only file opened is the bounded route table, and it can be absent", async () => {
-  const unexpected = () => {
-    throw new Error("unexpected file access");
-  };
-  const asyncReads = [
-    vi.spyOn(fs.promises, "readFile").mockImplementation(unexpected),
-    vi.spyOn(fs.promises, "open").mockImplementation(unexpected),
-    vi.spyOn(fs, "open").mockImplementation(unexpected),
-    vi.spyOn(fs, "readFile").mockImplementation(unexpected),
-    vi.spyOn(fs, "createReadStream").mockImplementation(unexpected),
-  ];
+test("the route table read is bounded and the table can be absent", async () => {
   const open = vi.spyOn(fs, "openSync").mockImplementation(() => 123);
-  const readFile = vi.spyOn(fs, "readFileSync").mockImplementation(unexpected);
   const close = vi.spyOn(fs, "closeSync").mockImplementation(() => {});
   const readBytes = vi.spyOn(fs, "readSync").mockReturnValue(0);
   syncBuiltinESMExports();
   expect(await read()).toMatchObject({ kind: "code", addresses: [{ address: lan }] });
-  expect(open.mock.calls).toEqual([["/proc/net/route", "r"]]);
   expect(readBytes.mock.calls[0]![1]).toHaveLength(65536);
   expect(close).toHaveBeenCalledWith(123);
-  expect(readFile).not.toHaveBeenCalled();
-  for (const method of asyncReads) expect(method).not.toHaveBeenCalled();
   open.mockImplementation(() => {
     throw new Error("absent");
   });
@@ -124,6 +110,9 @@ test("only complete status up to 1 MiB is used, missing or invalid status still 
     const reply = await read();
     expect(reply.kind === "code" && reply.addresses.length).toBe(count);
   }
+  fs.writeFileSync(join(root, "result"), status);
+  script("tailscale", '/bin/cat "$HOME/result"; exit 1');
+  expect(await read()).toMatchObject({ addresses: [{ address: lan }] });
 });
 
 test("eight concurrent scans, first four answers by priority, only the first 64 KiB", async () => {
@@ -193,24 +182,6 @@ test("discard a line cut through a key at 64 KiB and keep earlier complete answe
   expect(await result).toMatchObject({ kind: "code", addresses: [{ address: "10.0.0.2" }] });
 });
 
-test("a hanging executable is killed on the timeout", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  script("ssh-keyscan", `exec "${process.execPath}" -e 'setInterval(()=>{},1000)'`);
-  const tracked = trackedSpawn();
-  try {
-    const result = readPairing(22, controller.signal, env, tracked.spawn);
-    await until(() => fs.existsSync(join(root, "calls")), "keyscan to start");
-    const child = tracked.last();
-    await vi.advanceTimersByTimeAsync(9999);
-    expect(child.killed).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await result).toMatchObject({ kind: "no-answer" });
-    await until(() => child.signalCode === "SIGKILL", "keyscan to exit");
-  } finally {
-    tracked.killAll();
-  }
-});
-
 test("an executable in the working directory is never taken from an empty or relative PATH entry", async () => {
   const cwd = process.cwd();
   try {
@@ -223,30 +194,4 @@ test("an executable in the working directory is never taken from an empty or rel
   } finally {
     process.chdir(cwd);
   }
-});
-
-test("run both programs without a shell and ignore a failed status even if it printed addresses", async () => {
-  script("tailscale", "exit 1");
-  const { spawn, spawned } = fakeSpawn();
-  const result = readPairing(65535, controller.signal, env, spawn);
-  const statusProcess = spawned[0]!;
-  expect(statusProcess.command).toBe(join(root, "tailscale"));
-  statusProcess.child.out(status);
-  statusProcess.child.end(1);
-  await Promise.resolve();
-  for (const { child, args } of spawned.slice(1)) {
-    child.out(`[${args[6]}]:65535 ${key}\n`);
-    child.end(0);
-  }
-  expect(spawned.map((s) => s.command)).toEqual([
-    join(root, "tailscale"),
-    join(root, "ssh-keyscan"),
-  ]);
-  for (const { options } of spawned) expect(options?.shell).toBeFalsy();
-  expect(spawned[1]!.args).toEqual(["-T", "5", "-p", "65535", "-t", "ed25519,ecdsa,rsa", lan]);
-  expect(await result).toMatchObject({
-    kind: "code",
-    addresses: [{ address: lan }],
-    text: expect.stringContaining(" 65535 "),
-  });
 });

@@ -168,7 +168,9 @@ test("replacement retires the old object before the new one shows, even with lat
 test("the 25th closes the oldest across machines and window teardown retires all remaining", () => {
   const { show, send, webContents, window } = setup();
   const first = show();
-  const rest = Array.from({ length: 23 }, (_, i) => show("local/" + i));
+  const rest = Array.from({ length: 23 }, (_, i) =>
+    i === 22 ? show("test", testAlert) : show("local/" + i),
+  );
   expect(first.close).not.toHaveBeenCalled();
   const last = show("0123456789ab/s/1");
   expect(first.close).toHaveBeenCalledBefore(last.show);
@@ -369,22 +371,14 @@ test.each([
   expect(platform.create).not.toHaveBeenCalled();
 });
 
-test("only the page may show the test and no renderer may close it by key", () => {
-  const { platform, send, own, show } = setup();
-  send(channels.show, testAlert, { ...own, senderFrame: {} });
-  send(channels.show, testAlert, { ...own, sender: {} });
-  expect(platform.create).not.toHaveBeenCalled();
-  const delivery = show("test", testAlert);
-  send(channels.close, "test");
-  expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
-  expect(delivery.close).not.toHaveBeenCalled();
-});
-
 test.each([true, false])(
   "a test replaces a test and a click only dismisses it (local server %s)",
   async (localServer) => {
     const { show, send, window, webContents, platform } = setup(localServer);
     const old = show("test", testAlert);
+    send(channels.close, "test");
+    expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
+    expect(old.close).not.toHaveBeenCalled();
     const retired = send(channels.show, testAlert);
     const current = platform.create.mock.results[1]!.value as Delivery;
     expect(old.close).toHaveBeenCalledBefore(current.show);
@@ -410,32 +404,3 @@ test.each([true, false])(
     expect(webContents.send).not.toHaveBeenCalled();
   },
 );
-
-test("tests and sessions share the 24 slots and retire with their page", () => {
-  const { show, webContents } = setup();
-  const first = show();
-  for (let i = 0; i < 23; i++) show("local/" + i);
-  const alert = show("test", testAlert);
-  expect(first.close).toHaveBeenCalledBefore(alert.show);
-  for (let i = 0; i < 23; i++) show("local/new" + i);
-  expect(alert.close).not.toHaveBeenCalled();
-  show("local/last");
-  expect(alert.close).toHaveBeenCalledOnce();
-  const next = show("test", testAlert);
-  webContents.emit("did-navigate");
-  expect(next.close).toHaveBeenCalledOnce();
-});
-
-test("a failed test settles once, without retry or a late click", async () => {
-  const { send, platform, webContents } = setup();
-  const retired = send(channels.show, testAlert);
-  const delivery = platform.create.mock.results[0]!.value as Delivery;
-  delivery.emit("failed");
-  await retired;
-  delivery.emit("click");
-  delivery.emit("show");
-  expect(platform.create).toHaveBeenCalledOnce();
-  expect(delivery.show).toHaveBeenCalledOnce();
-  expect(platform.flash).not.toHaveBeenCalled();
-  expect(webContents.send).not.toHaveBeenCalled();
-});

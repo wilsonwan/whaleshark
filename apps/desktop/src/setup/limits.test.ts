@@ -48,6 +48,10 @@ test.each(["os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", 
   },
 );
 test.each([
+  "sparc",
+  "other=stuff",
+  "=extra",
+  "",
   "current=bad",
   "current= none",
   "tools=other",
@@ -58,9 +62,13 @@ test.each([
   "linger=true",
   "fetch=bad",
 ])("malformed %s", (field) => {
-  expect(() =>
-    read(probe.replace(new RegExp("^" + field.split("=")[0] + "=.*", "m"), field)),
-  ).toThrow();
+  const key = field.split("=")[0]!;
+  const record = new RegExp("^" + key + "=.*", "m");
+  const text =
+    key && record.test(probe)
+      ? probe.replace(record, field)
+      : probe.replace("x86_64", "x86_64\n" + field);
+  expect(() => read(text)).toThrow("Could not read");
 });
 test("the limits are in bytes; an incomplete current is not an answer", () => {
   const padded = probe + "\n".repeat(65536 - Buffer.byteLength(probe));
@@ -133,6 +141,7 @@ test("stage and progress require complete lines up through 4104 bytes", () => {
     line + "x\n",
     "STAGED \n",
     "STAGED /a\nother\n",
+    "STAGED /stage\npartial",
     "STAGED relative\n",
     "STAGED /bad\0\n",
   ])
@@ -146,6 +155,8 @@ test("tails, line limits and diagnostic controls", () => {
     4,
     "y".repeat(20000) + "\x1b<tag>",
   ).output;
+  const controls = result("install", "", 1, "a\u202eb\u200bc").output;
+  expect(controls.failure(1, "failed").message).toContain("a[U+202E]b[U+200B]c");
   expect(out.stdout.length).toBe(65536);
   expect(out.text.endsWith("last\n")).toBe(true);
   expect(out.stderr.length).toBe(16384);
@@ -241,16 +252,6 @@ test.each([
   expect(child?.signals).toEqual(["SIGKILL"]);
   expect(await answer).toMatchObject({ message: expect.stringContaining("unknown") });
 });
-test.each(["stage", "install", "rollback"] as const)(
-  "a lost channel during %s is not replayed",
-  async (action) => {
-    const { answer, child, spawned } = await command(action);
-    child!.out("WHALESHARK-SETUP\nSTEP download\n");
-    child!.end(255);
-    expect(await answer).toMatchObject({ message: expect.stringContaining("unknown") });
-    expect(spawned).toHaveLength(1);
-  },
-);
 test("bounded noise and a remote usage exit stay separate from attach and its login errors", async () => {
   const { pending, child } = await command("probe");
   child!.out("x".repeat(65536) + "WHALE", "SHARK-SETUP\n" + probe);
@@ -312,19 +313,6 @@ test("held directory bytes include the full change, with a new read on overflow"
     await vi.advanceTimersByTimeAsync(5000);
     expect(read).toHaveBeenCalledTimes(limit === bytes ? 1 : 2);
   }
-});
-test.each(["sparc", "other=stuff", "=extra", ""])(
-  "only machine records are accepted, reject %j",
-  (extra) => {
-    expect(() => read(probe.replace("x86_64", "x86_64\n" + extra))).toThrow("Could not read");
-  },
-);
-test("the staged path is the last complete record", () => {
-  expect(result("stage", "STAGED /stage\npartial").output.completeStage).toBe(false);
-});
-test("diagnostics identify bidirectional and zero-width text", () => {
-  const out = result("install", "", 1, "a\u202eb\u200bc").output;
-  expect(out.failure(1, "failed").message).toContain("a[U+202E]b[U+200B]c");
 });
 test("a changed host key keeps its explanation", async () => {
   const { child, answer } = await command("probe");

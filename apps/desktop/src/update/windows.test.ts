@@ -290,12 +290,16 @@ test.each(["extraction", "list", "missing", "collision", "cancel", "replaced", "
 test("the active selection refuses malformed, linked, oversized and unverified targets", () => {
   for (const text of [
     "{}",
-    "x".repeat(1025),
+
     ...["../a", "1.01.0", first, next].map((active) => JSON.stringify({ active, previous: first })),
   ]) {
     writeFileSync(initial.selection, text);
     expect(() => reopen().target()).toThrow();
   }
+  writeFileSync(initial.selection, "!".repeat(1024));
+  expect(() => initial.read()).toThrow(SyntaxError);
+  writeFileSync(initial.selection, "!".repeat(1025));
+  expect(() => initial.read()).toThrow("Expected a small regular file");
   unlinkSync(initial.selection);
   symlinkSync(initial.entry, initial.selection);
   expect(() => reopen()).toThrow();
@@ -471,16 +475,14 @@ test("the platform requires a local drive and a recognised per-user install", as
 });
 
 test("verify installed bytes before receiving the installer", async () => {
+  writeFileSync(join(root, "other.exe"), "other");
+  expect(() => initial.current()).toThrow();
+  unlinkSync(join(root, "other.exe"));
   writeFileSync(join(root, "resources/app.asar"), "changed");
   const handoff = actions();
   const receive = vi.spyOn(handoff, "receive");
   await expect(applyWindows(windows(), store, offer(), signal, handoff)).rejects.toThrow();
   expect(receive).not.toHaveBeenCalled();
-});
-
-test("unexpected files beside the installed client disable updates", () => {
-  writeFileSync(join(root, "other.exe"), "other");
-  expect(() => initial.current()).toThrow();
 });
 
 test("a change during the pending write prevents restart", async () => {
@@ -701,13 +703,6 @@ test.each(["root", "folder", "token"] as const)(
     }
   },
 );
-
-test("selection reads stop at 1024 bytes before parsing", () => {
-  writeFileSync(initial.selection, "!".repeat(1024));
-  expect(() => initial.read()).toThrow(SyntaxError);
-  writeFileSync(initial.selection, "!".repeat(1025));
-  expect(() => initial.read()).toThrow("Expected a small regular file");
-});
 
 test("a busy candidate folder retains its ownership record until a fresh retry", async () => {
   await applyWindows(windows(), store, offer(), signal, actions());
