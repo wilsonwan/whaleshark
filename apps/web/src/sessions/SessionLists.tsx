@@ -9,7 +9,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
 import { Badge } from "../ui/Badge";
@@ -24,7 +23,6 @@ import { Dialog } from "../ui/Dialog";
 import { ActionNotice } from "./ActionNotice";
 import {
   actionState,
-  SourceProvider,
   noArchived,
   useSource,
   useSourceState,
@@ -522,12 +520,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const needsYou = arranged["needs-you"];
   const listed = arranged.sessions;
-  const empty =
-    state !== undefined &&
-    !needsYou.length &&
-    !listed.length &&
-    !arranged.snoozed.length &&
-    !archivedCount;
   const dismissNotice = () => {
     dismiss();
     const { tabbable: row } = latest.current;
@@ -552,20 +544,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
-          {source.forMachine ? (
-            state?.machines
-              .filter((m) => m.active || state.filter === m.id)
-              .map((m) => (
-                <SourceProvider key={m.id} source={source.forMachine!(m.id)}>
-                  <ConnectionNotice
-                    hasData={m.connection.source === "sample" || m.connection.live}
-                  />
-                </SourceProvider>
-              ))
-          ) : (
-            <ConnectionNotice hasData={state !== undefined} />
-          )}
-          {empty ? <p className="px-4 py-2 text-muted">No sessions yet</p> : null}
           {needsYou.length > 0 ? (
             <section
               data-block="needs-you"

@@ -862,7 +862,13 @@ test("the composer lists local and uninstalled machines even before session data
   const desktop = { server: machines.part.server("local"), machines: machines.part };
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
-  await screen.findByRole("button", { name: /Machines: all/ });
+  await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(2));
+  const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
+  expect(sidebar.queryByRole("button", { name: /Machines: all/ })).toBeNull();
+  expect(sidebar.queryByText(/not installed|No sessions yet/i)).toBeNull();
+  await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
+  expect(await screen.findByRole("menuitem", { name: /Machine: neptune/ })).toBeTruthy();
+  await user.keyboard("{Escape}");
   const here = workspace.source.forMachine!("local");
   const state = vi.spyOn(here, "getState").mockReturnValue(undefined);
   await user.click(screen.getByRole("combobox", { name: "Machine" }));

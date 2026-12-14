@@ -1,12 +1,11 @@
 import { Fragment } from "react";
 import { useSetupRows, useUpdateControl } from "../connection/ServerSetup";
-import { Button } from "@base-ui/react/button";
-import { Check, ChevronDown, Plus, Settings2 } from "lucide-react";
-import { allSummary, directorySummary, machineSummary, type Summary } from "../connection/status";
+import { Check, Plus, Settings2 } from "lucide-react";
+import { directorySummary, machineSummary, type Summary } from "../connection/status";
 import { useConnection, useSourceState } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
-import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { AnchoredMenu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { useMachines, useMachinesStore } from "./context";
 import type { MachineSummary } from "./interface";
 import { setPickerOpen, usePickerOpen } from "./picker";
@@ -19,7 +18,7 @@ function pickerSummary(machine: MachineSummary): Summary {
     : machineSummary(machine);
 }
 
-export function MachinePicker({ className }: { className?: string }) {
+export function MachinePicker({ anchor }: { anchor: HTMLElement | null }) {
   const rows = useSetupRows();
   const control = useUpdateControl();
   const store = useMachinesStore();
@@ -27,44 +26,20 @@ export function MachinePicker({ className }: { className?: string }) {
   const status = useConnection();
   const open = usePickerOpen();
   const state = useSourceState();
-  if (!store || status.source !== "server") return null;
+  if (!open || !store || status.source !== "server") return null;
   const merged = state?.filter !== undefined;
   const chosenId = merged ? state.filter : status.state.machine;
   const summaryFor = (row: MachineSummary) => {
     const machine = state?.machines.find((m) => m.id === row.id);
     return machine ? directorySummary(machine) : pickerSummary(row);
   };
-  const count = state?.machines.filter((m) => directorySummary(m).tone === "connected").length ?? 0;
   const all = merged && !chosenId && machines.length > 0;
-  const chosen = machines.find((machine) => machine.id === chosenId);
-  const summary = chosen ? summaryFor(chosen) : all ? allSummary(state.machines) : undefined;
   return (
-    <Menu
+    <AnchoredMenu
       open={open}
-      onOpenChange={setPickerOpen}
-      trigger={
-        <Button
-          aria-label={
-            chosen && summary
-              ? `Machine: ${chosen.name}, ${summary.text}`
-              : all
-                ? `Machines: all, ${count} connected of ${machines.length}`
-                : "Choose a machine"
-          }
-          data-machine-picker=""
-          className={cx(
-            "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-small text-muted",
-            "transition-colors hover:bg-hover hover:text-primary",
-            className,
-          )}
-        >
-          {summary && <StateDot tone={summary.tone} />}
-          <span className="min-w-0 truncate">
-            {chosen?.name ?? (all ? "All machines" : "Machines")}
-          </span>
-          <ChevronDown aria-hidden className="size-3 shrink-0" />
-        </Button>
-      }
+      onClose={() => setPickerOpen(false)}
+      anchor={anchor}
+      finalFocus={() => anchor ?? true}
     >
       {merged && machines.length > 0 && (
         <MenuItem
@@ -135,6 +110,6 @@ export function MachinePicker({ className }: { className?: string }) {
           </MenuItem>
         </>
       )}
-    </Menu>
+    </AnchoredMenu>
   );
 }

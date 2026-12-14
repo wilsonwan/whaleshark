@@ -29,7 +29,6 @@ import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
 import { FirstConnection } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { MachinePicker } from "../machines/MachinePicker";
 import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
 import {
   bottomHeights,
@@ -237,7 +236,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           </Badge>
         ) : null}
         <div className="min-w-0 flex-1" />
-        <MachinePicker className="max-w-36" />
         <HistoryButtons />
       </TopBar>
       <div className="flex items-center gap-1.5 px-3 pb-2">
