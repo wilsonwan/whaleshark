@@ -40,6 +40,12 @@ describe("regions", () => {
     expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
   });
 
+  test("the sidebar Usage button opens usage settings", async () => {
+    const { user } = renderApp();
+    await user.click(button("Usage", region("Sidebar")!));
+    expect(await screen.findByRole("dialog", { name: "Usage" })).toBeTruthy();
+  });
+
   test("the sidebar has the search button, an empty list and the footer", () => {
     renderApp();
     const sidebar = region("Sidebar")!;

@@ -27,7 +27,7 @@ export function ConnectionButton() {
           data-connection-tone={tone}
           onClick={() => openSettings("connections")}
           className={cx(
-            "mr-auto flex size-7 shrink-0 items-center justify-center rounded-md",
+            "flex size-7 shrink-0 items-center justify-center rounded-md",
             "text-muted transition-colors hover:bg-hover hover:text-primary",
           )}
         >

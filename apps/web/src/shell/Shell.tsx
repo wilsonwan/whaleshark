@@ -1,3 +1,4 @@
+import { openSettings } from "./overlays";
 import { Forge } from "../forge/Forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
@@ -9,6 +10,7 @@ import { Button } from "@base-ui/react/button";
 import {
   Anvil,
   CalendarClock,
+  ChartColumn,
   ArrowLeft,
   ArrowRight,
   FolderPlus,
@@ -287,6 +289,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           onClick={() => runCommand(commandById("schedules.open"))}
         />
         <ConnectionButton />
+        <IconButton
+          label="Usage"
+          icon={<ChartColumn />}
+          className="mr-auto"
+          onClick={() => openSettings("usage")}
+        />
         <IconButton
           label={dark ? "Switch to light mode" : "Switch to dark mode"}
           icon={dark ? <Sun /> : <Moon />}
