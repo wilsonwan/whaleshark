@@ -316,7 +316,7 @@ export function NewSessionView() {
             <p className="px-3 text-small text-muted">{unavailable}</p>
           ) : null}
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
-            <MachineChoice icon={<Cloud aria-hidden />} onChoose={chooseTarget} />
+            <MachineChoice compact icon={<Cloud aria-hidden />} onChoose={chooseTarget} />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (
@@ -337,11 +337,7 @@ export function NewSessionView() {
                     icon={<Folder aria-hidden />}
                     items={projects.map((entry) => ({
                       value: entry.id,
-                      label: source.forMachine
-                        ? entry.name +
-                          " · " +
-                          state?.machines.find((m) => m.id === entry.machine)?.name
-                        : entry.name,
+                      label: entry.name,
                     }))}
                     disabled={starting}
                     value={project}

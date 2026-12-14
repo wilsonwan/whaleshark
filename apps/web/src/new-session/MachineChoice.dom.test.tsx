@@ -42,7 +42,7 @@ test("the remembered project selects a machine until a person chooses one, then 
   const { local, remote, choose } = await sample();
   act(() => showView({ kind: "session", id: build + "/s01" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toContain("build-linux");
+  expect(picker("Machine").textContent).toBe("build-linux");
   expect(picker("Project").textContent).toContain("whaleshark");
   await choose("Project", /^api-gateway/);
   await local();
@@ -214,7 +214,7 @@ test("opening a conversation on another machine abandons the previous New sessio
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   act(() => showView({ kind: "session", id: build + "/s01" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toContain("build-linux");
+  expect(picker("Machine").textContent).toBe("build-linux");
   await act(async () =>
     pending.resolve(
       ok({
@@ -242,8 +242,8 @@ test("remounting the composer keeps the workspace connected and its controls usa
   expect(picker("Machine").textContent).toContain("This computer");
   await user.click(picker("Machine"));
   await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
-  expect(picker("Machine").textContent).toContain("build-linux");
-  expect(picker("Project")).toBeTruthy();
+  expect(picker("Machine").textContent).toBe("build-linux");
+  expect(picker("Project").textContent).not.toContain(" · ");
   expect(screen.getByRole("checkbox", { name: "Worktree" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Agent and model/ })).toBeTruthy();
   expect(screen.queryByText("Choose a machine to start a session.")).toBeNull();

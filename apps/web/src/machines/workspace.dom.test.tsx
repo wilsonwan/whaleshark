@@ -872,11 +872,10 @@ test("the composer lists local and uninstalled machines even before session data
   const here = workspace.source.forMachine!("local");
   const state = vi.spyOn(here, "getState").mockReturnValue(undefined);
   await user.click(screen.getByRole("combobox", { name: "Machine" }));
-  expect(await screen.findByRole("option", { name: /This computer/ })).toBeTruthy();
-  const target = await screen.findByRole("option", { name: /neptune · Server not installed/ });
+  expect(await screen.findByRole("option", { name: "This computer" })).toBeTruthy();
+  const target = await screen.findByRole("option", { name: "neptune" });
+  expect(target.getAttribute("aria-disabled")).toBe("true");
   state.mockRestore();
   await user.click(target);
-  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("neptune");
-  await chooseMachine(user, /^This computer/);
-  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("This computer");
+  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toBe("This computer");
 });

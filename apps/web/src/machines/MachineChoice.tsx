@@ -1,5 +1,5 @@
 import { ConnectionNotice } from "../connection/ConnectionNotice";
-import { directorySummary, machineSummary } from "../connection/status";
+import { directorySummary, machineSummary, type Summary } from "../connection/status";
 import { useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Button } from "../ui/Button";
@@ -7,10 +7,12 @@ import { Select } from "../ui/Select";
 import { useMachines, useMachinesStore } from "./context";
 
 export function MachineChoice({
+  compact = false,
   disabled,
   onChoose,
   icon,
 }: {
+  compact?: boolean;
   disabled?: boolean;
   onChoose: (id: string) => void;
   icon?: React.ReactNode;
@@ -19,16 +21,18 @@ export function MachineChoice({
   const source = useSource();
   const saved = useMachines();
   const machines = useSourceState()?.machines ?? [];
+  const option = (id: string, name: string, summary: Summary) =>
+    compact
+      ? { value: id, label: name, disabled: summary.tone !== "connected" }
+      : { value: id, label: name + " · " + summary.text };
   const options = saved.loaded
     ? saved.machines.map((row) => {
         const current = machines.find((machine) => machine.id === row.id);
         const summary = current ? directorySummary(current) : machineSummary(row);
-        return { value: row.id, label: row.name + " · " + summary.text };
+        return option(row.id, row.name, summary);
       })
-    : machines.map((row) => ({
-        value: row.id,
-        label: row.name + " · " + directorySummary(row).text,
-      }));
+    : machines.map((row) => option(row.id, row.name, directorySummary(row)));
+  const selected = options.find((option) => option.value === source.machineId);
   const chosen = machines.find((row) => row.id === source.machineId);
   if (!source.forMachine) return null;
   return (
@@ -36,13 +40,14 @@ export function MachineChoice({
       <Select
         aria-label="Machine"
         icon={icon}
-        value={options.find((option) => option.value === source.machineId)?.value ?? null}
+        className={selected?.disabled ? "opacity-45" : undefined}
+        value={selected?.value ?? null}
         placeholder="Choose a machine"
         disabled={disabled}
         items={options}
         onValueChange={onChoose}
       />
-      {chosen && (!chosen.active || !ready(chosen.connection)) && (
+      {!compact && chosen && (!chosen.active || !ready(chosen.connection)) && (
         <>
           <p role="status" className="text-small text-muted">
             {chosen.name} · {directorySummary(chosen).text}. Results may be out of date.
