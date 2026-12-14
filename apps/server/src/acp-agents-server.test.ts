@@ -93,8 +93,17 @@ function listing(
       hooks === antigravity
         ? { ...noCapabilities, models: true, images: true, contextUsage: true }
         : hooks === copilot
-          ? { ...noCapabilities, limits: true, commands: true, compact: true, contextUsage: true }
-          : noCapabilities,
+          ? {
+              ...noCapabilities,
+              models: true,
+              limits: true,
+              commands: true,
+              compact: true,
+              contextUsage: true,
+            }
+          : hooks === grok
+            ? { ...noCapabilities, models: true }
+            : noCapabilities,
     state,
     version,
     message,

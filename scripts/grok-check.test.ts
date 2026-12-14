@@ -34,6 +34,11 @@ test.each([
   [true, "neither"],
   [false, "neither"],
   [false, "default"],
+  [false, "round-trip"],
+  [false, "same-model"],
+  [false, "missing-model"],
+  [false, "model-mode-reply"],
+  [false, "added-session"],
   [false, "resume-bypass"],
   [true, "new-default"],
   [false, "pricing"],
@@ -97,6 +102,15 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       usage,
       env: {
         ...(script === "default" && { CHECK_MODEL: "test-model" }),
+        ...(["round-trip", "same-model", "missing-model"].includes(script) && {
+          CHECK_MODEL: "test-model",
+          CHECK_SWITCH_MODEL:
+            script === "round-trip"
+              ? "two"
+              : script === "same-model"
+                ? "test-model"
+                : "not-offered",
+        }),
         HOME: home,
         PATH: bin,
         SHELL: join(bin, "shell"),
@@ -116,6 +130,33 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       script === "no-auto"
         ? []
         : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "round-trip") {
+      expect(exit, report).toBe(0);
+      expect(lines).toContain("pass  model switch: two / medium → test-model / low");
+      return;
+    }
+    if (script === "same-model" || script === "missing-model") {
+      expect(exit, report).toBe(1);
+      expect(lines).toContain(
+        "FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.",
+      );
+      expect(report).not.toContain("Running turn");
+      return;
+    }
+    if (script === "model-mode-reply") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("Whaleshark refused the session before prompting.");
+      expect(report).not.toMatch(
+        /missing or mismatched session start|failed the prompt|FAIL  turn 1/,
+      );
+      return;
+    }
+    if (script === "added-session") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("FAIL  model listing added a session");
+      expect(report).not.toContain("Running turn");
+      return;
+    }
     if (script === "new-default") {
       expect(exit, report).toBe(1);
       expect(report).toContain("Launch: arguments full-access, permissionMode default, refused");
@@ -216,14 +257,14 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     expect(exit, report).toBe(["default", "new-auto", "resume-bypass"].includes(script) ? 0 : 1);
     const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
-      expect(launches).toBe(2);
+      expect(launches).toBe(approvals ? 2 : 5);
       expect(report).toContain("FAIL  Grok Build opening evidence: missing");
       expect(report).toContain("unverified  resume after restart: opening refused (missing)");
       expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
       return;
     }
     if (script === "second-plan") {
-      expect(launches).toBe(approvals ? 2 : 3);
+      expect(launches).toBe(approvals ? 2 : 6);
       expect(report).toContain("First session");
       expect(report).toContain("Second session");
       expect(report.split("Second session").at(-1)).toContain(
@@ -251,7 +292,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       return;
     }
     if (script === "new-plan" || script === "first-plan") {
-      expect(launches).toBe(2);
+      expect(launches).toBe(approvals ? 2 : 5);
       expect(report.split("Second session")[0]).not.toContain("pass  session/new");
       expect(report).toContain("session/new: failed (mode-other)");
       expect(report).toContain("unverified  resume after restart: opening refused (mode-other)");
@@ -259,8 +300,10 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     }
     if (script === "default") {
       expect(lines[0]).toContain("test-model");
+      expect(report).toContain("pass  starting model and thinking level");
       expect(report).not.toContain("CHECK_MODEL is not applicable");
       expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
+        ...Array<string>(3).fill("agent --no-leader stdio"),
         "agent --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",

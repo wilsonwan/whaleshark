@@ -1,3 +1,4 @@
+import { agentSessionIds } from "./acp-model-check.ts";
 import { reportFailure } from "./check-failure.ts";
 import { constants as flags } from "node:fs";
 import {
@@ -33,7 +34,13 @@ import { constants, homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { grokDependents, grokFailure, grokReport, refusedOpening } from "./grok-check.ts";
+import {
+  refusedBeforePrompt,
+  grokDependents,
+  grokFailure,
+  grokReport,
+  refusedOpening,
+} from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
@@ -79,6 +86,7 @@ import { checkTools, refined } from "./acp-tools-check.ts";
 import type { AnswerOptions } from "./acp-approvals-check.ts";
 import {
   type Verdict,
+  conversationEvidence,
   conversationChecks,
   conversationReport,
   judgement,
@@ -635,6 +643,7 @@ export function configurationNotes(before: Configuration, after: Configuration):
 
 interface TurnOptions {
   pinned?: AgentModel;
+  switchModel?: AgentModel;
   models?: AgentModel[];
   timing?: Timing;
   announce?: (name: string) => void;
@@ -834,9 +843,26 @@ export async function runTurns(
     results.push(
       judgement("model listing and cleanup", hooks.models ? models.length > 0 : "unsupported"),
     );
-  const first = options.pinned ?? models[0];
+  const sessionless = hooks === copilot || hooks === grok;
+  const candidate = sessionless
+    ? models
+        .toReversed()
+        .find(
+          (row) =>
+            !row.default &&
+            row.id !== "auto" &&
+            row.thinkingLevels.some((level) => level.id !== row.defaultThinkingLevel),
+        )
+    : undefined;
+  const first = options.pinned ?? candidate ?? models[0];
+  const level =
+    (sessionless
+      ? first?.thinkingLevels.find((row) => row.id !== first.defaultThinkingLevel)?.id
+      : undefined) ??
+    first?.defaultThinkingLevel ??
+    undefined;
   const { session } = await client.call("sessions.start", {
-    ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
+    ...(first && { model: first.id, thinkingLevel: level }),
     project: project.id,
     agent: hooks.id,
     mode: hooks === grok ? "auto" : hooks === copilot ? "ask" : "full-access",
@@ -859,6 +885,19 @@ export async function runTurns(
       return { results: results.slice(0, -1), notes, session: session.id, agent, words: [] };
   }
   const stopped = { results, notes: [], session: session.id, agent, words: [] };
+  if (sessionless && first && view.state !== "error") {
+    const evidence = conversationEvidence(await readEntries(), session.id);
+    results.push(
+      judgement(
+        "starting model and thinking level",
+        !!level &&
+          level !== first.defaultThinkingLevel &&
+          (hooks === grok ? !first.default : evidence.openingModel !== first.id) &&
+          evidence.promptModel === first.id &&
+          evidence.promptLevel === level,
+      ),
+    );
+  }
   if (hooks === grok) {
     const name = replacementStep;
     const entries = await readEntries();
@@ -964,9 +1003,10 @@ export async function runTurns(
         session.id,
         conversation,
         readEntries,
-        models,
+        first && sessionless ? [first, ...models.filter((row) => row.id !== first.id)] : models,
         options.announce,
-        !!options.pinned,
+        options.pinned,
+        options.switchModel,
       )
     : undefined;
   results.push(...(extra?.results ?? []));
@@ -1114,13 +1154,26 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
     let pinned: AgentModel | undefined;
+    let switchModel: AgentModel | undefined;
     let models: AgentModel[] | undefined;
     if (
       checked.hooks.models &&
       (env.CHECK_MODEL !== undefined || (!options.approvals && !options.usage))
     ) {
       try {
+        const compare =
+          (isCopilot || checked.hooks === grok) && !options.approvals && !options.usage;
+        const sessions = () => agentSessionIds(checked.hooks, home, env, controller.signal);
+        const before = compare ? await sessions() : undefined;
         models = (await connection.client.call("agents.models", { agent: agentId })).models;
+        if (before) {
+          const after = await sessions();
+          if ([...after].some((id) => !before.has(id))) {
+            out("FAIL  model listing added a session");
+            return 1;
+          }
+          out("pass  model listing added no session");
+        }
       } catch (error) {
         const reason = modelListFailure(error);
         out(reason);
@@ -1166,6 +1219,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         if (!pinned) {
           out("FAIL  CHECK_MODEL is not offered by the agent.");
           return 1;
+        }
+        if (env.CHECK_SWITCH_MODEL !== undefined) {
+          switchModel = models.find((row) => row.id === env.CHECK_SWITCH_MODEL);
+          if (!switchModel || switchModel.id === pinned.id) {
+            out("FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.");
+            return 1;
+          }
         }
         out("CHECK_MODEL " + oneLine(pinned.id));
       } else if (checked.hooks !== grok || !env.CHECK_MODEL)
@@ -1226,7 +1286,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const reports = launches.map(({ id, mode, error, switched }) => {
         const checks = grokReport(entries, id, false, mode, switched);
         const message = view.session?.id === id ? grokFailure(view) : error;
-        if (refusedOpening(entries, id)) refusal ??= checks[0]!.reason;
+        if (refusedOpening(entries, id) || (message && checks[0]!.reason === refusedBeforePrompt))
+          refusal ??= checks[0]!.reason;
         else if (message) messages.add(message);
         return checks;
       });
@@ -1240,7 +1301,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         out(line);
       for (const step of completed)
         if (step.reason === commandEditNote) out("note  " + step.reason);
-      if (failedStep && !messages.size) out("FAIL  " + failedStep.name + ": " + failedStep.reason);
+      if (failedStep && !messages.size && refusal !== refusedBeforePrompt)
+        out("FAIL  " + failedStep.name + ": " + failedStep.reason);
       for (const [index, checks] of reports.entries()) {
         out(index === 0 ? "First session" : "Second session");
         showOpening(checks);
@@ -1261,6 +1323,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const turns: TurnOptions = {
       models,
       pinned,
+      switchModel,
       timing: options.timing,
       announce,
       person: {

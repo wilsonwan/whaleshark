@@ -6,6 +6,7 @@ export interface LimitsExchange {
   query: { method: string; params: object };
   accepts: (result: unknown) => boolean;
   notification: string;
+  acceptsNotification?: (params: unknown) => boolean;
 }
 
 function frame(id: number, request: LimitsExchange["start"]) {
@@ -52,7 +53,8 @@ export function limitsExchange(exchange: LimitsExchange, input: Writable, maximu
             expected !== 2 ||
             "id" in message ||
             "result" in message ||
-            message.method !== exchange.notification
+            message.method !== exchange.notification ||
+            exchange.acceptsNotification?.(message.params) === false
           )
             throw failed;
           continue;

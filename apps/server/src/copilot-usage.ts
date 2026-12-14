@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpCommand, AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 import { compareVersions, formatVersion, minimumVersions, parseVersion } from "./agent-versions.ts";
 
@@ -61,15 +61,18 @@ function reset(value: unknown) {
   return Number.isSafeInteger(time) && time >= 0 ? time : null;
 }
 
-export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) => {
+export async function copilotQuery(run: AcpCommand, method: "account.getQuota" | "models.list") {
   const raw = await run(["--headless", "--stdio"], {
     start: { method: "connect", params: { supportedTaskKinds: ["agent", "client", "shell"] } },
-    query: { method: "account.getQuota", params: {} },
+    query: { method, params: {} },
     notification: "account.authChanged",
+    acceptsNotification: (params) =>
+      method !== "models.list" || !isObject(params) || params.authInfo !== null,
     accepts(result) {
       if (
         !isObject(result) ||
         result.ok !== true ||
+        (method === "models.list" && result.authInfo === null) ||
         result.protocolVersion !== 4 ||
         typeof result.version !== "string"
       )
@@ -83,7 +86,11 @@ export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) =>
     },
   });
   const reply: unknown = JSON.parse(raw);
-  const quotas = isObject(reply) && isObject(reply.result) ? reply.result.quotaSnapshots : null;
+  return isObject(reply) && isObject(reply.result) ? reply.result : undefined;
+}
+
+export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) => {
+  const quotas = (await copilotQuery(run, "account.getQuota"))?.quotaSnapshots;
   const windows = [];
   if (isObject(quotas))
     for (const [id, label] of Object.entries(names)) {

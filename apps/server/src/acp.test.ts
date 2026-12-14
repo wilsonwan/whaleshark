@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { agentMode, copilot } from "./copilot.ts";
 import { AcpLink } from "./acp-stream.ts";
+import { AgentModels, listModelsMs } from "./agent-models.ts";
 import { AgentProcess } from "./agent-process.ts";
 import { grok } from "./grok.ts";
 import { formatVersion, readExitCode, readProgramVersion, type Version } from "./agent-versions.ts";
@@ -161,7 +163,7 @@ describe("the adapter's members", () => {
           : [{ mode: "full-access", enforcedBy: "app" }]),
       ]);
       expect(adapter.capabilities).toEqual({
-        models: hooks === antigravity,
+        models: hooks === antigravity || hooks === copilot,
         compact: hooks === copilot,
         contextUsage: hooks === antigravity || hooks === copilot,
         limits: hooks === copilot,
@@ -181,7 +183,8 @@ describe("the adapter's members", () => {
       else expect(adapter).not.toHaveProperty("readLimits");
       expect(adapter).not.toHaveProperty("spendReset");
       const listing = adapter.listModels({ env: {}, signal: new AbortController().signal });
-      if (hooks === antigravity) await expect(listing).rejects.toThrow(/could not list/);
+      if (hooks === antigravity || hooks === copilot)
+        await expect(listing).rejects.toThrow(/could not list/);
       else expect(await listing).toEqual([]);
     },
   );
@@ -1712,7 +1715,7 @@ describe("GitHub Copilot CLI", () => {
   });
 
   test("the simulated Copilot selectors include auto and preserve policy and context tier", async () => {
-    const hooks = { ...copilot, models: true, inspectLevels: true };
+    const hooks = copilot;
     const options = { program: program(["conversation", "resume", "delete", "close", "image"]) };
     const run = await openWith(hooks, options);
     const models = await run.adapter.listModels({
@@ -1725,7 +1728,7 @@ describe("GitHub Copilot CLI", () => {
       { id: "medium" },
       { id: "high" },
     ]);
-    expect(readdirSync(join(home, ".acp-stand-in"))).toEqual([]);
+    expect(existsSync(join(home, ".acp-stand-in"))).toBe(false);
     await run.session.startTurn("models", []);
     await turnEnd(run);
     expect(await run.session.setModel("auto", "high")).toEqual({ outcome: "switched" });
@@ -1737,7 +1740,7 @@ describe("GitHub Copilot CLI", () => {
       sent(run, "session/set_config_option").map(
         (line) => JSON.parse(line.slice(14)).params.configId,
       ),
-    ).toEqual(["engine", "effort-auto"]);
+    ).toEqual(["model", "reasoning_effort"]);
     const drift = await openWith(hooks, { ...options, startScript: "model-drift" });
     await drift.session.startTurn("models", []);
     await turnEnd(drift);
@@ -3118,3 +3121,233 @@ describe("ACP authentication metadata", () => {
     else expect(sent[1]).toContain('"methodId":"silent","_meta":{"headless":true}');
   });
 });
+
+describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
+  const program = (listing?: string) =>
+    acpStandIn({
+      version: minimumOf(hooks),
+      capabilities: ["resume", "close", "conversation"],
+      listing,
+    });
+  const list = (signal = new AbortController().signal, listing?: string) =>
+    acpAdapter(hooks, { locate: () => program(listing) }).listModels({ env: env(), signal });
+  const failureText = "The agent could not list its models.";
+  test("only session selectors can confirm a choice or restore a refused pair", async () => {
+    const run = await openWith(hooks, { program: program(), model: "two", thinkingLevel: "high" });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["two high"]);
+    expect(await run.session.setModel("three", "medium")).toEqual({ outcome: "switched" });
+    expect(await run.session.setModel("missing", null)).toMatchObject({ outcome: "refused" });
+    expect(await run.session.setModel("two", "minimal")).toMatchObject({ outcome: "refused" });
+    expect(
+      sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
+    ).toEqual(["two", "high", "three", "medium", "two", "three", "medium"]);
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run)).toEqual(["two high", "three medium"]);
+    expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
+  });
+  test.each(["wrong-level-update", "wrong-level-reply"])(
+    "conflicting model defaults and explicit level confirmations are refused with %s",
+    async (startScript) => {
+      const run = await openWith(hooks, { program: program(), startScript });
+      await run.session.startTurn("models", []);
+      await turnEnd(run);
+      expect(await run.session.setModel("two", "high")).toMatchObject({ outcome: "refused" });
+      expect(await run.session.setModel("one", "medium")).toMatchObject({ outcome: "refused" });
+    },
+  );
+  test("resetting two/high restores the fresh model and its level", async () => {
+    const run = await openWith(hooks, { program: program(), model: "two", thinkingLevel: "high" });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run)).toEqual(["two high", "one low"]);
+  });
+  test.each(
+    hooks === copilot ? ["model-permission-update", "model-permission-reply"] : ["start-plan"],
+  )("the opening policy still gates a chosen model with %s", async (startScript) => {
+    const run = await openWith(hooks, {
+      program: program(),
+      model: "two",
+      thinkingLevel: "high",
+      startScript,
+    });
+    await failure(run, "models");
+    expect(run.raw.join("")).toContain(
+      hooks === copilot ? '"currentValue":"on"' : '"refusal":"mode-other"',
+    );
+    expect(sent(run, "session/prompt")).toEqual([]);
+  });
+  test("missing or old programs and bad replies fail without a session", async () => {
+    for (const located of [undefined, acpStandIn({ version: "0.0.1" })]) {
+      await expect(
+        acpAdapter(hooks, { locate: () => located }).listModels({
+          env: env(),
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow(failureText);
+    }
+    const cases =
+      hooks === copilot
+        ? [
+            {},
+            { result: { models: [] } },
+            { result: { models: "private" } },
+            { mode: "signed-out", result: { models: [{ id: "private" }] } },
+            { mode: "refuse" },
+            { mode: "error" },
+            { stdout: 262145, result: { models: [{ id: "private" }] } },
+          ]
+        : [
+            {},
+            { availableModels: [] },
+            { availableModels: "private" },
+            { availableModels: [{ modelId: "bad id" }] },
+          ];
+    for (const value of cases) {
+      writeFileSync(join(home, "models"), JSON.stringify(value));
+      await expect(list()).rejects.toThrow(failureText);
+    }
+    if (hooks === grok) {
+      writeFileSync(
+        join(home, "models"),
+        JSON.stringify({ availableModels: [{ modelId: "private" }] }),
+      );
+      await expect(list(undefined, "auth-other")).rejects.toThrow(failureText);
+      await expect(list(undefined, "oversize")).rejects.toThrow(failureText);
+    }
+    expect(existsSync(join(home, ".acp-stand-in"))).toBe(false);
+  });
+  function expectGroupGone() {
+    const { pid } = JSON.parse(readFileSync(join(home, "model-reads"), "utf8")) as { pid: number };
+    expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  }
+
+  test.each(["success", "bad reply"])(
+    "the listing process group ends after %s",
+    async (outcome) => {
+      const valid =
+        hooks === grok
+          ? { currentModelId: "one", availableModels: [{ modelId: "one" }] }
+          : { result: { models: [{ id: "one" }] } };
+      writeFileSync(join(home, "models"), JSON.stringify(outcome === "success" ? valid : {}));
+      if (outcome === "success") await expect(list()).resolves.toMatchObject([{ id: "one" }]);
+      else await expect(list()).rejects.toThrow(failureText);
+      expectGroupGone();
+    },
+  );
+
+  test.each(["abort", "deadline"])(
+    "%s while waiting for the list ends the process group",
+    async (reason) => {
+      writeFileSync(join(home, "models"), JSON.stringify({ mode: "hold" }));
+      const controller = new AbortController();
+      const reads = join(home, "model-reads");
+      writeFileSync(reads, "");
+      const ready = new Promise<void>((resolve) => {
+        const watcher = watch(reads, () => {
+          watcher.close();
+          resolve();
+        });
+      });
+      if (reason === "deadline") {
+        const clock = new TestClock();
+        const models = new AgentModels({
+          clock,
+          environment: async () => env(),
+          check: async () => ({ state: "ready", version: minimumOf(hooks) }),
+          log: () => {},
+        });
+        const adapter = acpAdapter(hooks, { locate: () => program("hold") });
+        const listing = vi.spyOn(adapter, "listModels");
+        const result = models.list(adapter);
+        await ready;
+        clock.advance(listModelsMs);
+        await expect(result).rejects.toMatchObject({ code: "timed_out" });
+        await expect(listing.mock.results[0]?.value).rejects.toThrow(failureText);
+      } else {
+        const result = list(controller.signal, "hold");
+        await ready;
+        controller.abort();
+        await expect(result).rejects.toThrow(failureText);
+      }
+      expectGroupGone();
+    },
+  );
+});
+
+test("Grok uses the defaults from this initialization only when resetting a choice", async () => {
+  const program = acpStandIn({
+    version: grokStandInVersion,
+    capabilities: ["resume", "conversation", "close"],
+  });
+  writeFileSync(
+    join(home, "models"),
+    JSON.stringify({
+      currentModelId: "two",
+      availableModels: [
+        {
+          modelId: "two",
+          _meta: {
+            supportsReasoningEffort: true,
+            reasoningEfforts: [{ value: "high", label: "High", default: true }],
+          },
+        },
+      ],
+    }),
+  );
+  const run = await openWith(grok, { program });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(agentTexts(run)).toEqual(["one low"]);
+  expect(sent(run, "session/set_config_option")).toEqual([]);
+  expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run)).toEqual(["one low", "two high"]);
+});
+
+test("Grok confirms model and thinking changes without repeating the opening mode", async () => {
+  const run = await openWith(grok, {
+    program: acpStandIn({ version: grokStandInVersion }),
+    model: "two",
+    thinkingLevel: "high",
+  });
+  const prompt = async () => {
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+  };
+  await prompt();
+  expect(await run.session.setModel("two", "low")).toEqual({ outcome: "switched" });
+  await prompt();
+  expect(await run.session.setModel("three", "medium")).toEqual({ outcome: "switched" });
+  await prompt();
+  expect(agentTexts(run)).toEqual(["two high", "two low", "three medium"]);
+  expect(
+    sent(run, "session/set_config_option").map(
+      (line) => JSON.parse(line.slice(14)).params.configId,
+    ),
+  ).toEqual(["model", "reasoning_effort", "reasoning_effort", "model", "reasoning_effort"]);
+});
+
+test.each(["model-mode-reply", "model-mode-update"])(
+  "Grok rejects policy drift on %s",
+  async (startScript) => {
+    const run = await openWith(grok, {
+      program: acpStandIn({ version: grokStandInVersion }),
+      startScript,
+    });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("two", "high")).toMatchObject({ outcome: "failed" });
+    expect(sent(run, "session/set_config_option")).toHaveLength(1);
+  },
+);

@@ -1,4 +1,4 @@
-import type { FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
+import type { AgentModel, FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
 import type { AgentAdapter, Usage } from "./adapter.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
@@ -43,6 +43,8 @@ export interface AcpSignInCheck {
   readonly signedOut: readonly number[];
 }
 
+export type AcpCommand = (args: readonly string[], exchange?: LimitsExchange) => Promise<string>;
+
 export interface AcpHooks {
   readonly setup?: {
     install?: { command: string | null; docs: string };
@@ -84,6 +86,8 @@ export interface AcpHooks {
   /** Requires session/delete. Without this, forget must remove even a prompted title session. */
   readonly titleDelete?: boolean;
   readonly models?: boolean;
+  readonly initializeModels?: (reply: unknown) => AgentModel[];
+  readonly headlessModels?: (run: AcpCommand) => Promise<AgentModel[]>;
   readonly inspectLevels?: boolean;
   readonly reopenMode?: AgentAdapter["reopenMode"];
   readonly sessionModelDefaults?: boolean;
@@ -104,10 +108,7 @@ export interface AcpHooks {
     model: string | null,
   ) => (Omit<Usage<number>, "cost"> & { model: string | null }) | undefined;
   readonly limitsEnv?: Readonly<Record<string, string>>;
-  readonly readLimits?: (
-    run: (args: readonly string[], exchange?: LimitsExchange) => Promise<string>,
-    signal: AbortSignal,
-  ) => Promise<Limits>;
+  readonly readLimits?: (run: AcpCommand, signal: AbortSignal) => Promise<Limits>;
   readonly limitStop?: (error: {
     code: number;
     data: unknown;

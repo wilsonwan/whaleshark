@@ -195,7 +195,15 @@ const title = hookArgs.includes("--isolated-title")
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
 let selected = agy ? "gemini-4-neon" : startScript === "priced" ? "gpt-5.6-sol" : "one";
-let level = agy ? "high" : "low";
+if (grok && hookArgs.includes("--model")) selected = hookArgs[hookArgs.indexOf("--model") + 1]!;
+function defaultLevel(model: string) {
+  return agy ? "high" : (copilot || grok) && model === "two" ? "medium" : "low";
+}
+function levelSelector() {
+  return agy ? "thought_level" : copilot || grok ? "reasoning_effort" : "effort-" + selected;
+}
+const modelSelector = agy || copilot || grok ? "model" : "engine";
+let level = defaultLevel(selected);
 let authenticated = false;
 const ids = agy
   ? ["gemini-4-neon", "claude-sonnet-5-5", ...Array.from({ length: 6 }, (_, i) => "fixture-" + i)]
@@ -206,6 +214,7 @@ const ids = agy
       "three",
       "four",
       ...(copilot ? ["auto"] : []),
+      ...(grok && check ? ["test-model"] : []),
     ];
 function modelState() {
   const choices = ids.map((value) => ({
@@ -215,13 +224,13 @@ function modelState() {
   }));
   return [
     {
-      id: agy ? "model" : listing === "moved-selector" && selected !== "one" ? "changed" : "engine",
+      id: listing === "moved-selector" && selected !== "one" ? "changed" : modelSelector,
       type: "select",
       category: "model",
       name: "Model",
       currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
-        agy || copilot || startScript === "flat"
+        agy || copilot || grok || startScript === "flat"
           ? choices
           : [0, 2].map((index) => ({
               group: String(index),
@@ -233,7 +242,7 @@ function modelState() {
       ? []
       : [
           {
-            id: agy ? "thought_level" : "effort-" + selected,
+            id: levelSelector(),
             type: "select",
             category: "thought_level",
             name: "Thinking",
@@ -249,6 +258,18 @@ function modelState() {
             ].map((value) => ({ value, name: value })),
           },
         ]),
+    ...(grok
+      ? [
+          {
+            id: "fast",
+            type: "select",
+            category: "other",
+            name: "Fast",
+            currentValue: "false",
+            options: ["false", "true"].map((value) => ({ value, name: value })),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -363,7 +384,7 @@ function modeState(): Record<string, unknown> {
   };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
-      ...((agy || conversation) && startScript !== "no-model" ? modelState() : []),
+      ...((agy || grok || conversation) && startScript !== "no-model" ? modelState() : []),
       {
         id: "mode",
         name: "Mode",
@@ -682,6 +703,7 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   const reply = () =>
     respond(id, {
       ...(fresh && { sessionId }),
+      configOptions: modelState(),
       ...(script === "start-plan-both" && {
         configOptions: [
           {
@@ -823,6 +845,17 @@ async function concurrent(
 }
 
 async function handle(id: unknown, method: string, params: Params): Promise<void> {
+  if (grok && existsSync(join(homedir(), "models"))) {
+    appendFileSync(
+      join(homedir(), "model-reads"),
+      JSON.stringify({ method, pid: process.pid }) + "\n",
+    );
+    if (listing === "hold") return;
+    if (listing === "oversize") {
+      process.stdout.write("x".repeat(16 * 1024 * 1024 + 1) + "\n");
+      return;
+    }
+  }
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
     projectConfig = (params?._meta as Params)?.projectConfig;
@@ -850,7 +883,26 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     await respond(id, {
       ...(grok && {
-        _meta: { defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token" },
+        _meta: {
+          defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token",
+          modelState: existsSync(join(homedir(), "models"))
+            ? JSON.parse(readFileSync(join(homedir(), "models"), "utf8"))
+            : {
+                currentModelId: "one",
+                availableModels: ids.map((modelId) => ({
+                  modelId,
+                  name: "Model " + modelId,
+                  _meta: {
+                    supportsReasoningEffort: modelId !== "four",
+                    reasoningEfforts: ["low", "medium", "high"].map((value) => ({
+                      value,
+                      label: value.toUpperCase(),
+                      default: value === defaultLevel(modelId),
+                    })),
+                  },
+                })),
+              },
+        },
       }),
       protocolVersion: startScript === "version2" ? 2 : 1,
       agentCapabilities: {
@@ -898,6 +950,17 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       agentInfo: { name: "stand-in", version },
     });
   } else if (method === "session/list") {
+    if (capabilities.has("added-session")) {
+      const marker = join(homedir(), "listed");
+      if (!params?.cursor)
+        return respond(id, { sessions: [{ sessionId: "first" }], nextCursor: "later" });
+      if (params.cursor !== "later") return fail(id, -32602, "Invalid cursor");
+      const added = existsSync(marker);
+      writeFileSync(marker, "");
+      return respond(id, {
+        sessions: [{ sessionId: "second" }, ...(added ? [{ sessionId: "new" }] : [])],
+      });
+    }
     await respond(id, {
       sessions: startScript === "retained" ? [{ sessionId: "retained" }] : [],
       ...(listing === "cursor" && { nextCursor: "more" }),
@@ -1032,7 +1095,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (
-      (agy || conversation) &&
+      (agy || grok || conversation) &&
       params?.configId !== "allow_all" &&
       params?.configId !== "mode" &&
       method === "session/set_config_option"
@@ -1055,13 +1118,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           configOptions: modeState().configOptions,
         });
       const value = String(params?.value);
-      if (params?.configId === (agy ? "model" : "engine") && ids.includes(value)) {
+      if (params?.configId === modelSelector && ids.includes(value)) {
         if (value === "one" && startScript === "restore-fails")
           return fail(id, -32602, "Cannot restore");
         if (startScript !== "unconfirmed") selected = value;
-        level = agy ? "high" : "low";
+        level = defaultLevel(selected);
       } else if (
-        params?.configId === (agy ? "thought_level" : "effort-" + selected) &&
+        params?.configId === levelSelector() &&
         startScript !== "refuse-level" &&
         startScript !== "restore-fails"
       )
@@ -1069,22 +1132,46 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       else return fail(id, -32602, "Unavailable");
       if (startScript === "model-drift") modeSet = copilot ? modeUri("plan") : "plan";
       if (startScript === "missing-mode-reply") modeSet = "auto";
-      const configOptions = (modeState().configOptions as Record<string, unknown>[]).filter(
-        (row) => startScript !== "missing-mode-reply" || row.id !== "mode",
-      );
+      const configOptions: Record<string, unknown>[] = grok
+        ? modelState()
+        : (modeState().configOptions as Record<string, unknown>[]).filter(
+            (row) => startScript !== "missing-mode-reply" || row.id !== "mode",
+          );
+      const permissionDrift = () =>
+        configOptions.map((row) => (row.id === "allow_all" ? { ...row, currentValue: "on" } : row));
       const wrongLevel = () =>
         configOptions.map((row) =>
-          row.id === "thought_level" && value === "medium" ? { ...row, currentValue: "low" } : row,
+          row.id === levelSelector() && (value === "medium" || value === "two")
+            ? { ...row, currentValue: agy ? "low" : "high" }
+            : row,
         );
-      if (!replay)
+      const drift = [...configOptions, { id: "mode", category: "mode", currentValue: "plan" }];
+      if (grok && startScript === "model-mode-update")
+        await notify(sessionId, { sessionUpdate: "config_option_update", configOptions: drift });
+      if (
+        !replay &&
+        (!grok || startScript === "wrong-level-update" || startScript === "wrong-level-reply")
+      )
         await notify(sessionId, {
           sessionUpdate: "config_option_update",
-          configOptions: startScript === "wrong-level-update" ? wrongLevel() : configOptions,
+          configOptions:
+            startScript === "model-permission-update"
+              ? permissionDrift()
+              : startScript === "wrong-level-update"
+                ? wrongLevel()
+                : configOptions,
         });
       if (startScript === "reply-policy")
         configOptions.push({ id: "toolPermission", currentValue: "strict" });
       await respond(id, {
-        configOptions: startScript === "wrong-level-reply" ? wrongLevel() : configOptions,
+        configOptions:
+          startScript === "model-mode-reply" || capabilities.has("model-mode-reply")
+            ? drift
+            : startScript === "model-permission-reply"
+              ? permissionDrift()
+              : startScript === "wrong-level-reply"
+                ? wrongLevel()
+                : configOptions,
       });
       return;
     }

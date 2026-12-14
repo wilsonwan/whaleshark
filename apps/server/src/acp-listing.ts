@@ -14,6 +14,7 @@ import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-
 import { readExitCode, removedOrAbsent } from "./agent-versions.ts";
 import type { SessionClock } from "./timeline.ts";
 
+export const sessionlessFailure = "The agent could not list its models.";
 const listingFailure = "The agent could not list its models and remove the temporary session.";
 
 export async function listAcpModels(
@@ -24,6 +25,15 @@ export async function listAcpModels(
   initialize: unknown,
   validate: (result: unknown) => AgentFacts,
 ) {
+  const read = hooks.initializeModels;
+  if (read)
+    return isolatedAcp(hooks, options, clock, locate, initialize, validate, {
+      initialized: async (reply) => {
+        const models = read(reply);
+        if (!models.length) throw new Error(sessionlessFailure);
+        return models;
+      },
+    });
   return isolatedAcp(
     hooks,
     options,
@@ -74,12 +84,16 @@ export async function isolatedAcp<T>(
   locate: (folder: string) => Promise<AcpProgram>,
   initialize: unknown,
   validate: (result: unknown) => AgentFacts,
-  work: (session: TemporarySession) => Promise<T>,
+  work:
+    | ((session: TemporarySession) => Promise<T>)
+    | { initialized: (reply: unknown, ask: TemporarySession["ask"]) => Promise<T> },
   title?: TitleProcess,
 ) {
   const failed = title
     ? "The agent could not write a title and remove the temporary session."
-    : listingFailure;
+    : typeof work === "function"
+      ? listingFailure
+      : sessionlessFailure;
   const deadline = title ? Infinity : clock.now() + 20_000;
   let agent: AgentProcess | undefined;
   let folder: string | undefined;
@@ -109,6 +123,7 @@ export async function isolatedAcp<T>(
     onCleanupError: () => {
       cleanupError = true;
     },
+    onInvalidLine: typeof work === "function" ? undefined : end,
     onUnsupportedRequest: title ? refuse : undefined,
     onPermission: () => {
       refuse();
@@ -163,7 +178,13 @@ export async function isolatedAcp<T>(
       onExit: end,
     });
     await agent.started;
-    const facts = validate(await ask("initialize", initialize));
+    const reply = await ask("initialize", initialize);
+    const facts = validate(reply);
+    if (typeof work !== "function") {
+      await link.settled();
+      if (decision || signal.aborted) throw new Error(failed);
+      return await work.initialized(reply, ask);
+    }
     const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
     const forget = title && hooks.titleDelete ? undefined : hooks.forget;
     if (!deletion && !forget) throw new Error(failed);
