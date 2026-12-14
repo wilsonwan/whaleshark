@@ -181,7 +181,7 @@ export function MessageField({
     <div className="flex flex-col gap-1.5">
       {suggestions.list}
       <div
-        className={`flex min-h-10 flex-col gap-1 border bg-elevated py-1.5 pr-1.5 ${compact ? "composer-surface rounded-2xl pl-1.5" : "rounded-lg pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        className={`flex min-h-10 flex-col gap-1 border bg-elevated py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-2xl pl-1.5" : "rounded-lg pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
