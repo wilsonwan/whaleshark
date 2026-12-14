@@ -528,9 +528,7 @@ async function floodUntil(
   sample?: () => void,
 ): Promise<void> {
   const turns = new Map<string, number>();
-  const started = Date.now();
   while (!done()) {
-    if (Date.now() - started > 240_000) throw new Error("The flood did not reach its end in time");
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {

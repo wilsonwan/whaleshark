@@ -163,7 +163,7 @@ describe("a raw log line", () => {
 });
 
 describe("an item that the mark makes longer", () => {
-  const short = "abcd";
+  const short = "xyzw";
 
   test("a notice near 4,000 characters, a message near the limit and a secret request's label are cut or split, and stay valid", async () => {
     const context = setup();
@@ -209,15 +209,15 @@ describe("the hold's reason", () => {
   test("is cut to its length once the mark makes it longer", async () => {
     const context = setup();
     const id = await context.started();
-    await giving(context, id, "abcd");
+    await giving(context, id, "xyzw");
     context.sessions.setHold(id, {
-      reason: "abcd".repeat(maxHoldReasonLength / 4),
+      reason: "xyzw".repeat(maxHoldReasonLength / 4),
       until: context.clock.now() + 1000,
     });
     const hold = context.data(id)?.hold;
     expect(sessionHoldSchema.safeParse(hold).success).toBe(true);
     expect(Array.from(hold?.reason ?? "")).toHaveLength(maxHoldReasonLength);
-    expect(hold?.reason).not.toContain("abcd");
+    expect(hold?.reason).not.toContain("xyzw");
   });
 });
 

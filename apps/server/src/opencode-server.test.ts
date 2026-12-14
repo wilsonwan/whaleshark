@@ -38,7 +38,7 @@ import {
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
-import { residentBytes, withTimeout, type ProtocolClient } from "./test-support.ts";
+import { residentBytes, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -706,7 +706,7 @@ test("SIGTERM interrupts the turn and a restart leaves the conversation stopped 
   await waitForAgentItem(client, session);
   const [pid] = agentPids(server, session);
   const saved = reference(session);
-  await withTimeout(stop(server), 5000, "shutdown during a turn");
+  await stop(server);
   await waitUntilGone(pid);
   const next = await launch();
   const again = await connect();

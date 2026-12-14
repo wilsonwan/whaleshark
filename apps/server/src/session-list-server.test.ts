@@ -263,15 +263,23 @@ describe("across restarts", () => {
       await client.client.call("sessions.snooze", { session: kept, until });
       await client.client.call("sessions.markUnread", { session: kept });
       await client.client.call("sessions.archive", { session: archived, archived: true });
-      const soon = Date.now() + 1000;
-      await client.client.call("sessions.snooze", { session: passing, until: soon });
+      await client.client.call("sessions.snooze", { session: passing, until });
       const before = await read(client, kept);
       if (signal === "SIGTERM") await stop(server);
       else {
         server.child.kill("SIGKILL");
         await withTimeout(server.exited, 10_000, "the server to exit");
       }
-      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(soon), waitOptions);
+      const db = new DatabaseSync(join(dataDir, "server.db"));
+      try {
+        expect(
+          db
+            .prepare("UPDATE sessions SET snoozed_until=1 WHERE id=? AND snoozed_until=?")
+            .run(passing, until).changes,
+        ).toBe(1);
+      } finally {
+        db.close();
+      }
       server = await start();
       const next = await connect();
       expect(await read(next, kept)).toMatchObject({

@@ -262,6 +262,10 @@ async function open(mode?: string, reference?: string, access: AdapterTools = gr
   const events: AdapterEvent[] = [];
   const raw: string[] = [];
   const log: string[] = [];
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
   const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
   const session = await adapter.open({
     sessionId: "test",
@@ -274,14 +278,17 @@ async function open(mode?: string, reference?: string, access: AdapterTools = gr
     reference,
     tools: access,
     processes: { add() {}, remove() {} },
-    report: (e) => events.push(e),
+    report: (event) => {
+      events.push(event);
+      if (event.type === "turn-ended") end();
+    },
     rawLog: (line) => raw.push(line),
     drop() {},
     log: (line) => log.push(line),
   });
   const wait = async (condition: () => boolean) =>
     vi.waitFor(() => expect(condition()).toBe(true), { timeout: 10000 });
-  const done = () => wait(() => events.some((e) => e.type === "turn-ended"));
+  const done = () => ended;
   return { session, clock, events, raw, log, access, wait, done };
 }
 

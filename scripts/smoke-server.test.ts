@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   connectProtocolClient,
   isolatedEnvironment,
@@ -139,7 +139,7 @@ test.each(["success", "failure", "interruption"])(
         });
         const shell = join(userData, "bin", "test-shell");
         running = terminalProcesses(dataDir, shell).running;
-        expect(running()).toHaveLength(2);
+        await vi.waitFor(() => expect(running!()).toHaveLength(2));
         expect(terminalProcesses(root, shell + "-other").running()).toEqual([]);
         if (ending === "failure") throw Error("Stopped by the check");
         if (ending === "interruption") signals.emit("SIGINT", "SIGINT");

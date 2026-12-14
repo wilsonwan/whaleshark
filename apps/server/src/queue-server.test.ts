@@ -344,22 +344,22 @@ describe("the queue's limits and removal", () => {
   test("an unqueue that meets a follow-up as it drains: either the turn runs it and the unqueue is not_found, or it is removed and never runs", async () => {
     await start();
     const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "default");
+    const session = await startSession(client, "fake", undefined, "ask");
+    await send(client, session, "approval");
+    const [request] = await waitForOpenRequests(client, session);
     await send(client, session, "silent once", "queue");
     const [entry] = await queueOf(client, session);
-    await waitForItem(
-      client,
-      session,
-      (item) => item.kind === "tool" && item.tool.kind === "edit",
-      "the default script's edit",
-    );
-    const outcome = await client.client
-      .call("sessions.unqueue", { session, entry: entry?.id as string })
-      .then(
+    const [, outcome] = await Promise.all([
+      client.client.call("sessions.answer", {
+        session,
+        request: request!.request,
+        answer: { kind: "approval", choice: "once" },
+      }),
+      client.client.call("sessions.unqueue", { session, entry: entry!.id }).then(
         () => "removed",
         (error: unknown) => callFailure(error).code,
-      );
+      ),
+    ]);
     await waitForEmptyQueue(client, session);
     const ran = userTexts(await items(client, session)).filter((text) => text === "silent once");
     if (outcome === "removed") {

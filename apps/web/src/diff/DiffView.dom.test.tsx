@@ -1,9 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
+
+beforeAll(async () => {
+  await highlight("ts", "const ready = true;");
+});
 
 function hunk(oldStart: number, newStart: number, lines: string[]): Hunk {
   return {

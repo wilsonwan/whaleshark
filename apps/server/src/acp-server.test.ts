@@ -398,14 +398,9 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(server.stderr()).not.toContain("updates came after the turn ended");
 
     expect(await turn(client, session, "history")).toBe("done");
-    const logged = server
-      .stderr()
-      .match(
-        new RegExp(
-          `^2 updates came after the turn ended and were dropped in session ${session}$`,
-          "gm",
-        ),
-      );
+    const dropped = `^2 updates came after the turn ended and were dropped in session ${session}$`;
+    await server.waitForLog(new RegExp(dropped, "m"));
+    const logged = server.stderr().match(new RegExp(dropped, "gm"));
     expect(logged).toHaveLength(1);
     expect(JSON.stringify(await itemsOf(client, session))).not.toContain(lateText[1]);
   });

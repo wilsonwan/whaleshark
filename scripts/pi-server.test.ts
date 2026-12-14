@@ -331,7 +331,7 @@ test("handled, queued, refused, provider and retry failures settle and allow ano
     });
   }
   expect(await turn(client, session, "extension-error")).toBe("done");
-  expect(server.stderr()).toContain('Pi extension "test.ts" failed on "tool_call"');
+  await server.waitForLog(/Pi extension "test\.ts" failed on "tool_call"/);
   expect(server.stderr()).not.toContain("private");
   expect(server.stderr().match(/Pi retry /g)).toHaveLength(2);
 });
@@ -343,7 +343,7 @@ test("malformed and late output stays off the timeline and does not block anothe
     { text: "a\u2028b\u2029c" },
     { text: "recovered" },
   ]);
-  expect(server.stderr()).toContain("over 16 MiB");
+  await server.waitForLog(/over 16 MiB/);
   expect(readFileSync(join(dataDir, "logs/agents.log"), "utf8")).toContain(
     "17825792 bytes left out",
   );
@@ -354,6 +354,7 @@ test("malformed and late output stays off the timeline and does not block anothe
     { kind: "user" },
     { text: "2" },
   ]);
+  await server.waitForLog(/Dropped 2 Pi records after turn 2 ended/);
   expect(server.stderr().match(/Dropped 2 Pi records after turn 2 ended/g)).toHaveLength(1);
 });
 
@@ -429,7 +430,7 @@ test.each(["slow", "queued-abort", "deaf"])(
     if (script === "queued-abort")
       expect(items[1]).toMatchObject({ text: expect.stringContaining("clear_queue first") });
     if (script === "deaf") {
-      expect(server.stderr()).toContain("within 5 seconds of the stop");
+      await server.waitForLog(/within 5 seconds of the stop/);
       await waitUntilGone(agentPids(server, session)[0]!);
     }
     expect(await turn(client, session, "history")).toBe("done");
@@ -488,7 +489,7 @@ test("64 MiB streams under a 96 MiB heap limit while another client can ping", a
     tool: { outputTruncated: true, output: expect.stringMatching(/end$/) },
   });
   expect(items.at(-1)).toMatchObject({ tool: { changes: [{ hunks: [] }] } });
-  expect(server.stderr()).toContain("exceeds 1 MiB");
+  await server.waitForLog(/exceeds 1 MiB/);
 }, 90000);
 
 test("a crash between turns leaves the completed turn intact and the next send resumes", async () => {

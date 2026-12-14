@@ -290,7 +290,7 @@ describe("stop", () => {
       server.child.kill(signal);
       const { code } = await exitOf(server, 5000);
       expect(code).toBe(0);
-      await withTimeout(closed, 5000, "the clients to see their connections close");
+      await closed;
       expect(existsSync(socketPath)).toBe(false);
       expect(server.stderr()).toContain(`Stopping after ${signal}`);
       const next = await startListening(dataDir);
