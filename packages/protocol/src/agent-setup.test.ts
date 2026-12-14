@@ -219,3 +219,15 @@ test("Pi providers fit both Pi setup and new session identifiers", () => {
   expect(result.safeParse({ providers: Array(512).fill(row) }).success).toBe(true);
   expect(result.safeParse({ providers: Array(513).fill(row) }).success).toBe(false);
 });
+
+test("only a failed sign-in can carry the API key retry flag", () => {
+  const failed = { ...ended, state: "failed", apiKeyFailed: true };
+  expect(changed.parse({ run: failed })).toEqual({ run: failed });
+  for (const invalid of [
+    { ...run, apiKeyFailed: true },
+    { ...failed, action: "install" },
+    { ...failed, state: "succeeded" },
+    { ...failed, apiKeyFailed: "message" },
+  ])
+    expect(changed.safeParse({ run: invalid }).success).toBe(false);
+});

@@ -774,8 +774,8 @@ const piAgent = {
   },
 };
 const studio = { id: "studio", account: false, apiKey: true, removable: true };
-async function piDialog() {
-  const page = await pageWith(piAgent);
+async function piDialog(agent = piAgent) {
+  const page = await pageWith(agent);
   await act(async () => page.fake.replyTo("agents.setupRuns", result({ runs: [] })));
   await page.user.click(button("Sign in"));
   await act(async () =>
@@ -877,4 +877,48 @@ test("an adapter can offer a provider picker without provider management", async
   expect(document.querySelector("pre")?.textContent).toBe("example key studio");
   expect(screen.queryByText("Add a provider")).toBeNull();
   expect(screen.queryByText("Remove provider")).toBeNull();
+});
+
+test("key failure guidance is separate from terminal output", async () => {
+  const { user, fake, run } = await piDialog();
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  await user.click(button("Start"));
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  act(() =>
+    fake.emit({
+      kind: "event",
+      name: "agents.setupChanged",
+      connection: 1,
+      data: {
+        run: {
+          ...run,
+          state: "failed",
+          check: "signed-out",
+          ended: 12,
+          exitCode: 1,
+          apiKeyFailed: true,
+        },
+      },
+    }),
+  );
+  expect(screen.getByText(/API key sign-in failed. Check the provider and key/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Setup output" }).textContent).not.toContain(
+    "API key sign-in failed",
+  );
+});
+test("the provider removal question uses the adapter name", async () => {
+  const { user } = await piDialog({ ...piAgent, name: "Future", id: "future" });
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  await user.click(button("Remove provider"));
+  expect(screen.getByText("Sign out of studio and remove its models from Future?")).toBeTruthy();
+});
+test("the key prompt uses the adapter name", async () => {
+  const { user, fake, run } = await piDialog({ ...piAgent, name: "Future", id: "future" });
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  await user.click(button("Start"));
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  expect(screen.getByText(/Enter your API key when Future prompts you/)).toBeTruthy();
 });

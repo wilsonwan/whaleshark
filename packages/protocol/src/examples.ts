@@ -1013,7 +1013,11 @@ const setupRuns = {
   params: [{}],
   result: [{ runs: [{ ...setupRun, text: "Installing…" }] }, { runs: [finishedSetup] }],
 };
-const setupChanged = [{ run: setupRun }, { run: finishedSetup }];
+const setupChanged = [
+  { run: setupRun },
+  { run: { ...finishedSetup, action: "signIn", state: "failed", exitCode: 1, apiKeyFailed: true } },
+  { run: finishedSetup },
+];
 const setupOutput = [
   { run: setupId, text: "Installing…" },
   { run: setupId, text: "Installed.\n", replace: true },

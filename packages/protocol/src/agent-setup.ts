@@ -24,11 +24,13 @@ const summary = z.object({
   ended: safeCount().nullable(),
   exitCode: z.int().nullable(),
   check: agentStateSchema.nullable(),
+  apiKeyFailed: z.literal(true).optional(),
 });
 
 export type SetupRun = z.output<typeof summary>;
 
 function consistent(value: SetupRun) {
+  if (value.apiKeyFailed && (value.action !== "signIn" || value.state !== "failed")) return false;
   return value.state === "running"
     ? value.ended === null && value.check === null && value.exitCode === null
     : value.ended !== null && value.check !== null;

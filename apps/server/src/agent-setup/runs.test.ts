@@ -545,16 +545,16 @@ test("handlers add a provider, accept a private key and list models despite a si
   expect(JSON.stringify(peer.sent).includes(key)).toBe(false);
 });
 test("a failed key command reports a safe next step without echoing terminal output", async () => {
-  program('echo ready; read -r line; echo "$line"; echo sensitive; exit 1');
+  program('printf "ready\\n\\033]unfinished"; read -r line; echo "$line"; echo sensitive; exit 1');
   const peer = connect();
   const run = await begin(peer, { ...signIn, apiKey: true });
   await vi.waitFor(() => expect(output(peer)).toContain("ready"));
   const key = crypto.randomUUID();
   await call(peer, "Input", { run, text: key });
-  expect((await done(peer, run))?.state).toBe("failed");
+  expect(await done(peer, run)).toMatchObject({ state: "failed", apiKeyFailed: true });
   expect(output(peer).includes(key)).toBe(false);
   expect(output(peer)).not.toContain("sensitive");
-  expect(output(peer)).toContain("API key sign-in failed. Check the provider and key");
+  expect(output(peer)).not.toContain("API key sign-in failed");
 });
 
 test("provider setup follows the declaration and excludes mutations on list-only adapters", async () => {

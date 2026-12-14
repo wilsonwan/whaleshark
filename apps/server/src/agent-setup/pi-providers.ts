@@ -7,6 +7,7 @@ import { errorCode, setupProviderList, type ParsedParams } from "@whaleshark/pro
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { modelsFile, readFile } from "./pi-models-file.ts";
 import { MethodError } from "../method-error.ts";
+import { fields } from "../pi-rpc.ts";
 import { piFolder, type PiProgram } from "../pi-program.ts";
 
 const extension = `import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -34,6 +35,12 @@ function refusal(message: string) {
 
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function entryDigest(value: unknown) {
+  if (!fields(value)) return;
+  const { baseUrl, api, models, ...other } = value;
+  return digest({ baseUrl, api, models, ...other });
 }
 
 export async function piProviders(
@@ -68,18 +75,46 @@ export async function piProviders(
     const ownership = readFile(ownedPath);
     const owned = { ...ownership.value };
     const origin = digest(path);
-    function commit(json: string | undefined) {
-      ownership.replace(JSON.stringify(owned));
-      try {
-        file.replace(json);
-      } catch (error) {
-        readFile(ownedPath).replace(ownership.exists ? ownership.text : undefined);
-        throw error;
-      }
-    }
+    const previous = owned[origin];
     const key = (id: string) => digest([path, id]);
     const ours = (id: string) =>
-      Object.hasOwn(providers, id) && owned[key(id)] === digest(providers[id]);
+      Object.hasOwn(providers, id) &&
+      typeof owned[key(id)] === "string" &&
+      owned[key(id)] === entryDigest(providers[id]);
+    const present = new Set(Object.keys(providers).map(key));
+    const entries = new Set<string>();
+    if (fields(previous) && Array.isArray(previous.entries)) {
+      for (const hash of previous.entries) {
+        if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) continue;
+        if (present.has(hash)) entries.add(hash);
+        else delete owned[hash];
+      }
+    }
+    let created: "file" | "providers" | undefined;
+    if (
+      file.stamp &&
+      fields(previous) &&
+      fields(previous.stamp) &&
+      previous.stamp.identity === file.stamp.identity &&
+      (previous.created === "file" || previous.created === "providers")
+    ) {
+      if (previous.stamp.hash === file.stamp.hash) created = previous.created;
+      else if (entries.size && Object.keys(providers).every(ours)) created = "providers";
+    }
+    function save(stamp: typeof file.stamp) {
+      if (entries.size) owned[origin] = { stamp, created, entries: [...entries] };
+      else delete owned[origin];
+      const json = JSON.stringify(owned);
+      if (json !== ownership.text) ownership.replace(json);
+    }
+    function cleanup(stamp: typeof file.stamp) {
+      try {
+        save(stamp);
+      } catch {
+        return;
+      }
+    }
+    if (params.action === "list" && previous !== undefined) cleanup(file.stamp);
     for (const row of rows) row.removable = ours(row.id);
     if (params.action === "add") {
       const { id, baseUrl, api, models: ids } = params.provider;
@@ -90,20 +125,30 @@ export async function piProviders(
       rows.push({ id, account: false, apiKey: true, removable: true });
       setupProviderList.parse(rows);
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      if (!file.exists) owned[origin] = "file";
-      else if (!("providers" in file.value)) owned[origin] = "providers";
-      owned[key(id)] = digest(entry);
-      commit(file.add(id, entry));
+      if (!file.exists) created = "file";
+      else if (!("providers" in file.value)) created = "providers";
+      owned[key(id)] = entryDigest(entry);
+      entries.add(key(id));
+      let recorded = false;
+      try {
+        file.replace(file.add(id, entry), (stamp) => {
+          save(stamp);
+          recorded = true;
+        });
+      } catch (error) {
+        if (recorded) readFile(ownedPath).replace(ownership.exists ? ownership.text : undefined);
+        throw error;
+      }
     }
     if (params.action === "remove") {
       const { id } = params;
       if (!ours(id))
         throw refusal("Only unchanged providers added through Whaleshark can be removed.");
       await execute(program.command, [...program.args, "auth", "logout", id], options);
-      const json = file.remove(id, owned[origin]);
+      const stamp = file.replace(file.remove(id, created));
       delete owned[key(id)];
-      if (Object.keys(providers).length === 1) delete owned[origin];
-      commit(json);
+      entries.delete(key(id));
+      cleanup(stamp);
     }
     return {
       providers: rows.filter(

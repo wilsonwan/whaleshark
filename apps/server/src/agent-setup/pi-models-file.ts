@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, renameSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { errorCode } from "@whaleshark/protocol";
 import { readBounded } from "../bundle/manifest.ts";
@@ -96,13 +96,22 @@ function remove(text: string, scope: Scope, key: string) {
   return text.slice(0, start) + text.slice(member.after ?? member.end);
 }
 
+function fingerprint(path: string, text: string) {
+  const { dev, ino, birthtimeNs, mtimeNs, mode } = lstatSync(path, { bigint: true });
+  const identity = [dev, ino, birthtimeNs].join(":");
+  const hash = createHash("sha256")
+    .update([identity, mtimeNs, mode, ""].join(":"))
+    .update(text)
+    .digest("hex");
+  return { identity, hash, mode: Number(mode) & 0o777 };
+}
+
 function snapshot(path: string) {
   try {
-    const stat = lstatSync(path);
     const text = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(
       readBounded(path, limit),
     );
-    return { text, mode: stat.mode & 0o777, ino: stat.ino, mtime: stat.mtimeMs };
+    return { text, stamp: fingerprint(path, text) };
   } catch (error) {
     if (fields(error) && error.code === "ENOENT") return undefined;
     return invalid(
@@ -123,15 +132,13 @@ export function readFile(path: string) {
   if (!fields(value)) invalid("Expected a JSON object in Pi’s models or provider records.");
   function unchanged() {
     const now = snapshot(path);
-    if (
-      now?.text !== original?.text ||
-      now?.mode !== original?.mode ||
-      now?.ino !== original?.ino ||
-      now?.mtime !== original?.mtime
-    )
+    if (now?.stamp.hash !== original?.stamp.hash)
       invalid("Pi’s models or provider records changed. Try again.");
   }
-  function replace(json: string | undefined) {
+  function replace(
+    json: string | undefined,
+    beforeRename?: (stamp: ReturnType<typeof fingerprint>) => void,
+  ) {
     if (json === undefined) {
       unchanged();
       unlinkSync(path);
@@ -141,14 +148,17 @@ export function readFile(path: string) {
     const temp = path + "." + randomUUID();
     try {
       writeFileSync(temp, json, { flag: "wx", mode: 0o600 });
-      chmodSync(temp, original?.mode ?? 0o600);
+      chmodSync(temp, original?.stamp.mode ?? 0o600);
+      const stamp = fingerprint(temp, json);
+      beforeRename?.(stamp);
       unchanged();
       renameSync(temp, path);
+      return stamp;
     } finally {
       rmSync(temp, { force: true });
     }
   }
-  return { value, text, exists: !!original, unchanged, replace };
+  return { value, text, exists: !!original, stamp: original?.stamp, unchanged, replace };
 }
 
 export function modelsFile(path: string) {

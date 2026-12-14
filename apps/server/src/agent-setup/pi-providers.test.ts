@@ -178,7 +178,7 @@ test("only an empty file created here disappears with its final provider", async
   await remove();
   expect(read()).toEqual({ future: 1 });
 });
-test("a last-minute edit after ownership changed cancels the rename and restores ownership", async () => {
+test("a last-minute edit cancels the rename and keeps ownership", async () => {
   writeFileSync(path, "{}");
   await add();
   const edited = JSON.stringify({ ...read(), external: 1 });
@@ -196,11 +196,51 @@ test("a last-minute edit after ownership changed cancels the rename and restores
   await remove();
   expect(read()).toEqual({ external: 1 });
 });
-test("an ownership write failure never removes the provider and retry finishes removal", async () => {
+test("once Pi removes a provider a cleanup failure still reports success", async () => {
   await add();
   const original = fs.renameSync;
   const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
     if (to === join(data, "pi-providers.json")) throw new Error("injected");
+    original(from, to);
+  });
+  try {
+    expect((await remove()).providers.some((row) => row.id === "local")).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(existsSync(path)).toBe(false);
+  await list();
+  expect(readFileSync(join(data, "pi-providers.json"), "utf8")).toBe("{}");
+  await add();
+  await remove();
+  expect(existsSync(path)).toBe(false);
+});
+
+test("a replacement file belongs to its owner even when it has an empty provider map", async () => {
+  await add();
+  rmSync(path);
+  const replacement = '{"providers":{}}';
+  writeFileSync(path, replacement);
+  await add("second");
+  await remove("second");
+  expect(readFileSync(path, "utf8")).toBe(replacement);
+});
+test("a byte-identical replacement is never deleted", async () => {
+  await add();
+  const text = readFileSync(path, "utf8");
+  writeFileSync(path + ".new", text);
+  fs.renameSync(path + ".new", path);
+  await remove();
+  expect(existsSync(path)).toBe(true);
+});
+test("a failed models replacement leaves ownership in place even when all further writes fail", async () => {
+  writeFileSync(path, '{"providers":{}}');
+  await add();
+  const original = fs.renameSync;
+  let full = false;
+  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (to === path) full = true;
+    if (full) throw new Error("disk full");
     original(from, to);
   });
   try {
@@ -209,6 +249,15 @@ test("an ownership write failure never removes the provider and retry finishes r
     spy.mockRestore();
   }
   expect(read().providers.local).toBeDefined();
+  expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(true);
   await remove();
-  expect(existsSync(path)).toBe(false);
+  expect(read()).toEqual({ providers: {} });
+});
+test("reordering an added provider's fields and reformatting preserves entry ownership", async () => {
+  await add();
+  const { models, api, baseUrl } = read().providers.local;
+  writeFileSync(path, JSON.stringify({ providers: { local: { models, api, baseUrl } } }, null, 4));
+  expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(true);
+  await remove();
+  expect(existsSync(path)).toBe(true);
 });

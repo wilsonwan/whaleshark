@@ -244,8 +244,8 @@ export class AgentSetups {
   input(params: ParsedParams<"agents.setupInput">, call: Call) {
     const active = this.#owned(params.run, call);
     const input = active.input!;
-    if (active.privateInput) active.muted = true;
     if (input.waiting) throw busy("Wait for the previous line to be written.");
+    if (active.privateInput && params.text !== undefined) active.muted = true;
     const keys = { enter: "\r", up: "\x1b[A", down: "\x1b[B" };
     input.push(Buffer.from(params.key === undefined ? params.text + "\r" : keys[params.key]));
     return {};
@@ -272,10 +272,6 @@ export class AgentSetups {
     const { checks, log, clock } = this.#options;
     const { adapter, run } = active;
     active.group = undefined;
-    if (active.muted && !active.outcome && exitCode !== 0)
-      active.output?.push(
-        "\nAPI key sign-in failed. Check the provider and key, then try signing in again.\n",
-      );
     active.output?.end();
     checks.forget(adapter.id);
     if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
@@ -283,6 +279,7 @@ export class AgentSetups {
     if (this.#closed) return;
     const summary: SetupRun = {
       ...run,
+      ...(active.muted && !active.outcome && exitCode !== 0 && { apiKeyFailed: true as const }),
       ended: clock.now(),
       exitCode,
       check: check.state,

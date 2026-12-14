@@ -12,6 +12,7 @@ import type { Setups } from "./runs";
 
 type Row = Result<"agents.setupProviders">["providers"][number];
 interface Props {
+  name: string;
   agent: string;
   canAdd: boolean;
   setups: Setups;
@@ -19,7 +20,7 @@ interface Props {
   choose: (id: string, key: boolean) => void;
   added: (id: string) => void;
 }
-export function SetupProviders({ agent, canAdd, setups, disabled, choose, added }: Props) {
+export function SetupProviders({ name, agent, canAdd, setups, disabled, choose, added }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Row>();
   const [key, setKey] = useState(false);
@@ -143,7 +144,9 @@ export function SetupProviders({ agent, canAdd, setups, disabled, choose, added 
           )}
           {confirm ? (
             <>
-              <p>Sign out of {selected?.id} and remove its models from Pi?</p>
+              <p>
+                Sign out of {selected?.id} and remove its models from {name}?
+              </p>
               <Button
                 onClick={() => {
                   if (selected) void change({ agent, action: "remove", id: selected.id });

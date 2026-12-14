@@ -122,7 +122,7 @@ function RunInput({
         </Button>
       </div>
       {run.apiKey ? (
-        <p>Enter your API key when Pi prompts you. Output stays hidden after you send it.</p>
+        <p>Enter your API key when {name} prompts you. Output stays hidden after you send it.</p>
       ) : (
         <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
       )}
@@ -184,6 +184,11 @@ function Progress({
                 Command: {results[summary.state]}
                 {summary.exitCode !== null && ` (exit code ${summary.exitCode})`}
               </p>
+              {summary.apiKeyFailed && (
+                <p>
+                  API key sign-in failed. Check the provider and key, then try signing in again.
+                </p>
+              )}
               {summary.check && (
                 <p>
                   {agent.name}: {states[summary.check]}
@@ -350,6 +355,7 @@ export function SetupDialog(props: Props) {
           {before.required && methods && (
             <SetupProviders
               agent={agent.id}
+              name={agent.name}
               canAdd={methods.canAdd}
               setups={setups}
               disabled={starting || !!reason}
