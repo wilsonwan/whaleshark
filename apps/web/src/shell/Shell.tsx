@@ -251,7 +251,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-3 my-2 flex shrink-0 items-center gap-1">
+      <div className="mx-3 mt-2 mb-0.5 flex shrink-0 items-center gap-1">
         <Button
           ref={search}
           aria-label="Search"
@@ -282,7 +282,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
       </div>
       <Button
-        className="mx-3 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
+        className="mx-3 mb-0.5 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
         onClick={() => runCommand(commandById("forge.open"))}
       >
         <Anvil aria-hidden className="size-3.5 stroke-[1.75]" />
