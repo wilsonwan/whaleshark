@@ -42,6 +42,16 @@ export function setupOffer(setup: Setup, env: AgentEnvironment) {
             ),
             docs: install?.docs ?? null,
             provider: signIn.args.includes(placeholder),
+            ...(signIn.providers &&
+              signIn.apiKeyArgs && {
+                providerMethods: {
+                  canAdd: signIn.providers.canAdd,
+                  apiKeyCommand: display(
+                    program,
+                    signIn.apiKeyArgs.map((arg) => (arg === placeholder ? "<provider>" : arg)),
+                  ),
+                },
+              }),
           }
         : null,
   });

@@ -124,7 +124,15 @@ test("64 fully populated agents fit a frame, old rows and documentation-only ins
   const full = "\0".repeat(1024);
   const row = { id: run.agent, name: full, version: full, message: full, state: "unknown" };
   expect(agentSchema.parse(row)).toEqual(row);
-  const setup = { install: { command, docs }, signIn: { command, docs, provider: true } };
+  const setup = {
+    install: { command, docs },
+    signIn: {
+      command,
+      docs,
+      provider: true,
+      providerMethods: { canAdd: true, apiKeyCommand: command },
+    },
+  };
   const mode = "\0".repeat(maxModeIdLength);
   const agent = {
     ...row,
@@ -170,7 +178,7 @@ test("a replacement is explicit and links exclude quotation marks and brackets",
 });
 
 test("Pi providers fit both Pi setup and new session identifiers", () => {
-  const schema = setupMethods["agents.piProviders"].params;
+  const schema = setupMethods["agents.setupProviders"].params;
   const provider = {
     id: "p",
     api: "openai-completions",
@@ -178,7 +186,8 @@ test("Pi providers fit both Pi setup and new session identifiers", () => {
     models: Array.from({ length: 100 }, (_, i) => String(i).padStart(98, "a")),
   };
   const accepts = (change: Record<string, unknown>) =>
-    schema.safeParse({ action: "add", provider: { ...provider, ...change } }).success;
+    schema.safeParse({ agent: "example", action: "add", provider: { ...provider, ...change } })
+      .success;
   expect(accepts({})).toBe(true);
   expect(
     accepts({ id: "a".repeat(64), models: ["x".repeat(35)], baseUrl: "http://localhost:1234" }),
@@ -206,7 +215,7 @@ test("Pi providers fit both Pi setup and new session identifiers", () => {
   ])
     expect(accepts(change)).toBe(false);
   const row = { id: "pi", account: true, apiKey: false, removable: false };
-  const result = setupMethods["agents.piProviders"].result;
+  const result = setupMethods["agents.setupProviders"].result;
   expect(result.safeParse({ providers: Array(512).fill(row) }).success).toBe(true);
   expect(result.safeParse({ providers: Array(513).fill(row) }).success).toBe(false);
 });

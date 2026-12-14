@@ -974,10 +974,11 @@ const finishedSetup = {
   exitCode: 0,
   check: "signed-out",
 };
-const piProviders = {
+const setupProviders = {
   params: [
-    { action: "list" },
+    { agent: "pi", action: "list" },
     {
+      agent: "pi",
       action: "add",
       provider: {
         id: "studio",
@@ -986,7 +987,7 @@ const piProviders = {
         models: ["one"],
       },
     },
-    { action: "remove", id: "studio" },
+    { agent: "pi", action: "remove", id: "studio" },
   ],
   result: [{ providers: [{ id: "studio", account: false, apiKey: true, removable: true }] }],
 };
@@ -1069,6 +1070,25 @@ const agentsList = {
           version: null,
           message:
             "The check of the Fake agent did not finish in 10 seconds. Try again in a moment.",
+        },
+        {
+          id: "pi",
+          name: "Pi",
+          state: "ready",
+          version: "1.10.0",
+          message: null,
+          setup: {
+            install: null,
+            signIn: {
+              command: "pi auth login <provider> --no-browser",
+              docs: null,
+              provider: true,
+              providerMethods: {
+                canAdd: true,
+                apiKeyCommand: "pi auth login <provider> --api-key",
+              },
+            },
+          },
         },
       ],
     },
@@ -4104,7 +4124,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
-    ...requests("agents.piProviders", 6950, piProviders.params),
+    ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
     ...requests("agents.setupStop", 6920, setupStop.params),
@@ -4221,7 +4241,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
-    ...replies(6950, piProviders.result),
+    ...replies(6950, setupProviders.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
     ...replies(6920, setupStop.result),
@@ -5156,7 +5176,7 @@ export const methodExamples: Record<
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
-  "agents.piProviders": piProviders,
+  "agents.setupProviders": setupProviders,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,
   "agents.setupStop": setupStop,

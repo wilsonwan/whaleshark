@@ -275,7 +275,7 @@ fun setupStart(agent: String, action: SetupAction, provider: String?, apiKey: Bo
             put("agent", agent)
             put("action", action.wire)
             if (apiKey) {
-                require(agent == "pi" && provider != null && action == SetupAction.SIGN_IN)
+                require(provider != null && action == SetupAction.SIGN_IN)
                 put("apiKey", true)
             }
             if (provider != null) {

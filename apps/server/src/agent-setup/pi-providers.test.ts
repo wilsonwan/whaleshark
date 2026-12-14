@@ -9,10 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import * as fs from "node:fs";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { piProviders } from "./pi-providers.ts";
 
+vi.mock(import("node:fs"), async (original) => ({ ...(await original()) }));
 let home: string;
 let path: string;
 let data: string;
@@ -50,7 +52,7 @@ const provider = {
   baseUrl: "http://localhost:5000",
   models: ["a", "b"],
 } as const;
-function run(params: ParsedParams<"agents.piProviders">) {
+function run(params: ParsedParams<"agents.setupProviders">) {
   return piProviders(
     params,
     { command: process.execPath, args: [script] },
@@ -59,9 +61,9 @@ function run(params: ParsedParams<"agents.piProviders">) {
   );
 }
 const add = (id = "local") =>
-  run({ action: "add", provider: { ...provider, id, models: [...provider.models] } });
-const remove = (id = "local") => run({ action: "remove", id });
-const list = () => run({ action: "list" });
+  run({ agent: "pi", action: "add", provider: { ...provider, id, models: [...provider.models] } });
+const remove = (id = "local") => run({ agent: "pi", action: "remove", id });
+const list = () => run({ agent: "pi", action: "list" });
 const read = () => JSON.parse(readFileSync(path, "utf8"));
 test("Pi supplies methods even without a model, preserves unknown settings and logs out only owned providers", async () => {
   const initial = {
@@ -111,8 +113,14 @@ test("malformed files are left alone", async () => {
     "null",
     "[]",
     '{"providers":[]}',
-    '{"providers":{"p":null}}',
-    '{"providers":{"p":{"models":[{}]}}}',
+    '{"providers":{"p":null,"p":{}}}',
+    '{"providers":{"p":{"models":[{"id":"a","id":"b"}]}}}',
+    '{"future":9007199254740993}',
+    '{"future":1.0000000000000001}',
+    '{"future":1e-500}',
+    '{"future":1e999}',
+    '{"future":-0}',
+    '{"a":1,"\\u0061":2}',
     " ".repeat(1024 * 1024) + "{}",
   ]) {
     writeFileSync(path, text);
@@ -140,5 +148,67 @@ test("Pi files and discovery output are accepted up to their byte limits", async
   writeFileSync(path, JSON.stringify({ future: "x".repeat(1024 * 1024 - 40) }));
   await expect(add()).rejects.toThrow("exceed");
   expect(read().providers).toBeUndefined();
-  expect(readFileSync(join(data, "pi-providers.json"), "utf8").trim()).toBe("{}");
+  expect(existsSync(join(data, "pi-providers.json"))).toBe(false);
+});
+
+test("add and remove preserve all unrelated JSON bytes including opaque provider entries", async () => {
+  for (const text of [
+    "{}",
+    ' { "next" : [1.2000e+1,1e-7,true,"a:}"] }\n',
+    '{"providers":{  }}',
+    '{"providers":{"p":null,"q":{"models":[{}]},"other":[0,8,9]}}',
+    '{"pro\\u0076iders" : { "x": 4 }, "n":false}',
+  ]) {
+    writeFileSync(path, text);
+    await add();
+    expect(read().providers.local.models).toEqual([{ id: "a" }, { id: "b" }]);
+    await remove();
+    expect(readFileSync(path, "utf8")).toBe(text);
+  }
+});
+test("only an empty file created here disappears with its final provider", async () => {
+  await add();
+  await add("second");
+  await remove();
+  expect(read().providers.second).toBeDefined();
+  await remove("second");
+  expect(existsSync(path)).toBe(false);
+  await add();
+  writeFileSync(path, JSON.stringify({ ...read(), future: 1 }));
+  await remove();
+  expect(read()).toEqual({ future: 1 });
+});
+test("a last-minute edit after ownership changed cancels the rename and restores ownership", async () => {
+  writeFileSync(path, "{}");
+  await add();
+  const edited = JSON.stringify({ ...read(), external: 1 });
+  const original = fs.chmodSync;
+  const spy = vi.spyOn(fs, "chmodSync").mockImplementation((name, mode) => {
+    original(name, mode);
+    if (String(name).startsWith(path + ".")) writeFileSync(path, edited);
+  });
+  try {
+    await expect(remove()).rejects.toThrow("changed");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(readFileSync(path, "utf8")).toBe(edited);
+  await remove();
+  expect(read()).toEqual({ external: 1 });
+});
+test("an ownership write failure never removes the provider and retry finishes removal", async () => {
+  await add();
+  const original = fs.renameSync;
+  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (to === join(data, "pi-providers.json")) throw new Error("injected");
+    original(from, to);
+  });
+  try {
+    await expect(remove()).rejects.toThrow("Could not manage");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(read().providers.local).toBeDefined();
+  await remove();
+  expect(existsSync(path)).toBe(false);
 });

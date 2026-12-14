@@ -1,4 +1,4 @@
-import { PiProviders } from "./PiProviders";
+import { SetupProviders } from "./SetupProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
@@ -209,6 +209,7 @@ export function SetupDialog(props: Props) {
   const { selection, setups, select, machine, list, reload } = props;
   const { agent, action, run } = selection;
   const connection = useConnection();
+  const methods = action === "signIn" ? agent.setup?.signIn?.providerMethods : undefined;
   const [apiKey, setApiKey] = useState(false);
   const [provider, setProvider] = useState("");
   const [starting, setStarting] = useState(false);
@@ -275,7 +276,7 @@ export function SetupDialog(props: Props) {
     const result = await setups.start({ ...params, ...((apiKey || added) && { apiKey: true }) });
     if (!result) return select(null);
     setStarting(false);
-    if (agent.id !== "pi" || result.ok) setProvider("");
+    if (!methods || result.ok) setProvider("");
     if (result.ok) select({ agent: current, action, run: result.value });
     else setError(result.failure.message);
   }
@@ -331,7 +332,7 @@ export function SetupDialog(props: Props) {
             <Revealed
               text={
                 apiKey && provider
-                  ? before.command.replace(/--no-browser$/, "--api-key")
+                  ? (methods?.apiKeyCommand.replace("<provider>", () => provider) ?? before.command)
                   : before.command
               }
             />
@@ -346,8 +347,10 @@ export function SetupDialog(props: Props) {
               From <Revealed text={before.docs} />
             </a>
           )}
-          {before.required && agent.id === "pi" && (
-            <PiProviders
+          {before.required && methods && (
+            <SetupProviders
+              agent={agent.id}
+              canAdd={methods.canAdd}
               setups={setups}
               disabled={starting || !!reason}
               choose={(id, key) => {
@@ -357,7 +360,7 @@ export function SetupDialog(props: Props) {
               added={(id) => void start(id)}
             />
           )}
-          {before.required && agent.id !== "pi" && (
+          {before.required && !methods && (
             <label className="flex flex-col gap-1">
               Provider
               <Input

@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { piApiKinds, piProviderConfig, type Result, type Params } from "@whaleshark/protocol";
+import {
+  providerApiKinds,
+  setupProviderConfig,
+  type Result,
+  type Params,
+} from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import type { Setups } from "./runs";
 
-type Row = Result<"agents.piProviders">["providers"][number];
+type Row = Result<"agents.setupProviders">["providers"][number];
 interface Props {
+  agent: string;
+  canAdd: boolean;
   setups: Setups;
   disabled: boolean;
   choose: (id: string, key: boolean) => void;
   added: (id: string) => void;
 }
-export function PiProviders({ setups, disabled, choose, added }: Props) {
+export function SetupProviders({ agent, canAdd, setups, disabled, choose, added }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Row>();
   const [key, setKey] = useState(false);
@@ -20,7 +27,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [id, setId] = useState("");
   const [baseUrl, setUrl] = useState("");
-  const [api, setApi] = useState<(typeof piApiKinds)[number]>(piApiKinds[0]);
+  const [api, setApi] = useState<(typeof providerApiKinds)[number]>(providerApiKinds[0]);
   const [models, setModels] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -28,7 +35,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
   useEffect(() => {
     mounted.current = true;
     let current = true;
-    void setups.source.piProviders({ action: "list" }).then((result) => {
+    void setups.source.setupProviders({ agent, action: "list" }).then((result) => {
       if (!current) return;
       if (result.ok) setRows(result.value);
       else setError(result.failure.message);
@@ -38,17 +45,17 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
       mounted.current = false;
       current = false;
     };
-  }, [setups]);
+  }, [setups, agent]);
   function pick(row?: Row, useKey = !row?.account) {
     setSelected(row);
     setKey(useKey);
     choose(row?.id ?? "", useKey);
     setConfirm(false);
   }
-  async function change(params: Params<"agents.piProviders">) {
+  async function change(params: Params<"agents.setupProviders">) {
     setBusy(true);
     setError("");
-    const result = await setups.source.piProviders(params);
+    const result = await setups.source.setupProviders(params);
     if (!mounted.current) return;
     setBusy(false);
     if (!result.ok) return setError(result.failure.message);
@@ -62,7 +69,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
       added(params.provider.id);
     } else pick();
   }
-  const config = piProviderConfig.safeParse({
+  const config = setupProviderConfig.safeParse({
     id,
     baseUrl,
     api,
@@ -88,7 +95,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
           <Select
             aria-label="API kind"
             value={api}
-            items={piApiKinds.map((value) => ({ value, label: value }))}
+            items={providerApiKinds.map((value) => ({ value, label: value }))}
             onValueChange={setApi}
           />
           <label>
@@ -102,7 +109,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
           <Button
             disabled={!config.success || busy || disabled}
             onClick={() => {
-              if (config.success) void change({ action: "add", provider: config.data });
+              if (config.success) void change({ agent, action: "add", provider: config.data });
             }}
           >
             Add and sign in with API key
@@ -139,7 +146,7 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
               <p>Sign out of {selected?.id} and remove its models from Pi?</p>
               <Button
                 onClick={() => {
-                  if (selected) void change({ action: "remove", id: selected.id });
+                  if (selected) void change({ agent, action: "remove", id: selected.id });
                 }}
               >
                 Sign out and remove
@@ -154,26 +161,28 @@ export function PiProviders({ setups, disabled, choose, added }: Props) {
               </Button>
             </>
           ) : (
-            <div className="flex gap-2">
-              <Button
-                onClick={() => {
-                  pick();
-                  setAdding(true);
-                }}
-              >
-                Add a provider
-              </Button>
-              {selected?.removable && (
+            canAdd && (
+              <div className="flex gap-2">
                 <Button
                   onClick={() => {
-                    setConfirm(true);
-                    choose("", false);
+                    pick();
+                    setAdding(true);
                   }}
                 >
-                  Remove provider
+                  Add a provider
                 </Button>
-              )}
-            </div>
+                {selected?.removable && (
+                  <Button
+                    onClick={() => {
+                      setConfirm(true);
+                      choose("", false);
+                    }}
+                  >
+                    Remove provider
+                  </Button>
+                )}
+              </div>
+            )
           )}
         </>
       )}

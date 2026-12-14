@@ -1,4 +1,3 @@
-import { piProviders } from "./pi-providers.ts";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { spawn } from "node-pty";
@@ -81,24 +80,30 @@ export class AgentSetups {
     };
   }
 
-  #managing = false;
-  async providers(params: ParsedParams<"agents.piProviders">) {
-    const { sessions, environments, home, dataDir, checks } = this.#options;
+  #managing = new Set<string>();
+  async providers(params: ParsedParams<"agents.setupProviders">) {
+    const { sessions, environments, home, dataDir, checks, models } = this.#options;
+    const { agent, action } = params;
+    const signIn = sessions.adapter(agent).setup?.signIn;
+    const providers = signIn?.providers;
+    if (!providers || (!providers.canAdd && action !== "list")) throw unsupported("signIn");
     const env = setupEnvironment(await environments.get(), home);
-    const program = sessions.adapter("pi").setup?.signIn?.program(env);
+    const program = signIn.program(env);
     if (!program) throw unsupported("signIn");
-    if (this.#managing || [...this.#active.values()].some((item) => item.run.agent === "pi"))
-      throw busy("Pi setup is busy.");
-    this.#managing = true;
+    if (
+      this.#managing.has(agent) ||
+      [...this.#active.values()].some((item) => item.run.agent === agent)
+    )
+      throw busy("This agent is being set up.");
+    this.#managing.add(agent);
     try {
-      const result = await piProviders(params, program, env, dataDir);
-      if (params.action !== "list") {
-        checks.forget("pi");
-        this.#options.models.forget("pi");
-      }
-      return result;
+      return await providers.manage(params, program, env, dataDir);
     } finally {
-      this.#managing = false;
+      this.#managing.delete(agent);
+      if (action !== "list") {
+        checks.forget(agent);
+        models.forget(agent);
+      }
     }
   }
 
@@ -125,7 +130,7 @@ export class AgentSetups {
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
-    if (agent === "pi" && this.#managing) throw busy("Pi setup is busy.");
+    if (this.#managing.has(agent)) throw busy("This agent is being set up.");
     if (others.some(({ run }) => run.agent === agent))
       throw busy(setupMessage(adapter.name, "", " is already being set up."));
     if (install && others.some(({ run }) => run.action === "install"))
@@ -267,9 +272,13 @@ export class AgentSetups {
     const { checks, log, clock } = this.#options;
     const { adapter, run } = active;
     active.group = undefined;
+    if (active.muted && !active.outcome && exitCode !== 0)
+      active.output?.push(
+        "\nAPI key sign-in failed. Check the provider and key, then try signing in again.\n",
+      );
     active.output?.end();
     checks.forget(adapter.id);
-    if (adapter.id === "pi") this.#options.models.forget(adapter.id);
+    if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
     const check = await checks.get(adapter);
     if (this.#closed) return;
     const summary: SetupRun = {

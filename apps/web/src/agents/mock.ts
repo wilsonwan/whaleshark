@@ -53,7 +53,7 @@ export function mockSetup(agents: Agent[]): SetupSource {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    piProviders: async () => failed("Pi is unavailable."),
+    setupProviders: async () => failed("Provider setup is unavailable."),
     setupRuns: async (receive) => {
       const cutoff = Date.now() - 10 * 60_000;
       const runs = [...active.values(), ...ended.filter((run) => run.ended! > cutoff)];

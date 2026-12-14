@@ -1,3 +1,4 @@
+import { piProviders } from "./agent-setup/pi-providers.ts";
 import { piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
@@ -25,6 +26,7 @@ export function piAdapter(
       },
       signIn: {
         program: locate,
+        providers: { canAdd: true, manage: piProviders },
         apiKeyArgs: ["auth", "login", "{provider}", "--api-key"],
         args: ["auth", "login", "{provider}", "--no-browser"],
       },
@@ -56,7 +58,18 @@ export function piAdapter(
       if (!program) throw new Error("Pi is not installed.");
       return listPiModels(program, options, clock);
     },
-    check: (options) => checkPi(locate(options.env), options, clock),
+    async check(options) {
+      const program = locate(options.env);
+      const checked = await checkPi(program, options, clock);
+      if (!program || checked.state !== "signed-out") return checked;
+      try {
+        const models = await listPiModels(program, options, clock);
+        if (models.length) return { state: "ready", version: checked.version };
+      } catch {
+        return checked;
+      }
+      return checked;
+    },
     async open(open) {
       const checked = await piVersion(locate(open.env), open.env, clock);
       if (checked.state !== "ready") throw new Error(checked.message);

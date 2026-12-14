@@ -51,16 +51,16 @@ export const setupLineSchema = boundedText(4096).refine(
 const setupKey = z.enum(["enter", "up", "down"]);
 export type SetupKey = z.output<typeof setupKey>;
 
-export const piProviderId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
-export const piApiKinds = [
+export const setupProviderId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
+export const providerApiKinds = [
   "openai-completions",
   "openai-responses",
   "anthropic-messages",
   "google-generative-ai",
 ] as const;
-export const piProviderConfig = z
+export const setupProviderConfig = z
   .strictObject({
-    id: piProviderId,
+    id: setupProviderId,
     baseUrl: z
       .string()
       .max(2048)
@@ -70,7 +70,7 @@ export const piProviderConfig = z
         const url = new URL(value);
         return !url.username && !url.password && !url.search && !url.hash;
       }),
-    api: z.enum(piApiKinds),
+    api: z.enum(providerApiKinds),
     models: z
       .array(
         z
@@ -86,10 +86,10 @@ export const piProviderConfig = z
   .refine(({ id, models }) =>
     models.every((model) => modelIdSchema.safeParse(id + "/" + model).success),
   );
-export const piProviderList = z
+export const setupProviderList = z
   .array(
     z.object({
-      id: piProviderId,
+      id: setupProviderId,
       account: z.boolean(),
       apiKey: z.boolean(),
       removable: z.boolean(),
@@ -97,13 +97,17 @@ export const piProviderList = z
   )
   .max(512);
 export const setupMethods = {
-  "agents.piProviders": {
+  "agents.setupProviders": {
     params: z.discriminatedUnion("action", [
-      z.strictObject({ action: z.literal("list") }),
-      z.strictObject({ action: z.literal("add"), provider: piProviderConfig }),
-      z.strictObject({ action: z.literal("remove"), id: piProviderId }),
+      z.strictObject({ agent: agentIdSchema, action: z.literal("list") }),
+      z.strictObject({
+        agent: agentIdSchema,
+        action: z.literal("add"),
+        provider: setupProviderConfig,
+      }),
+      z.strictObject({ agent: agentIdSchema, action: z.literal("remove"), id: setupProviderId }),
     ]),
-    result: z.object({ providers: piProviderList }),
+    result: z.object({ providers: setupProviderList }),
   },
   "agents.setupStart": {
     params: z.object({

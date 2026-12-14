@@ -765,7 +765,12 @@ const piAgent = {
   name: "Pi",
   setup: {
     install: null,
-    signIn: { provider: true, command: "pi auth login <provider> --no-browser", docs: null },
+    signIn: {
+      providerMethods: { canAdd: true, apiKeyCommand: "pi auth login <provider> --api-key" },
+      provider: true,
+      command: "pi auth login <provider> --no-browser",
+      docs: null,
+    },
   },
 };
 const studio = { id: "studio", account: false, apiKey: true, removable: true };
@@ -775,7 +780,7 @@ async function piDialog() {
   await page.user.click(button("Sign in"));
   await act(async () =>
     page.fake.replyTo(
-      "agents.piProviders",
+      "agents.setupProviders",
       result({ providers: [studio, { ...studio, id: "first", account: true, removable: false }] }),
     ),
   );
@@ -817,6 +822,7 @@ test("adding a Pi provider starts key login immediately", async () => {
   await user.type(screen.getByLabelText(/Model IDs/), "a, b");
   await user.click(button("Add and sign in with API key"));
   expect(fake.requests[0]?.params).toEqual({
+    agent: "pi",
     action: "add",
     provider: {
       id: "local",
@@ -826,7 +832,7 @@ test("adding a Pi provider starts key login immediately", async () => {
     },
   });
   await act(async () =>
-    fake.replyTo("agents.piProviders", result({ providers: [{ ...studio, id: "local" }] })),
+    fake.replyTo("agents.setupProviders", result({ providers: [{ ...studio, id: "local" }] })),
   );
   expect(fake.requests[0]?.params).toEqual({
     agent: "pi",
@@ -843,8 +849,32 @@ test("removal requires confirmation and clears the selected Pi provider", async 
   await user.click(button("Remove provider"));
   expect(button("Start").disabled).toBe(true);
   await user.click(button("Sign out and remove"));
-  expect(fake.requests[0]?.params).toEqual({ action: "remove", id: "studio" });
-  await act(async () => fake.replyTo("agents.piProviders", result({ providers: [] })));
+  expect(fake.requests[0]?.params).toEqual({ agent: "pi", action: "remove", id: "studio" });
+  await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [] })));
   expect(screen.queryByText("Remove provider")).toBeNull();
   expect(button("Start").disabled).toBe(true);
+});
+
+test("an adapter can offer a provider picker without provider management", async () => {
+  const { user, fake } = await pageWith({
+    ...target,
+    setup: {
+      install: null,
+      signIn: {
+        command: "example login <provider>",
+        provider: true,
+        docs: null,
+        providerMethods: { canAdd: false, apiKeyCommand: "example key <provider>" },
+      },
+    },
+  });
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await user.click(button("Sign in"));
+  expect(fake.requests[0]?.params).toEqual({ agent: target.id, action: "list" });
+  await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [studio] })));
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "studio" }));
+  expect(document.querySelector("pre")?.textContent).toBe("example key studio");
+  expect(screen.queryByText("Add a provider")).toBeNull();
+  expect(screen.queryByText("Remove provider")).toBeNull();
 });

@@ -279,7 +279,7 @@ export function routed(
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
     retryConnection: (machine) => part(machine)?.source.retryConnection(),
-    piProviders: (machine, params) => call(machine, (s) => s.piProviders(params)),
+    setupProviders: (machine, params) => call(machine, (s) => s.setupProviders(params)),
     setupStart: (machine, params) => call(machine, (s) => s.setupStart(params)),
     setupStop: (machine, params) => call(machine, (s) => s.setupStop(params)),
     setupInput: (machine, params) => call(machine, (s) => s.setupInput(params)),
@@ -328,7 +328,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
     retryConnection: () => source.retryConnection(machine),
-    piProviders: (params) => source.piProviders(machine, params),
+    setupProviders: (params) => source.setupProviders(machine, params),
     setupStart: (params) => source.setupStart(machine, params),
     setupStop: (params) => source.setupStop(machine, params),
     setupInput: (params) => source.setupInput(machine, params),

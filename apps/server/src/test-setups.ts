@@ -253,7 +253,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "mcp.signInCancel": noSettings,
     "mcp.signOut": noSettings,
     "agents.list": noAgents,
-    "agents.piProviders": noAgents,
+    "agents.setupProviders": noAgents,
     "agents.setupStart": noAgents,
     "agents.setupInput": noAgents,
     "agents.setupStop": noAgents,
