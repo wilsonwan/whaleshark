@@ -22,7 +22,7 @@ import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { finishWork } from "./server.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
-import { holdLoad, loadGate } from "./test-load.ts";
+import { payloadBytes, startCountingPayload, wrotePayload } from "./test-load.ts";
 import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
@@ -863,20 +863,11 @@ describe("scaledClock and default real-time clock seams", () => {
   });
 });
 
-test("a load gate holds every producer until released", async () => {
-  const home = tempFolder("ws-load-");
-  const gate = await loadGate(home, 2);
-  onTestFinished(gate.release);
-  let completed = 0;
-  const writers = [holdLoad(home), holdLoad(home)].map(async (writer) => {
-    await writer;
-    completed++;
-  });
-  await gate.held;
-  expect(gate.waiting).toBe(2);
-  expect(completed).toBe(0);
-  gate.release();
-  await Promise.all(writers);
-  expect(completed).toBe(2);
-  await holdLoad(home);
+test("flood progress totals the payloads written by all producers", () => {
+  const home = tempFolder("ws-progress-");
+  startCountingPayload(home);
+  expect(payloadBytes(home)).toBe(0);
+  wrotePayload(16384, home);
+  wrotePayload(65536, home);
+  expect(payloadBytes(home)).toBe(81920);
 });

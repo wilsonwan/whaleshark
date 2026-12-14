@@ -803,13 +803,13 @@ describe("a turn", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
-    const ping = await pingDuringLoad(other);
+    const ping = pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
-    await ping();
     do {
-      expect(await other.client.call("ping", {})).toEqual({});
+      await ping();
       peak = Math.max(peak, residentBytes(pid));
     } while (states(client, session, from).at(-1) !== "done");
+    expect(await ping()).toBe(floodBytes);
     expect(peak - before).toBeLessThan(floodMemoryBound);
     const items = known(await timeline(client, session));
     checkOrder(items);

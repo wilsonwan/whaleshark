@@ -1,5 +1,5 @@
-import { loadGate } from "./test-load.ts";
-import { mkdirSync, realpathSync } from "node:fs";
+import { payloadBytes, startCountingPayload } from "./test-load.ts";
+import { statSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -13,7 +13,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, expect, onTestFinished } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, expect } from "vite-plus/test";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -403,16 +403,38 @@ export async function waitForUpdate<T>(
   }
 }
 
-export async function pingDuringLoad(client: ProtocolClient, count = 1, directory = home) {
-  const gate = await loadGate(directory, count);
-  onTestFinished(gate.release);
+function measurePings(
+  client: ProtocolClient,
+  progress: () => number,
+  limit: number,
+  description: string,
+) {
+  let previous = 0;
   return async () => {
-    try {
-      await gate.held;
-      expect(await client.client.call("ping")).toEqual({});
-      expect(gate.waiting).toBe(count);
-    } finally {
-      gate.release();
-    }
+    expect(await client.client.call("ping")).toEqual({});
+    const current = progress();
+    expect(current - previous, description).toBeLessThanOrEqual(limit);
+    previous = current;
+    return current;
   };
+}
+
+export function pingDuringLoad(client: ProtocolClient, directory = home, limit = 4 * 1024 * 1024) {
+  startCountingPayload(directory);
+  return measurePings(
+    client,
+    () => payloadBytes(directory),
+    limit,
+    "payload bytes written between ping replies",
+  );
+}
+
+export function pingDuringReads(client: ProtocolClient, directory = home) {
+  const finished = join(directory, "finished");
+  return measurePings(
+    client,
+    () => statSync(finished, { throwIfNoEntry: false })?.size ?? 0,
+    24,
+    "completed reads between ping replies",
+  );
 }

@@ -528,10 +528,9 @@ async function floodUntil(
   done: () => boolean,
   sample?: () => void,
 ): Promise<void> {
-  const ping = await pingDuringLoad(reader, sessions.length, home);
+  const ping = pingDuringLoad(await connect(), home, sessions.length === 20 ? 16 * mib : 8 * mib);
   const turns = new Map<string, number>();
   while (!done()) {
-    const first = turns.size === 0;
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {
@@ -540,11 +539,12 @@ async function floodUntil(
       }
       turns.set(session, reader.events.length);
       await reader.client.call("sessions.send", { session, text: "flood" });
+      await ping();
     }
-    if (first) await ping();
-    else expect(await reader.client.call("ping")).toEqual({});
+    await ping();
     sample?.();
   }
+  expect(await ping()).toBeGreaterThan(0);
 }
 
 function closedLines(server: ServerProcess): string[] {

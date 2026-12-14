@@ -1,4 +1,4 @@
-import { holdLoad } from "./test-load.ts";
+import { wrotePayload } from "./test-load.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isObject } from "./acp-updates.ts";
@@ -1854,7 +1854,7 @@ export const standInScripts: Record<string, StandInScript> = {
     const piece = "y".repeat(floodPieceChars);
     for (let written = 0; written < floodBytes; written += piece.length) {
       await player.update(chunk("agent_message_chunk", piece, "message_1"));
-      if (written === 0) await holdLoad();
+      wrotePayload(piece.length);
     }
     const output = floodOutput();
     await runTool(

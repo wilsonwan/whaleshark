@@ -1,10 +1,7 @@
-import { holdLoad } from "./test-load.ts";
-import { systemFiles } from "./files-system.ts";
-import { systemFolderReader } from "./folders.ts";
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { scaledClock, TestClock } from "./test-sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -801,21 +798,21 @@ function grokClockSetup(): ServerSetup {
 }
 
 export const testSetups: Record<string, ServerSetup> = {
-  "held-reads": {
+  "count-reads": {
     migrations,
     hostName: systemHostName,
     handlers: (parts) => {
-      const open = systemFiles.open.bind(systemFiles);
-      systemFiles.open = async (path) => {
-        await holdLoad();
-        return open(path);
+      const handlers = realHandlers(parts);
+      const finished = <T>(value: T) => {
+        appendFileSync(join(parts.home, "finished"), ".");
+        return value;
       };
-      const entries = systemFolderReader.entries.bind(systemFolderReader);
-      systemFolderReader.entries = async function* (path) {
-        await holdLoad();
-        yield* entries(path);
+      return {
+        ...handlers,
+        "folders.list": async (params, call) =>
+          finished(await handlers["folders.list"](params, call)),
+        "files.read": async (params, call) => finished(await handlers["files.read"](params, call)),
       };
-      return realHandlers(parts);
     },
   },
   "worktree-cleanup": {

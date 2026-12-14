@@ -1,4 +1,4 @@
-import { holdLoad } from "../apps/server/src/test-load.ts";
+import { wrotePayload } from "../apps/server/src/test-load.ts";
 import { testTitle } from "../apps/server/src/test-title.ts";
 import { digest, loadExtension, playTools } from "./pi-stand-in-tools.ts";
 import { fstatSync, closeSync } from "node:fs";
@@ -210,7 +210,7 @@ async function play(script: string, args: string[], history: number) {
       for (let i = 0; i < 1024; i++) {
         if (!update("text_delta", { delta: "a".repeat(65536) }))
           await once(process.stdout, "drain");
-        if (i === 0) await holdLoad();
+        wrotePayload(65536);
       }
       tool("bash", { command: "print" }, "x".repeat(2 * 1024 * 1024) + "end");
       tool(

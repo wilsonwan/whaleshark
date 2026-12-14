@@ -469,13 +469,14 @@ test("64 MiB streams under a 96 MiB heap limit while another client can ping", a
   const session = await startSession(client, "pi");
   const pid = server.child.pid!;
   const baseline = residentBytes(pid);
-  const ping = await pingDuringLoad(other);
+  const from = client.events.length;
+  const ping = pingDuringLoad(other);
   await client.client.call("sessions.send", { session, text: "flood" });
-  await ping();
-  await waitForAgentItem(client, session);
-  expect(states(client, session).at(-1)).toBe("working");
-  expect(await other.client.call("ping", {})).toEqual({});
-  await waitForState(client, session, "done", 0, 60000);
+  do {
+    await ping();
+  } while (!states(client, session, from).includes("done"));
+  expect(await ping()).toBe(64 * 1024 * 1024);
+  expect(states(client, session, from)).toContain("working");
   expect(residentBytes(pid) - baseline).toBeLessThan(256 * 1024 * 1024);
   const items = known(await timeline(client, session));
   let bytes = 0;

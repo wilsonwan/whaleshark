@@ -1,41 +1,21 @@
-import { once } from "node:events";
-import { existsSync } from "node:fs";
-import { connect, createServer, type Socket } from "node:net";
+import { appendFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const gatePath = (home: string) => join(home, "load.sock");
+// One byte per 16 KiB delta lets concurrent writers share an append-only count without overwriting one another.
+const unit = 16 * 1024;
+const progress = (home: string) => join(home, "flood-progress");
 
-export async function holdLoad(home = homedir()): Promise<void> {
-  const path = gatePath(home);
-  if (!existsSync(path)) return;
-  const socket = connect(path);
-  socket.resume();
-  await once(socket, "end");
+export function startCountingPayload(home: string) {
+  writeFileSync(progress(home), "", { flag: "wx" });
 }
 
-export async function loadGate(home: string, count = 1) {
-  const sockets: Socket[] = [];
-  let ready!: () => void;
-  const held = new Promise<void>((resolve) => {
-    ready = resolve;
-  });
-  const server = createServer((socket) => {
-    sockets.push(socket);
-    if (sockets.length === count) ready();
-  });
-  server.listen(gatePath(home));
-  await once(server, "listening");
-  function release() {
-    if (!server.listening) return;
-    server.close();
-    for (const socket of sockets) socket.end();
-  }
-  return {
-    held,
-    release,
-    get waiting() {
-      return sockets.filter((socket) => !socket.destroyed).length;
-    },
-  };
+export function wrotePayload(bytes: number, home = homedir()) {
+  if (!existsSync(progress(home))) return;
+  if (bytes % unit !== 0) throw new Error("Expected whole 16 KiB units");
+  appendFileSync(progress(home), Buffer.alloc(bytes / unit));
+}
+
+export function payloadBytes(home: string) {
+  return statSync(progress(home)).size * unit;
 }

@@ -1,4 +1,4 @@
-import { holdLoad } from "./test-load.ts";
+import { wrotePayload } from "./test-load.ts";
 import type { ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
 
@@ -88,6 +88,7 @@ export class OpenCodeScripts {
           ...part,
           delta: text.slice(start, start + 64 * 1024),
         });
+        if (this.script === "flood") wrotePayload(64 * 1024);
       }
     }
     await this.#send(`session.${type}.ended`, { ...part, text });
@@ -593,8 +594,10 @@ export class OpenCodeScripts {
         await this.#text("Still here");
         break;
       case "flood":
-        await this.#text("x".repeat(9 * 1024 * 1024));
-        await holdLoad();
+        for (let index = 0; index < 7; index++) {
+          if (index) await this.#step();
+          await this.#text("x".repeat(9 * 1024 * 1024));
+        }
         await this.#tool("shell", command, "y".repeat(9 * 1024 * 1024) + "end");
         break;
       case "loop":

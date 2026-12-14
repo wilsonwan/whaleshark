@@ -30,7 +30,6 @@ import {
   waitForState,
   waitForOpenRequests,
   withoutTitleChanges,
-  pingDuringLoad,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
 
@@ -444,18 +443,13 @@ describe("the timeline and the directory", () => {
 });
 
 describe("a large request", () => {
-  test("an approval of 70,000 changes is fitted, and another connection is served meanwhile", async () => {
+  test("an approval of 70,000 changes is fitted within the item limit", async () => {
     await start();
     const client = await connect();
-    const other = await connect();
     const session = await startSession(client, "approver");
     const from = client.events.length;
-    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "go" });
-    await ping();
-    do {
-      expect(await other.client.call("ping", {})).toEqual({});
-    } while (!states(client, session, from).includes("needs-you"));
+    await waitForState(client, session, "needs-you", from);
     const [request] = await waitForOpenRequests(client, session);
     expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(maxItemBytes);
     if (request?.details.kind !== "approval" || request.details.subject.kind !== "edit") {

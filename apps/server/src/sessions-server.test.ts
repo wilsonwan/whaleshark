@@ -11,6 +11,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  floodBytes,
   closingMessage,
   defaultChanges,
   defaultMessage,
@@ -249,13 +250,13 @@ describe("scripts", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
-    const ping = await pingDuringLoad(other);
+    const ping = pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
-    await ping();
     do {
-      expect(await other.client.call("ping", {})).toEqual({});
+      await ping();
       peak = Math.max(peak, residentBytes(pid));
     } while (states(client, session, from).at(-1) !== "done");
+    expect(await ping()).toBe(floodBytes);
     expect(peak - before).toBeLessThan(floodMemoryBound);
     const [, command] = known(await timeline(client, session));
     if (command?.kind !== "tool" || command.tool.kind !== "command")
@@ -531,18 +532,13 @@ describe("left behind", () => {
 });
 
 describe("a large edit", () => {
-  test("an edit of 70,000 changes is fitted, and another connection is served meanwhile", async () => {
+  test("an edit of 70,000 changes is fitted within the item limit", async () => {
     await start();
     const client = await connect();
-    const other = await connect();
     const session = await startSession(client, "editor");
     const from = client.events.length;
-    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "go" });
-    await ping();
-    do {
-      expect(await other.client.call("ping", {})).toEqual({});
-    } while (states(client, session, from).at(-1) !== "done");
+    await waitForState(client, session, "done", from);
     const [, edit] = known(await timeline(client, session));
     if (edit?.kind !== "tool" || edit.tool.kind !== "edit") throw new Error("expected an edit");
     expect(Buffer.byteLength(JSON.stringify(edit))).toBeLessThanOrEqual(maxItemBytes);

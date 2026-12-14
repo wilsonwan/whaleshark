@@ -1,4 +1,4 @@
-import { holdLoad } from "./test-load.ts";
+import { wrotePayload } from "./test-load.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -498,7 +498,7 @@ async function playFlood(player: StandInPlayer, text: string): Promise<void> {
     await item(player, "started", agentMessage(id, ""));
     for (let written = 0; written < perMessage; written += piece.length) {
       await agentDelta(player, id, piece);
-      if (message === 0 && written === 0) await holdLoad();
+      wrotePayload(piece.length);
     }
     await item(player, "completed", agentMessage(id, "y".repeat(perMessage)));
   }
