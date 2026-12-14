@@ -253,7 +253,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           <span className="min-w-0 flex-1 truncate">Search</span>
           <KeyHint>{palette.shortcut}</KeyHint>
         </Button>
-        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
         <IconButton
           label="Add project"
           icon={<FolderPlus />}
@@ -275,7 +274,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </Button>
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
-      <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
+      <div className="flex h-11.5 shrink-0 items-center gap-1 px-2">
         <IconButton
           label="Settings"
           icon={<Settings />}

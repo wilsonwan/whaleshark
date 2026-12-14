@@ -570,7 +570,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       </ScrollArea>
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {drawers.length > 0 ? (
-        <div className="flex shrink-0 flex-col border-t border-line px-2 py-1.5">
+        <div className="flex shrink-0 flex-col px-2 py-1.5">
           {drawers.map((drawer) =>
             drawer === "archived" ? (
               <DrawerPart
