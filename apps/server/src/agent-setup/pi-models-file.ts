@@ -158,15 +158,22 @@ export function readFile(path: string) {
       rmSync(temp, { force: true });
     }
   }
-  return { value, text, exists: !!original, stamp: original?.stamp, unchanged, replace };
+  return {
+    value,
+    text,
+    scopes: inspect(text),
+    exists: !!original,
+    stamp: original?.stamp,
+    unchanged,
+    replace,
+  };
 }
 
 export function modelsFile(path: string) {
   const file = readFile(path);
-  const { text, value } = file;
+  const { text, value, scopes } = file;
   const providers = "providers" in value ? value.providers : {};
   if (!fields(providers)) invalid("Expected a providers object in Pi’s models.json.");
-  const scopes = inspect(text);
   return {
     ...file,
     providers,

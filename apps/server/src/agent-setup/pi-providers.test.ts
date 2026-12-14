@@ -261,3 +261,44 @@ test("reordering an added provider's fields and reformatting preserves entry own
   await remove();
   expect(existsSync(path)).toBe(true);
 });
+
+test.each(["{}", '{"providers":{}}'])(
+  "damaged ownership cannot claim an existing models file starting with %s",
+  async (initial) => {
+    writeFileSync(path, initial);
+    await add();
+    const saved = readFileSync(path, "utf8");
+    const file = join(data, "pi-providers.json");
+    const original = readFileSync(file, "utf8");
+    const created = initial === "{}" ? '"created":"providers",' : "";
+    const change = (fields: string) => original.replace(/"entries":/, fields + '"entries":');
+    const base = original.replace(created, "");
+    const tampered = base.replace('"entries":', '"created":"file","entries":');
+    for (const damaged of [
+      tampered,
+      base.replace('"entries":', '"created":"providers","created":"file","entries":'),
+      base.replace('"entries":', '"crea\\u0074ed":"file","created":"providers","entries":'),
+      base.replace('"entries":', '"created":"other","entries":'),
+      change('"unknown":true,'),
+      original.replace('"stamp":', '"stamp":null,"stamp":'),
+      original.replace(/"entries":\[[^\]]+\]/, '"entries":[]'),
+      original.replace(/"mode":\d+/, '"mode":"wrong"'),
+      original.replace(/"hash":"[^"]+"/, '"hash":"' + "0".repeat(64) + '"'),
+      original.replace(/"stamp":\{[^}]+\}/, '"stamp":{}'),
+      original.replace(/"entries":\[[^\]]+\]/, '"entries":{}'),
+      original.slice(0, -1),
+      "[]",
+      "null",
+    ]) {
+      writeFileSync(file, damaged);
+      expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(false);
+      await expect(remove()).rejects.toThrow();
+      expect(existsSync(join(home, "logout"))).toBe(false);
+      expect(readFileSync(path, "utf8")).toBe(saved);
+      expect(readFileSync(file, "utf8")).toBe(damaged);
+    }
+    writeFileSync(file, original);
+    await remove();
+    expect(readFileSync(path, "utf8")).toBe(initial);
+  },
+);

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { errorCode, setupProviderList, type ParsedParams } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { modelsFile, readFile } from "./pi-models-file.ts";
@@ -43,6 +44,62 @@ function entryDigest(value: unknown) {
   return digest({ baseUrl, api, models, ...other });
 }
 
+const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const ownershipSchema = z.strictObject({
+  stamp: z.strictObject({
+    identity: z.string().regex(/^\d+:\d+:-?\d+$/),
+    hash: hashSchema,
+    mode: z.int().min(0).max(0o777),
+  }),
+  created: z.enum(["file", "providers"]).optional(),
+  entries: z.array(hashSchema).min(1),
+  checksum: hashSchema,
+});
+type RecordData = Omit<z.output<typeof ownershipSchema>, "checksum">;
+
+function checksum(
+  origin: string,
+  { stamp, created, entries }: RecordData,
+  owned: Record<string, unknown>,
+) {
+  return digest([
+    origin,
+    stamp.identity,
+    stamp.hash,
+    stamp.mode,
+    created ?? null,
+    entries.map((id) => [id, owned[id]]),
+  ]);
+}
+
+function readOwnership(path: string) {
+  try {
+    const file = readFile(path);
+    const records = new Map<string, RecordData>();
+    const referenced = new Set<string>();
+    for (const [id, value] of Object.entries(file.value)) {
+      if (!hashSchema.safeParse(id).success) return;
+      if (typeof value === "string") {
+        if (!hashSchema.safeParse(value).success) return;
+        continue;
+      }
+      const parsed = ownershipSchema.safeParse(value);
+      if (!parsed.success) return;
+      const record = parsed.data;
+      for (const entry of record.entries) {
+        if (referenced.has(entry) || typeof file.value[entry] !== "string") return;
+        referenced.add(entry);
+      }
+      if (record.checksum !== checksum(id, record, file.value)) return;
+      records.set(id, record);
+    }
+    if (referenced.size + records.size !== Object.keys(file.value).length) return;
+    return { ...file, records };
+  } catch {
+    return;
+  }
+}
+
 export async function piProviders(
   params: Request,
   program: PiProgram,
@@ -72,41 +129,46 @@ export async function piProviders(
     const rows = setupProviderList.parse(JSON.parse(stdout));
     file.unchanged();
     const { providers } = file;
-    const ownership = readFile(ownedPath);
+    const ownership = readOwnership(ownedPath);
+    if (!ownership) {
+      if (params.action !== "list")
+        throw refusal("Cannot verify provider ownership. Check Whaleshark’s Pi provider records.");
+      return {
+        providers: rows
+          .filter((row) => row.account || row.apiKey)
+          .map((row) => ({ ...row, removable: false })),
+      };
+    }
     const owned = { ...ownership.value };
     const origin = digest(path);
-    const previous = owned[origin];
+    const previous = ownership.records.get(origin);
     const key = (id: string) => digest([path, id]);
-    const ours = (id: string) =>
-      Object.hasOwn(providers, id) &&
-      typeof owned[key(id)] === "string" &&
-      owned[key(id)] === entryDigest(providers[id]);
     const present = new Set(Object.keys(providers).map(key));
     const entries = new Set<string>();
-    if (fields(previous) && Array.isArray(previous.entries)) {
-      for (const hash of previous.entries) {
-        if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) continue;
-        if (present.has(hash)) entries.add(hash);
-        else delete owned[hash];
-      }
+    for (const hash of previous?.entries ?? []) {
+      if (present.has(hash)) entries.add(hash);
+      else delete owned[hash];
     }
+    const ours = (id: string) =>
+      entries.has(key(id)) && owned[key(id)] === entryDigest(providers[id]);
     let created: "file" | "providers" | undefined;
     if (
       file.stamp &&
-      fields(previous) &&
-      fields(previous.stamp) &&
+      previous &&
       previous.stamp.identity === file.stamp.identity &&
-      (previous.created === "file" || previous.created === "providers")
+      previous.created
     ) {
       if (previous.stamp.hash === file.stamp.hash) created = previous.created;
       else if (entries.size && Object.keys(providers).every(ours)) created = "providers";
     }
-    function save(stamp: typeof file.stamp) {
-      if (entries.size) owned[origin] = { stamp, created, entries: [...entries] };
-      else delete owned[origin];
+    const save = (stamp: typeof file.stamp) => {
+      if (entries.size && stamp) {
+        const record = { stamp, created, entries: [...entries] };
+        owned[origin] = { ...record, checksum: checksum(origin, record, owned) };
+      } else delete owned[origin];
       const json = JSON.stringify(owned);
       if (json !== ownership.text) ownership.replace(json);
-    }
+    };
     function cleanup(stamp: typeof file.stamp) {
       try {
         save(stamp);
