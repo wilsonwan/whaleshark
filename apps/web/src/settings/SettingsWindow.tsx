@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
@@ -93,35 +94,7 @@ export function SettingsWindow() {
       finalFocus={focusAfterClose}
       className="settings-layer flex-row overflow-hidden"
     >
-      <nav
-        aria-label="Settings pages"
-        className="flex w-[224px] shrink-0 flex-col gap-3.5 overflow-y-auto border-r border-line bg-surface px-2.5 py-4"
-      >
-        {settingsCategories
-          .filter((category) => category.pages.length > 0)
-          .map((category) => (
-            <div key={category.title} className="flex flex-col">
-              <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
-              <ul className="flex flex-col gap-0.5">
-                {category.pages.map((entry) => (
-                  <li key={entry.id}>
-                    <Button
-                      aria-current={entry.id === page.id ? "page" : undefined}
-                      onClick={() => showSettingsPage(entry.id)}
-                      className={cx(
-                        "flex h-7.5 w-full items-center rounded-md border border-transparent px-2.5",
-                        "text-left text-ui text-muted transition-colors select-none hover:text-primary",
-                        "aria-[current=page]:border-line aria-[current=page]:bg-active aria-[current=page]:text-primary",
-                      )}
-                    >
-                      <span className="min-w-0 truncate">{entry.title}</span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-      </nav>
+      <SettingsSidebar page={page.id} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-13 shrink-0 items-center gap-3 border-b border-line pr-2.5 pl-5.5">
           <DialogTitle className="min-w-0 flex-1 truncate text-title">{page.title}</DialogTitle>
@@ -137,3 +110,83 @@ export function SettingsWindow() {
     </DialogFrame>
   );
 }
+
+function SettingsSidebar({ page }: { page: SettingsPage }) {
+  const [query, setQuery] = useState("");
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  const categories = settingsCategories
+    .map((category) => ({
+      ...category,
+      pages: category.pages.filter((entry) => {
+        const text = [category.title, entry.title, searchTerms[entry.id]].join(" ").toLowerCase();
+        return terms.every((term) => text.includes(term));
+      }),
+    }))
+    .filter((category) => category.pages.length);
+  return (
+    <nav
+      aria-label="Settings pages"
+      className="flex w-[224px] shrink-0 flex-col gap-3.5 overflow-hidden border-r border-line bg-surface px-2.5 py-2.5"
+    >
+      <label className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-elevated px-2.5 text-small text-muted focus-within:border-accent-border">
+        <Search aria-hidden className="size-3.5 shrink-0" />
+        <input
+          type="search"
+          aria-label="Search settings"
+          placeholder="Search settings…"
+          className="min-w-0 flex-1 bg-transparent text-primary outline-none placeholder:text-muted"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape" && query) {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery("");
+            }
+            if (event.key === "Enter" && categories[0]?.pages[0])
+              showSettingsPage(categories[0].pages[0].id);
+          }}
+        />
+      </label>
+      <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto">
+        {!categories.length && (
+          <p role="status" className="px-2.5 text-small text-muted">
+            No matching settings
+          </p>
+        )}
+        {categories.map((category) => (
+          <div key={category.title} className="flex flex-col">
+            <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
+            <ul className="flex flex-col gap-0.5">
+              {category.pages.map((entry) => (
+                <li key={entry.id}>
+                  <Button
+                    aria-current={entry.id === page ? "page" : undefined}
+                    onClick={() => showSettingsPage(entry.id)}
+                    className={cx(
+                      "flex h-7.5 w-full items-center rounded-md border border-transparent px-2.5",
+                      "text-left text-ui text-muted transition-colors select-none hover:text-primary",
+                      "aria-[current=page]:border-line aria-[current=page]:bg-active aria-[current=page]:text-primary",
+                    )}
+                  >
+                    <span className="min-w-0 truncate">{entry.title}</span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+const searchTerms: Partial<Record<SettingsPage, string>> = {
+  general:
+    "appearance theme light dark security permissions session defaults worktrees fetch updates about",
+  shortcuts: "keyboard hotkeys",
+  connections: "machines local remote ssh",
+  dictation: "microphone speech",
+  "word-list": "vocabulary",
+};

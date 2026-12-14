@@ -19,6 +19,19 @@ function pageButton(name: string) {
 }
 
 describe("settings window", () => {
+  test("filters settings, opens the first match and clears search with Escape", async () => {
+    const { user } = renderApp();
+    await user.keyboard("{Control>},{/Control}");
+    const search = await screen.findByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "keyboard{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
+    await user.type(search, "zzz");
+    expect(screen.getByText("No matching settings")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(pageButton("Connections")).toBeTruthy();
+  });
+
   test("the Settings button opens it on General, and Escape closes it and returns focus", async () => {
     const { user } = renderApp();
     const settings = screen.getByRole("button", { name: "Settings" });
