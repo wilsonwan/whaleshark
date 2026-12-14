@@ -48,9 +48,11 @@ test("each production row and hook uses a literal HTTPS installer and reviewed l
     const commands = [
       "claude auth login",
       "codex login --device-auth",
-      null,
+      "agy login --no-browser",
       "pi auth login <provider> --no-browser",
       "opencode auth login <provider>",
+      "copilot login --device-code",
+      "grok login --device-auth",
     ];
     expect(agents.map((a) => a.id)).toEqual([
       "claudecode",
@@ -61,18 +63,13 @@ test("each production row and hook uses a literal HTTPS installer and reviewed l
       "copilot",
       "grok",
     ]);
-    expect(agents.find((a) => a.id === "copilot")?.setup).toBeUndefined();
-    expect(agents.find((a) => a.id === "grok")?.setup).toBeUndefined();
-    const withSetup = agents.filter((a) => a.id !== "copilot" && a.id !== "grok");
-    for (const adapter of withSetup) {
+    for (const adapter of agents) {
       expect(setupOffer(adapter.setup!, env).signIn).toBeNull();
       expect(adapter.setup?.install?.command).toMatch(/^curl /);
     }
-    for (const file of ["claude", "codex", "agy", "pi", "opencode"])
+    for (const file of ["claude", "codex", "agy", "pi", "opencode", "copilot", "grok"])
       writeFileSync(join(home, file), "#!/bin/bash\nexit 1", { mode: 0o700 });
-    expect(withSetup.map((a) => setupOffer(a.setup!, env).signIn?.command ?? null)).toEqual(
-      commands,
-    );
+    expect(agents.map((a) => setupOffer(a.setup!, env).signIn?.command)).toEqual(commands);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -218,7 +215,15 @@ test("each installer and its documentation match the vendor page", () => {
     ],
     ["pi", "curl -fsSL https://pi.dev/install.sh | sh", "https://docs.pi.dev/latest/quickstart"],
     ["opencode", "curl -fsSL https://opencode.ai/v2/install | bash", "https://opencode.ai/docs"],
-    ["copilot", undefined, undefined],
-    ["grok", undefined, undefined],
+    [
+      "copilot",
+      "curl -fsSL https://gh.io/copilot-install | bash",
+      "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    ],
+    [
+      "grok",
+      "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+      "https://docs.x.ai/build/overview",
+    ],
   ]);
 });

@@ -168,6 +168,14 @@ class AgentSetupScreenTest : ShellFixture() {
         val line = fake.params("agents.setupInput").single()
         assertEquals(setupId(), line.getValue("run").jsonPrimitive.content)
         assertEquals("fixture", line.getValue("text").jsonPrimitive.content)
+        for (key in listOf("up", "down", "enter")) {
+            tag("setup-$key").performScrollTo().performClick()
+            testScheduler.runCurrent()
+            val params = fake.params("agents.setupInput").last()
+            assertEquals(setupId(), params.getValue("run").jsonPrimitive.content)
+            assertEquals(key, params.getValue("key").jsonPrimitive.content)
+            assertFalse("text" in params)
+        }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         awaitTag("setup-dismiss")
         assertEquals(

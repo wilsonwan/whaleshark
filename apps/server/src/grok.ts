@@ -54,6 +54,13 @@ export const grok: AcpHooks = {
     }));
   },
   name: "Grok Build",
+  setup: {
+    install: {
+      command: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+      docs: "https://docs.x.ai/build/overview",
+    },
+    signIn: { args: ["login", "--device-auth"] },
+  },
   program: { file: "grok" },
   minimumVersion: "grok",
   args: grokArgs("auto"),

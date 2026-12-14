@@ -981,7 +981,15 @@ const setupStart = {
   ],
   result: [{ run: setupRun }],
 };
-const setupInput = { params: [{ run: setupId, text: "yes" }], result: [{}] };
+const setupInput = {
+  params: [
+    { run: setupId, text: "yes" },
+    { run: setupId, key: "enter" },
+    { run: setupId, key: "up" },
+    { run: setupId, key: "down" },
+  ] as const,
+  result: [{}],
+};
 const setupStop = { params: [{ run: setupId }], result: [{}] };
 const setupRuns = {
   params: [{}],

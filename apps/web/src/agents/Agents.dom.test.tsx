@@ -226,6 +226,7 @@ test("provider preview, early private output, explicit link activation, one pend
   const field = screen.getByLabelText<HTMLInputElement>("Type into Future");
   await user.click(field);
   for (const invalid of [
+    "\x1b[A",
     "one\ntwo",
     "two\r",
     "three\u0085",
@@ -236,7 +237,19 @@ test("provider preview, early private output, explicit link activation, one pend
     await user.paste(invalid);
     expect(field.value).toBe("");
   }
-  await user.type(field, "test-line{Enter}");
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  await user.keyboard("{ArrowLeft}{ArrowRight}");
+  expect(fake.requests).toEqual([]);
+  for (const [press, key] of [
+    ["{ArrowUp}", "up"],
+    ["{ArrowDown}", "down"],
+    ["{Enter}", "enter"],
+  ] as const) {
+    await user.keyboard(press);
+    expect(fake.requests.map((r) => r.params)).toEqual([{ run: run.id, key }]);
+    await act(async () => fake.replyTo("agents.setupInput", result({})));
+  }
+  await user.type(field, "test-line{ArrowUp}{ArrowDown}{Enter}");
   expect(field.value).toBe("");
   await user.type(field, "next{Enter}");
   expect(button("Send").disabled).toBe(true);
