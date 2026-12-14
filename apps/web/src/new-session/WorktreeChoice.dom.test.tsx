@@ -1,3 +1,4 @@
+import { openSettings } from "../shell/overlays";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer/drafts";
@@ -28,19 +29,20 @@ function enabled() {
   bases.defaults.worktreeByDefault = true;
   return bases;
 }
-test("the project default, tab order, saved remote fetch choice and grouped bases", async () => {
+test("the project default, tab order and grouped bases", async () => {
   const bases = enabled();
   bases.default = { kind: "remote", remote: "elsewhere", branch: "old", fetch: false };
   bases.truncated = true;
   bases.omitted = 2;
   const source = setup(bases);
   const { user } = renderApp({ source });
-  await screen.findByPlaceholderText("Named from your message");
+  await screen.findByRole("combobox", { name: "Base" });
+  expect(screen.queryByRole("textbox", { name: "Branch" })).toBeNull();
   expect(checkbox().getAttribute("aria-checked")).toBe("true");
   expect(picker().textContent).toContain("elsewhere/old");
-  expect(checkbox("Fetch first").getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByRole("checkbox", { name: "Fetch first" })).toBeNull();
   picker("Project").focus();
-  for (const element of [checkbox(), picker(), checkbox("Fetch first"), branch()]) {
+  for (const element of [checkbox(), picker()]) {
     await user.tab();
     expect(document.activeElement).toBe(element);
   }
@@ -211,7 +213,6 @@ test.each([
   );
   const { user } = renderApp({ source });
   await user.type(message(), "test");
-  await user.click(checkbox("Fetch first"));
   await user.click(send());
   expect(screen.getByText("Creating the worktree…")).toBeTruthy();
   await act(async () => {
@@ -371,4 +372,23 @@ test("a branch reveals hidden characters while sending the original name", async
   expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
   await user.click(send());
   expect(start.mock.calls[0]?.[0].worktree?.branch).toBe(name);
+});
+
+test.each([true, false])("remote worktree fetch follows General settings (%s)", async (fetch) => {
+  const bases = enabled();
+  bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
+  const source = setup(bases);
+  const start = vi.spyOn(source, "startSession").mockResolvedValue({
+    outcome: "not-started",
+    failure: { code: "not_found", message: "No folder" },
+  });
+  const { user } = renderApp({ source });
+  await screen.findByRole("combobox", { name: "Base" });
+  act(() => openSettings("general"));
+  const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  if (!fetch) await user.click(toggle);
+  await user.keyboard("{Escape}");
+  await user.type(message(), "hello{Enter}");
+  expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { ...bases.default, fetch } });
 });

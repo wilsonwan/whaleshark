@@ -66,7 +66,12 @@ export class AgentModels {
    * Fails with `model_unavailable` unless the model is in the agent's list and the level, when
    * given, is one of the model's. A null model passes.
    */
-  async checkChoice(adapter: AgentAdapter, model: string | null, thinkingLevel: string | null) {
+  async checkChoice(
+    adapter: AgentAdapter,
+    model: string | null,
+    thinkingLevel: string | null,
+    fast = false,
+  ) {
     if (model === null) return;
     const offered = (await this.list(adapter)).find((listed) => listed.id === model);
     if (offered === undefined) {
@@ -75,6 +80,8 @@ export class AgentModels {
         `The agent ${quote(adapter.id, 64)} does not offer the model ${quote(model)}`,
       );
     }
+    if (fast && !offered.fast)
+      throw new MethodError(errorCode.modelUnavailable, "Fast mode is unavailable for this model");
     if (
       thinkingLevel !== null &&
       !offered.thinkingLevels.some((level) => level.id === thinkingLevel)

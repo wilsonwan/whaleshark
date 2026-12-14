@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import { chooseTerminalSource } from "../terminals/choose";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import type { TerminalSource } from "../terminals/source";
@@ -95,6 +95,7 @@ export function renderApp({
   files?: FilesSource;
   terminals?: TerminalSource;
 } = {}) {
+  if (workspace) onTestFinished(() => workspace.close());
   setWindowSize(width, height, false);
   resetOverlays();
   resetHistory();

@@ -810,7 +810,15 @@ class CodexSession implements AdapterSession {
       this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
     const access = threadAccess(this.#mode);
     const request = (config: Fields) => {
-      const settings = { ...access, ...(model && { model }), config };
+      const serviceTier = this.#open.fast && model ? this.#find(model)?.fastTier : undefined;
+      if (this.#open.fast && !serviceTier)
+        throw new CodexAnswerError("Fast mode is unavailable for this model");
+      const settings = {
+        ...access,
+        ...(model && { model }),
+        ...(serviceTier && { serviceTier }),
+        config,
+      };
       return reference === undefined
         ? this.#request("thread/start", settings)
         : this.#request("thread/resume", { threadId: reference, ...settings, excludeTurns: true });

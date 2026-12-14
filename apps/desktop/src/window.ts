@@ -1,7 +1,7 @@
 import type { BrowserWindowConstructorOptions, WebContents } from "electron";
 import { startupSwitch, type Startup } from "./server-channels";
 
-export const defaultSize = { width: 1440, height: 900 } as const;
+export const defaultSize = { width: 1920, height: 1080 } as const;
 export const minimumSize = { width: 720, height: 480 } as const;
 
 /**

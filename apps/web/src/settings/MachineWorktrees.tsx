@@ -1,3 +1,4 @@
+import { useFetchBeforeWorktree, setFetchBeforeWorktree } from "../worktrees/fetch-before-start";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
@@ -28,8 +29,20 @@ export function MachineWorktrees() {
   const opener = useRef<HTMLButtonElement>(null);
   const machine = useCleanupMachine(connection);
   const live = connected(connection);
+  const fetchBeforeWorktree = useFetchBeforeWorktree();
   return (
     <SettingsGroup title="Worktrees">
+      <SettingsRow
+        name="Fetch before creating a worktree"
+        description="Update the remote branch before starting a new session. Turn this off to use the last fetched commit."
+        control={(id) => (
+          <Switch
+            aria-labelledby={id}
+            checked={fetchBeforeWorktree}
+            onCheckedChange={setFetchBeforeWorktree}
+          />
+        )}
+      />
       <SettingsRow
         name="Worktree cleanup"
         description={

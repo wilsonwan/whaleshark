@@ -85,6 +85,14 @@ async function leaveAndReturn() {
 }
 
 describe("opening the New session view", () => {
+  test("shows Send once the empty composer has a message", async () => {
+    const { user } = start();
+    await listed();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    await user.type(field(), "Hello");
+    expect(send()).toBeTruthy();
+  });
+
   test("is what the app shows with no session open, with the start content and the composer", async () => {
     start();
     await listed();

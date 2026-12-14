@@ -111,6 +111,7 @@ export const agentModelSchema = z
     description: boundedText(maxModelDescriptionLength).nullable(),
     /** Whether the agent runs it when no model is chosen. */
     default: z.boolean(),
+    fast: z.boolean().optional(),
     thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
     defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
   })

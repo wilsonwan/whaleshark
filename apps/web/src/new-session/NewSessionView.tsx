@@ -1,7 +1,7 @@
-import { Fish, Folder, Mic } from "lucide-react";
+import { Cloud, Fish, Folder, Mic } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
-import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
+import { ComposerPicker } from "./ComposerPicker";
 import { Agents } from "../agents/Agents";
 import { MachineChoice } from "../machines/MachineChoice";
 import { ready } from "../sessions/merged-source";
@@ -17,7 +17,6 @@ import { clearNewSessionAttachments, readyFiles, useDraft, type Draft } from "..
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
-import { modeItems } from "../permissions/ModePicker";
 import { startingMode } from "../permissions/modes";
 import {
   noCapabilities,
@@ -110,6 +109,7 @@ function useRetryInputs(
   mode: StartRequest["mode"],
   model: string | null,
   level: string | null,
+  fast: boolean,
   tree: ReturnType<typeof useWorktreeChoice>,
   chips: ReturnType<typeof useDraft>["chips"],
 ) {
@@ -122,12 +122,27 @@ function useRetryInputs(
         mode,
         model,
         level,
+        fast,
+        tree.fetchBeforeWorktree,
         tree.choice,
         tree.connection,
         tree.bases,
         chips,
       ] as const,
-    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
+    [
+      draft,
+      project,
+      agent,
+      mode,
+      model,
+      level,
+      fast,
+      tree.fetchBeforeWorktree,
+      tree.choice,
+      tree.connection,
+      tree.bases,
+      chips,
+    ],
   );
 }
 
@@ -186,7 +201,8 @@ export function NewSessionView() {
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
-  const retryInputs = useRetryInputs(draft, project, agent, mode, model, level, tree, chips);
+  const fast = !!(choice?.fast && modelEntry?.fast);
+  const retryInputs = useRetryInputs(draft, project, agent, mode, model, level, fast, tree, chips);
   const [retry, setRetry] = useState<{
     request: StartRequest;
     retryInputs: typeof retryInputs;
@@ -217,6 +233,7 @@ export function NewSessionView() {
       mode,
       model,
       thinkingLevel: level,
+      ...(fast && { fast }),
     };
     void startNewSession(source, request).then((outcome) => {
       if (outcome?.outcome !== "not-started" || tree.connection !== source.getConnection()) return;
@@ -234,7 +251,7 @@ export function NewSessionView() {
           },
           retryInputs,
         });
-      } else if (code === "branch_exists" || code === "invalid_branch") tree.field.current?.focus();
+      } else if (code === "branch_exists" || code === "invalid_branch") field.current?.focus();
       else reload();
     });
   };
@@ -245,12 +262,12 @@ export function NewSessionView() {
         <StartContent />
       </div>
       <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-        <div data-column className={`${composerColumn} flex flex-col gap-2 pb-4`}>
-          <MachineChoice onChoose={chooseTarget} />
+        <div data-column className={`${composerColumn} flex flex-col gap-1 pb-2`}>
           {source.forMachine && dictation && (
             <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
           )}
           <MessageField
+            compact
             fieldRef={field}
             key={machine}
             draft={inputs}
@@ -281,7 +298,9 @@ export function NewSessionView() {
                     disabled={!live || starting}
                   />
                 )}
-                <SendButton onClick={() => send()} disabled={!canStart} reason={reason} />
+                {(message || chips.length > 0) && (
+                  <SendButton onClick={() => send()} disabled={!canStart} reason={reason} />
+                )}
               </>
             }
           />
@@ -296,82 +315,58 @@ export function NewSessionView() {
           {unavailable && agent === null ? (
             <p className="px-3 text-small text-muted">{unavailable}</p>
           ) : null}
-          {source.forMachine && !target ? (
-            <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
-          ) : !live ? null : projects.length === 0 ? (
-            <div className="flex items-center gap-3 px-3 text-small text-muted">
-              <span>
-                {target
-                  ? "Add a project on " + target.name + " to start a session"
-                  : "Add a project to start a session"}
-              </span>
-              <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-              <div className="@container w-56 max-w-full min-w-0">
-                <Select
-                  aria-label="Project"
-                  placeholder="Choose a project"
-                  icon={<Folder aria-hidden />}
-                  items={projects.map((entry) => ({
-                    value: entry.id,
-                    label: source.forMachine
-                      ? entry.name +
-                        " · " +
-                        state?.machines.find((m) => m.id === entry.machine)?.name
-                      : entry.name,
-                  }))}
-                  disabled={starting}
-                  value={project}
-                  onValueChange={(id) => remember({ project: id })}
-                />
+          <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
+            <MachineChoice icon={<Cloud aria-hidden />} onChoose={chooseTarget} />
+            {source.forMachine && !target ? (
+              <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
+            ) : !live ? null : projects.length === 0 ? (
+              <div className="flex items-center gap-3 px-3 text-small text-muted">
+                <span>
+                  {target
+                    ? "Add a project on " + target.name + " to start a session"
+                    : "Add a project to start a session"}
+                </span>
+                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
               </div>
-              {tree.controls}
-              <AgentPicker
-                list={list}
-                chosen={agent}
-                onChoose={(id) => {
-                  remember({ agent: id, picked: undefined, pickedModel: undefined });
-                }}
-                onRetry={reload}
-              />
-              {agent !== null && mode !== null ? (
+            ) : (
+              <>
                 <div className="@container w-56 max-w-full min-w-0">
                   <Select
-                    aria-label="Permission mode"
-                    items={modeItems(offered)}
-                    value={mode}
-                    onValueChange={(next) => remember({ picked: { agent, mode: next } })}
+                    aria-label="Project"
+                    placeholder="Choose a project"
+                    icon={<Folder aria-hidden />}
+                    items={projects.map((entry) => ({
+                      value: entry.id,
+                      label: source.forMachine
+                        ? entry.name +
+                          " · " +
+                          state?.machines.find((m) => m.id === entry.machine)?.name
+                        : entry.name,
+                    }))}
+                    disabled={starting}
+                    value={project}
+                    onValueChange={(id) => remember({ project: id })}
                   />
                 </div>
-              ) : null}
-              {agent !== null && offersModels ? (
-                <ModelPicker
-                  list={models}
-                  value={model}
-                  busy={false}
-                  disabled={false}
-                  onChoose={(next) => {
-                    if (next !== model)
-                      remember({ pickedModel: { agent, model: next, level: null } });
-                  }}
-                  onRetry={reloadModels}
-                />
-              ) : null}
-              {agent !== null && modelEntry && modelEntry.levels.length > 0 ? (
-                <ThinkingPicker
-                  model={modelEntry}
-                  value={level}
-                  busy={false}
-                  disabled={false}
-                  onChoose={(next) => {
-                    if (next !== level) remember({ pickedModel: { agent, model, level: next } });
-                  }}
-                />
-              ) : null}
-            </div>
-          )}
+                {tree.controls}
+              </>
+            )}
+            {live && (
+              <ComposerPicker
+                key={machine}
+                list={list}
+                agent={chosenAgent}
+                models={models}
+                model={model}
+                level={level}
+                mode={mode}
+                fast={fast}
+                disabled={starting}
+                retryAgents={reload}
+                retryModels={reloadModels}
+              />
+            )}
+          </div>
           {live && <Agents compact />}
         </div>
       </div>

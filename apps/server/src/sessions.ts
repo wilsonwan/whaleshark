@@ -826,6 +826,8 @@ export class Sessions implements ToolSessions {
       );
     }
     const adapter = this.adapter(params.agent);
+    if (params.fast && (adapter.id !== "codex" || !params.model))
+      throw new MethodError(errorCode.invalidParams, "Fast mode needs a supported Codex model");
     if (params.thinkingLevel !== undefined && params.model === undefined) {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
     }
@@ -867,6 +869,7 @@ export class Sessions implements ToolSessions {
       reference: undefined,
       mode,
       queueVersion: 0,
+      ...(params.fast && { fast: true }),
       model: params.model ?? null,
       thinkingLevel: params.thinkingLevel ?? null,
       context: null,
@@ -2763,6 +2766,7 @@ export class Sessions implements ToolSessions {
             latestLimits: () => this.#options.limits?.latest(adapter.id),
             folder: worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
+            ...(live.record.fast && !live.record.reference && { fast: true }),
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
             trusted: project.trust === "trusted",

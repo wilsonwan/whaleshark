@@ -1260,6 +1260,7 @@ export function createServerSource(
     mode,
     model,
     thinkingLevel,
+    fast,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
     const startedOn = state.machine;
@@ -1284,6 +1285,7 @@ export function createServerSource(
         ...(mode !== null && { mode }),
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
+        ...(fast && { fast }),
       },
       (result) => result,
       worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,
@@ -1459,13 +1461,25 @@ export function createServerSource(
         "agents.models",
         { agent },
         ({ models }) =>
-          models.map(({ id, name, description, default: isDefault, thinkingLevels }) => ({
-            id,
-            name,
-            description,
-            isDefault,
-            levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
-          })),
+          models.map(
+            ({
+              id,
+              name,
+              description,
+              default: isDefault,
+              thinkingLevels,
+              defaultThinkingLevel,
+              fast,
+            }) => ({
+              ...(fast && { fast }),
+              ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
+              id,
+              name,
+              description,
+              isDefault,
+              levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
+            }),
+          ),
         modelCallTimeoutMs,
       ),
     setModel: (session, model, thinkingLevel) =>

@@ -22,7 +22,7 @@ export function ConnectionButton() {
         data-connection-tone={tone}
         onClick={() => openSettings("connections")}
         className={cx(
-          "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-small",
+          "mr-auto flex size-7 shrink-0 items-center justify-center rounded-md",
           "text-muted transition-colors hover:bg-hover hover:text-primary",
         )}
       >
@@ -36,7 +36,6 @@ export function ConnectionButton() {
             )}
           />
         </span>
-        <span className="min-w-0 truncate">{text}</span>
       </Button>
     </Tooltip>
   );

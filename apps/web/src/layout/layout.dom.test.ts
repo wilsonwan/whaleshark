@@ -35,6 +35,7 @@ describe("stored layout", () => {
       sidebar: false,
       tools: true,
       bottom: true,
+      sidebarWidth: 360,
       toolsWidth: 500,
       bottomHeight: 300,
       drawer: "archived",

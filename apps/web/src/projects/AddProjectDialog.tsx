@@ -488,9 +488,7 @@ export function FolderDialog({
                 className={cx(
                   "mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-ui select-none",
                   "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
-                  entry.readable
-                    ? "cursor-default hover:bg-hover"
-                    : "cursor-not-allowed opacity-45",
+                  entry.readable ? "cursor-default hover:bg-hover" : "cursor-default opacity-45",
                   pathOf(entry) === selected && "bg-active font-medium",
                 )}
               >

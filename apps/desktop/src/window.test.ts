@@ -34,9 +34,9 @@ describe("window options", () => {
     expect(windowOptions("/p.cjs", false, largeScreen).frame).toBe(false);
   });
 
-  test("opens at 1440 by 900 with a minimum of 720 by 480", () => {
+  test("opens at 1920 by 1080 with a minimum of 720 by 480", () => {
     const options = windowOptions("/p.cjs", false, largeScreen);
-    expect([options.width, options.height]).toEqual([1440, 900]);
+    expect([options.width, options.height]).toEqual([1920, 1080]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
 

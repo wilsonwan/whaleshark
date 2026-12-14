@@ -850,3 +850,27 @@ test("sample data moves an idle session and shows its branch and remaining paths
     value: { repository: { branch: "sample-topic" } },
   });
 });
+
+test("the composer lists local and uninstalled machines even before session data is available", async () => {
+  const local = localSummary();
+  const remote = sshSummary(
+    forgeId,
+    "neptune",
+    sshState(forgeId, { state: "not-installed", reason: "missing" }),
+  );
+  const machines = fakeMachines([local, remote]);
+  const desktop = { server: machines.part.server("local"), machines: machines.part };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await screen.findByRole("button", { name: /Machines: all/ });
+  const here = workspace.source.forMachine!("local");
+  const state = vi.spyOn(here, "getState").mockReturnValue(undefined);
+  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  expect(await screen.findByRole("option", { name: /This computer/ })).toBeTruthy();
+  const target = await screen.findByRole("option", { name: /neptune · Server not installed/ });
+  state.mockRestore();
+  await user.click(target);
+  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("neptune");
+  await chooseMachine(user, /^This computer/);
+  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("This computer");
+});

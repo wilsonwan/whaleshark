@@ -115,6 +115,7 @@ export type UsageEvent = Usage<number> & {
 };
 
 export interface AdapterOpenOptions {
+  fast?: boolean;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;

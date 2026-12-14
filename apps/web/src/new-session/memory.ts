@@ -13,13 +13,12 @@ export interface WorktreeChoice {
   checked: boolean;
   fromDefault?: boolean;
   base: Base | null;
-  branch: string;
 }
 
 export interface NewSessionMemory {
   machine: string | null;
   picked?: { agent: string; mode: PermissionMode };
-  pickedModel?: { agent: string; model: string | null; level: string | null };
+  pickedModel?: { fast?: boolean; agent: string; model: string | null; level: string | null };
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;

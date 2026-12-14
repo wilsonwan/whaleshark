@@ -47,6 +47,7 @@ const names = new Map([
 
 export interface CodexModel {
   listed: AgentModel;
+  fastTier?: string;
   effort: string | null;
   images: boolean | undefined;
 }
@@ -69,8 +70,21 @@ export function readModel(value: unknown): CodexModel | undefined {
     }
   }
   const effort = thinkingLevelIdSchema.safeParse(value.defaultReasoningEffort).data ?? null;
+  const tier: unknown = Array.isArray(value.serviceTiers)
+    ? value.serviceTiers.find(
+        (item) => isFields(item) && (item.id === "fast" || item.id === "priority"),
+      )
+    : undefined;
+  const fastTier =
+    isFields(tier) && typeof tier.id === "string"
+      ? tier.id
+      : Array.isArray(value.additionalSpeedTiers) && value.additionalSpeedTiers.includes("fast")
+        ? "fast"
+        : undefined;
   return structuredClone({
+    ...(fastTier && { fastTier }),
     listed: {
+      ...(fastTier && { fast: true }),
       id: id.data,
       name: label(value.displayName, maxModelNameLength) || id.data,
       description: label(value.description, maxModelDescriptionLength) || null,

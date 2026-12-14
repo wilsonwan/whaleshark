@@ -231,3 +231,20 @@ test("opening a conversation on another machine abandons the previous New sessio
   expect(upload.mock.calls[0]![2].aborted).toBe(true);
   expect(draftFor("", "local").read().chips).toMatchObject([{ state: "failed" }]);
 });
+
+test("remounting the composer keeps the workspace connected and its controls usable", async () => {
+  const workspace = createWorkspace({});
+  const first = renderApp({ workspace });
+  await screen.findByRole("combobox", { name: "Project" });
+  first.unmount();
+  const { user } = renderApp({ workspace });
+  await screen.findByRole("combobox", { name: "Project" });
+  expect(picker("Machine").textContent).toContain("This computer");
+  await user.click(picker("Machine"));
+  await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
+  expect(picker("Machine").textContent).toContain("build-linux");
+  expect(picker("Project")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Worktree" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Agent and model/ })).toBeTruthy();
+  expect(screen.queryByText("Choose a machine to start a session.")).toBeNull();
+});

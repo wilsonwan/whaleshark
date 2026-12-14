@@ -275,11 +275,14 @@ export interface Model {
   name: string;
   description: string | null;
   isDefault: boolean;
+  defaultLevel?: string;
+  fast?: boolean;
   /** From the least thinking to the most. */
   levels: readonly ThinkingLevel[];
 }
 
 export interface StartRequest {
+  fast?: boolean;
   worktree?: { base: Base; branch?: string };
   project: string;
   agent: string;

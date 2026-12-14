@@ -14,6 +14,9 @@ initLayout();
 const root = document.getElementById("root");
 if (root) {
   const workspace = createWorkspace(startupDesktop);
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) workspace.close();
+  });
   createRoot(root).render(
     <App
       desktop={startupDesktop}

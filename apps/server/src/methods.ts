@@ -522,7 +522,7 @@ function serverHandlers(
     activeSender(params);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
-      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
       activeSender(params);
     }
   }

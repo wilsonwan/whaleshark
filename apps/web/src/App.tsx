@@ -150,7 +150,6 @@ export function App({
     [part, workspace],
   );
   useEffect(() => machines?.start(), [machines]);
-  useEffect(() => () => workspace?.close(), [workspace]);
   useLayoutEffect(() => {
     setForgeNavigation(forge);
     setCommandSource(source);

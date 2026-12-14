@@ -44,7 +44,9 @@ describe("regions", () => {
     renderApp();
     const sidebar = region("Sidebar")!;
     expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
-    expect(button("Search", sidebar).textContent).toContain("Ctrl+K");
+    const search = button("Search", sidebar);
+    expect(search.textContent).toContain("Ctrl+K");
+    expect(search.parentElement?.nextElementSibling).toBe(button("Forge", sidebar));
     expect(button("Settings", sidebar)).toBeTruthy();
     expect(button("Switch to dark mode", sidebar)).toBeTruthy();
   });
@@ -287,6 +289,21 @@ describe("dragging a resize handle", () => {
       .filter(([key]) => key === layoutStorageKey)
       .map(([, value]) => JSON.parse(value as string));
   }
+
+  test("the sidebar follows its right edge, remembers the width and resets on double click", () => {
+    renderApp();
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 296 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 360 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 360 });
+    expect(JSON.parse(localStorage.getItem(layoutStorageKey)!)).toMatchObject({
+      sidebarWidth: 360,
+    });
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("344");
+    fireEvent.doubleClick(handle);
+    expect(handle.getAttribute("aria-valuenow")).toBe("296");
+  });
 
   test("a drag resizes the tools pane and stores the size once, on release", async () => {
     const { user } = renderApp();

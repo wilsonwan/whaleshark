@@ -7,6 +7,7 @@ import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
 import {
+  Anvil,
   CalendarClock,
   ArrowLeft,
   ArrowRight,
@@ -34,8 +35,9 @@ import {
   bottomHeights,
   paneSizes,
   setBottomHeight,
+  setSidebarWidth,
   setToolsWidth,
-  sidebarWidth,
+  sidebarWidths,
   toolsWidths,
   useLayout,
 } from "../layout/layout";
@@ -240,12 +242,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </TopBar>
       <div className="flex items-center gap-1.5 px-3 pb-2">
         <Button
-          className="rounded-md px-2 py-1 text-small hover:bg-hover"
-          onClick={() => runCommand(commandById("forge.open"))}
-        >
-          Forge
-        </Button>
-        <Button
           ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
@@ -273,6 +269,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           onClick={() => runCommand(newSession)}
         />
       </div>
+      <Button
+        className="mx-3 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
+        onClick={() => runCommand(commandById("forge.open"))}
+      >
+        <Anvil aria-hidden className="size-3.5 stroke-[1.75]" />
+        Forge
+      </Button>
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
@@ -374,13 +377,25 @@ export function Shell({
         label="Sidebar"
         shown={state.sidebar}
         axis="width"
-        size={sidebarWidth}
+        size={sizes.sidebarWidth}
         className="border-r border-line bg-surface"
       >
         <SourceProvider source={directory ?? scope}>
           <Sidebar desktop={desktop} shown={state.sidebar} />
         </SourceProvider>
       </Region>
+      {state.sidebar ? (
+        <ResizeHandle
+          label="Resize sidebar"
+          orientation="vertical"
+          edge="trailing"
+          value={sizes.sidebarWidth}
+          min={sizes.sidebar.min}
+          max={sizes.sidebar.max}
+          onResize={(width, done) => setSidebarWidth(width, { persist: done })}
+          onReset={() => setSidebarWidth(sidebarWidths.default)}
+        />
+      ) : null}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
           <main aria-label="Main" className="flex min-w-0 flex-1 flex-col bg-canvas">
