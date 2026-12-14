@@ -105,7 +105,9 @@ test("Ultracode is a Claude Code session choice", async () => {
   const { user } = renderApp({ source });
   await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code/ }));
   const toggle = await screen.findByRole("button", { name: "Ultracode" });
+  expect(toggle.querySelector(".ultracode-shimmer")).toBeNull();
   await user.click(toggle);
+  expect(toggle.querySelector(".ultracode-shimmer")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Fast mode" }));
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await user.keyboard("{Escape}");

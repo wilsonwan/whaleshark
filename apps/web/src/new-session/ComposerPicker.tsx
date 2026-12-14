@@ -372,10 +372,10 @@ export function ComposerPicker({
                   aria-pressed={ultracode}
                   disabled={disabled}
                   title="Ultracode requires Claude Code Workflows and a supported model"
-                  className="ml-auto h-7 rounded-md border border-line-strong px-2 text-small hover:bg-hover aria-pressed:border-accent-border aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45"
+                  className="ml-auto h-7 rounded-md border border-line-strong px-2 text-small font-medium hover:bg-hover aria-pressed:bg-active disabled:opacity-45"
                   onClick={toggleUltracode}
                 >
-                  Ultracode
+                  <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
                 </button>
               )}
               {(!controls || agent?.id === "claudecode") && current?.fast && (
