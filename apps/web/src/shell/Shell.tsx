@@ -247,14 +247,16 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           aria-haspopup="dialog"
           onClick={() => runCommand(palette)}
           className={cx(
-            "mr-auto flex h-7 min-w-0 items-center gap-2 rounded-md px-2",
+            "group flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2",
             "text-left text-small text-primary transition-colors hover:bg-hover",
             "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
           )}
         >
           <Search />
           <span className="min-w-0 truncate">Search</span>
-          <KeyHint>{palette.shortcut}</KeyHint>
+          <KeyHint className="ml-auto opacity-0 transition-opacity group-hover:opacity-100">
+            {palette.shortcut}
+          </KeyHint>
         </Button>
         <IconButton
           label="Add project"
