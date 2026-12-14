@@ -34,6 +34,7 @@ test.each([
   [true, "neither"],
   [false, "neither"],
   [false, "default"],
+  [false, "added-session"],
   [false, "resume-bypass"],
   [true, "new-default"],
   [false, "pricing"],
@@ -116,6 +117,12 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       script === "no-auto"
         ? []
         : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "added-session") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("FAIL  model listing added a session");
+      expect(report).not.toContain("Running turn");
+      return;
+    }
     if (script === "new-default") {
       expect(exit, report).toBe(1);
       expect(report).toContain("Launch: arguments full-access, permissionMode default, refused");
@@ -259,6 +266,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     }
     if (script === "default") {
       expect(lines[0]).toContain("test-model");
+      expect(report).toContain("pass  starting model and thinking level");
       expect(report).not.toContain("CHECK_MODEL is not applicable");
       expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
         ...Array<string>(3).fill("agent --no-leader stdio"),

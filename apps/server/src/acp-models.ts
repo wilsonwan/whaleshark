@@ -196,6 +196,7 @@ export class AcpModels {
       if (!before) return false;
       let replied = false;
       let mismatch = false;
+      let selectedLevel: string | null | undefined;
       this.#check = (state, answer) => {
         if (!replied && !state && omitsModelOptions(answer)) return;
         const current = effective(state);
@@ -204,11 +205,12 @@ export class AcpModels {
           return;
         }
         if (!replied && current.model === before.model && current.level === before.level) return;
-        mismatch ||=
-          current.model !== expected.model ||
-          (expected.level !== undefined
-            ? current.level !== expected.level
-            : state?.levelId === levelId && current.level !== before.level);
+        if (current.model !== expected.model) mismatch = true;
+        else if (expected.level !== undefined) mismatch ||= current.level !== expected.level;
+        else if (this.#hooks.sessionModelDefaults) {
+          if (selectedLevel === undefined) selectedLevel = current.level;
+          else mismatch ||= current.level !== selectedLevel;
+        } else mismatch ||= state?.levelId === levelId && current.level !== before.level;
       };
       try {
         await link.request(

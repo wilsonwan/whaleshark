@@ -27,7 +27,7 @@ export async function playQuota(args: string[]) {
                 id,
                 name: "Model " + id,
                 supportedReasoningEfforts: id === "four" ? [] : ["low", "medium", "high"],
-                defaultReasoningEffort: "low",
+                defaultReasoningEffort: id === "two" ? "medium" : "low",
               })),
             },
           }

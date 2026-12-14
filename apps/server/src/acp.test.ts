@@ -27,6 +27,7 @@ import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { agentMode, copilot } from "./copilot.ts";
 import { AcpLink } from "./acp-stream.ts";
+import { AgentModels, listModelsMs } from "./agent-models.ts";
 import { AgentProcess } from "./agent-process.ts";
 import { grok } from "./grok.ts";
 import { formatVersion, readExitCode, readProgramVersion, type Version } from "./agent-versions.ts";
@@ -1739,7 +1740,7 @@ describe("GitHub Copilot CLI", () => {
       sent(run, "session/set_config_option").map(
         (line) => JSON.parse(line.slice(14)).params.configId,
       ),
-    ).toEqual(["engine", "effort-auto"]);
+    ).toEqual(["model", "reasoning_effort"]);
     const drift = await openWith(hooks, { ...options, startScript: "model-drift" });
     await drift.session.startTurn("models", []);
     await turnEnd(drift);
@@ -3148,12 +3149,34 @@ describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
     expect(agentTexts(run)).toEqual(["two high", "three medium"]);
     expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
   });
-  test("the opening policy still gates a chosen model", async () => {
+  test.each(["wrong-level-update", "wrong-level-reply"])(
+    "conflicting model defaults and explicit level confirmations are refused with %s",
+    async (startScript) => {
+      const run = await openWith(hooks, { program: program(), startScript });
+      await run.session.startTurn("models", []);
+      await turnEnd(run);
+      expect(await run.session.setModel("two", "high")).toMatchObject({ outcome: "refused" });
+      expect(await run.session.setModel("one", "medium")).toMatchObject({ outcome: "refused" });
+    },
+  );
+  test("resetting two/high restores the fresh model and its level", async () => {
+    const run = await openWith(hooks, { program: program(), model: "two", thinkingLevel: "high" });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run)).toEqual(["two high", "one low"]);
+  });
+  test.each(
+    hooks === copilot ? ["model-permission-update", "model-permission-reply"] : ["start-plan"],
+  )("the opening policy still gates a chosen model with %s", async (startScript) => {
     const run = await openWith(hooks, {
       program: program(),
       model: "two",
       thinkingLevel: "high",
-      startScript: hooks === copilot ? "model-permission" : "start-plan",
+      startScript,
     });
     await failure(run, "models");
     expect(run.raw.join("")).toContain(
@@ -3201,24 +3224,62 @@ describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
     }
     expect(existsSync(join(home, ".acp-stand-in"))).toBe(false);
   });
-  test("an abort while waiting for the list ends the process", async () => {
-    writeFileSync(join(home, "models"), JSON.stringify({ mode: "hold" }));
-    const controller = new AbortController();
-    const reads = join(home, "model-reads");
-    writeFileSync(reads, "");
-    const ready = new Promise<void>((resolve) => {
-      const watcher = watch(reads, () => {
-        watcher.close();
-        resolve();
+  function expectGroupGone() {
+    const { pid } = JSON.parse(readFileSync(join(home, "model-reads"), "utf8")) as { pid: number };
+    expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  }
+
+  test.each(["success", "bad reply"])(
+    "the listing process group ends after %s",
+    async (outcome) => {
+      const valid =
+        hooks === grok
+          ? { currentModelId: "one", availableModels: [{ modelId: "one" }] }
+          : { result: { models: [{ id: "one" }] } };
+      writeFileSync(join(home, "models"), JSON.stringify(outcome === "success" ? valid : {}));
+      if (outcome === "success") await expect(list()).resolves.toMatchObject([{ id: "one" }]);
+      else await expect(list()).rejects.toThrow(failureText);
+      expectGroupGone();
+    },
+  );
+
+  test.each(["abort", "deadline"])(
+    "%s while waiting for the list ends the process group",
+    async (reason) => {
+      writeFileSync(join(home, "models"), JSON.stringify({ mode: "hold" }));
+      const controller = new AbortController();
+      const reads = join(home, "model-reads");
+      writeFileSync(reads, "");
+      const ready = new Promise<void>((resolve) => {
+        const watcher = watch(reads, () => {
+          watcher.close();
+          resolve();
+        });
       });
-    });
-    const result = list(controller.signal, "hold");
-    await ready;
-    controller.abort();
-    await expect(result).rejects.toThrow(failureText);
-    const { pid } = JSON.parse(readFileSync(reads, "utf8")) as { pid: number };
-    expect(() => process.kill(-pid, 0)).toThrow();
-  });
+      if (reason === "deadline") {
+        const clock = new TestClock();
+        const models = new AgentModels({
+          clock,
+          environment: async () => env(),
+          check: async () => ({ state: "ready", version: minimumOf(hooks) }),
+          log: () => {},
+        });
+        const adapter = acpAdapter(hooks, { locate: () => program("hold") });
+        const listing = vi.spyOn(adapter, "listModels");
+        const result = models.list(adapter);
+        await ready;
+        clock.advance(listModelsMs);
+        await expect(result).rejects.toMatchObject({ code: "timed_out" });
+        await expect(listing.mock.results[0]?.value).rejects.toThrow(failureText);
+      } else {
+        const result = list(controller.signal, "hold");
+        await ready;
+        controller.abort();
+        await expect(result).rejects.toThrow(failureText);
+      }
+      expectGroupGone();
+    },
+  );
 });
 
 test("Grok uses the defaults from this initialization only when resetting a choice", async () => {

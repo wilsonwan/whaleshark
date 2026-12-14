@@ -885,7 +885,7 @@ export async function runTurns(
         "starting model and thinking level",
         !!level &&
           level !== first.defaultThinkingLevel &&
-          evidence.openingModel !== first.id &&
+          (hooks === grok ? !first.default : evidence.openingModel !== first.id) &&
           evidence.promptModel === first.id &&
           evidence.promptLevel === level,
       ),
