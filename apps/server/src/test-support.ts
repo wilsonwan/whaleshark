@@ -178,6 +178,7 @@ export function startProcess(
     stdio: ["ignore", "pipe", "pipe"],
   });
   started.add(child);
+  let closed = false;
   let stdout = "";
   let stderr = "";
   const listeners = new Set<() => void>();
@@ -189,8 +190,11 @@ export function startProcess(
     stdout += chunk;
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-    child.once("exit", (code, signal) => {
+    child.once("exit", () => {
       if (process.platform !== "win32" && child.pid !== undefined) killProcessGroup(child.pid);
+    });
+    child.once("close", (code, signal) => {
+      closed = true;
       started.delete(child);
       resolve({ code, signal });
       for (const listener of listeners) listener();
@@ -205,7 +209,7 @@ export function startProcess(
       return new Promise((resolve, reject) => {
         const check = () => {
           if (pattern.test(stderr)) finish();
-          else if (child.exitCode !== null || child.signalCode !== null) {
+          else if (closed) {
             finish(new Error(`The process exited before logging ${pattern}:\n${stderr}`));
           }
         };
@@ -245,7 +249,7 @@ export function killStartedServers(): void {
       });
     });
     stopping.set(child, closed);
-    child.kill("SIGTERM");
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   }
   started.clear();
 }

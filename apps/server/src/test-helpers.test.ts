@@ -103,6 +103,19 @@ test("folder removal waits for the last server write and closes inherited pipes"
   }
 });
 
+test("a server that exits on its own drains both streams before reporting completion", async () => {
+  const server = startProcess(["-e", "console.error('finished')"]);
+  let tracked = false;
+  server.child.once("exit", () => {
+    killStartedServers();
+    tracked = isStopping(server.child);
+  });
+  await server.exited;
+  expect(tracked).toBe(true);
+  expect(isStopping(server.child)).toBe(false);
+  expect(server.stderr()).toBe("finished\n");
+});
+
 test("a server that closes in time leaves no timer or pending shutdown", async () => {
   const server = startProcess(["-e", "console.error('ready'); setInterval(() => {}, 60000)"]);
   await server.waitForLog(/ready/);
