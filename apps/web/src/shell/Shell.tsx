@@ -288,6 +288,13 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <Anvil aria-hidden className="size-3.5 stroke-[1.75]" />
         Forge
       </Button>
+      <Button
+        className="mx-3 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
+        onClick={() => runCommand(commandById("schedules.open"))}
+      >
+        <CalendarClock aria-hidden className="size-3.5 stroke-[1.75]" />
+        Schedules
+      </Button>
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 px-2">
@@ -296,11 +303,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           icon={<Settings />}
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
-        />
-        <IconButton
-          label="Schedules"
-          icon={<CalendarClock />}
-          onClick={() => runCommand(commandById("schedules.open"))}
         />
         <ConnectionButton />
         <IconButton

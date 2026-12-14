@@ -48,6 +48,15 @@ describe("regions", () => {
     expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
   });
 
+  test("Schedules opens from the row below Forge", async () => {
+    const { user } = renderApp();
+    const sidebar = region("Sidebar")!;
+    const schedules = button("Schedules", sidebar);
+    expect(button("Forge", sidebar).nextElementSibling).toBe(schedules);
+    await user.click(schedules);
+    expect(within(region("Main")!).getAllByText("Schedules").length).toBeGreaterThan(0);
+  });
+
   test("the sidebar Usage button opens usage settings", async () => {
     const { user } = renderApp();
     await user.click(button("Usage", region("Sidebar")!));
