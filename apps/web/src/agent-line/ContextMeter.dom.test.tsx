@@ -41,7 +41,12 @@ describe("the context meter", () => {
   });
 
   test("is an icon button at the right end of the agent line, after the pickers", async () => {
-    start({ ...withContext(40), model: "large", mode: "ask" });
+    start({
+      ...withContext(40),
+      model: "large",
+      mode: "ask",
+      worktree: { branch: "feature/footer", state: "ready" },
+    });
     await openSession();
     const button = await screen.findByRole("button", { name: /^Context: / });
     const line = button.parentElement!;
@@ -52,6 +57,9 @@ describe("the context meter", () => {
       name: /Agent and model, .*Large model/,
     });
     expect(button.previousElementSibling).toBe(picker);
+    const details = picker.previousElementSibling!;
+    expect(details.textContent).toContain("This computer");
+    expect(details.textContent).toContain("feature/footer");
   });
 
   test("is named by the whole percentage used", async () => {
