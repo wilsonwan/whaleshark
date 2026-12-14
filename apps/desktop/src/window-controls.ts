@@ -35,10 +35,15 @@ export function fromOwnPage(window: { webContents: { mainFrame: unknown } }, eve
 /**
   Messages from any other page are ignored.
 */
-export function installWindowControls(ipc: WindowIpc, window: ControlledWindow) {
+export function installWindowControls(
+  ipc: WindowIpc,
+  window: ControlledWindow,
+  restart: () => void,
+) {
   const act = (action: () => void) => (event: SenderEvent) => {
     if (fromOwnPage(window, event) && !window.isDestroyed()) action();
   };
+  ipc.on(windowChannels.restart, act(restart));
   ipc.on(
     windowChannels.minimise,
     act(() => window.minimize()),

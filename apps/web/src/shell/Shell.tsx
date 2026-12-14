@@ -15,14 +15,16 @@ import {
   ArrowRight,
   FolderPlus,
   Menu as MenuIcon,
-  Moon,
+  CircleHelp,
+  Download,
+  ExternalLink,
+  RotateCw,
   PanelBottom,
   PanelLeft,
   PanelRight,
   Search,
   Settings,
   SquarePen,
-  Sun,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
@@ -53,7 +55,7 @@ import {
 } from "../sessions/data";
 import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
-import { switchShownScheme, useShowsDark } from "../theme/scheme";
+import { canCheck, check, useUpdate } from "../update/current";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -229,12 +231,50 @@ function HistoryButtons() {
   );
 }
 
+function HelpMenu() {
+  const desktop = useDesktop();
+  const state = useUpdate();
+  const repo = "https://github.com/wilsonwan/whaleshark";
+  return (
+    <Menu align="end" trigger={<IconButton label="Help" icon={<CircleHelp />} />}>
+      <MenuItem
+        icon={<Download />}
+        disabled={!!desktop.update && !canCheck(state)}
+        onClick={() => {
+          if (!desktop.update) {
+            window.open(repo + "/releases", "_blank", "noopener,noreferrer");
+            return;
+          }
+          check();
+          openSettings("general");
+        }}
+      >
+        Check for updates
+      </MenuItem>
+      <MenuItem
+        icon={<RotateCw />}
+        onClick={() => {
+          if (desktop.window?.restart) desktop.window.restart();
+          else window.location.reload();
+        }}
+      >
+        Restart
+      </MenuItem>
+      <MenuItem
+        icon={<ExternalLink />}
+        onClick={() => window.open(repo, "_blank", "noopener,noreferrer")}
+      >
+        GitHub
+      </MenuItem>
+    </Menu>
+  );
+}
+
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
   const newSession = commandById("session.new");
-  const dark = useShowsDark();
   const search = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -311,11 +351,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           className="mr-auto"
           onClick={() => openSettings("usage")}
         />
-        <IconButton
-          label={dark ? "Switch to light mode" : "Switch to dark mode"}
-          icon={dark ? <Sun /> : <Moon />}
-          onClick={() => switchShownScheme(dark)}
-        />
+        <HelpMenu />
       </div>
     </>
   );

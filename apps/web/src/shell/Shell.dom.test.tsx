@@ -28,6 +28,19 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
+  test("Help offers updates, restart and GitHub in the footer", async () => {
+    const restart = vi.fn();
+    const { user } = renderApp({ desktop: { window: { ...fakeDesktopWindow().window, restart } } });
+    await user.click(button("Help", region("Sidebar")!));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Check for updates",
+      "Restart",
+      "GitHub",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Restart" }));
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
   test("the instance badge stays in the main bar when the sidebar closes", async () => {
     const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
     const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
@@ -72,7 +85,7 @@ describe("regions", () => {
     expect(search.getAttribute("aria-haspopup")).toBe("dialog");
     expect(search.parentElement?.nextElementSibling).toBe(button("Forge", sidebar));
     expect(button("Settings", sidebar)).toBeTruthy();
-    expect(button("Switch to dark mode", sidebar)).toBeTruthy();
+    expect(button("Help", sidebar)).toBeTruthy();
   });
 
   test("a hidden region is out of reach: it is inert", () => {

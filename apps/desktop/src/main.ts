@@ -50,6 +50,7 @@ import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions, guardNavigation } from "./window";
+import { restartDevExitCode } from "./window-channels";
 import { installWindowControls } from "./window-controls";
 
 registerPageScheme();
@@ -251,7 +252,15 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
-  installWindowControls(ipcMain, window);
+  installWindowControls(ipcMain, window, () => {
+    if (smoke) return;
+    if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
+      app.exit(restartDevExitCode);
+      return;
+    }
+    app.relaunch(copy?.image ? { execPath: copy.image.path } : {});
+    app.quit();
+  });
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),
     create: (options) => new Notification(options),

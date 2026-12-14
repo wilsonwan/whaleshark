@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
   ...(startup?.localServer !== false &&
     startup?.carriedServer && { carriedServer: startup.carriedServer }),
   window: {
+    restart: () => ipcRenderer.send(windowChannels.restart),
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
     close: () => ipcRenderer.send(windowChannels.close),

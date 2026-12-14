@@ -28,11 +28,13 @@ function setup() {
     close: vi.fn(),
     on: (event: string, listener: () => void) => windowEvents.set(event, listener),
   } satisfies ControlledWindow;
-  installWindowControls(ipc, window);
+  const restart = vi.fn();
+  installWindowControls(ipc, window, restart);
   const send = (channel: string, event: unknown) => listeners.get(channel)!(event);
   const own = { sender: webContents, senderFrame: mainFrame };
   return {
     window,
+    restart,
     send,
     own,
     windowEvents,
@@ -48,6 +50,8 @@ beforeEach(() => {
 describe("window controls", () => {
   test("act on the window for a message from its own page", async () => {
     const { window, send, own } = context;
+    send(windowChannels.restart, own);
+    expect(context.restart).toHaveBeenCalledOnce();
     send(windowChannels.minimise, own);
     expect(window.minimize).toHaveBeenCalledOnce();
     send(windowChannels.toggleMaximise, own);

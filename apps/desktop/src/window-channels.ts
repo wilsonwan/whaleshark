@@ -1,4 +1,7 @@
+export const restartDevExitCode = 73;
+
 export const windowChannels = {
+  restart: "window:restart",
   minimise: "window:minimise",
   toggleMaximise: "window:toggle-maximise",
   close: "window:close",

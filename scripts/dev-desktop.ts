@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
 import { devDataDirOrExit } from "./dev-instance.ts";
+import { restartDevExitCode } from "../apps/desktop/src/window-channels.ts";
 import { runElectron } from "./electron-process.ts";
 
 const dataDir = devDataDirOrExit(fileURLToPath(new URL("..", import.meta.url)), homedir());
@@ -18,10 +19,12 @@ try {
   const url = server.resolvedUrls?.local[0];
   if (!url) throw new Error("The web dev server has no local URL");
   console.log(`Data folder: ${dataDir}`);
-  process.exitCode = await runElectron([
-    `--web-dev-port=${new URL(url).port}`,
-    `--data-dir=${dataDir}`,
-  ]);
+  const args = [`--web-dev-port=${new URL(url).port}`, `--data-dir=${dataDir}`];
+  let code: number;
+  do {
+    code = await runElectron(args);
+  } while (code === restartDevExitCode);
+  process.exitCode = code;
 } finally {
   await server.close();
 }

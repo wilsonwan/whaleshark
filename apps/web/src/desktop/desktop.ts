@@ -12,6 +12,7 @@ import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
 
 export interface DesktopWindow {
+  restart?(): void;
   minimise(): void;
   toggleMaximise(): void;
   close(): void;
@@ -67,6 +68,7 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   }
   const raw = methods as unknown as DesktopWindow;
   return {
+    ...(callable(source.restart) && { restart: source.restart }),
     minimise: () => raw.minimise(),
     toggleMaximise: () => raw.toggleMaximise(),
     close: () => raw.close(),
