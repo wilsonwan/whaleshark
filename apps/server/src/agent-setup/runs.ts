@@ -207,10 +207,11 @@ export class AgentSetups {
     return active;
   }
 
-  input(id: string, text: string, call: Call) {
-    const input = this.#owned(id, call).input!;
+  input(params: ParsedParams<"agents.setupInput">, call: Call) {
+    const input = this.#owned(params.run, call).input!;
     if (input.waiting) throw busy("Wait for the previous line to be written.");
-    input.push(Buffer.from(text + "\r"));
+    const keys = { enter: "\r", up: "\x1b[A", down: "\x1b[B" };
+    input.push(Buffer.from(params.key === undefined ? params.text + "\r" : keys[params.key]));
     return {};
   }
 

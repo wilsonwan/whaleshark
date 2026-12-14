@@ -45,16 +45,22 @@ const listed = summary
 const empty = z.object({});
 export const setupLinkSchema = httpsAddress(maxSetupLinkLength);
 
+export const setupLineSchema = boundedText(4096).refine(
+  (line) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line),
+);
+const setupKey = z.enum(["enter", "up", "down"]);
+export type SetupKey = z.output<typeof setupKey>;
+
 export const setupMethods = {
   "agents.setupStart": {
     params: z.object({ agent: agentIdSchema, action, provider: z.string().optional() }),
     result: changed,
   },
   "agents.setupInput": {
-    params: z.object({
-      run,
-      text: boundedText(4096).refine((line) => !/[\r\n\u0085\u2028\u2029]/u.test(line)),
-    }),
+    params: z.union([
+      z.object({ run, text: setupLineSchema, key: z.never().optional() }),
+      z.object({ run, key: setupKey, text: z.never().optional() }),
+    ]),
     result: empty,
   },
   "agents.setupStop": { params: z.object({ run }), result: empty },

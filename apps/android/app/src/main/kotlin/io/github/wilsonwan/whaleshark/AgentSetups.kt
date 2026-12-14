@@ -411,6 +411,10 @@ internal class AgentSetups(private val machine: MachineSessions) {
         if (validSetupInput(text)) write(target, id, setupInput(id, text), sending)
     }
 
+    fun send(target: SetupView, id: String, key: SetupKey) {
+        write(target, id, setupInput(id, key), sending)
+    }
+
     fun stop(target: SetupView, id: String) {
         target.confirmStop = false
         write(target, id, setupStop(id), stopping)

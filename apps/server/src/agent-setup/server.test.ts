@@ -73,6 +73,39 @@ function noMarker() {
   }
 }
 
+test("setup keys reach the terminal as individual raw key sequences", async () => {
+  writeFileSync(
+    join(home, "agent"),
+    `#!${process.execPath}
+process.stdin.setRawMode(true);
+console.log("ready");
+process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`,
+    { mode: 0o700 },
+  );
+  await launch();
+  const owner = await connect();
+  const { run } = await owner.client.call("agents.setupStart", login);
+  await owner.waitForEvent((e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"));
+  let expected = "ready\n";
+  for (const [key, sequence] of [
+    ["enter", "\r"],
+    ["up", "\x1b[A"],
+    ["down", "\x1b[B"],
+  ] as const) {
+    await owner.client.call("agents.setupInput", { run: run.id, key });
+    expected += Buffer.from(sequence).toString("hex");
+    await vi.waitFor(() =>
+      expect(
+        output(owner)
+          .map((part) => part.text)
+          .join(""),
+      ).toBe(expected),
+    );
+  }
+  await owner.client.call("agents.setupStop", { run: run.id });
+  expect(await finished(owner, run.id)).toMatchObject({ state: "stopped" });
+});
+
 test("sign-in stays with its starter, submits one line and leaves no transcript", async () => {
   writeFileSync(
     join(home, "agent"),

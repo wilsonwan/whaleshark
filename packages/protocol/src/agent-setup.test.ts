@@ -42,6 +42,18 @@ test("setup examples parse in full", () => {
       expect(spec.data.parse(data)).toEqual(data);
 });
 
+test("a setup input carries exactly one line or one of three terminal keys", () => {
+  for (const key of ["enter", "up", "down"]) {
+    const params = { run: run.id, key };
+    expect(input.parse(params)).toEqual(params);
+    expect(input.safeParse({ ...params, text: "yes" }).success).toBe(false);
+  }
+  for (const key of [undefined, null, "", "escape", "left", "Enter", "\x1b[A", 1])
+    expect(input.safeParse({ run: run.id, key }).success).toBe(false);
+  for (const text of ["\0", "\t", "\x1b[A", "\x7f", "\x9f"])
+    expect(input.safeParse({ run: run.id, text }).success).toBe(false);
+});
+
 test("one complete input line, counted in code points, and a UUID", () => {
   for (const text of ["X", "🐋".repeat(4096)])
     expect(input.safeParse({ run: run.id, text }).success).toBe(true);

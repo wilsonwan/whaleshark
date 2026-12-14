@@ -228,7 +228,10 @@ class SessionExamplesTest {
                     SetupAction.entries.single { it.wire == p.str("action") },
                     p["provider"]?.jsonPrimitive?.content,
                 )
-            "agents.setupInput" -> setupInput(p.str("run"), p.str("text"))
+            "agents.setupInput" ->
+                if ("key" in p)
+                    setupInput(p.str("run"), SetupKey.entries.single { it.wire == p.str("key") })
+                else setupInput(p.str("run"), p.str("text"))
             "agents.setupStop" -> setupStop(p.str("run"))
             "agents.setupRuns" -> setupRuns()
             "sessions.commands" -> listCommands(session())

@@ -339,6 +339,17 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
         visible = false
         setups.send(target, id, line)
     }
+    Row {
+        for (key in SetupKey.entries) {
+            Action(
+                key.wire.replaceFirstChar { it.uppercase() },
+                "setup-${key.wire}",
+                !setups.sending(id),
+            ) {
+                setups.send(target, id, key)
+            }
+        }
+    }
 }
 
 private fun String.mapControls() = buildString {

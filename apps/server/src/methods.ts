@@ -636,7 +636,7 @@ function serverHandlers(
       };
     },
     "agents.setupStart": (params, call) => setups.start(params, call),
-    "agents.setupInput": ({ run, text }, call) => setups.input(run, text, call),
+    "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
     "agents.setupRuns": () => setups.list(),
     "agents.list": async () => ({ agents: await checks.list() }),

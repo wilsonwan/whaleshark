@@ -1,4 +1,10 @@
-import { errorCode, setupEvents, type Params, type SetupRun } from "@whaleshark/protocol";
+import {
+  errorCode,
+  setupEvents,
+  type Params,
+  type SetupKey,
+  type SetupRun,
+} from "@whaleshark/protocol";
 import { listAgents } from "../new-session/agents";
 import type { SessionSource, SetupEvent, SetupSnapshot } from "../sessions/data";
 import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
@@ -323,9 +329,9 @@ export class Setups {
     if (run.summary.state !== "running") this.#runs.delete(run.summary.id);
   }
 
-  async control(run: Run, text?: string) {
+  async control(run: Run, input?: { text: string } | { key: SetupKey }) {
     const id = run.summary.id;
-    const sending = text !== undefined;
+    const sending = input !== undefined;
     if (
       !run.owned ||
       run.summary.state !== "running" ||
@@ -340,7 +346,7 @@ export class Setups {
     else run.stopping = true;
     this.#notify();
     const result = await (sending
-      ? this.source.setupInput({ run: id, text })
+      ? this.source.setupInput({ run: id, ...input })
       : this.source.setupStop({ run: id }));
     if (!run.owned || run.summary.state !== "running") return;
     if (sending) run.sending = false;

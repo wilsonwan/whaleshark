@@ -3,7 +3,7 @@ import {
   maxActiveSetups,
   maxSetupTextBytes,
   setupCommandSchema,
-  setupMethods,
+  setupLineSchema,
   type EventData,
   type SetupRun,
 } from "@whaleshark/protocol";
@@ -55,7 +55,7 @@ export function preview(agent: Agent, action: Action, provider: string) {
 }
 
 export function validLine(text: string) {
-  return setupMethods["agents.setupInput"].params.shape.text.safeParse(text).success;
+  return setupLineSchema.safeParse(text).success;
 }
 
 export function blocked(runs: readonly SetupRun[], agent: string, action: Action) {

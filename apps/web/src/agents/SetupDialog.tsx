@@ -80,7 +80,7 @@ function RunInput({
   const canSend = !run.sending && !run.stopping && validLine(line);
   function send() {
     if (!canSend) return;
-    void setups.control(run, line);
+    void setups.control(run, { text: line });
     setLine("");
   }
   return (
@@ -104,9 +104,14 @@ function RunInput({
             onPaste={checkPaste}
             onChange={(event) => setLine(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
                 event.preventDefault();
-                send();
+                if (line === "") void setups.control(run, { key: "enter" });
+                else send();
+              } else if (line === "" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                void setups.control(run, { key: event.key === "ArrowUp" ? "up" : "down" });
               }
             }}
           />
