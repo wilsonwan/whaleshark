@@ -238,7 +238,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-3 mb-2 flex shrink-0 items-center rounded-lg border border-line bg-elevated p-0.5 transition-colors hover:border-line-strong focus-within:border-line-strong">
+      <div className="mx-3 my-2 flex shrink-0 items-center rounded-lg border border-line bg-elevated p-0.5 transition-colors hover:border-line-strong focus-within:border-line-strong">
         <Button
           ref={search}
           aria-label="Search"

@@ -68,3 +68,9 @@ export function installPermissions(contents: WebContents, page: string) {
     }),
   );
 }
+
+export function guardNavigation(contents: WebContents, devPage?: string) {
+  contents.on("will-navigate", (event) => {
+    if (!devPage || event.url !== devPage || contents.getURL() !== devPage) event.preventDefault();
+  });
+}

@@ -1,6 +1,6 @@
 import type { WebContents, Session } from "electron";
 import { describe, expect, test } from "vite-plus/test";
-import { allowPermission, installPermissions, windowOptions } from "./window";
+import { guardNavigation, allowPermission, installPermissions, windowOptions } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
 
@@ -99,4 +99,29 @@ test("installed media handlers require the owning window and its main frame", ()
       expect(answer).toBe(allowed);
     }
   }
+});
+
+test("only the running development page can reload itself", () => {
+  const page = "http://127.0.0.1:5174/";
+  function blocked(devPage: string | undefined, current: string, url: string) {
+    let prevented = false;
+    const contents = {
+      getURL: () => current,
+      on: (name: string, handle: (event: { url: string; preventDefault: () => void }) => void) => {
+        expect(name).toBe("will-navigate");
+        handle({
+          url,
+          preventDefault: () => {
+            prevented = true;
+          },
+        });
+      },
+    };
+    guardNavigation(contents as unknown as WebContents, devPage);
+    return prevented;
+  }
+  expect(blocked(page, page, page)).toBe(false);
+  expect(blocked(page, page, page + "other")).toBe(true);
+  expect(blocked(page, "about:blank", page)).toBe(true);
+  expect(blocked(undefined, page, page)).toBe(true);
 });

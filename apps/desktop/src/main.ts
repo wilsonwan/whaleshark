@@ -49,7 +49,7 @@ import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { installPermissions, windowOptions } from "./window";
+import { installPermissions, windowOptions, guardNavigation } from "./window";
 import { installWindowControls } from "./window-controls";
 
 registerPageScheme();
@@ -301,7 +301,7 @@ async function openWindow() {
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
+
   if (smoke) {
     const project = app.commandLine.getSwitchValue("smoke-project");
     installSmokeChecks(window, {
@@ -315,6 +315,7 @@ async function openWindow() {
   const port = app.commandLine.getSwitchValue("web-dev-port");
   if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port)) {
     const page = `http://127.0.0.1:${port}/`;
+    guardNavigation(window.webContents, page);
     installPermissions(window.webContents, page);
     await window.loadURL(page);
   } else {
@@ -322,6 +323,7 @@ async function openWindow() {
       __dirname,
       app.isPackaged ? "../web/index.html" : "../../web/dist/index.html",
     );
+    guardNavigation(window.webContents);
     installPermissions(window.webContents, pathToFileURL(file).href);
     await window.loadFile(file);
     await updater?.loaded(refresh);
