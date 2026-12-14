@@ -1982,6 +1982,8 @@ export const startScripts: ReadonlySet<string> = new Set([
   "no-compact",
   "no-delete",
   "model-drift",
+  "model-mode-update",
+  "model-mode-reply",
   "model-permission-update",
   "model-permission-reply",
   "held-model",

@@ -526,7 +526,9 @@ class AcpSession implements AdapterSession {
       this.#link,
       this.#sessionId,
       (answer) =>
-        (!this.#hooks.sessionModelDefaults || currentMode(answer) !== undefined) &&
+        (!this.#hooks.sessionModelDefaults ||
+          !!this.#hooks.opening ||
+          currentMode(answer) !== undefined) &&
         !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
         this.#modes.verified,
       () => this.#fail(text),

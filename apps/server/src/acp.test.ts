@@ -3313,3 +3313,41 @@ test("Grok uses the defaults from this initialization only when resetting a choi
   await turnEnd(run, since);
   expect(agentTexts(run)).toEqual(["one low", "two high"]);
 });
+
+test("Grok confirms model and thinking changes without repeating the opening mode", async () => {
+  const run = await openWith(grok, {
+    program: acpStandIn({ version: grokStandInVersion }),
+    model: "two",
+    thinkingLevel: "high",
+  });
+  const prompt = async () => {
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+  };
+  await prompt();
+  expect(await run.session.setModel("two", "low")).toEqual({ outcome: "switched" });
+  await prompt();
+  expect(await run.session.setModel("three", "medium")).toEqual({ outcome: "switched" });
+  await prompt();
+  expect(agentTexts(run)).toEqual(["two high", "two low", "three medium"]);
+  expect(
+    sent(run, "session/set_config_option").map(
+      (line) => JSON.parse(line.slice(14)).params.configId,
+    ),
+  ).toEqual(["model", "reasoning_effort", "reasoning_effort", "model", "reasoning_effort"]);
+});
+
+test.each(["model-mode-reply", "model-mode-update"])(
+  "Grok rejects policy drift on %s",
+  async (startScript) => {
+    const run = await openWith(grok, {
+      program: acpStandIn({ version: grokStandInVersion }),
+      startScript,
+    });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("two", "high")).toMatchObject({ outcome: "failed" });
+    expect(sent(run, "session/set_config_option")).toHaveLength(1);
+  },
+);

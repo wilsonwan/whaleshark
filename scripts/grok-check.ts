@@ -19,6 +19,8 @@ export function refusedOpening(entries: readonly AcpLogged[], session: string) {
   );
 }
 
+export const refusedBeforePrompt = "Whaleshark refused the session before prompting.";
+
 export function grokReport(
   entries: readonly AcpLogged[],
   session: string,
@@ -227,7 +229,10 @@ export function grokReport(
       passed,
       reason: passed
         ? `arguments ${initialMode}, permissionMode ${firstPolicy}, admitted`
-        : (failure ?? "missing or mismatched session start"),
+        : (failure ??
+          (valid && opening && confirmed
+            ? refusedBeforePrompt
+            : "missing or mismatched session start")),
     },
     ...launches,
     ...(!passed

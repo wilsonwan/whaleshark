@@ -34,6 +34,10 @@ test.each([
   [true, "neither"],
   [false, "neither"],
   [false, "default"],
+  [false, "round-trip"],
+  [false, "same-model"],
+  [false, "missing-model"],
+  [false, "model-mode-reply"],
   [false, "added-session"],
   [false, "resume-bypass"],
   [true, "new-default"],
@@ -98,6 +102,15 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       usage,
       env: {
         ...(script === "default" && { CHECK_MODEL: "test-model" }),
+        ...(["round-trip", "same-model", "missing-model"].includes(script) && {
+          CHECK_MODEL: "test-model",
+          CHECK_SWITCH_MODEL:
+            script === "round-trip"
+              ? "two"
+              : script === "same-model"
+                ? "test-model"
+                : "not-offered",
+        }),
         HOME: home,
         PATH: bin,
         SHELL: join(bin, "shell"),
@@ -117,6 +130,27 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       script === "no-auto"
         ? []
         : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "round-trip") {
+      expect(exit, report).toBe(0);
+      expect(lines).toContain("pass  model switch: two / medium → test-model / low");
+      return;
+    }
+    if (script === "same-model" || script === "missing-model") {
+      expect(exit, report).toBe(1);
+      expect(lines).toContain(
+        "FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.",
+      );
+      expect(report).not.toContain("Running turn");
+      return;
+    }
+    if (script === "model-mode-reply") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("Whaleshark refused the session before prompting.");
+      expect(report).not.toMatch(
+        /missing or mismatched session start|failed the prompt|FAIL  turn 1/,
+      );
+      return;
+    }
     if (script === "added-session") {
       expect(exit, report).toBe(1);
       expect(report).toContain("FAIL  model listing added a session");

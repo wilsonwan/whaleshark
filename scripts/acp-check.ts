@@ -34,7 +34,13 @@ import { constants, homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { grokDependents, grokFailure, grokReport, refusedOpening } from "./grok-check.ts";
+import {
+  refusedBeforePrompt,
+  grokDependents,
+  grokFailure,
+  grokReport,
+  refusedOpening,
+} from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
@@ -637,6 +643,7 @@ export function configurationNotes(before: Configuration, after: Configuration):
 
 interface TurnOptions {
   pinned?: AgentModel;
+  switchModel?: AgentModel;
   models?: AgentModel[];
   timing?: Timing;
   announce?: (name: string) => void;
@@ -998,7 +1005,8 @@ export async function runTurns(
         readEntries,
         first && sessionless ? [first, ...models.filter((row) => row.id !== first.id)] : models,
         options.announce,
-        !!options.pinned,
+        options.pinned,
+        options.switchModel,
       )
     : undefined;
   results.push(...(extra?.results ?? []));
@@ -1146,6 +1154,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
     let pinned: AgentModel | undefined;
+    let switchModel: AgentModel | undefined;
     let models: AgentModel[] | undefined;
     if (
       checked.hooks.models &&
@@ -1211,6 +1220,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           out("FAIL  CHECK_MODEL is not offered by the agent.");
           return 1;
         }
+        if (env.CHECK_SWITCH_MODEL !== undefined) {
+          switchModel = models.find((row) => row.id === env.CHECK_SWITCH_MODEL);
+          if (!switchModel || switchModel.id === pinned.id) {
+            out("FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.");
+            return 1;
+          }
+        }
         out("CHECK_MODEL " + oneLine(pinned.id));
       } else if (checked.hooks !== grok || !env.CHECK_MODEL)
         out("CHECK_MODEL is not applicable to this agent.");
@@ -1270,7 +1286,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const reports = launches.map(({ id, mode, error, switched }) => {
         const checks = grokReport(entries, id, false, mode, switched);
         const message = view.session?.id === id ? grokFailure(view) : error;
-        if (refusedOpening(entries, id)) refusal ??= checks[0]!.reason;
+        if (refusedOpening(entries, id) || (message && checks[0]!.reason === refusedBeforePrompt))
+          refusal ??= checks[0]!.reason;
         else if (message) messages.add(message);
         return checks;
       });
@@ -1284,7 +1301,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         out(line);
       for (const step of completed)
         if (step.reason === commandEditNote) out("note  " + step.reason);
-      if (failedStep && !messages.size) out("FAIL  " + failedStep.name + ": " + failedStep.reason);
+      if (failedStep && !messages.size && refusal !== refusedBeforePrompt)
+        out("FAIL  " + failedStep.name + ": " + failedStep.reason);
       for (const [index, checks] of reports.entries()) {
         out(index === 0 ? "First session" : "Second session");
         showOpening(checks);
@@ -1305,6 +1323,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const turns: TurnOptions = {
       models,
       pinned,
+      switchModel,
       timing: options.timing,
       announce,
       person: {

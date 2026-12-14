@@ -199,7 +199,8 @@ export async function conversationChecks(
   readEntries: () => Promise<readonly AcpLogged[]>,
   models: AgentModel[],
   announce?: (step: string) => void,
-  pinned = false,
+  pinned?: AgentModel,
+  switchModel?: AgentModel,
 ) {
   const results: Verdict[] = [];
   const tools = turnTools(client, view, session, person.timing, announce);
@@ -209,16 +210,31 @@ export async function conversationChecks(
     return view.itemsAfter(since);
   };
   const [, second] = models;
-  if (second && !pinned) {
+  const switchTo = async (model: AgentModel) => {
     await client.call("sessions.setModel", {
       session,
-      model: second.id,
-      thinkingLevel: second.defaultThinkingLevel,
+      model: model.id,
+      thinkingLevel: model.defaultThinkingLevel,
     });
     const { since, seq } = await tools.begin("switched model", "Reply with just ok.");
     const items = await wait(since, seq);
-    results.push(judgement("model switch", view.state === "done" && reportedModel(items, second)));
-  } else if (!pinned)
+    return view.state === "done" && reportedModel(items, model);
+  };
+  if (pinned && switchModel) {
+    const reports: string[] = [];
+    let passed = true;
+    for (const target of [switchModel, pinned]) {
+      const replied = await switchTo(target);
+      const { promptModel, promptLevel } = await evidence();
+      reports.push((promptModel ?? "unknown") + " / " + (promptLevel ?? "no level"));
+      passed &&=
+        replied &&
+        promptModel === target.id &&
+        (target.defaultThinkingLevel === null || promptLevel === target.defaultThinkingLevel);
+    }
+    results.push(judgement("model switch: " + reports.join(" → "), passed));
+  } else if (second && !pinned) results.push(judgement("model switch", await switchTo(second)));
+  else if (!pinned)
     results.push(judgement("model switch", hooks.models ? "unverified" : "unsupported"));
   const offered = await evidence();
   const advertised = acpCommands(hooks, offered.commands, () => {});

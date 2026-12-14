@@ -258,6 +258,18 @@ function modelState() {
             ].map((value) => ({ value, name: value })),
           },
         ]),
+    ...(grok
+      ? [
+          {
+            id: "fast",
+            type: "select",
+            category: "other",
+            name: "Fast",
+            currentValue: "false",
+            options: ["false", "true"].map((value) => ({ value, name: value })),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -1120,9 +1132,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       else return fail(id, -32602, "Unavailable");
       if (startScript === "model-drift") modeSet = copilot ? modeUri("plan") : "plan";
       if (startScript === "missing-mode-reply") modeSet = "auto";
-      const configOptions = (modeState().configOptions as Record<string, unknown>[]).filter(
-        (row) => startScript !== "missing-mode-reply" || row.id !== "mode",
-      );
+      const configOptions: Record<string, unknown>[] = grok
+        ? modelState()
+        : (modeState().configOptions as Record<string, unknown>[]).filter(
+            (row) => startScript !== "missing-mode-reply" || row.id !== "mode",
+          );
       const permissionDrift = () =>
         configOptions.map((row) => (row.id === "allow_all" ? { ...row, currentValue: "on" } : row));
       const wrongLevel = () =>
@@ -1131,7 +1145,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
             ? { ...row, currentValue: agy ? "low" : "high" }
             : row,
         );
-      if (!replay)
+      const drift = [...configOptions, { id: "mode", category: "mode", currentValue: "plan" }];
+      if (grok && startScript === "model-mode-update")
+        await notify(sessionId, { sessionUpdate: "config_option_update", configOptions: drift });
+      if (
+        !replay &&
+        (!grok || startScript === "wrong-level-update" || startScript === "wrong-level-reply")
+      )
         await notify(sessionId, {
           sessionUpdate: "config_option_update",
           configOptions:
@@ -1145,11 +1165,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         configOptions.push({ id: "toolPermission", currentValue: "strict" });
       await respond(id, {
         configOptions:
-          startScript === "model-permission-reply"
-            ? permissionDrift()
-            : startScript === "wrong-level-reply"
-              ? wrongLevel()
-              : configOptions,
+          startScript === "model-mode-reply" || capabilities.has("model-mode-reply")
+            ? drift
+            : startScript === "model-permission-reply"
+              ? permissionDrift()
+              : startScript === "wrong-level-reply"
+                ? wrongLevel()
+                : configOptions,
       });
       return;
     }

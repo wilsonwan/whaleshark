@@ -49,6 +49,7 @@ async function temporary() {
 
 test.each([
   "normal",
+  "round-trip",
   "command edit",
   "approvals command edit",
   "approvals automatic command edit",
@@ -131,7 +132,13 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const code = await runAcpCheck({
       agent: "copilot",
       approvals,
-      env: { SHELL: shell, HOME: home, PATH: bin, TMPDIR: home },
+      env: {
+        SHELL: shell,
+        HOME: home,
+        PATH: bin,
+        TMPDIR: home,
+        ...(scenario === "round-trip" && { CHECK_MODEL: "three", CHECK_SWITCH_MODEL: "two" }),
+      },
       root: home,
       signals,
       out: (line) => output.push(line),
@@ -170,6 +177,10 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(code, report).toBe(
       interrupted ? 130 : preauthorised || denied || wrong || missingMarker ? 1 : 0,
     );
+    if (scenario === "round-trip") {
+      expect(report).toContain("pass  model switch: two / medium → three / low");
+      return;
+    }
     if (auth) {
       expect(report).toContain(
         "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
