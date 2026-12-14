@@ -1,3 +1,4 @@
+import { maxRunningFileCalls } from "./files-methods.ts";
 import { callFailure } from "./test-support.ts";
 import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
@@ -10,6 +11,7 @@ import {
   addProject,
   connect,
   folder,
+  pingDuringLoad,
   refusal,
   root,
   start,
@@ -142,10 +144,11 @@ describe("files.list and files.read on the server", () => {
 
   test("100 reads at once each get a page or files_busy, while another connection's ping is answered", async () => {
     write(folder, "small.txt", "one\ntwo\n");
-    await start("sessions", serverEnvironment);
+    await start("held-reads", serverEnvironment);
     const caller = await connect();
     const bystander = await connect();
     const project = await addProject(caller);
+    const ping = await pingDuringLoad(bystander, maxRunningFileCalls);
 
     const reads = Array.from({ length: 100 }, (_, index) =>
       read(caller, { project }, "small.txt", index % 8).then(
@@ -153,7 +156,7 @@ describe("files.list and files.read on the server", () => {
         (error: unknown) => ({ code: callFailure(error).code }),
       ),
     );
-    expect(await bystander.client.call("ping", {})).toEqual({});
+    await ping();
 
     const outcomes = await withTimeout(Promise.all(reads), 60_000, "the 100 reads");
     for (const outcome of outcomes) {

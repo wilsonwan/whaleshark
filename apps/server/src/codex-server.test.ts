@@ -98,6 +98,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { codexStandInVersion, oldCodexVersion, programChangedFile } from "./test-setups.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
@@ -802,7 +803,9 @@ describe("a turn", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
+    await ping();
     do {
       expect(await other.client.call("ping", {})).toEqual({});
       peak = Math.max(peak, residentBytes(pid));

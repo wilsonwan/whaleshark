@@ -166,18 +166,22 @@ describe("the limits of terminals", () => {
     const project = await addProject(slow, folder);
     const terminal = await createTerminal(slow, { project });
     await attach(slow, terminal.id, 1);
-    slow.counted.add(1);
     const ping = async () => {
       expect(await watcher.client.call("ping", {})).toEqual({});
     };
     const offset = async () =>
       (await watcher.client.call("terminals.list", {})).terminals[0]!.offset;
 
-    await input(slow, terminal.id, "flood\r");
-    await until(() => slow.received(1) > 4 * maxTerminalFrameBytes, "the flood to arrive");
+    await input(slow, terminal.id, "held-flood\r");
+    await slow.waitForText(1, "waiting for release");
+    expect(slow.received(1)).toBeGreaterThan(4 * maxTerminalFrameBytes);
+    slow.counted.add(1);
     slow.socket.pause();
     const before = slow.dataBytes;
     const pausedAt = await offset();
+    await ping();
+    expect(await offset()).toBe(pausedAt);
+    await input(watcher, terminal.id, "continue\r");
     for (;;) {
       await ping();
       if ((await offset()) - pausedAt > 16 * maxHeldTerminalOutput) break;

@@ -29,6 +29,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "../apps/server/src/test-session-server.ts";
 import { connectProtocolClient, residentBytes } from "../apps/server/src/test-support.ts";
 
@@ -468,7 +469,9 @@ test("64 MiB streams under a 96 MiB heap limit while another client can ping", a
   const session = await startSession(client, "pi");
   const pid = server.child.pid!;
   const baseline = residentBytes(pid);
+  const ping = await pingDuringLoad(other);
   await client.client.call("sessions.send", { session, text: "flood" });
+  await ping();
   await waitForAgentItem(client, session);
   expect(states(client, session).at(-1)).toBe("working");
   expect(await other.client.call("ping", {})).toEqual({});

@@ -252,6 +252,7 @@ describe("a client that does not read", () => {
       const prefix = "🐋".repeat(245);
       let reads = 0;
       const closed = () => logs.some((line) => line.startsWith("Closed a connection:"));
+      let servedWithBacklog = false;
       while (!closed()) {
         for (let batch = 0; batch < 250 && !closed(); batch++) {
           directory.put({
@@ -260,11 +261,15 @@ describe("a client that does not read", () => {
             data: { name: `${prefix}${String(reads++).padStart(10, "0")}`, archivedSessions: 0 },
           });
         }
+        const backlog = pool.heldBytes;
         expect(await other.client.call("ping")).toEqual({});
+        if (backlog > maxHeldOutputBytes / 2 && pool.heldBytes > 0 && !closed())
+          servedWithBacklog = true;
         peak = Math.max(peak, residentBytes(process.pid));
         expect(reads).toBeLessThan(100_000);
       }
 
+      expect(servedWithBacklog).toBe(true);
       const closedLines = logs.filter((line) => line.startsWith("Closed a connection"));
       expect(closedLines).toEqual([
         expect.stringMatching(

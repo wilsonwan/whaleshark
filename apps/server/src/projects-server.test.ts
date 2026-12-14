@@ -20,6 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
+import { pingDuringLoad } from "./test-session-server.ts";
 import { fewProjects } from "./test-setups.ts";
 import { maxRunningListings } from "./folders.ts";
 import {
@@ -607,7 +608,7 @@ describe("many listings", () => {
     for (let index = 0; index < 20_000; index++) {
       mkdirSync(join(big, String(index).padStart(5, "0")));
     }
-    const server = await start();
+    const server = await start("held-reads");
     const pid = server.child.pid;
     if (pid === undefined) throw new Error("The server has no pid");
     const other = await connect();
@@ -616,6 +617,7 @@ describe("many listings", () => {
 
     const client = await RawClient.connect(socketPath);
     client.hello();
+    const ping = await pingDuringLoad(other, maxRunningListings, home);
     const count = 500;
     client.write(
       concatBytes(
@@ -629,12 +631,12 @@ describe("many listings", () => {
         ),
       ),
     );
+    await ping();
     const replies = () => client.messages.filter((message) => message.type === "reply");
     let peak = before;
     while (replies().length < count) {
       expect(await other.client.call("ping")).toEqual({});
       peak = Math.max(peak, residentBytes(pid));
-      await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const outcomes = replies().map((reply) => {
       if (reply.type !== "reply") throw new Error("Not a reply");

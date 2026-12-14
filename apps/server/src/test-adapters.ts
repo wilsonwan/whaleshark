@@ -1,3 +1,4 @@
+import { holdLoad } from "./test-load.ts";
 import type { OfferedMode } from "@whaleshark/protocol";
 import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import { startAgentProcess } from "./agent-process.ts";
@@ -29,7 +30,7 @@ const noModelSwitch: Pick<AdapterSession, "compact" | "setModel"> = {
 
 function inProcess(
   id: string,
-  play: (options: AdapterOpenOptions, text: string) => void,
+  play: (options: AdapterOpenOptions, text: string) => void | Promise<void>,
 ): AgentAdapter {
   return {
     id,
@@ -164,13 +165,15 @@ export function manyChanges(count: number) {
 }
 
 /** Adds one finished edit of 70,000 changes, far past the item limit, and ends the turn. */
-export const editorAdapter = inProcess("editor", ({ report }) => {
+export const editorAdapter = inProcess("editor", async ({ report }) => {
+  const changes = manyChanges(editorChanges);
+  await holdLoad();
   report({
     type: "item-added",
     key: "edit",
     content: {
       kind: "tool",
-      tool: { kind: "edit", changes: manyChanges(editorChanges), changesOmitted: 0 },
+      tool: { kind: "edit", changes, changesOmitted: 0 },
       status: "done",
       duration: 1,
     },
@@ -186,7 +189,9 @@ export const approverAdapter: AgentAdapter = {
   listModels: noModels,
   check: async () => ({ state: "ready", version: null }),
   open: async ({ report }) => ({
-    startTurn: () =>
+    startTurn: async () => {
+      const changes = manyChanges(editorChanges);
+      await holdLoad();
       report({
         type: "request",
         key: "edit",
@@ -194,13 +199,14 @@ export const approverAdapter: AgentAdapter = {
           kind: "approval",
           title: "Edit files",
           reason: null,
-          subject: { kind: "edit", changes: manyChanges(editorChanges), changesOmitted: 0 },
+          subject: { kind: "edit", changes, changesOmitted: 0 },
           choices: [
             { id: "yes", label: "Allow", allows: true },
             { id: "no", label: "Deny", allows: false },
           ],
         },
-      }),
+      });
+    },
     interrupt: () => report({ type: "turn-ended", outcome: "interrupted" }),
     steer: () => {},
     ...noModelSwitch,

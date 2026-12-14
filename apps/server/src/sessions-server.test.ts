@@ -45,6 +45,7 @@ import {
   waitForTimeline,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { fewSessions } from "./test-setups.ts";
 import { residentBytes, withTimeout } from "./test-support.ts";
@@ -248,7 +249,9 @@ describe("scripts", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
+    await ping();
     do {
       expect(await other.client.call("ping", {})).toEqual({});
       peak = Math.max(peak, residentBytes(pid));
@@ -534,7 +537,9 @@ describe("a large edit", () => {
     const other = await connect();
     const session = await startSession(client, "editor");
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "go" });
+    await ping();
     do {
       expect(await other.client.call("ping", {})).toEqual({});
     } while (states(client, session, from).at(-1) !== "done");

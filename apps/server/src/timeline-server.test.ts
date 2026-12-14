@@ -17,6 +17,7 @@ import {
   withoutTitleChanges,
   waitForTimeline,
   waitForUpdate,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { maxTotalHeldBytes } from "./connections.ts";
@@ -527,8 +528,10 @@ async function floodUntil(
   done: () => boolean,
   sample?: () => void,
 ): Promise<void> {
+  const ping = await pingDuringLoad(reader, sessions.length, home);
   const turns = new Map<string, number>();
   while (!done()) {
+    const first = turns.size === 0;
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {
@@ -538,7 +541,8 @@ async function floodUntil(
       turns.set(session, reader.events.length);
       await reader.client.call("sessions.send", { session, text: "flood" });
     }
-    expect(await reader.client.call("ping")).toEqual({});
+    if (first) await ping();
+    else expect(await reader.client.call("ping")).toEqual({});
     sample?.();
   }
 }

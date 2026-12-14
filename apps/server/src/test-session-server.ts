@@ -1,3 +1,4 @@
+import { loadGate } from "./test-load.ts";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -12,7 +13,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, expect, onTestFinished } from "vite-plus/test";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -400,4 +401,18 @@ export async function waitForUpdate<T>(
       describe,
     );
   }
+}
+
+export async function pingDuringLoad(client: ProtocolClient, count = 1, directory = home) {
+  const gate = await loadGate(directory, count);
+  onTestFinished(gate.release);
+  return async () => {
+    try {
+      await gate.held;
+      expect(await client.client.call("ping")).toEqual({});
+      expect(gate.waiting).toBe(count);
+    } finally {
+      gate.release();
+    }
+  };
 }

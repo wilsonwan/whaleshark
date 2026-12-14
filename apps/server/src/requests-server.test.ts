@@ -30,6 +30,7 @@ import {
   waitForState,
   waitForOpenRequests,
   withoutTitleChanges,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
 
@@ -449,7 +450,9 @@ describe("a large request", () => {
     const other = await connect();
     const session = await startSession(client, "approver");
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "go" });
+    await ping();
     do {
       expect(await other.client.call("ping", {})).toEqual({});
     } while (!states(client, session, from).includes("needs-you"));

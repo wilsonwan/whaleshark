@@ -1,3 +1,4 @@
+import { holdLoad } from "./test-load.ts";
 import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 import type { FakeTools } from "./fake-tool-scripts.ts";
@@ -1513,6 +1514,7 @@ export const standInScripts: Record<string, StandInScript> = {
     for (let written = 0; written < floodBytes; written += piece.length) {
       if (written % (64 * piece.length) === 0) await player.sleep(0);
       await message.textDelta(index, piece);
+      if (written === 0) await holdLoad();
     }
     await message.endText(index);
     const output = floodOutput();

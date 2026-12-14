@@ -1,3 +1,4 @@
+import { holdLoad } from "./test-load.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
@@ -882,6 +883,7 @@ export const scripts: Record<string, Script> = {
     for (let written = 0; written < floodBytes; written += piece.length) {
       if (written % (16 * piece.length) === 0) await player.sleep(0);
       await command.append(piece);
+      if (written === 0) await holdLoad();
     }
     await command.changeTool({ exitCode: 0 }, { status: "done" });
     await player.emit(done);

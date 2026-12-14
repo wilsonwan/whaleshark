@@ -1,3 +1,6 @@
+import { holdLoad } from "./test-load.ts";
+import { systemFiles } from "./files-system.ts";
+import { systemFolderReader } from "./folders.ts";
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { scaledClock, TestClock } from "./test-sessions.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -798,6 +801,23 @@ function grokClockSetup(): ServerSetup {
 }
 
 export const testSetups: Record<string, ServerSetup> = {
+  "held-reads": {
+    migrations,
+    hostName: systemHostName,
+    handlers: (parts) => {
+      const open = systemFiles.open.bind(systemFiles);
+      systemFiles.open = async (path) => {
+        await holdLoad();
+        return open(path);
+      };
+      const entries = systemFolderReader.entries.bind(systemFolderReader);
+      systemFolderReader.entries = async function* (path) {
+        await holdLoad();
+        yield* entries(path);
+      };
+      return realHandlers(parts);
+    },
+  },
   "worktree-cleanup": {
     migrations,
     hostName: systemHostName,

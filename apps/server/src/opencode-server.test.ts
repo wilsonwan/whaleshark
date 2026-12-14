@@ -37,6 +37,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { residentBytes, type ProtocolClient } from "./test-support.ts";
 
@@ -763,7 +764,9 @@ test("a flood keeps all text and the end of command output while another client 
   const other = await connect();
   const pid = server.child.pid as number;
   const before = residentBytes(pid);
+  const ping = await pingDuringLoad(other);
   await client.client.call("sessions.send", { session, text: "flood" });
+  await ping();
   await waitForAgentItem(client, session);
   let peak = before;
   do {

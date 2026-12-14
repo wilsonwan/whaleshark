@@ -72,6 +72,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { residentBytes, type ProtocolClient } from "./test-support.ts";
 import { maxItemBytes } from "@whaleshark/protocol";
@@ -725,7 +726,9 @@ describe("flood with Antigravity", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
+    await ping();
     do {
       expect(await other.client.call("ping", {})).toEqual({});
       peak = Math.max(peak, residentBytes(pid));
