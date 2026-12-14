@@ -144,6 +144,7 @@ interface OpenChoices {
   model?: string | null;
   thinkingLevel?: string | null;
   ultracode?: boolean;
+  fast?: boolean;
   flags?: StandInFlag[];
   adapter?: AgentAdapter;
 }
@@ -178,6 +179,7 @@ async function openSession(
     model: choices.model ?? null,
     thinkingLevel: choices.thinkingLevel ?? null,
     ultracode: choices.ultracode,
+    fast: choices.fast,
     trusted,
     reference: undefined,
     report: (event) => events.push(event),
@@ -979,6 +981,26 @@ describe("steering", () => {
 });
 
 describe("models and effort", () => {
+  test("Fast mode works at launch and changes without losing Ultracode", async () => {
+    const run = await openSession("full-access", true, {
+      model: "default",
+      thinkingLevel: "high",
+      fast: true,
+      ultracode: true,
+    });
+    await turn(run, "models");
+    expect(texts(run.events)).toEqual(["model: default\neffort: high + Ultracode + Fast"]);
+    for (const enabled of [false, true]) {
+      expect(await run.session.setModel("default", "high", true, enabled)).toEqual({
+        outcome: "switched",
+      });
+      const since = run.events.length;
+      await turn(run, "models");
+      expect(texts(run.events.slice(since))).toEqual([
+        "model: default\neffort: high + Ultracode" + (enabled ? " + Fast" : ""),
+      ]);
+    }
+  });
   test("Ultracode can be enabled at launch and toggled independently of effort", async () => {
     const run = await openSession("full-access", true, {
       model: "default",

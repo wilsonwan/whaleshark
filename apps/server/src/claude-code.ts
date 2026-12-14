@@ -389,7 +389,12 @@ class ClaudeCodeSession implements AdapterSession {
     this.#conversation = open.reference ?? randomUUID();
     const level = open.thinkingLevel;
     const options: Options = {
-      ...(open.ultracode && { settings: { ultracode: true } }),
+      ...((open.ultracode || open.fast) && {
+        settings: {
+          ...(open.ultracode && { ultracode: true }),
+          ...(open.fast && { fastMode: true }),
+        },
+      }),
       cwd: open.folder,
       pathToClaudeCodeExecutable: program.command,
       env: environment,
@@ -517,6 +522,7 @@ class ClaudeCodeSession implements AdapterSession {
     model: string | null,
     thinkingLevel: string | null,
     ultracode?: boolean,
+    fast?: boolean,
   ): Promise<ModelSwitch> {
     const target = model === null ? "its default model" : `the model ${model}`;
     if (!this.#alive()) return switchFailure(target, undefined, false);
@@ -528,6 +534,7 @@ class ClaudeCodeSession implements AdapterSession {
     try {
       await this.#query.applyFlagSettings({
         ...(ultracode !== undefined && { ultracode }),
+        ...(fast !== undefined && { fastMode: fast }),
         effortLevel: thinkingLevel as EffortLevel | null,
       });
     } catch (error) {

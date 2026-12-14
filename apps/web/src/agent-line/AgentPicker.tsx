@@ -110,12 +110,16 @@ export function AgentPicker({ session }: { session: Session }) {
   const models = useModelList(source, session.agent, !!known?.capabilities.models);
   const permission = useSessionMode(session);
   const action = useSelectAction();
-  function changeModel(model: string | null, level: string | null) {
+  function changeModel(model: string | null, level: string | null, fast?: boolean) {
     const draft = sessionDraft(source, session.id);
     draft.update({ failure: null });
     const next = keptLevel(findModel(models.list, model), level);
     void action
-      .run(() => source.setModel(session.id, model, next))
+      .run(() =>
+        fast === undefined
+          ? source.setModel(session.id, model, next)
+          : source.setModel(session.id, model, next, undefined, fast),
+      )
       .then((outcome) => {
         if (!outcome.ok) draft.update({ failure: outcome.failure.message });
       });
@@ -210,7 +214,7 @@ export function AgentPicker({ session }: { session: Session }) {
         model={session.model}
         level={session.thinkingLevel}
         mode={permission.mode}
-        fast={false}
+        fast={!!session.fast}
         ultracode={!!session.ultracode}
         toggleUltracode={() => {
           const draft = sessionDraft(source, session.id);

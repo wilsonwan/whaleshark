@@ -29,6 +29,7 @@ describe("claudeCodeModel", () => {
   test("its value, display name and description, with every effort level named, in Claude Code's order", () => {
     const model = claudeCodeModel(
       row({
+        supportsFastMode: true,
         supportsEffort: true,
         supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
       }),
@@ -38,6 +39,7 @@ describe("claudeCodeModel", () => {
       name: "Claude X",
       description: "A model",
       default: false,
+      fast: true,
       thinkingLevels: [
         { id: "low", name: "Low" },
         { id: "medium", name: "Medium" },

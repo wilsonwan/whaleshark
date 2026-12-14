@@ -9,3 +9,14 @@ test("offers Fast only when Codex advertises a matching service tier", () => {
     readModel({ model: "example", serviceTiers: [{ id: "other" }] })?.listed.fast,
   ).toBeUndefined();
 });
+
+test("capitalizes Ultra and Persistent without changing their effort IDs", () => {
+  const model = readModel({
+    model: "example",
+    supportedReasoningEfforts: [{ reasoningEffort: "ultra" }, { reasoningEffort: "persistent" }],
+  });
+  expect(model?.listed.thinkingLevels).toEqual([
+    { id: "ultra", name: "Ultra" },
+    { id: "persistent", name: "Persistent" },
+  ]);
+});

@@ -90,7 +90,7 @@ interface Props {
     name: string;
     switchReason?: string;
     switchAgent: (id: string) => void;
-    changeModel: (model: string | null, level: string | null) => void;
+    changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
     allowed: (mode: PermissionMode) => boolean;
     changeMode: (mode: PermissionMode) => void;
   };
@@ -188,7 +188,8 @@ export function ComposerPicker({
   }
   function update(next: string | null, speed: boolean) {
     if (controls) {
-      if (current && next !== level) controls.changeModel(current.id, next);
+      if (current && speed !== fast) controls.changeModel(current.id, next, speed);
+      else if (current && next !== level) controls.changeModel(current.id, next);
       return;
     }
     if (agent && current)
@@ -377,10 +378,11 @@ export function ComposerPicker({
                   Ultracode
                 </button>
               )}
-              {!controls && current?.fast && (
+              {(!controls || agent?.id === "claudecode") && current?.fast && (
                 <button
                   className={cx(iconButton, agent?.id !== "claudecode" && "ml-auto")}
                   aria-label="Fast mode"
+                  disabled={disabled}
                   title="Fast mode"
                   aria-pressed={fast}
                   onClick={() => update(level, !fast)}
@@ -461,8 +463,11 @@ function EffortSlider({
   onChoose: (value: string) => void;
 }) {
   const [preview, setPreview] = useState<number | null>(null);
+  const [pending, setPending] = useState<number | null>(null);
+  if (!disabled && pending !== null) setPending(null);
   const index =
     preview ??
+    pending ??
     Math.max(
       0,
       items.findIndex((item) => item.value === selected),
@@ -473,20 +478,30 @@ function EffortSlider({
       className="flex min-w-0 flex-1 items-center gap-3 px-2"
       min={0}
       max={Math.max(1, last)}
-      step={1}
+      step={0.001}
       value={index}
       disabled={disabled || last === 0}
       onValueChange={setPreview}
       onValueCommitted={(next) => {
         setPreview(null);
-        const item = items[next];
-        if (item && item.value !== selected) onChoose(item.value);
+        const item = items[Math.round(next)];
+        if (item && item.value !== selected) {
+          setPending(Math.round(next));
+          onChoose(item.value);
+        }
       }}
     >
-      <span className="w-18 shrink-0 truncate text-small text-muted">{items[index]?.label}</span>
+      <span className="w-18 shrink-0 truncate text-small text-muted">
+        {items[Math.round(index)]?.label}
+      </span>
       <Slider.Control className="flex h-8 min-w-0 flex-1 touch-none items-center px-1.5 select-none">
-        <Slider.Track className="relative h-2.5 w-full rounded-full bg-accent/25">
-          <Slider.Indicator className="rounded-full bg-accent" />
+        <Slider.Track className="relative h-3 w-full before:absolute before:inset-y-0 before:-inset-x-1.5 before:rounded-full before:bg-accent/25">
+          <Slider.Indicator
+            className={cx(
+              "relative h-full bg-accent before:absolute before:inset-y-0 before:-left-1.5 before:w-1.5 before:rounded-l-full before:bg-accent",
+              preview === null && "motion-safe:transition-[width] duration-150 ease-out",
+            )}
+          />
           {items.map((item, i) => (
             <span
               key={item.value}
@@ -501,8 +516,24 @@ function EffortSlider({
           ))}
           <Slider.Thumb
             aria-label="Effort"
-            getAriaValueText={(_, value) => items[value]?.label ?? ""}
-            className="size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
+            onKeyDownCapture={(event) => {
+              const delta = ["ArrowRight", "ArrowUp"].includes(event.key)
+                ? 1
+                : ["ArrowLeft", "ArrowDown"].includes(event.key)
+                  ? -1
+                  : 0;
+              if (!delta) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const item = items[Math.round(index) + delta];
+              if (item && !disabled) onChoose(item.value);
+            }}
+            getAriaValueText={(_, value) => items[Math.round(value)]?.label ?? ""}
+            className={cx(
+              "size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
+              preview === null &&
+                "motion-safe:transition-[inset-inline-start] duration-150 ease-out",
+            )}
           />
         </Slider.Track>
       </Slider.Control>

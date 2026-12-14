@@ -238,6 +238,7 @@ export interface AdapterSession {
     model: string | null,
     thinkingLevel: string | null,
     ultracode?: boolean,
+    fast?: boolean,
   ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and

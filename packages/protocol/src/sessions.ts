@@ -118,6 +118,7 @@ export const sessionsSetModelParamsSchema = z
     session: entityIdSchema,
     model: modelIdSchema.nullable(),
     thinkingLevel: thinkingLevelIdSchema.nullable(),
+    fast: z.boolean().optional(),
     ultracode: z.boolean().optional(),
   })
   .refine((params) => params.thinkingLevel === null || params.model !== null, {

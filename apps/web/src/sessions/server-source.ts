@@ -162,6 +162,7 @@ function sessionOf(
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
+    ...(data.fast && { fast: true }),
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     hold: data.hold ?? null,
@@ -1485,10 +1486,16 @@ export function createServerSource(
           ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel, ultracode) =>
+    setModel: (session, model, thinkingLevel, ultracode, fast) =>
       call(
         "sessions.setModel",
-        { session, model, thinkingLevel, ...(ultracode !== undefined && { ultracode }) },
+        {
+          session,
+          model,
+          thinkingLevel,
+          ...(fast !== undefined && { fast }),
+          ...(ultracode !== undefined && { ultracode }),
+        },
         () => undefined,
         modelCallTimeoutMs,
       ),

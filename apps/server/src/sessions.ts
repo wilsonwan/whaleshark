@@ -828,8 +828,11 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
-    if (params.fast && (adapter.id !== "codex" || !params.model))
-      throw new MethodError(errorCode.invalidParams, "Fast mode needs a supported Codex model");
+    if (params.fast && ((adapter.id !== "codex" && adapter.id !== "claudecode") || !params.model))
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Fast mode needs a supported Codex or Claude Code model",
+      );
     if (params.thinkingLevel !== undefined && params.model === undefined) {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
     }
@@ -1148,11 +1151,23 @@ export class Sessions implements ToolSessions {
     this.#checkModels(adapter);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
+    if (
+      params.fast !== undefined &&
+      (adapter.id !== "claudecode" || (params.fast && !params.model))
+    )
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Changing fast mode requires a supported Claude Code model",
+      );
+    const fast =
+      adapter.id === "claudecode"
+        ? (params.fast ?? (params.model === live.record.model ? live.record.fast : false))
+        : undefined;
     const ultracode = params.ultracode ?? live.record.ultracode;
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
-      await this.#options.models.checkChoice(adapter, model, thinkingLevel);
+      await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
       activeSender(params);
       await this.#switch(
         live,
@@ -1162,8 +1177,8 @@ export class Sessions implements ToolSessions {
             ? "another model"
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
-          run: (opened) => opened.setModel(model, thinkingLevel, ultracode),
-          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode),
+          run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
+          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode, fast),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -2529,6 +2544,7 @@ export class Sessions implements ToolSessions {
         model: null,
         thinkingLevel: null,
         ultracode: undefined,
+        fast: undefined,
         context: null,
         limit: undefined,
         continueAt: null,
@@ -2704,11 +2720,18 @@ export class Sessions implements ToolSessions {
     thinkingLevel: string | null,
     byAgent: boolean,
     ultracode?: boolean,
+    fast?: boolean,
   ): void {
     inTransaction(this.#options.db, () =>
       this.#store.setModel(live.record.id, model, thinkingLevel),
     );
-    live.record = { ...live.record, model, thinkingLevel, ultracode };
+    live.record = {
+      ...live.record,
+      model,
+      thinkingLevel,
+      ultracode,
+      fast: fast ?? live.record.fast,
+    };
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
@@ -2774,7 +2797,8 @@ export class Sessions implements ToolSessions {
             latestLimits: () => this.#options.limits?.latest(adapter.id),
             folder: worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
-            ...(live.record.fast && !live.record.reference && { fast: true }),
+            ...(live.record.fast &&
+              (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
             ...(live.record.ultracode && { ultracode: true }),
@@ -4666,6 +4690,7 @@ function session(
       mode: record.mode,
       model: record.model,
       thinkingLevel: record.thinkingLevel,
+      ...(record.agent === "claudecode" && record.fast && { fast: true }),
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
       request:

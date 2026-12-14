@@ -60,7 +60,8 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   await user.click(button("Large"));
   const effort = await screen.findByRole("slider", { name: "Effort" });
   effort.focus();
-  await user.keyboard("{End}");
+  await user.keyboard("{ArrowRight}");
+  expect(effort.getAttribute("aria-valuetext")).toBe("High");
   await user.click(button("Fast mode"));
   await user.click(button("Permission mode"));
   await user.click(await screen.findByRole("button", { name: /Ask for everything/ }));
@@ -90,9 +91,14 @@ test("Ultracode is a Claude Code session choice", async () => {
           version: null,
           message: null,
           modes: [{ mode: "ask", enforcedBy: "agent" }],
-          capabilities: noCapabilities,
+          capabilities: { ...noCapabilities, models: true },
         },
       ],
+      models: {
+        claudecode: [
+          { id: "opus", name: "Opus", description: null, isDefault: true, levels: [], fast: true },
+        ],
+      },
     },
   );
   const start = vi.spyOn(source, "startSession");
@@ -100,11 +106,12 @@ test("Ultracode is a Claude Code session choice", async () => {
   await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code/ }));
   const toggle = await screen.findByRole("button", { name: "Ultracode" });
   await user.click(toggle);
+  await user.click(await screen.findByRole("button", { name: "Fast mode" }));
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(start).toHaveBeenCalledWith(
-    expect.objectContaining({ agent: "claudecode", ultracode: true }),
+    expect.objectContaining({ agent: "claudecode", ultracode: true, fast: true }),
   );
 });

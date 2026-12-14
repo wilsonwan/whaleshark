@@ -45,6 +45,7 @@ export function claudeCodeModel(info: ModelInfo): ReportedModel {
       ? cutString(withoutControlCharacters(info.description), maxModelDescriptionLength)
       : null,
     default: info.value === defaultModelValue,
+    ...(info.supportsFastMode && { fast: true }),
     thinkingLevels: thinkingLevels(info.supportedEffortLevels ?? []),
     defaultThinkingLevel: null,
   };

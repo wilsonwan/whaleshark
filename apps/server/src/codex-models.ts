@@ -43,6 +43,8 @@ const names = new Map([
   ["high", "High"],
   ["xhigh", "Extra high"],
   ["max", "Max"],
+  ["ultra", "Ultra"],
+  ["persistent", "Persistent"],
 ]);
 
 export interface CodexModel {

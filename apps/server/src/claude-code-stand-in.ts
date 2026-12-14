@@ -177,6 +177,7 @@ let refusingModes = false;
 let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
 let currentModel = argumentValue("--model") ?? "default";
+let fastMode = argumentValue("--settings")?.includes('"fastMode":true') ?? false;
 let ultracode = argumentValue("--settings")?.includes('"ultracode":true') ?? false;
 let currentEffort = argumentValue("--effort");
 let contextTokens = contextTokensBeforeCompaction;
@@ -419,6 +420,7 @@ async function play(message: Incoming): Promise<void> {
     model: () => currentModel,
     effort: () => currentEffort,
     ultracode: () => ultracode,
+    fastMode: () => fastMode,
     contextTokens: () => contextTokens,
     compactsAfterInit: flags.includes("compacts-after-init"),
     compacted: (tokens) => {
@@ -659,7 +661,12 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     currentModel = model;
     answer(requestId, {});
   } else if (request.subtype === "apply_flag_settings") {
-    const settings = (request.settings ?? {}) as { effortLevel?: unknown; ultracode?: boolean };
+    const settings = (request.settings ?? {}) as {
+      effortLevel?: unknown;
+      ultracode?: boolean;
+      fastMode?: boolean;
+    };
+    if (settings.fastMode !== undefined) fastMode = settings.fastMode;
     if (settings.ultracode !== undefined) ultracode = settings.ultracode;
     const level = settings.effortLevel;
     if (typeof level === "string" && !knownEfforts.includes(level)) {

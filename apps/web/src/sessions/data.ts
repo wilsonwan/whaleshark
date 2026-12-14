@@ -427,6 +427,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     model: string | null,
     level: string | null,
     ultracode?: boolean,
+    fast?: boolean,
   ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
