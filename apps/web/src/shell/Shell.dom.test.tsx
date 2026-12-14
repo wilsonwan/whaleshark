@@ -28,6 +28,14 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
+  test("the instance badge stays in the main bar when the sidebar closes", async () => {
+    const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
+    const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
+    expect(badge()).toBeTruthy();
+    await user.click(button("Sidebar", region("Sidebar")!));
+    expect(badge()).toBeTruthy();
+  });
+
   test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
     renderApp();
     expect(region("Sidebar")).toBeTruthy();

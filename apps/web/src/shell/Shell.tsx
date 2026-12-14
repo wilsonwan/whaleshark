@@ -230,7 +230,6 @@ function HistoryButtons() {
 }
 
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
-  const { instance } = useDesktop();
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
@@ -249,13 +248,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         >
           Whaleshark
         </Button>
-        {instance?.kind === "other" ? (
-          <Badge variant="accent">
-            <span role="note" aria-label={`Instance ${instance.label}`}>
-              {instance.label}
-            </span>
-          </Badge>
-        ) : null}
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
@@ -390,7 +382,8 @@ export function Shell({
   const view = currentView(useHistory());
   const scope = useSource();
   const { machines, loaded } = useMachines();
-  const client = useDesktop().localServer === false && machines.length === 0;
+  const { instance, localServer } = useDesktop();
+  const client = localServer === false && machines.length === 0;
   useFocusRescue(root, state);
   const cluster = (
     <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
@@ -452,6 +445,13 @@ export function Shell({
                       : "New session"}
                 </span>
               )}
+              {instance?.kind === "other" ? (
+                <Badge variant="accent">
+                  <span role="note" aria-label={`Instance ${instance.label}`}>
+                    {instance.label}
+                  </span>
+                </Badge>
+              ) : null}
               <div className="flex-1" />
               {state.tools ? null : cluster}
             </TopBar>
