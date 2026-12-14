@@ -2882,6 +2882,8 @@ describe("Grok Build", () => {
     expect(await check()).toMatchObject({ state: "missing", message: acpTexts.missing(grok.name) });
     current = program();
     expect(await check()).toEqual({ state: "ready", version: "2.0.13" });
+    current = acpStandIn({ version: "grok 2.0.21 (87734434fd21, public 1.0.112) [unified]" });
+    expect(await check()).toEqual({ state: "ready", version: "2.0.21" });
     current = acpStandIn({ version: "grok 2.0.12 (abc123, public 1.0.110)" });
     expect(await check()).toEqual({
       state: "outdated",

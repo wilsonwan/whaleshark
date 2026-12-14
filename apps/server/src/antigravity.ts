@@ -7,6 +7,7 @@ export const antigravity: AcpHooks = {
   id: "antigravity",
   name: "Antigravity",
   setup: {
+    signIn: { args: ["login", "--no-browser"] },
     install: {
       command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
       docs: "https://antigravity.google/docs/cli/tutorial",
