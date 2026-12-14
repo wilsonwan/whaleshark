@@ -474,16 +474,16 @@ describe("the limits of the terminal host", () => {
       }),
     });
     const creation = terminals.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
-    const failed = expect(creation).rejects.toMatchObject({
-      code: errorCode.terminalsUnavailable,
-      message: "The terminal host did not start within 10 seconds.",
-    });
+    const result = creation.catch((error: unknown) => error);
     await until(() => clock.pending === 1, "the startup probe");
     clock.advance(9999);
     expect(clock.pending).toBe(1);
     clock.advance(1);
     expect(clock.pending).toBe(0);
-    await failed;
+    expect(await result).toMatchObject({
+      code: errorCode.terminalsUnavailable,
+      message: "The terminal host did not start within 10 seconds.",
+    });
     await until(() => processesWith(root).length === 0, "the host to be ended");
     expect(log).toContain(
       "The terminal host did not answer within 10 seconds of its start, so it was ended",
