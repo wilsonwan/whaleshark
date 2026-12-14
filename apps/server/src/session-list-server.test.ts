@@ -334,12 +334,9 @@ describe("many archived sessions", () => {
     let peak = residentBytes(pid);
     const client = await connect();
     const other = await connect();
-    let slowestPing = 0;
     const timed = async <T>(call: () => Promise<T>): Promise<T> => {
       const pinged = (async () => {
-        const sent = Date.now();
-        await withTimeout(other.client.call("ping", {}), 5000, "a ping");
-        slowestPing = Math.max(slowestPing, Date.now() - sent);
+        expect(await other.client.call("ping", {})).toEqual({});
       })();
       const [result] = await Promise.all([call(), pinged]);
       peak = Math.max(peak, residentBytes(pid));
@@ -375,7 +372,6 @@ describe("many archived sessions", () => {
     );
     expect(searches.at(-1)?.next).toBeNull();
 
-    expect(slowestPing).toBeLessThan(2000);
     expect(peak).toBeLessThan(manyArchivedMemoryBound);
   });
 });

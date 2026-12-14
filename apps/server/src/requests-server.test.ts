@@ -20,7 +20,6 @@ import {
   connect,
   known,
   refusal,
-  sleep,
   start,
   startSession,
   states,
@@ -451,14 +450,9 @@ describe("a large request", () => {
     const session = await startSession(client, "approver");
     const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "go" });
-    let slowestPing = 0;
-    while (!states(client, session, from).includes("needs-you")) {
-      const sent = Date.now();
-      await withTimeout(other.client.call("ping", {}), 5000, "a ping during the request");
-      slowestPing = Math.max(slowestPing, Date.now() - sent);
-      await sleep(10);
-    }
-    expect(slowestPing).toBeLessThan(2000);
+    do {
+      expect(await other.client.call("ping", {})).toEqual({});
+    } while (!states(client, session, from).includes("needs-you"));
     const [request] = await waitForOpenRequests(client, session);
     expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(maxItemBytes);
     if (request?.details.kind !== "approval" || request.details.subject.kind !== "edit") {

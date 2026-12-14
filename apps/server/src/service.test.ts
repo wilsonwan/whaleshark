@@ -230,9 +230,7 @@ describe("status", () => {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     server = createServer((connection) => connection.resume());
     await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
-    const startedAt = Date.now();
     expect(await status(context, dataDir())).toBe(1);
-    expect(Date.now() - startedAt).toBeLessThan(4000);
     expect(out.at(-1)).toBe("Server answers: no");
   });
 

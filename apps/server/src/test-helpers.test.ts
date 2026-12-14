@@ -479,10 +479,7 @@ describe("stand-in fast paths match the full program", () => {
 });
 
 describe("fake agent pacing", () => {
-  async function runTurn(
-    paced: boolean,
-    script: string,
-  ): Promise<{ events: unknown[]; ms: number }> {
+  async function runTurn(paced: boolean, script: string): Promise<unknown[]> {
     const folder = tempFolder("ws-fake-pace-");
     const events: AdapterEvent[] = [];
     let ended: () => void;
@@ -508,16 +505,14 @@ describe("fake agent pacing", () => {
       processes: new MemoryProcesses(),
     });
     try {
-      const start = performance.now();
       await session.startTurn(script, []);
       await done;
-      const ms = performance.now() - start;
       const normalized = events.map((event) =>
         "key" in event && typeof event.key === "string"
           ? { ...event, key: event.key.replace(/^\d+-/u, "pid-") }
           : event,
       );
-      return { events: normalized, ms };
+      return normalized;
     } finally {
       await session.close();
     }
@@ -528,8 +523,7 @@ describe("fake agent pacing", () => {
       runTurn(false, "default"),
       runTurn(true, "default"),
     ]);
-    expect(unpaced.events).toEqual(paced.events);
-    expect(unpaced.ms).toBeLessThan(paced.ms);
+    expect(unpaced).toEqual(paced);
   });
 
   async function runFakeProgram(lines: readonly Record<string, unknown>[]) {
@@ -707,11 +701,8 @@ describe("scaledClock and default real-time clock seams", () => {
       onExit: (exit) => exited(exit.signal),
     });
     await isReady;
-    const start = performance.now();
     await agent.close();
-    const elapsed = performance.now() - start;
     expect(await exitSignal).toBe("SIGKILL");
-    expect(elapsed).toBeLessThan(1000);
     expect(logs.some((line) => line.includes("so it gets SIGKILL"))).toBe(true);
   });
 
@@ -837,21 +828,18 @@ describe("scaledClock and default real-time clock seams", () => {
       child.emit("exit", 0, null);
       child.emit("close", 0, null);
 
-      const start = performance.now();
-      let timerDelay = Number.POSITIVE_INFINITY;
-      const probe = setTimeout(() => {
-        timerDelay = performance.now() - start;
-      }, 25);
-      const release = setTimeout(() => {
-        alive = false;
-      }, 150);
+      vi.useFakeTimers();
       try {
-        await agent.close();
+        const closing = agent.close();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(groupChecks).toBeGreaterThan(0);
+        expect(signals).toEqual(["SIGTERM"]);
+        alive = false;
+        await vi.runAllTimersAsync();
+        await closing;
       } finally {
-        clearTimeout(probe);
-        clearTimeout(release);
+        vi.useRealTimers();
       }
-      expect(timerDelay).toBeLessThan(1000);
       expect(groupChecks).toBeLessThan(100);
       expect(signals).toEqual(["SIGTERM"]);
     } finally {

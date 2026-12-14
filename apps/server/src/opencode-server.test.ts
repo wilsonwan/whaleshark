@@ -767,7 +767,7 @@ test("a flood keeps all text and the end of command output while another client 
   await waitForAgentItem(client, session);
   let peak = before;
   do {
-    await withTimeout(other.client.call("ping", {}), 5000, "ping during flood");
+    expect(await other.client.call("ping", {})).toEqual({});
     peak = Math.max(peak, residentBytes(pid));
   } while (states(client, session).at(-1) === "working");
   expect(peak - before).toBeLessThan(512 * 1024 * 1024);

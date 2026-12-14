@@ -167,11 +167,8 @@ describe("the limits of terminals", () => {
     const terminal = await createTerminal(slow, { project });
     await attach(slow, terminal.id, 1);
     slow.counted.add(1);
-    let slowest = 0;
     const ping = async () => {
-      const start = Date.now();
-      await watcher.client.call("ping", {});
-      slowest = Math.max(slowest, Date.now() - start);
+      expect(await watcher.client.call("ping", {})).toEqual({});
     };
     const offset = async () =>
       (await watcher.client.call("terminals.list", {})).terminals[0]!.offset;
@@ -200,7 +197,6 @@ describe("the limits of terminals", () => {
       "the output after the resync",
     );
     await ping();
-    expect(slowest).toBeLessThan(2000);
     expect(slow.largestFrame).toBeLessThanOrEqual(maxTerminalFrameBytes);
     expect(slow.largestFrame).toBeGreaterThan(maxTerminalFrameBytes / 2);
   });

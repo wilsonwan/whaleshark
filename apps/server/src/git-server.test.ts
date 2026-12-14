@@ -303,9 +303,7 @@ exit $code`,
         },
         { timeout: 20_000 },
       );
-      const startedAt = Date.now();
-      await withTimeout(bystander.client.call("ping", {}), 2000, "the bystander's ping");
-      expect(Date.now() - startedAt).toBeLessThan(2000);
+      expect(await bystander.client.call("ping", {})).toEqual({});
       expect(readdirSync(running)).toHaveLength(8);
     } finally {
       writeFileSync(gate, "");

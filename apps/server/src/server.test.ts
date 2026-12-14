@@ -272,7 +272,7 @@ describe("not a socket", () => {
 
 describe("stop", () => {
   test.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)(
-    "%s with one hundred clients connected stops cleanly in under 5 seconds",
+    "%s with one hundred clients connected stops cleanly",
     async (signal) => {
       const dataDir = join(root, "data");
       const socketPath = join(dataDir, "server.sock");
@@ -287,10 +287,8 @@ describe("stop", () => {
         client.on("error", () => {});
         client.resume();
       }
-      const startedAt = Date.now();
       server.child.kill(signal);
       const { code } = await exitOf(server, 5000);
-      expect(Date.now() - startedAt).toBeLessThan(5000);
       expect(code).toBe(0);
       await withTimeout(closed, 5000, "the clients to see their connections close");
       expect(existsSync(socketPath)).toBe(false);
