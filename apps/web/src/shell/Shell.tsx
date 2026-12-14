@@ -179,7 +179,7 @@ function ControlCluster({
       <RegionToggle region="tools" label="Tools pane" icon={<PanelRight />} shown={tools} />
       {desktopWindow ? (
         <>
-          <div aria-hidden className="mx-1 h-5 w-px bg-line" />
+          <div aria-hidden className="mx-1 w-px" />
           <WindowControls window={desktopWindow} />
         </>
       ) : null}
