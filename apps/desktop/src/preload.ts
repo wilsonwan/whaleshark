@@ -92,6 +92,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
   app: startup?.app,
   platform: startup?.platform,
   localServer: startup?.localServer,
+  ...(startup?.sandboxOff && { sandboxOff: true }),
   ...(startup?.platform === "windows" && {
     microphoneDenied: async () => (await ipcRenderer.invoke(microphoneDeniedChannel)) === true,
   }),

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+dir=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$dir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XDG_DATA_DIRS="$dir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+for arg do
+  case "$arg" in
+    --no-sandbox|--no-sandbox=*) exec "$dir/whaleshark" "$@" ;;
+  esac
+done
+
+if ! unshare --user --map-root-user --net true 2>/dev/null; then
+  set -- --no-sandbox --whaleshark-userns-blocked "$@"
+fi
+exec "$dir/whaleshark" "$@"

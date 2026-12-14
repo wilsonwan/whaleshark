@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -191,10 +192,26 @@ export async function checkPackage(file?: string) {
     });
     const app = join(root, "squashfs-root");
     const server = linuxLayout(app);
-    const executable = join(app, "whaleshark");
-    if ((await desktopSmoke({ server, env, root }, executable)) !== 0)
-      throw new Error("Packaged desktop smoke check failed");
-    checkSandbox(executable, root, env);
+    const executable = join(app, "AppRun");
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    env.PATH = bin + ":" + env.PATH;
+    for (const blocked of [false, true]) {
+      writeFileSync(
+        join(bin, "unshare"),
+        `#!/bin/sh
+[ "$*" = "--user --map-root-user --net true" ] || exit 2
+exit ${blocked ? 1 : 0}
+`,
+        { mode: 0o755 },
+      );
+      env.WHALESHARK_SMOKE_SANDBOX = blocked ? "off" : "on";
+      if ((await desktopSmoke({ server, env, root }, executable)) !== 0)
+        throw new Error(
+          "Packaged desktop smoke check failed with sandbox " + env.WHALESHARK_SMOKE_SANDBOX,
+        );
+      checkSandbox(executable, root, env);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

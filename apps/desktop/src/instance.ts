@@ -44,9 +44,18 @@ export function startInstance(
   getWindow: () => Pick<BrowserWindow, "restore" | "focus" | "isMinimized"> | undefined,
   exit: (code: number) => never,
   platform: Platform,
+  packaged = false,
 ) {
   const command = app.commandLine;
-  if (command.hasSwitch("no-sandbox")) {
+  const sandboxOff = command.hasSwitch("no-sandbox");
+  if (
+    sandboxOff &&
+    packaged &&
+    platform.name === "linux" &&
+    command.hasSwitch("whaleshark-userns-blocked")
+  ) {
+    console.error("Chromium’s sandbox is off because this system blocks user namespaces.");
+  } else if (sandboxOff) {
     console.error(
       platform.localServer ? sandboxMessage : "Whaleshark does not run without its sandbox.",
     );
@@ -68,4 +77,5 @@ export function startInstance(
     if (window?.isMinimized()) window.restore();
     window?.focus();
   });
+  return sandboxOff;
 }

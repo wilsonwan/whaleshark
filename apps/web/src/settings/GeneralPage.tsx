@@ -129,7 +129,7 @@ function SecurityDefaults() {
 }
 
 export function GeneralPage() {
-  const { app } = useDesktop();
+  const { app, sandboxOff } = useDesktop();
   const appearance = useAppearance();
   return (
     <SettingsPageBody>
@@ -182,6 +182,11 @@ export function GeneralPage() {
             name="App version"
             control={() => <span>{appVersionLabel(app.version)}</span>}
           />
+          {sandboxOff && (
+            <p className="px-3.5 py-2.5 text-small text-muted">
+              Chromium’s sandbox is off because this system blocks user namespaces.
+            </p>
+          )}
         </SettingsGroup>
       )}
     </SettingsPageBody>

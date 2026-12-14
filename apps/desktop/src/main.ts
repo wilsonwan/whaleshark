@@ -109,12 +109,13 @@ const windows =
         },
       )
     : undefined;
-startInstance(
+const sandboxOff = startInstance(
   app,
   instance,
   () => BrowserWindow.getAllWindows()[0],
   (code) => process.exit(code),
   platform,
+  app.isPackaged,
 );
 if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const connection = platform.localServer ? localConnection() : undefined;
@@ -245,6 +246,7 @@ async function openWindow() {
       ...(updater && { update: true }),
       platform: platform.name,
       localServer: platform.localServer,
+      sandboxOff,
       pairing,
       sshMultiplexing: platform.sshMultiplexing,
     }),

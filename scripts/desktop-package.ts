@@ -189,6 +189,7 @@ export async function buildImage(version: string, list?: string) {
           rmSync(join(resources, "default_app.asar"), { force: true });
           writeDesktopRelease(resources, release);
           if (windows) return;
+          cpSync(join(appDir, "AppRun"), join(appOutDir, "AppRun"));
           // The extraResources filter drops node_modules, including the server's native packages.
           cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
         },
