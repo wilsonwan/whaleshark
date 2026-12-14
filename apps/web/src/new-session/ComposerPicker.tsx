@@ -81,7 +81,18 @@ interface Props {
   models: ModelList;
   model: string | null;
   level: string | null;
-  mode: PermissionMode | null;
+  mode: string | null;
+  sessionControls?: {
+    id: string;
+    open: boolean;
+    setOpen: (open: boolean) => void;
+    name: string;
+    switchReason?: string;
+    switchAgent: (id: string) => void;
+    changeModel: (model: string | null, level: string | null) => void;
+    allowed: (mode: PermissionMode) => boolean;
+    changeMode: (mode: PermissionMode) => void;
+  };
   fast: boolean;
   disabled: boolean;
   retryAgents: () => void;
@@ -99,6 +110,7 @@ export function ComposerPicker({
   disabled,
   retryAgents,
   retryModels,
+  sessionControls: controls,
 }: Props) {
   const source = useSource();
   const key = "whaleshark.favoriteModels." + (source.machineId ?? "local");
@@ -120,13 +132,18 @@ export function ComposerPicker({
       : undefined);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
-  const title = agent
-    ? (current?.name ?? agentName(agent))
-    : list.status === "loading"
-      ? "Loading agents"
-      : "No agent available";
+  const title =
+    model && !current
+      ? model
+      : !agent && controls
+        ? controls.name
+        : agent
+          ? (current?.name ?? agentName(agent))
+          : list.status === "loading"
+            ? "Loading agents"
+            : "No agent available";
   const items: Favorite[] = stars
-    ? favorites
+    ? favorites.filter((item) => !controls || item.agent === agent?.id)
     : agent && agent.capabilities.models && models.status === "listed"
       ? modelItems(models, null).map((item) => ({
           agent: agent.id,
@@ -150,6 +167,13 @@ export function ComposerPicker({
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
+    if (controls) {
+      if (switched) {
+        controls.setOpen(false);
+        controls.switchAgent(id);
+      } else if (next !== model) controls.changeModel(next, level);
+      return;
+    }
     if (switched || next !== model)
       remember({
         agent: id,
@@ -158,18 +182,25 @@ export function ComposerPicker({
       });
   }
   function update(next: string | null, speed: boolean) {
+    if (controls) {
+      if (current && next !== level) controls.changeModel(current.id, next);
+      return;
+    }
     if (agent && current)
       remember({ pickedModel: { agent: agent.id, model: current.id, level: next, fast: speed } });
   }
   return (
     <Popover.Root
-      onOpenChange={() => {
+      open={controls?.open}
+      onOpenChange={(open) => {
+        controls?.setOpen(open);
         setQuery("");
         setStars(false);
         setPermissions(false);
       }}
     >
       <Popover.Trigger
+        id={controls?.id}
         disabled={disabled}
         aria-label={`Agent and model, ${agent ? agentName(agent) : ""} ${title} ${effort?.name ?? ""}`}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
@@ -205,9 +236,16 @@ export function ComposerPicker({
                   <button
                     key={item.id}
                     className={iconButton}
-                    title={item.message ? agentName(item) + " · " + item.message : agentName(item)}
+                    title={
+                      (item.id !== agent?.id && controls?.switchReason) ||
+                      (item.message ? agentName(item) + " · " + item.message : agentName(item))
+                    }
                     aria-label={agentName(item)}
-                    disabled={!canRun(item)}
+                    disabled={
+                      disabled ||
+                      !canRun(item) ||
+                      (!!controls?.switchReason && item.id !== agent?.id)
+                    }
                     aria-pressed={!stars && item.id === agent?.id}
                     onClick={() => {
                       setStars(false);
@@ -278,7 +316,7 @@ export function ComposerPicker({
                         >
                           <button
                             className={rowButton}
-                            disabled={!available}
+                            disabled={disabled || !available}
                             aria-pressed={selected}
                             title={owner ? agentName(owner) + " · " + item.name : item.name}
                             onClick={() => choose(item.agent, toChoice(item.model))}
@@ -322,6 +360,7 @@ export function ComposerPicker({
                       .map((item) => (
                         <button
                           key={item.value}
+                          disabled={disabled}
                           aria-pressed={selectedLevel === item.value}
                           className="flex-1 rounded-md px-1 py-1.5 text-meta whitespace-nowrap hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent"
                           onClick={() =>
@@ -337,7 +376,7 @@ export function ComposerPicker({
                   </div>
                 </>
               )}
-              {current?.fast && (
+              {!controls && current?.fast && (
                 <button
                   className={cx(iconButton, "ml-auto")}
                   aria-label="Fast mode"
@@ -351,7 +390,7 @@ export function ComposerPicker({
               {agent && mode && (
                 <Popover.Root open={permissions} onOpenChange={setPermissions}>
                   <Popover.Trigger
-                    className={cx(iconButton, !current?.fast && "ml-auto")}
+                    className={cx(iconButton, (!!controls || !current?.fast) && "ml-auto")}
                     aria-label="Permission mode"
                     title={modeName(mode)}
                   >
@@ -367,9 +406,11 @@ export function ComposerPicker({
                           <button
                             key={item.value}
                             className={cx(rowButton, "w-full")}
+                            disabled={disabled || (!!controls && !controls.allowed(item.value))}
                             aria-pressed={mode === item.value}
                             onClick={() => {
-                              remember({ picked: { agent: agent.id, mode: item.value } });
+                              if (controls) controls.changeMode(item.value);
+                              else remember({ picked: { agent: agent.id, mode: item.value } });
                               setPermissions(false);
                             }}
                           >

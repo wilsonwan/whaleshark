@@ -1,24 +1,12 @@
 import { LoaderCircle } from "lucide-react";
 import type { RefObject } from "react";
-import { sessionDraft } from "../composer/drafts";
-import { useCapabilities } from "../new-session/agents";
-import { useModelList, type ModelList } from "../new-session/models";
-import { useSource, type Model } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import type { ModelList } from "../new-session/models";
+import type { Model } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
-import { useSelectAction } from "../ui/useSelectAction";
-import {
-  defaultChoice,
-  descriptionLimit,
-  findModel,
-  keptLevel,
-  levelItems,
-  modelItems,
-  toChoice,
-} from "./choices";
+import { defaultChoice, descriptionLimit, levelItems, modelItems, toChoice } from "./choices";
 
 const pickerWidth = "@container w-48 max-w-full min-w-0";
 
@@ -101,56 +89,5 @@ export function ThinkingPicker({
         icon={busyIcon(busy)}
       />
     </div>
-  );
-}
-
-export function SessionModelPickers({ session }: { session: Session }) {
-  const source = useSource();
-  const capabilities = useCapabilities(source, session.agent);
-  const { list, reload } = useModelList(source, session.agent, capabilities.models);
-  const modelAction = useSelectAction();
-  const levelAction = useSelectAction();
-  if (!capabilities.models) return null;
-
-  const switching = modelAction.busy || levelAction.busy;
-  const current = findModel(list, session.model);
-
-  const switchTo = (action: typeof modelAction, model: string | null, level: string | null) => {
-    const draft = sessionDraft(source, session.id);
-    draft.update({ failure: null });
-    void action
-      .run(() => source.setModel(session.id, model, level))
-      .then((outcome) => {
-        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
-      });
-  };
-
-  return (
-    <>
-      <ModelPicker
-        list={list}
-        value={session.model}
-        busy={switching}
-        disabled={switching}
-        wrapper={modelAction.wrapper}
-        onChoose={(next) => {
-          if (next === session.model) return;
-          switchTo(modelAction, next, keptLevel(findModel(list, next), session.thinkingLevel));
-        }}
-        onRetry={reload}
-      />
-      {current && current.levels.length > 0 ? (
-        <ThinkingPicker
-          model={current}
-          value={session.thinkingLevel}
-          busy={switching}
-          disabled={switching}
-          wrapper={levelAction.wrapper}
-          onChoose={(next) => {
-            if (next !== session.thinkingLevel) switchTo(levelAction, session.model, next);
-          }}
-        />
-      ) : null}
-    </>
   );
 }

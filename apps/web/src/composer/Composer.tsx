@@ -299,6 +299,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
       <Suggestion key={JSON.stringify([machine, id])} session={id} machine={machine} />
       <MessageField
+        compact
         key={machine}
         draft={draft}
         target={{ session: id }}

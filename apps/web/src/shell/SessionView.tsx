@@ -136,7 +136,7 @@ function Conversation({ session }: { session: Session }) {
             <ApprovalsPanel session={session} request={session.request} />
           </div>
         ) : null}
-        <div data-column className={`${composerColumn} pb-4`}>
+        <div data-column className={`${composerColumn} pb-2`}>
           <Fragment key={session.id}>
             <WorktreeNotice session={session} />
             <CopyNotice session={session.id} />

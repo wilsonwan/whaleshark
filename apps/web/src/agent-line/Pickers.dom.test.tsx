@@ -58,19 +58,16 @@ describe("the model and thinking pickers of a session", () => {
     expect(source.listModels).not.toHaveBeenCalled();
   });
 
-  test("are labelled Model and Thinking, and sit after the permission mode picker", async () => {
-    startApp({
+  test("changes effort and model through the shared session composer", async () => {
+    const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
     });
     await openSession();
-    await listed();
-    const mode = await screen.findByRole("combobox", { name: "Permission mode" });
-    expect(
-      mode.compareDocumentPosition(modelPicker()!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      modelPicker()!.compareDocumentPosition(thinkingPicker()!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /Agent and model, .*Large model/ }));
+    await user.click(await screen.findByRole("button", { name: "High" }));
+    expect(source.setModel).toHaveBeenCalledWith("a", "large", "high");
+    await user.click(screen.getByRole("button", { name: "Small model" }));
+    expect(source.setModel).toHaveBeenCalledWith("a", "small", null);
   });
 
   test("ask for the agent's models when the session is shown, and again when the app connects", async () => {

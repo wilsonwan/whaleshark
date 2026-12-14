@@ -46,9 +46,12 @@ describe("the context meter", () => {
     const button = await screen.findByRole("button", { name: /^Context: / });
     const line = button.parentElement!;
     expect(line.lastElementChild).toBe(button);
-    expect(button.className).toContain("ml-auto");
+
     expect(button.className).toContain("rounded-full");
-    expect(within(line).getAllByRole("combobox").length).toBeGreaterThan(0);
+    const picker = await within(line).findByRole("button", {
+      name: /Agent and model, .*Large model/,
+    });
+    expect(button.previousElementSibling).toBe(picker);
   });
 
   test("is named by the whole percentage used", async () => {
