@@ -110,6 +110,15 @@ describe("the tailnet hint", () => {
     }
   });
 
+  test("reads at most 64 KiB of ssh -G's output", async () => {
+    const hostname = "\nhostname 100.64.0.9";
+    const config = "identityfile ".padEnd(65536 - hostname.length, "x") + hostname;
+    setStandIn(bin, { config });
+    expect(await tailnetHint({ host: "alias" }, { env })).toContain("Tailscale address");
+    setStandIn(bin, { config: "x" + config });
+    expect(await tailnetHint({ host: "alias" }, { env })).toBeUndefined();
+  });
+
   test("reads at most 1 MiB of tailscale's output", async () => {
     expect(tailscaleMaxBytes).toBe(1024 * 1024);
     const padding = (size: number) => JSON.stringify({ Pad: "x".repeat(size) });

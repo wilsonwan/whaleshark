@@ -168,9 +168,7 @@ test("replacement retires the old object before the new one shows, even with lat
 test("the 25th closes the oldest across machines and window teardown retires all remaining", () => {
   const { show, send, webContents, window } = setup();
   const first = show();
-  const rest = Array.from({ length: 23 }, (_, i) =>
-    i === 22 ? show("test", testAlert) : show("local/" + i),
-  );
+  const rest = Array.from({ length: 23 }, (_, i) => show("local/" + i));
   expect(first.close).not.toHaveBeenCalled();
   const last = show("0123456789ab/s/1");
   expect(first.close).toHaveBeenCalledBefore(last.show);
@@ -374,7 +372,10 @@ test.each([
 test.each([true, false])(
   "a test replaces a test and a click only dismisses it (local server %s)",
   async (localServer) => {
-    const { show, send, window, webContents, platform } = setup(localServer);
+    const { show, send, window, webContents, platform, own } = setup(localServer);
+    send(channels.show, testAlert, { ...own, senderFrame: {} });
+    send(channels.show, testAlert, { ...own, sender: {} });
+    expect(platform.create).not.toHaveBeenCalled();
     const old = show("test", testAlert);
     send(channels.close, "test");
     expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
@@ -404,3 +405,18 @@ test.each([true, false])(
     expect(webContents.send).not.toHaveBeenCalled();
   },
 );
+
+test("tests and sessions share the 24 slots and retire with their page", () => {
+  const { show, webContents } = setup();
+  const first = show();
+  for (let i = 0; i < 23; i++) show("local/" + i);
+  const alert = show("test", testAlert);
+  expect(first.close).toHaveBeenCalledBefore(alert.show);
+  for (let i = 0; i < 23; i++) show("local/new" + i);
+  expect(alert.close).not.toHaveBeenCalled();
+  show("local/last");
+  expect(alert.close).toHaveBeenCalledOnce();
+  const next = show("test", testAlert);
+  webContents.emit("did-navigate");
+  expect(next.close).toHaveBeenCalledOnce();
+});

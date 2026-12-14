@@ -191,6 +191,19 @@ test("an executable in the working directory is never taken from an empty or rel
       expect(await read()).toEqual({ kind: "missing" });
     }
     expect(fs.existsSync(join(root, "calls"))).toBe(false);
+    const bin = join(root, "bin");
+    fs.mkdirSync(bin);
+    script("tailscale", `echo '${status}'`);
+    for (const name of ["ssh-keyscan", "tailscale"]) {
+      fs.renameSync(join(root, name), join(bin, name));
+      script(name, "exit 1");
+    }
+    env.PATH = ".:" + bin;
+    expect(await read()).toMatchObject({
+      kind: "code",
+      addresses: [{ address: tail }, { address: lan }],
+    });
+    expect(calls().every((call) => call.startsWith(bin + "/"))).toBe(true);
   } finally {
     process.chdir(cwd);
   }

@@ -164,7 +164,12 @@ describe("a link over the stand-in ssh to a real server", () => {
     server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
+    const first = await untilState(
+      connection,
+      (s) => s.state !== "connecting",
+      "first connection outcome",
+    );
+    expect(first.state, "a newly created private folder allows a connection").toBe("connected");
     const { statSync, chmodSync } = await import("node:fs");
     const folder = join(env.XDG_RUNTIME_DIR!, "whaleshark-app");
     expect(statSync(folder).mode & 0o777).toBe(0o700);
@@ -203,8 +208,15 @@ describe("a link over the stand-in ssh to a real server", () => {
     connection.stop();
     writeServerShim(home, { main: serverMain, dataDir, kind: "usage" });
     connection.start();
-    await untilState(connection, (s) => s.state === "not-installed", "not-installed");
-    expect(connection.state).toMatchObject({ state: "not-installed", reason: "old" });
+    const reused = await untilState(
+      connection,
+      (s) => s.state !== "connecting",
+      "second connection outcome",
+    );
+    expect(reused, "the next attempt reuses the private folder").toMatchObject({
+      state: "not-installed",
+      reason: "old",
+    });
     setStandIn(bin, { home, env: { HOME: join(root, "nowhere") } });
     connection.retry();
     await untilState(

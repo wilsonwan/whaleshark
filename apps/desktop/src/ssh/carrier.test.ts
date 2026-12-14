@@ -342,6 +342,16 @@ describe("what ssh printed on standard error", () => {
     second.child.end(255);
     await settle();
     expect(hint).toHaveBeenCalledOnce();
+    const exchange = setup({ hint });
+    const { child: peer } = await exchange.run();
+    peer.err("Kex failed: no matching algorithm\n");
+    peer.end(255);
+    await settle();
+    expect(hint).toHaveBeenCalledOnce();
+    expect(exchange.record.failures[0]?.outcome).toEqual({
+      state: "unavailable",
+      message: "Kex failed: no matching algorithm",
+    });
     hint.mockRejectedValueOnce(new Error("no"));
     const rejected = setup({ hint });
     const third = await rejected.run();

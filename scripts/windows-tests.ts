@@ -1,5 +1,6 @@
 export const windowsTests = [
   "apps/desktop/src/startup.test.ts",
+  "apps/desktop/src/server-connection-machines.test.ts",
   "apps/web/src/machines/client.dom.test.tsx",
   "apps/desktop/src/ssh/entry.test.ts",
   "apps/desktop/src/ssh/failure.test.ts",
