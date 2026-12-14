@@ -88,19 +88,21 @@ function RegionToggle({
   shown: boolean;
 }) {
   const command = commandById(toggleCommands[region]);
+  function toggle() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.toggle === region) {
+      pendingFocus = region;
+    }
+    runCommand(command);
+  }
   return (
     <IconButton
       label={label}
       icon={icon}
       shortcut={command.shortcut}
-      pressed={shown}
-      onPressedChange={() => {
-        const active = document.activeElement;
-        if (active instanceof HTMLElement && active.dataset.toggle === region) {
-          pendingFocus = region;
-        }
-        runCommand(command);
-      }}
+      {...(region === "sidebar"
+        ? { "aria-pressed": shown, onClick: toggle }
+        : { pressed: shown, onPressedChange: toggle })}
       data-toggle={region}
     />
   );
