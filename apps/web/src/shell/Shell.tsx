@@ -238,14 +238,14 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="flex items-center gap-1.5 px-3 pb-2">
+      <div className="mx-3 mb-2 flex shrink-0 items-center rounded-lg border border-line bg-elevated p-0.5 transition-colors hover:border-line-strong focus-within:border-line-strong">
         <Button
           ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
           className={cx(
-            "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-elevated px-2",
-            "text-left text-small text-subtle transition-colors hover:border-line-strong",
+            "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5",
+            "text-left text-small text-subtle transition-colors hover:bg-hover hover:text-primary",
             "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
           )}
         >
@@ -253,16 +253,15 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           <span className="min-w-0 flex-1 truncate">Search</span>
           <KeyHint>{palette.shortcut}</KeyHint>
         </Button>
+        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
         <IconButton
           label="Add project"
           icon={<FolderPlus />}
-          variant="bordered"
           onClick={() => runCommand(addProject)}
         />
         <IconButton
           label={newSession.title}
           icon={<SquarePen />}
-          variant="bordered"
           shortcut={newSession.shortcut}
           onClick={() => runCommand(newSession)}
         />
