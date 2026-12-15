@@ -117,3 +117,16 @@ export function agentShares(reports: Pick<Report, "trend">[]) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, n]) => ({ id, percent: (100 * n) / size }));
 }
+
+export function limitRefreshDelay(readings: Reading[], now: number) {
+  let delay = 300000;
+  for (const { entry } of readings) {
+    if (entry.state === "waiting") delay = Math.min(delay, 10000);
+    if (entry.state !== "ok" || entry.readAt === null) continue;
+    for (const { resetsAt } of entry.limits?.windows ?? []) {
+      if (resetsAt !== null && resetsAt > entry.readAt)
+        delay = Math.min(delay, Math.max(1000, resetsAt - now + 1000));
+    }
+  }
+  return delay;
+}

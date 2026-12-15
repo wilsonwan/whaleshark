@@ -5,6 +5,7 @@ import {
   agentShares,
   providers,
   accounts,
+  limitRefreshDelay,
   range,
   windowName,
   type Reading,
@@ -134,4 +135,21 @@ test("plan windows keep model groups together and show shorter limits first", ()
     "Claude & GPT · Monthly",
   ]);
   expect(windows[0]!.label).toBe("Weekly");
+});
+
+test("plan refresh follows the next reset and ignores unavailable and already refreshed windows", () => {
+  const plan = read("local", "a", 5000, "antigravity");
+  plan.entry.limits!.windows = [null, 4000, 70000, 25000].map((resetsAt, i) => ({
+    id: String(i),
+    scope: "Gemini",
+    lengthMs: null,
+    label: "Quota",
+    percentUsed: 0,
+    resetsAt,
+  }));
+  expect(limitRefreshDelay([plan], 10000)).toBe(16000);
+  plan.entry.readAt = 80000;
+  expect(limitRefreshDelay([plan], 81000)).toBe(300000);
+  plan.entry.state = "waiting";
+  expect(limitRefreshDelay([plan], 81000)).toBe(10000);
 });

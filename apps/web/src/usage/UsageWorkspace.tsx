@@ -5,7 +5,15 @@ import { useMinuteClock } from "../sessions/SessionLists";
 import { Select } from "../ui/SearchSelect";
 import { AccountPlans } from "./AccountPlans";
 import { UsageCharts } from "./UsageCharts";
-import { accounts, agentName, providers, range, type Metric, type Reading } from "./dashboard";
+import {
+  accounts,
+  agentName,
+  limitRefreshDelay,
+  providers,
+  range,
+  type Metric,
+  type Reading,
+} from "./dashboard";
 import { connectionId } from "./usage";
 import { append, request, type Page } from "./report-requests";
 import type { Query, Report } from "./report";
@@ -66,9 +74,7 @@ function useDashboard(
           () => read(false),
           next.reports.some((r) => r.scanning)
             ? 1500
-            : next.readings.some((r) => r.entry.state === "waiting")
-              ? 10000
-              : 300000,
+            : limitRefreshDelay(next.readings, Date.now()),
         );
       };
       if (!outstanding) {

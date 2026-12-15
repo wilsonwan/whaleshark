@@ -478,3 +478,27 @@ test("an event observed while the full reader cleans up keeps its newer reset", 
   finish();
   expect((await result).agents[0]?.limits).toEqual({ ...limits, windows: [updated] });
 });
+
+test("a weekly reset expires its cached reading without repeatedly polling an old timestamp", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => {
+      reads++;
+      return {
+        ...limits,
+        windows: [{ ...window, id: "weekly", lengthMs: 604800000, resetsAt: reset }],
+      };
+    },
+  });
+  const reset = clock.now() + minute;
+  await cache.list();
+  clock.advance(minute - 1);
+  await cache.list();
+  expect(reads).toBe(1);
+  clock.advance(1);
+  await cache.list();
+  expect(reads).toBe(2);
+  await cache.list();
+  expect(reads).toBe(2);
+});

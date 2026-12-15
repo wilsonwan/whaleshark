@@ -191,10 +191,16 @@ export class PlanLimits {
     if (this.#closed || !adapter.capabilities.limits || !adapter.readLimits) return;
     if (reading.pending) return reading.pending;
     const now = this.#options.clock.now();
+    const { readAt, limits } = reading.value;
+    const reset =
+      readAt !== null &&
+      limits?.windows.some(
+        ({ resetsAt }) => resetsAt !== null && resetsAt > readAt && resetsAt <= now,
+      );
     if (
       maxAge !== undefined &&
       (now < reading.retryAt ||
-        (reading.value.readAt !== null && now - reading.value.readAt <= maxAge && !reading.delay))
+        (readAt !== null && now - readAt <= maxAge && !reading.delay && !reset))
     )
       return;
     reading.value = { ...reading.value, state: "waiting", message: null };
