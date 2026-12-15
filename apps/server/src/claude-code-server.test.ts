@@ -93,22 +93,16 @@ import {
   waitForState,
   waitUntilGone,
   type RequestItem,
-  pingDuringLoad,
+  checkFlood,
 } from "./test-session-server.ts";
 import { oldStandInVersion, programChangedFile, standInVersion } from "./test-setups.ts";
-import { residentBytes, withTimeout } from "./test-support.ts";
+import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
-/**
- * Measured: a server that streams the text on stays alive down to a heap limit of 48 MiB, and over
- * 9 runs at 80 MiB its resident memory grew by 70 to 113 MiB. A server that keeps every line it
- * reads runs out of heap at any limit up to 120 MiB.
- */
 const floodHeapLimitMiB = 80;
-const floodMemoryBound = 160 * 1024 * 1024;
 
 const claude = (
   client: Awaited<ReturnType<typeof connect>>,
@@ -563,23 +557,12 @@ describe("a turn", () => {
 
   test("flood: memory stays bounded, another connection is served, the text goes on in new items and the output ends truncated", async () => {
     const server = await start("flood-sessions", {
-      NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
+      NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB} --max-semi-space-size=4`,
     });
-    const pid = server.child.pid as number;
     const client = await connect();
     const other = await connect();
     const session = await claude(client);
-    const before = residentBytes(pid);
-    let peak = before;
-    const from = client.events.length;
-    const ping = await pingDuringLoad(other);
-    await client.client.call("sessions.send", { session, text: "flood" });
-    do {
-      await ping();
-      peak = Math.max(peak, residentBytes(pid));
-    } while (states(client, session, from).at(-1) !== "done");
-    expect(await ping()).toBe(floodBytes);
-    expect(peak - before).toBeLessThan(floodMemoryBound);
+    await checkFlood(server, client, other, session, floodBytes);
     const items = known(await timeline(client, session));
     checkOrder(items);
     const texts = items.filter((item) => item.kind === "agent");

@@ -46,22 +46,14 @@ import {
   waitForTimeline,
   waitForState,
   waitUntilGone,
-  pingDuringLoad,
+  checkFlood,
 } from "./test-session-server.ts";
 import { fewSessions } from "./test-setups.ts";
-import { residentBytes, withTimeout } from "./test-support.ts";
+import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
-
-/**
- * The most the server's resident memory may grow while the fake agent floods a command with 64 MiB
- * of output. When this was written it grew by 105 to 122 MiB, most of it text already read and not
- * yet collected, while what the server holds for the session stayed within a few MiB. A server that
- * kept the whole output in memory grew by 295 to 303 MiB, which this bound refuses.
- */
-const floodMemoryBound = 192 * 1024 * 1024;
 
 describe("a turn", () => {
   test("default goes working then done, and the timeline holds every item in its final version", async () => {
@@ -243,21 +235,10 @@ describe("scripts", () => {
 
   test("flood: memory stays bounded, another connection is served, and the output ends truncated", async () => {
     const server = await start("flood-sessions");
-    const pid = server.child.pid as number;
     const client = await connect();
     const other = await connect();
     const session = await startSession(client);
-    const before = residentBytes(pid);
-    let peak = before;
-    const from = client.events.length;
-    const ping = await pingDuringLoad(other);
-    await client.client.call("sessions.send", { session, text: "flood" });
-    do {
-      await ping();
-      peak = Math.max(peak, residentBytes(pid));
-    } while (states(client, session, from).at(-1) !== "done");
-    expect(await ping()).toBe(floodBytes);
-    expect(peak - before).toBeLessThan(floodMemoryBound);
+    await checkFlood(server, client, other, session, floodBytes);
     const [, command] = known(await timeline(client, session));
     if (command?.kind !== "tool" || command.tool.kind !== "command")
       throw new Error("expected a command");

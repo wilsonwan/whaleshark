@@ -149,6 +149,7 @@ function forceStop(child: ChildProcess): void {
 }
 
 export interface StartOptions {
+  measureMemory?: boolean;
   cwd?: string;
   /** Variables added to the isolated environment. */
   env?: NodeJS.ProcessEnv;
@@ -175,11 +176,12 @@ export function startProcess(
   nodeArgs: readonly string[],
   options: StartOptions = {},
 ): ServerProcess {
-  const child = spawn(process.execPath, nodeArgs, {
+  const args = options.measureMemory ? ["--expose-gc", ...nodeArgs] : nodeArgs;
+  const child = spawn(process.execPath, args, {
     cwd: options.cwd,
     detached: process.platform !== "win32",
     env: { ...isolatedEnvironment(), ...options.env },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: options.measureMemory ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
   });
   started.add(child);
   let closed = false;

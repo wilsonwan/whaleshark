@@ -98,24 +98,17 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
-  pingDuringLoad,
+  checkFlood,
 } from "./test-session-server.ts";
 import { codexStandInVersion, oldCodexVersion, programChangedFile } from "./test-setups.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
-import { residentBytes, withTimeout } from "./test-support.ts";
+import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
-/**
- * Measured from /proc every 50 ms during the flood. A server that streams the text on survives a
- * 64 MiB heap limit and dies at 56 MiB; at 80 MiB its resident memory grew by 69 to 74 MiB over
- * 3 runs, and the bound is a little over twice that. One that keeps the lines it reads runs out of
- * heap at 80 MiB.
- */
 const floodHeapLimitMiB = 80;
-const floodMemoryBound = 160 * 1024 * 1024;
 
 const codex = (client: ProtocolClient, project?: string) => startSession(client, codexId, project);
 
@@ -796,21 +789,10 @@ describe("a turn", () => {
     const server = await start("flood-codex", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
     });
-    const pid = server.child.pid as number;
     const client = await connect();
     const other = await connect();
     const session = await codex(client);
-    const before = residentBytes(pid);
-    let peak = before;
-    const from = client.events.length;
-    const ping = await pingDuringLoad(other);
-    await client.client.call("sessions.send", { session, text: "flood" });
-    do {
-      await ping();
-      peak = Math.max(peak, residentBytes(pid));
-    } while (states(client, session, from).at(-1) !== "done");
-    expect(await ping()).toBe(floodBytes);
-    expect(peak - before).toBeLessThan(floodMemoryBound);
+    await checkFlood(server, client, other, session, floodBytes);
     const items = known(await timeline(client, session));
     checkOrder(items);
     const texts = items.filter((item) => item.kind === "agent");

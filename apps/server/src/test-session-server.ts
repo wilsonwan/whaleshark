@@ -77,6 +77,7 @@ export async function start(
 ): Promise<ServerProcess> {
   const args = ["run", "--data-dir", dataDir];
   const options = {
+    measureMemory: setup === "flood-codex" || setup === "flood-sessions",
     env: {
       HOME: home,
       ...(needsFakePacing() ? {} : { WHALESHARK_FAKE_PACED: "0" }),
@@ -401,6 +402,59 @@ export async function waitForUpdate<T>(
       describe,
     );
   }
+}
+
+function retainedBytes({ child }: ServerProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    function disconnect() {
+      child.off("message", measured);
+      reject(new Error("The server disconnected before reporting retained bytes"));
+    }
+    function measured(bytes: unknown) {
+      child.off("disconnect", disconnect);
+      if (typeof bytes === "number") resolve(bytes);
+      else reject(new Error("Expected a retained byte count"));
+    }
+    if (!child.connected) return disconnect();
+    child.once("disconnect", disconnect);
+    child.once("message", measured);
+    child.send("retainedBytes", (error) => {
+      if (error) {
+        child.off("message", measured);
+        child.off("disconnect", disconnect);
+        reject(error);
+      }
+    });
+  });
+}
+
+/** Returns the growth in live heap and external bytes since the first full collection. */
+export async function measureRetention(server: ServerProcess) {
+  const before = await retainedBytes(server);
+  return async () => (await retainedBytes(server)) - before;
+}
+
+export async function checkFlood(
+  server: ServerProcess,
+  client: ProtocolClient,
+  other: ProtocolClient,
+  session: string,
+  bytes: number,
+) {
+  const growth = await measureRetention(server);
+  const from = client.events.length;
+  const ping = await pingDuringLoad(other);
+  await client.client.call("sessions.send", { session, text: "flood" });
+  let sampled = false;
+  do {
+    const written = await ping();
+    if (!sampled && written >= (3 * bytes) / 4) {
+      sampled = true;
+      expect(await growth(), "bytes retained during the flood").toBeLessThan(bytes / 2);
+    }
+  } while (states(client, session, from).at(-1) !== "done");
+  expect(await ping()).toBe(bytes);
+  expect(await growth(), "bytes retained after the flood").toBeLessThan(bytes / 4);
 }
 
 function measurePings(
