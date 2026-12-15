@@ -474,4 +474,13 @@ class RequestPanelTest : ConversationFixture() {
         settle()
         for (i in 0..2) tag("choice-$i").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun aConversationThatOpensOnARequestStartsAtItsEnd() = runTest {
+        open(30) { showRequest(31, approval("pnpm test")) }
+        settle()
+        tag("choice-0").assertIsDisplayed()
+        tag("jump-latest").assertDoesNotExist()
+        compose.onNodeWithText("message 30").assertIsDisplayed()
+    }
 }

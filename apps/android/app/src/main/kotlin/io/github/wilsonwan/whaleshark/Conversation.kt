@@ -193,7 +193,7 @@ internal fun Conversation(
         var height = 0
         snapshotFlow { list.layoutInfo.viewportSize.height to near }
             .collect { (next, atEnd) ->
-                if (next < height && following && !page.snapshot.detached)
+                if ((height == 0 || next < height) && following && !page.snapshot.detached)
                     list.requestScrollToItem(page.end(open))
                 else following = atEnd
                 height = next
