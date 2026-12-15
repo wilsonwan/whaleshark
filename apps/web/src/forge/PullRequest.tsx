@@ -1,3 +1,4 @@
+import { resultTone } from "./Rows";
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
@@ -24,7 +25,7 @@ function Thread({ thread: t }: { thread: ForgeThread }) {
     <div
       role="group"
       aria-label={plainText(t.path) + " " + t.side + place}
-      className="my-2 border-l border-line px-3 font-sans"
+      className="my-2  px-3 font-sans"
     >
       <PathText text={t.path} /> <Revealed controls text={t.side + place} />{" "}
       <Badge>{t.resolved ? "Resolved" : "Unresolved"}</Badge>{" "}
@@ -46,18 +47,23 @@ function Checks({
 }) {
   const { view } = useForge();
   const { passed, failed, pending, skipped } = checks.counts;
-  const items = checks.items
-    .slice(0, 100)
-    .sort((a, b) => Number(b.state === "failed") - Number(a.state === "failed"));
+  const items = checks.items.slice(0, 100);
   return (
     <>
-      <p>
-        <Revealed controls text={checks.summary} /> · {passed} passed · {failed} failed · {pending}{" "}
-        pending · {skipped} skipped
-      </p>
-      {!items.length && <p>No checks.</p>}
+      {items.length > 0 && (
+        <p className="flex gap-2 text-small text-muted">
+          {passed > 0 && <span className="text-diff-add-fg">{passed} passed</span>}
+          {failed > 0 && <span className="text-diff-del-fg">{failed} failed</span>}
+          {pending > 0 && <span>{pending} pending</span>}
+          {skipped > 0 && <span>{skipped} skipped</span>}
+        </p>
+      )}
       {items.map(({ name, state, run, job, url }, i) => {
-        const text = <Revealed controls text={name + " · " + state} />;
+        const text = (
+          <span className={resultTone(state)}>
+            <Revealed controls text={name + " · " + state} />
+          </span>
+        );
         const href = githubAddress(url);
         return (
           <div key={i}>
@@ -94,7 +100,7 @@ export function PullRequest({
   revision: number;
 }) {
   const { view } = useForge();
-  const threads = p.threads.toSorted((a, b) => Number(a.resolved) - Number(b.resolved));
+  const threads = p.threads;
   const renderThread = (thread: ForgeThread) => <Thread key={thread.id} thread={thread} />;
   const commits = p.commits.slice(-100);
   return (
@@ -138,7 +144,7 @@ export function PullRequest({
                 ))}
                 <Comments key={revision} issue={p} restart={restart} />
                 <h3>Review threads</h3>
-                {threads.length === 0 && <p>No review threads.</p>}
+
                 {threads.map(renderThread)}
                 {p.threadsMore && <p>More review threads are available.</p>}
               </>
@@ -149,7 +155,6 @@ export function PullRequest({
             label: "Commits",
             panel: (
               <>
-                {!commits.length && <p>No commits.</p>}
                 {commits.length < p.commitsTotal && (
                   <p>
                     Showing {commits.length} of {p.commitsTotal} commits.

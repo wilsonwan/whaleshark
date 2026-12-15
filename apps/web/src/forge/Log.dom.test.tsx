@@ -58,7 +58,7 @@ const page = (first: number, count: number, total = 50000) => ({
   complete: false,
   more: first + count <= total,
 });
-test("unfinished runs, failed jobs first, exact omissions, hidden fields, no polling or speculative logs", async () => {
+test("unfinished runs, jobs in source order, exact omissions, hidden fields, no polling or speculative logs", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   const { forge, run, log, search } = setup();
   const sample = await createMockForgeSource("p1").run({ run: "1001" });
@@ -92,8 +92,12 @@ test("unfinished runs, failed jobs first, exact omissions, hidden fields, no pol
   expect(region().querySelectorAll("[data-hidden-character]")).toHaveLength(8);
   expect(content()).toContain("4 more jobs omitted");
   expect(content()).toContain("3 more steps omitted");
-  expect(content()).toContain("running");
-  expect(content().indexOf("Failed")).toBeLessThan(content().indexOf("Build"));
+  expect(within(region()).getByLabelText("running")).toBeTruthy();
+  expect(content().indexOf("Build")).toBeLessThan(content().indexOf("Failed"));
+  for (const details of region().querySelectorAll("details")) {
+    expect(details.open).toBe(false);
+    details.open = true;
+  }
   expect(
     within(region()).getByRole("link", { name: "Open job on GitHub" }).getAttribute("href"),
   ).toBe("https://example.com/job");

@@ -12,7 +12,7 @@ import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { listFor, registerActions, repositoryKey } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
-import { date, rowName, Summary } from "./Rows";
+import { date, RowTitle, Summary } from "./Rows";
 import { useProposal } from "./Start";
 import { Comments, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
@@ -139,20 +139,14 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   return (
     <>
       <h2 data-focus="" tabIndex={-1} className="text-title font-semibold">
-        {row ? (
-          <Revealed controls text={rowName(row)} />
-        ) : load.busy ? (
-          "Loading…"
-        ) : (
-          "Item unavailable"
-        )}
+        {row ? <RowTitle row={row} /> : load.busy ? "Loading…" : "Item unavailable"}
       </h2>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={refresh}>Refresh</Button>
         <Button onClick={() => showView(listFor(view))}>Show list</Button>
         {url && (
           <a
-            className="text-accent underline"
+            className="text-muted underline"
             href={url}
             target="_blank"
             rel="noopener noreferrer"

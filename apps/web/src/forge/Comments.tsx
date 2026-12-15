@@ -36,7 +36,7 @@ export function Comment({ item }: { item: ForgeComment }) {
   const { whole, setWhole, selected, setSelected, expand } = useContext(Expansion)!;
   const comment = whole?.id === item.id ? whole : item;
   return (
-    <article key={item.id} className="border-t border-line py-3">
+    <article key={item.id} className=" py-3">
       <p className="text-small text-muted">
         <Revealed controls text={comment.author?.login ?? "ghost"} /> · {date(comment.createdAt)}
         {comment.fromApp === true && " · Sent from Whaleshark"}

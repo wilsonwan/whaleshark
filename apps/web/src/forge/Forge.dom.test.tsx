@@ -503,7 +503,7 @@ test("an empty directory makes no requests", async () => {
   const bind = vi.spyOn(source, "forge");
   renderApp({ source });
   await command("open");
-  expect(region().textContent).toContain("No projects");
+  expect(within(region()).getByRole("button", { name: "Add project" })).toBeTruthy();
   expect(bind).not.toHaveBeenCalled();
 });
 test("refreshing the pull request keeps its conversation and offers an editable proposal", async () => {
@@ -538,7 +538,7 @@ test("a draft with uploaded files or a changed worktree target stays on its proj
       machine: "local",
       project: "other",
       checked: true,
-      branch: "topic",
+
       base: null,
     },
   });

@@ -5,7 +5,7 @@ import { showView } from "../history/history";
 
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { Revealed } from "../ui/Revealed";
+
 import { Filters, filterFor } from "./Filters";
 import {
   anchors,
@@ -18,7 +18,7 @@ import {
   type Row,
 } from "./navigation";
 import { useForge, useRead } from "./reads";
-import { rowName, Summary } from "./Rows";
+import { rowName, RowTitle, Summary } from "./Rows";
 import type { Reply } from "./source";
 
 type Page = Omit<Reply<"issues">, "items"> & { items: Row[]; pages: number };
@@ -192,14 +192,15 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
         tabIndex={-1}
         ref={list}
         aria-label={tabs[tab] + " (" + (page?.items.length ?? 0) + ")"}
-        className="divide-y divide-line"
+        className=""
       >
         {page?.items.map((row) => (
-          <li key={rowId(row)} className="py-2">
+          <li key={rowId(row)} className="rounded-lg px-2 py-1.5 hover:bg-hover">
             <button
               type="button"
               data-row={rowId(row)}
-              className="block w-full text-left font-semibold hover:text-accent"
+              aria-label={rowName(row)}
+              className="block w-full text-left font-medium"
               onClick={() => {
                 const item = {
                   ...view,
@@ -211,7 +212,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
                 showView(item);
               }}
             >
-              <Revealed controls text={rowName(row)} />
+              <RowTitle row={row} />
             </button>
             <Summary row={row} />
           </li>

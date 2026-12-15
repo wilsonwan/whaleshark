@@ -1,3 +1,14 @@
+import { linkColors } from "../ui/github";
+import {
+  CircleDot,
+  CircleCheck,
+  GitPullRequest,
+  GitMerge,
+  GitPullRequestClosed,
+  Clock,
+  CircleX,
+  GitPullRequestDraft,
+} from "lucide-react";
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
 import { Watch, type WatchTarget } from "../git/Watch";
@@ -17,6 +28,58 @@ export function rowName(row: Row) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+export function resultTone(result: string | null) {
+  return result === "passed" || result === "approved"
+    ? linkColors.open
+    : result === "failed" || result === "timed-out" || result === "changes-requested"
+      ? linkColors.closed
+      : linkColors.draft;
+}
+export function RowTitle({ row }: { row: Row }) {
+  const run = "status" in row;
+  const issue = "stateReason" in row;
+  const state = run ? (row.result ?? row.status) : row.state;
+  const Icon = run
+    ? state === "passed"
+      ? CircleCheck
+      : state === "failed"
+        ? CircleX
+        : Clock
+    : issue
+      ? state === "open"
+        ? CircleDot
+        : CircleCheck
+      : state === "merged"
+        ? GitMerge
+        : state === "closed"
+          ? GitPullRequestClosed
+          : state === "draft"
+            ? GitPullRequestDraft
+            : GitPullRequest;
+  const tone = run
+    ? resultTone(row.result)
+    : issue
+      ? row.state === "open"
+        ? linkColors.open
+        : row.stateReason === "completed"
+          ? linkColors.merged
+          : linkColors.draft
+      : linkColors[row.state];
+  return (
+    <span className="flex min-w-0 items-center gap-2" title={rowName(row)}>
+      <Icon aria-label={state} className={"size-4 shrink-0 " + tone} />
+      <span className="shrink-0 text-muted">#{row.number}</span>
+      <span className="min-w-0 truncate">
+        <Revealed controls text={row.title} />
+      </span>
+      {"checks" in row && row.checks.summary !== "none" && (
+        <span className={"ml-auto shrink-0 text-meta " + resultTone(row.checks.summary)}>
+          checks {row.checks.summary}
+        </span>
+      )}
+    </span>
+  );
 }
 function Linked({ id, target }: { id: string; target?: WatchTarget }) {
   const tools = useContext(PullTools);
@@ -67,17 +130,17 @@ export function Summary({ row, target }: { row: Row; target?: WatchTarget }) {
     "checks" in row
       ? [
           row.head + " → " + row.base,
-          "Review " + (row.review ?? "none"),
-          "Mergeability " + row.mergeable,
-          "+" + row.additions + " −" + row.deletions,
+          row.review,
+          row.mergeable === "unknown" ? null : row.mergeable,
         ]
       : [
           row.stateReason,
-          "Assignees " +
-            (row.assignees.map((a) => a.login).join(", ") || "none") +
-            (row.assigneesMore ? " (more assignees)" : ""),
-          "Milestone " + (row.milestone?.title ?? "none"),
-          row.comments + " comments",
+          row.assignees.length > 0 &&
+            "Assignees " +
+              (row.assignees.map((a) => a.login).join(", ") || "none") +
+              (row.assigneesMore ? " (more assignees)" : ""),
+          row.milestone?.title,
+          row.comments > 0 && row.comments + " comments",
           row.subIssues &&
             row.subIssues.completed + "/" + row.subIssues.total + " sub-issues complete",
         ];
@@ -85,10 +148,16 @@ export function Summary({ row, target }: { row: Row; target?: WatchTarget }) {
     <div className="text-small text-muted">
       <Revealed
         controls
-        text={[row.author?.login ?? "ghost", labels, ...details, "Updated " + date(row.updatedAt)]
+        text={[row.author?.login ?? "ghost", labels, ...details, date(row.updatedAt)]
           .filter(Boolean)
           .join(" · ")}
       />
+      {"checks" in row && (
+        <>
+          {row.additions > 0 && <span className="ml-2 text-diff-add-fg">+{row.additions}</span>}
+          {row.deletions > 0 && <span className="ml-2 text-diff-del-fg">−{row.deletions}</span>}
+        </>
+      )}
       {"sessions" in row &&
         row.sessions
           .slice(0, "threads" in row ? 10 : 1)

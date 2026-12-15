@@ -1,3 +1,4 @@
+import { commandById, runCommand } from "../commands/registry";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { useLayoutEffect, useMemo, useState, useRef } from "react";
@@ -13,7 +14,7 @@ import { connectionSummary } from "../connection/status";
 import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Tabs } from "../ui/Tabs";
 import {
   eligible,
@@ -69,9 +70,9 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
     if (!view.project && first && currentView(getHistory()) === view)
       replaceView(listView(first, view.tab));
   }, [view, first]);
-  const machines = new Map(state?.machines.map((m) => [m.id, m.name]));
+
   const items = (project && !options.includes(project) ? [project, ...options] : options).map(
-    (p) => ({ value: p.id, label: p.name + " · " + (machines.get(p.machine) ?? p.machine) }),
+    (p) => ({ value: p.id, label: p.name, detail: p.machine }),
   );
   const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
   const remember = useMemo(
@@ -110,17 +111,18 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
         Unsubmitted comments will stay in this window.
       </Dialog>
       <div className="flex items-center gap-2">
-        Project
-        <Select
-          aria-label="Project"
-          items={items}
-          value={project?.id ?? null}
-          placeholder="Choose a project"
-          onValueChange={(id) => {
-            const p = options.find((row) => row.id === id);
-            if (p) showView(listView(p, view.tab));
-          }}
-        />
+        {items.length > 0 && (
+          <Select
+            aria-label="Project"
+            items={items}
+            value={project?.id ?? null}
+            placeholder="Choose a project"
+            onValueChange={(id) => {
+              const p = options.find((row) => row.id === id);
+              if (p) showView(listView(p, view.tab));
+            }}
+          />
+        )}
       </div>
       {createdNotices.has(view) && (
         <p role="status">
@@ -128,7 +130,11 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
         </p>
       )}
       {!project ? (
-        <p>No projects are available. Add a project or choose another machine.</p>
+        !items.length && (
+          <Button className="m-auto" onClick={() => runCommand(commandById("project.add"))}>
+            Add project
+          </Button>
+        )
       ) : !online ? (
         <>
           <p>

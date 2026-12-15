@@ -3,7 +3,7 @@ import { githubAddress } from "../git/publish";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { date } from "./Rows";
+import { date, resultTone } from "./Rows";
 import { Log } from "./Log";
 
 function task(value: ForgeJob | ForgeJob["steps"][number]) {
@@ -28,9 +28,7 @@ export function Run({
   selectJob: (id: string) => void;
   revision: number;
 }) {
-  const jobs = run.jobs.toSorted(
-    (a, b) => Number(b.result === "failed") - Number(a.result === "failed"),
-  );
+  const jobs = run.jobs;
   const selected = jobs.find((j) => j.id === job);
   return (
     <>
@@ -39,29 +37,40 @@ export function Run({
         {run.startedAt !== null && " · Started " + date(run.startedAt)} · Updated{" "}
         {date(run.updatedAt)}
       </p>
-      {!jobs.length && <p>No jobs.</p>}
+
       {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
       {jobs.map((j) => {
         const url = githubAddress(j.url);
         return (
-          <section key={j.id}>
-            <h3>
-              <Revealed controls text={task(j)} />
-            </h3>
-            <Button aria-label={"Open log of " + plainText(j.name)} onClick={() => selectJob(j.id)}>
-              Open log
-            </Button>
-            {url && (
-              <a className="ml-2 underline" href={url} target="_blank" rel="noreferrer">
-                Open job on GitHub
-              </a>
-            )}
-            {j.steps.map((step) => (
-              <p key={step.number}>
-                {step.number}. <Revealed controls text={task(step)} />
-              </p>
-            ))}
-            {j.stepsMore > 0 && <p>{j.stepsMore} more steps omitted.</p>}
+          <section key={j.id} className="action-row rounded-lg px-2 py-1 hover:bg-hover">
+            <details>
+              <summary className={resultTone(j.result)}>
+                <Revealed controls text={task(j)} />
+              </summary>
+              <Button
+                className="row-action"
+                aria-label={"Open log of " + plainText(j.name)}
+                onClick={() => selectJob(j.id)}
+              >
+                Open log
+              </Button>
+              {url && (
+                <a
+                  className="row-action ml-2 underline"
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open job on GitHub
+                </a>
+              )}
+              {j.steps.map((step) => (
+                <p key={step.number} className={resultTone(step.result)}>
+                  {step.number}. <Revealed controls text={task(step)} />
+                </p>
+              ))}
+              {j.stepsMore > 0 && <p>{j.stepsMore} more steps omitted.</p>}
+            </details>
           </section>
         );
       })}

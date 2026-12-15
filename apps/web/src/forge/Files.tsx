@@ -130,7 +130,9 @@ export function Files({
                 from <PathText text={f.oldPath} />
               </>
             )}{" "}
-            <Revealed controls text={f.change} /> +{f.additions} −{f.deletions}{" "}
+            <Revealed controls text={f.change} />{" "}
+            {f.additions > 0 && <span className="text-diff-add-fg">+{f.additions}</span>}{" "}
+            {f.deletions > 0 && <span className="text-diff-del-fg">−{f.deletions}</span>}{" "}
             {f.binary && "Binary file"}
           </div>
         ))}

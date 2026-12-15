@@ -2,7 +2,7 @@ import { methods } from "@whaleshark/protocol";
 import { useState } from "react";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { useForge, useRead } from "./reads";
 import type { Fields, Tab } from "./navigation";
 import type { Reply } from "./source";

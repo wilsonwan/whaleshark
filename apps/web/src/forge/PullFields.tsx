@@ -4,7 +4,7 @@ import { PathText } from "../git/PathText";
 import { Button } from "../ui/Button";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { BodyField, TitleField } from "./Fields";
 import {
   submittedLine,
