@@ -1,19 +1,22 @@
 import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
+import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
 import { connectionSummary, machineSummary, type Summary } from "../connection/status";
-import { localMachine, type ServerState } from "../desktop/server";
+import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useMachineName } from "../machines/name";
 import type { MachineSummary, MachineView } from "../machines/interface";
+import { RenameDialog } from "../machines/RenameDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { subscribeAddRequest, takeAddRequest } from "../machines/request";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
 import { MachineScope } from "./MachineCaption";
@@ -95,7 +98,7 @@ interface Row {
   state: ServerState;
   summary: Summary;
   active: boolean;
-  serverName: string | null;
+  hostName: string | null;
 }
 
 function MachineRow({
@@ -103,6 +106,7 @@ function MachineRow({
   onConnect,
   onDisconnect,
   onTryAgain,
+  onRename,
   onEdit,
   onRemove,
 }: {
@@ -110,6 +114,7 @@ function MachineRow({
   onConnect: () => void;
   onDisconnect: () => void;
   onTryAgain: () => void;
+  onRename: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -130,21 +135,30 @@ function MachineRow({
         </span>
         {entry ? (
           <>
-            <Button className="row-action" onClick={onEdit}>
-              Edit…
-            </Button>
-            <Button className="row-action" onClick={onRemove}>
-              Remove…
-            </Button>
+            <Menu
+              align="end"
+              trigger={
+                <Button className="row-action" aria-label={`Actions for ${row.name}`}>
+                  <Ellipsis className="size-4" />
+                </Button>
+              }
+            >
+              <MenuItem onClick={onRename}>Rename…</MenuItem>
+              <MenuItem onClick={onEdit}>Edit…</MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={onRemove}>Remove…</MenuItem>
+            </Menu>
+            {row.active ? (
+              <Button onClick={onDisconnect}>Disconnect</Button>
+            ) : (
+              <Button onClick={onConnect}>Connect</Button>
+            )}
           </>
-        ) : null}
-        {entry ? (
-          row.active ? (
-            <Button onClick={onDisconnect}>Disconnect</Button>
-          ) : (
-            <Button onClick={onConnect}>Connect</Button>
-          )
-        ) : null}
+        ) : (
+          <Button className="row-action" onClick={onRename}>
+            Rename…
+          </Button>
+        )}
         {(entry ? row.active && tryAgainStates.has(state.state) : state.state !== "connected") ? (
           state.state === "needs-person" ? (
             <Button variant="primary" onClick={onTryAgain}>
@@ -161,7 +175,7 @@ function MachineRow({
         </summary>
         <dl className="mt-1 flex flex-col gap-1 text-small">
           {entry ? <ConnectsAs machine={entry} /> : null}
-          {!entry && row.serverName ? <Detail term="Host name">{row.serverName}</Detail> : null}
+          {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
           {!entry && state.socket ? (
             <Detail term="Socket">
               <span className="font-code text-code">{state.socket}</span>
@@ -193,7 +207,7 @@ function MachineRow({
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove"; id: string };
+type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "rename"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -228,7 +242,7 @@ export function ConnectionsPage() {
   const chosenRow = {
     state: status.state,
     summary: connectionSummary(status),
-    serverName: status.machine,
+    hostName: status.hostName ?? status.machine,
   };
   const rows: Row[] =
     store && machines.length > 0
@@ -244,11 +258,11 @@ export function ConnectionsPage() {
               ? {
                   state: connection.state,
                   summary: connectionSummary(connection),
-                  serverName: connection.machine,
+                  hostName: connection.hostName ?? connection.machine,
                 }
               : machine.id === chosen && machine.active
                 ? chosenRow
-                : { state: machine.state, summary: machineSummary(machine), serverName: null }),
+                : { state: machine.state, summary: machineSummary(machine), hostName: null }),
           };
         })
       : localServer === false || !chosen
@@ -263,6 +277,7 @@ export function ConnectionsPage() {
             },
           ];
   const entries = machines.filter((machine) => machine.kind === "ssh");
+  const renamed = dialog?.kind === "rename" ? rows.find((row) => row.id === dialog.id) : undefined;
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
   return (
@@ -287,6 +302,7 @@ export function ConnectionsPage() {
             onConnect={() => store?.desktop.connect(row.id)}
             onDisconnect={() => store?.desktop.disconnect(row.id)}
             onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
+            onRename={() => setDialog({ kind: "rename", id: row.id })}
             onEdit={() => setDialog({ kind: "edit", id: row.id })}
             onRemove={() => setDialog({ kind: "remove", id: row.id })}
           />
@@ -299,18 +315,22 @@ export function ConnectionsPage() {
         </SettingsGroup>
       )}
       {dialog?.kind === "add" ? (
-        <ConnectionDialog
-          otherNames={entries.map((machine) => machine.name)}
-          onClose={() => setDialog(null)}
-        />
+        <ConnectionDialog others={entries.length} onClose={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === "edit" && edited ? (
         <ConnectionDialog
           key={edited.id}
           machine={edited}
-          otherNames={entries.filter((m) => m.id !== edited.id).map((m) => m.name)}
+          others={entries.length - 1}
           onClose={() => setDialog(null)}
         />
+      ) : null}
+      {renamed ? (
+        <SourceProvider
+          source={validMachine(renamed.id) ? (source.forMachine?.(renamed.id) ?? source) : source}
+        >
+          <RenameDialog key={renamed.id} name={renamed.name} onClose={() => setDialog(null)} />
+        </SourceProvider>
       ) : null}
       {dialog?.kind === "remove" && edited ? (
         <RemoveDialog machine={edited} onClose={() => setDialog(null)} />

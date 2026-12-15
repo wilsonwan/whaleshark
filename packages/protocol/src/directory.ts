@@ -14,6 +14,7 @@ export const maxEntityIdLength = 200;
 export const maxEpochLength = 100;
 /** The longest machine name, in characters. */
 export const maxMachineNameLength = 255;
+export const maxDisplayNameLength = 64;
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
@@ -208,7 +209,10 @@ export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
   machine: {
     data: z.object({
+      /** The display name when one is set, and otherwise the host name. */
       name: boundedText(maxMachineNameLength),
+      /** Absent from older servers, which have no `displayName` setting either. */
+      hostName: boundedText(maxMachineNameLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
     }),
@@ -298,6 +302,8 @@ export const entityKinds = {
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
+      /** Absent or empty while the machine goes by its host name. */
+      displayName: z.string().max(maxMachineNameLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
       subagentDepth: subagentSettings.subagentDepth.optional(),
       subagentsRunning: subagentSettings.subagentsRunning.optional(),

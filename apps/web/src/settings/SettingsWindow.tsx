@@ -211,7 +211,8 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   projects: "trust default project trust new projects folders",
   worktrees:
     "worktree fetch folder branch prefix branch name cleanup clean up remove merged unused",
-  connections: "machines computers local remote ssh access port forwarding windows android pair",
+  connections:
+    "machines computers rename name local remote ssh access port forwarding windows android pair",
   agents: "install sign in",
   sessions: "permission mode default new sessions usage limit reset continue snooze",
   mcp: "servers tools",

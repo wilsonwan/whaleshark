@@ -83,6 +83,12 @@ describe("the machines file", () => {
     ).toBeUndefined();
   });
 
+  test("entries with equal names are read", () => {
+    const machines = [machine(1), { ...machine(2), name: machine(1).name }];
+    writeFileSync(join(folder, storeFileName), serializeStore({ machines }));
+    expect(store().read()).toMatchObject({ problem: false, data: { machines } });
+  });
+
   test("a file over 64 KiB is set aside, and the app starts empty", () => {
     const path = join(folder, storeFileName);
     const text = serializeStore({ machines: [machine(1)] });
@@ -103,10 +109,6 @@ describe("the machines file", () => {
     ["an entry with no id", '{"machines":[{"name":"a","host":"h","connectAtStart":true}]}'],
     ["a bad host", JSON.stringify({ machines: [{ ...machine(1), host: "-x" }] })],
     ["a repeated id", JSON.stringify({ machines: [machine(1), { ...machine(1), name: "other" }] })],
-    [
-      "a repeated name",
-      JSON.stringify({ machines: [machine(1), { ...machine(2), name: "MACHINE 1" }] }),
-    ],
     ["a chosen machine that is not text", '{"machines":[],"chosen-machine":5}'],
   ])("%s is set aside, keeping one file only", (_name, text) => {
     const path = join(folder, storeFileName);

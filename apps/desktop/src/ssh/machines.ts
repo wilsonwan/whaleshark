@@ -5,7 +5,7 @@ import type { MachineView } from "./describe";
 import {
   checkEntry,
   endpointOf,
-  maxNameCharacters,
+  connectionName,
   sameRoute,
   type EntryField,
   type MachineEntry,
@@ -35,7 +35,6 @@ export type MachineResult =
   | { ok: false; field?: EntryField; message: string };
 
 const unnamed = "This computer";
-const sameNameSuffix = " (this computer)";
 const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
 const onlinePollMs = 2_000;
@@ -79,6 +78,15 @@ interface Link {
   off: () => void;
 }
 
+/** A name stays through an edit, except the host's own, which follows the host. */
+function named(input: unknown, saved: MachineEntry | undefined): unknown {
+  if (typeof input !== "object" || input === null) return input;
+  const { host } = input as { host?: unknown };
+  const fromHost = typeof host === "string" ? connectionName(host) : "";
+  const keeps = saved && saved.name !== connectionName(saved.host);
+  return { ...input, name: keeps ? saved.name : fromHost };
+}
+
 export class MachineRegistry {
   #options: RegistryOptions;
   #links = new Map<string, Link>();
@@ -105,7 +113,10 @@ export class MachineRegistry {
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
     const offState = link.connection.onStateChange(() => this.#changed());
-    const offActivity = link.connection.directory.onChange(() => this.#changed());
+    const offActivity = link.connection.directory.onChange(() => {
+      this.#keepName(full);
+      this.#changed();
+    });
     const full: Link = {
       ...link,
       routeNumber: this.#nextRoute++,
@@ -208,10 +219,16 @@ export class MachineRegistry {
     if (entry) return entry.name;
     const reported = connection.directory.machineName;
     if (!reported) return unnamed;
-    const cut = (length: number) => Array.from(reported).slice(0, length).join("").trimEnd();
-    const name = cut(maxNameCharacters);
-    const taken = this.#entries().some((saved) => saved.name.toLowerCase() === name.toLowerCase());
-    return taken ? cut(maxNameCharacters - sameNameSuffix.length) + sameNameSuffix : name;
+    return connectionName(reported);
+  }
+
+  #keepName(link: Link): void {
+    const { machineName, renamable } = link.connection.directory;
+    if (!link.entry || !renamable || !machineName) return;
+    const name = connectionName(machineName);
+    if (name === link.entry.name) return;
+    link.entry = { ...link.entry, name };
+    this.#persist(this.#entries(), this.#current?.id);
   }
 
   list(): MachineSummary[] {
@@ -244,7 +261,12 @@ export class MachineRegistry {
     const editing = given === undefined ? undefined : this.#link(given);
     if (given !== undefined && !editing?.entry) return { ok: false, message: gone };
     const others = this.#entries().filter((entry) => entry.id !== editing?.id);
-    const checked = checkEntry(input, others, undefined, this.#options.store.platform);
+    const checked = checkEntry(
+      named(input, editing?.entry),
+      others,
+      undefined,
+      this.#options.store.platform,
+    );
     if (!checked.ok) return checked;
     const { entry } = checked;
     const entries = editing

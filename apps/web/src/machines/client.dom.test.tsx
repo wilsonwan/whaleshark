@@ -9,7 +9,7 @@ import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machine
 import { fakeServer } from "../test/server";
 
 const heading = "Add a connection";
-const name = () => screen.getByRole("textbox", { name: "Name" });
+const host = () => screen.getByRole("textbox", { name: "Host" });
 const button = (label: string) => screen.getByRole("button", { name: label });
 const app = { version: "0.0.1+abc" };
 
@@ -39,17 +39,16 @@ test("waits for the first list, keeps the store warning and lets the person add,
     screen.getByText("Whaleshark on Windows works with servers on your other computers over SSH."),
   ).toBeTruthy();
   expect(screen.getByText("The saved connections could not be read.")).toBeTruthy();
-  expect(document.activeElement).toBe(name());
+  expect(document.activeElement).toBe(host());
   expect(button("Save").hasAttribute("disabled")).toBe(true);
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(button("Add a connection…"));
   await user.keyboard("{Enter}");
-  expect(document.activeElement).toBe(name());
+  expect(document.activeElement).toBe(host());
   await user.click(button("Cancel"));
   expect(document.activeElement).toBe(button("Add a connection…"));
   await user.click(button("Add a connection…"));
-  await user.type(name(), "Forge");
-  await user.type(screen.getByRole("textbox", { name: "Host" }), "forge.test");
+  await user.type(host(), "forge.test");
   machines.mocks.save.mockResolvedValueOnce({ ok: false, message: "Write failed" });
   await user.click(button("Save"));
   expect(screen.getByRole("alert").textContent).toBe("Write failed");
@@ -69,7 +68,7 @@ test("waits for the first list, keeps the store warning and lets the person add,
   await user.keyboard("{Escape}");
 });
 
-test("removing the last connection in Settings focuses Name when Settings closes", async () => {
+test("removing the last connection in Settings focuses Host when Settings closes", async () => {
   const forge = sshSummary(forgeId, "Forge", undefined, { selection: 1, route: 1 });
   const machines = fakeMachines([forge]);
   machines.mocks.remove.mockImplementationOnce(async (id) => {
@@ -87,14 +86,15 @@ test("removing the last connection in Settings focuses Name when Settings closes
   await screen.findByRole("button", { name: "Connection: Forge, Connecting" });
   await user.click(button("Settings"));
   await user.click(button("Connections"));
-  await user.click(button("Remove…"));
+  await user.click(button("Actions for Forge"));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove…" }));
   const confirm = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
   await user.click(confirm.getByRole("button", { name: "Remove" }));
   expect(machines.mocks.remove).toHaveBeenCalledExactlyOnceWith(forgeId);
   const settings = await screen.findByRole("dialog", { name: "Connections" });
   await user.click(within(settings).getByRole("button", { name: "Close" }));
   await screen.findByRole("heading", { name: heading });
-  await waitFor(() => expect(document.activeElement).toBe(name()));
+  await waitFor(() => expect(document.activeElement).toBe(host()));
   await user.click(button("Settings"));
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(button("Settings")));

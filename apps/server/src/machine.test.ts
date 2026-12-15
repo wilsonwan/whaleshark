@@ -99,7 +99,7 @@ describe("the machine entity", () => {
       kind: "machine",
       id: machine.id,
       seq: 1,
-      data: { name: "workstation" },
+      data: { name: "workstation", hostName: "workstation" },
     });
     expect(machine.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(setup("x").machine.id).not.toBe(machine.id);
@@ -110,10 +110,18 @@ describe("the machine entity", () => {
     const { directory, machine, held, setHostName } = setup("workstation");
     machine.start(3);
     expect(directory.seq).toBe(1);
-    expect(held()?.data).toEqual({ name: "workstation", archivedSessions: 3 });
+    expect(held()?.data).toEqual({
+      name: "workstation",
+      hostName: "workstation",
+      archivedSessions: 3,
+    });
     setHostName("laptop");
     machine.check();
-    expect(held()?.data).toEqual({ name: "laptop", archivedSessions: 3 });
+    expect(held()?.data).toEqual({
+      name: "laptop",
+      hostName: "laptop",
+      archivedSessions: 3,
+    });
   });
 
   test("a changed name gives one change with a new seq, and one log line", () => {
@@ -125,7 +133,42 @@ describe("the machine entity", () => {
     expect(machine.check()).toBe(true);
     expect(held()).toMatchObject({ seq: 2, data: { name: "workstation.lan" } });
     expect(changes).toEqual([2]);
-    expect(logs).toEqual([`The machine's name changed from "workstation" to "workstation.lan"`]);
+    expect(logs).toEqual([
+      `The machine's host name changed from "workstation" to "workstation.lan"`,
+    ]);
+  });
+
+  test("a display name shows in place of the host name, which stays beside it", () => {
+    const { directory, machine, held, logs } = setup("workstation");
+    machine.start(3);
+    machine.setDisplayName("Studio");
+    expect(machine.name).toBe("Studio");
+    expect(held()).toMatchObject({
+      seq: 2,
+      data: { name: "Studio", hostName: "workstation", archivedSessions: 3 },
+    });
+    machine.setDisplayName("Studio");
+    expect(directory.seq).toBe(2);
+    machine.setDisplayName("");
+    expect(held()).toMatchObject({
+      seq: 3,
+      data: { name: "workstation", hostName: "workstation" },
+    });
+    expect(logs).toEqual([]);
+  });
+
+  test("a check with a display name set changes only the host name", () => {
+    const { machine, held, setHostName } = setup("workstation");
+    machine.start();
+    machine.setDisplayName("Studio");
+    expect(machine.check()).toBe(false);
+    setHostName("laptop");
+    expect(machine.check()).toBe(true);
+    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop" });
+    machine.setArchivedSessions(1);
+    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop", archivedSessions: 1 });
+    machine.setDisplayName("");
+    expect(held()?.data.name).toBe("laptop");
   });
 
   test("an unchanged name gives no change", () => {
@@ -157,7 +200,7 @@ describe("the machine entity", () => {
     machine.start();
     setHostName("b\u001b[2Jforged");
     machine.check();
-    expect(logs).toEqual([`The machine's name changed from "a" to "b\\u001b[2Jforged"`]);
+    expect(logs).toEqual([`The machine's host name changed from "a" to "b\\u001b[2Jforged"`]);
   });
 
   test("a host name that cannot be read is unknown at start, and changes nothing later", () => {

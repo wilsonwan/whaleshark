@@ -2,13 +2,19 @@ import { z } from "zod";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  maxDisplayNameLength,
   subagentSettings,
   priceOverridesSchema,
   type PriceRow,
 } from "./directory.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
-import { branchPrefixSchema, worktreeFolderSchema } from "./worktrees.ts";
+import { controlCharacter } from "./projects.ts";
+import { branchPrefixSchema, codePointsUpTo, worktreeFolderSchema } from "./worktrees.ts";
+
+export const displayNameSchema = codePointsUpTo(maxDisplayNameLength)
+  .refine((name) => !controlCharacter.test(name), "expected no control character")
+  .refine((name) => name === name.trim(), "expected no white space at either end");
 
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
@@ -16,6 +22,8 @@ export type SettingsValues = {
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
+  /** Absent or empty while the machine goes by its host name. */
+  displayName?: string;
   subagentDepth?: number;
   subagentsRunning?: number;
   subagentFailures?: number;
@@ -37,6 +45,8 @@ export const settingsUpdateParamsSchema = z
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
+    /** Empty restores the host name. */
+    displayName: displayNameSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
     subagentDepth: subagentSettings.subagentDepth.optional(),
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
@@ -63,6 +73,7 @@ export const settingsUpdateParamsSchema = z
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined ||
+      params.displayName !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined,

@@ -64,6 +64,11 @@ async function openPage(user: User) {
 const row = (page: ReturnType<typeof within>, name: string) =>
   within(page.getByRole("group", { name }));
 
+async function chooseAction(user: User, name: string, action: string) {
+  await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 describe("the Connections page with machines", () => {
   test("has a row for this computer and each connection, in order, each a group named for its machine", async () => {
     const { user } = await renderDesktop([
@@ -268,7 +273,7 @@ describe("a connection's actions", () => {
     expect(forge.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
-  test("this computer has Try again unless it is connected, and no other action", async () => {
+  test("this computer has Try again unless it is connected, Rename, and no other action", async () => {
     const { user, machines, fake } = await renderDesktop([
       localSummary(sshState("local", { state: "not-running", connectedBefore: false })),
       sshSummary(forgeId, "Forge", forgeConnected),
@@ -277,16 +282,16 @@ describe("a connection's actions", () => {
     const local = row(await openPage(user), "This computer");
     expect(local.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(local.queryByRole("button", { name: "Disconnect" })).toBeNull();
-    expect(local.queryByRole("button", { name: "Edit…" })).toBeNull();
-    expect(local.queryByRole("button", { name: "Remove…" })).toBeNull();
+    expect(local.queryByRole("button", { name: /^Actions/ })).toBeNull();
+    expect(local.getByRole("button", { name: "Rename…" })).toBeTruthy();
     await user.click(local.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith("local");
   });
 
   test("Remove asks first, and Cancel leaves the connection", async () => {
     const { user, machines } = await renderDesktop();
-    const forge = row(await openPage(user), "Forge");
-    await user.click(forge.getByRole("button", { name: "Remove…" }));
+    await openPage(user);
+    await chooseAction(user, "Forge", "Remove…");
     const dialog = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
     expect(
       dialog.getByText(
@@ -301,8 +306,8 @@ describe("a connection's actions", () => {
 
   test("Remove, once confirmed, removes the connection and closes", async () => {
     const { user, machines } = await renderDesktop();
-    const forge = row(await openPage(user), "Forge");
-    await user.click(forge.getByRole("button", { name: "Remove…" }));
+    await openPage(user);
+    await chooseAction(user, "Forge", "Remove…");
     const dialog = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
     await user.click(dialog.getByRole("button", { name: "Remove" }));
     expect(machines.mocks.remove).toHaveBeenCalledExactlyOnceWith(forgeId);
@@ -315,8 +320,8 @@ describe("a connection's actions", () => {
       ok: false,
       message: "No such connection.",
     });
-    const forge = row(await openPage(user), "Forge");
-    await user.click(forge.getByRole("button", { name: "Remove…" }));
+    await openPage(user);
+    await chooseAction(user, "Forge", "Remove…");
     const dialog = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
     await user.click(dialog.getByRole("button", { name: "Remove" }));
     expect((await dialog.findByRole("alert")).textContent).toBe("No such connection.");

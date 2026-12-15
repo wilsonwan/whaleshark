@@ -65,9 +65,8 @@ async function openEditDialog(user: User, name = "Forge") {
   const open = screen.queryByRole("dialog", { name: "Connections" });
   if (!open) await user.click(screen.getByRole("button", { name: /^Connections: / }));
   const page = within(await screen.findByRole("dialog", { name: "Connections" }));
-  await user.click(
-    within(page.getByRole("group", { name })).getByRole("button", { name: "Edit…" }),
-  );
+  await user.click(page.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
   return within(await screen.findByRole("dialog", { name: "Edit connection" }));
 }
 
@@ -104,9 +103,8 @@ describe("the connection dialog", () => {
   test("has a field for each part of a connection, with placeholders where the SSH configuration decides", async () => {
     const { user } = await renderDesktop();
     const dialog = await openAddDialog(user);
-    for (const name of ["Name", "Host"]) {
-      expect((dialog.getByRole("textbox", { name }) as HTMLInputElement).value).toBe("");
-    }
+    expect((dialog.getByRole("textbox", { name: "Host" }) as HTMLInputElement).value).toBe("");
+    expect(dialog.queryByRole("textbox", { name: "Name" })).toBeNull();
     for (const name of ["User", "Port", "Identity file"]) {
       expect(dialog.getByRole("textbox", { name }).getAttribute("placeholder")).toBe(
         "From your SSH configuration",
@@ -128,8 +126,6 @@ describe("the connection dialog", () => {
   });
 
   test.each([
-    ["Name", "a".repeat(65), messages.nameLong],
-    ["Name", "a\u0007", messages.nameControl],
     ["Host", "-oProxyCommand=x", messages.hostDash],
     ["Host", "for ge", messages.host],
     ["User", "-ada", messages.user],
@@ -166,26 +162,12 @@ describe("the connection dialog", () => {
     expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
   });
 
-  test("a name another connection has is refused, ignoring case", async () => {
-    const { user } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil.example");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await user.type(name, "FORGE");
-    expect(describedBy(name)).toBe(messages.nameTaken);
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-  });
-
-  test("an empty name is filled from the host, and the connection saved with it", async () => {
+  test("a host alone is enough", async () => {
     const { user, machines } = await renderDesktop();
     const dialog = await openAddDialog(user);
     await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil.example");
-    expect(dialog.getByRole("textbox", { name: "Name" }).getAttribute("placeholder")).toBe(
-      "anvil.example",
-    );
     await user.click(saveButton(dialog));
     expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
-      name: "anvil.example",
       host: "anvil.example",
       connectAtStart: true,
     });
@@ -194,19 +176,9 @@ describe("the connection dialog", () => {
     );
   });
 
-  test("a name taken by the host's own name stops an empty name too", async () => {
-    const { user } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "forge");
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-    await user.type(dialog.getByRole("textbox", { name: "Name" }), "x");
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
-  });
-
   test("saves every field, with the port as a number and the switch as chosen", async () => {
     const { user, machines } = await renderDesktop();
     const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Name" }), "Anvil");
     await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil.example");
     await user.type(dialog.getByRole("textbox", { name: "User" }), "grace");
     await user.type(dialog.getByRole("textbox", { name: "Port" }), "2200");
@@ -214,7 +186,6 @@ describe("the connection dialog", () => {
     await user.click(dialog.getByRole("switch", { name: "Connect when Whaleshark starts" }));
     await user.click(saveButton(dialog));
     expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
-      name: "Anvil",
       host: "anvil.example",
       user: "grace",
       port: 2200,
@@ -291,7 +262,7 @@ describe("editing a connection", () => {
   test("starts from the saved fields, and saves them with the id", async () => {
     const { user, machines } = await renderDesktop();
     const dialog = await openEditDialog(user);
-    expect((dialog.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Forge");
+    expect(dialog.queryByRole("textbox", { name: "Name" })).toBeNull();
     expect((dialog.getByRole("textbox", { name: "Host" }) as HTMLInputElement).value).toBe(
       "forge.example",
     );
@@ -309,28 +280,11 @@ describe("editing a connection", () => {
     await user.click(saveButton(dialog));
     expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
       id: forgeId,
-      name: "Forge",
       host: "forge.example",
       user: "ada",
       identityFile: "~/.ssh/forge",
       connectAtStart: false,
     });
-  });
-
-  test("may keep its own name, and not take another's", async () => {
-    const { user } = await renderDesktop([
-      localSummary(),
-      sshSummary(forgeId, "Forge"),
-      sshSummary(anvilId, "Anvil"),
-    ]);
-    const dialog = await openEditDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Port" }), "22");
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await user.clear(name);
-    await user.type(name, "anvil");
-    expect(describedBy(name)).toBe(messages.nameTaken);
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
   });
 });
 

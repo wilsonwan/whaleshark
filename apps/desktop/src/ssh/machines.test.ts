@@ -173,10 +173,10 @@ describe("the list", () => {
     reports("x".repeat(100), 4);
     expect(names()[0]).toBe("x".repeat(64));
     reports("machine 1", 5);
-    expect(names()).toEqual(["machine 1 (this computer)", "Machine 1"]);
+    expect(names()).toEqual(["machine 1", "Machine 1"]);
     t.last("local").end();
     await settle();
-    expect(names()[0]).toBe("machine 1 (this computer)");
+    expect(names()[0]).toBe("machine 1");
   });
 
   test("holds this computer first, then the entries in saved order, each with its state", () => {
@@ -323,8 +323,90 @@ describe("the chosen machine", () => {
   });
 });
 
+describe("the name of a connection", () => {
+  function reports(t: ReturnType<typeof setup>, machineId: string, seq: number, data: object) {
+    t.last(machineId).send({
+      type: "event",
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous: seq - 1,
+        seq,
+        entities: [{ kind: "machine", id: "m", seq, data: data as { name: string } }],
+      },
+    });
+  }
+  const names = (t: ReturnType<typeof setup>) => t.machines.list().map((item) => item.name);
+  const savedNames = () =>
+    new MachineStore(folder).read().data.machines.map((entry: MachineEntry) => entry.name);
+
+  test("follows the server's, is saved, and stays while the connection is off", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    const { route } = t.machines.list()[1]!;
+    reports(t, id(1), 1, { name: "Studio", hostName: "forge" });
+    expect(names(t)).toEqual(["This computer", "Studio"]);
+    expect(savedNames()).toEqual(["Studio"]);
+    expect(t.last(id(1)).closed).toBe(false);
+    expect(t.count(id(1))).toBe(1);
+    expect(t.machines.list()[1]).toMatchObject({ route, state: { state: "connected" } });
+    t.machines.disconnect(id(1));
+    expect(names(t)[1]).toBe("Studio");
+    t.registry.close();
+    const next = setup();
+    expect(names(next)[1]).toBe("Studio");
+    next.registry.close();
+  });
+
+  test("becomes the host name again when the display name is cleared", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    reports(t, id(1), 1, { name: "Studio", hostName: "forge" });
+    reports(t, id(1), 2, { name: "forge", hostName: "forge" });
+    expect(names(t)[1]).toBe("forge");
+    expect(savedNames()).toEqual(["forge"]);
+  });
+
+  test("stays as saved with an older server, which has no name to set", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, id(1));
+    reports(t, id(1), 1, { name: "forge" });
+    expect(names(t)[1]).toBe("Machine 1");
+    expect(savedNames()).toEqual(["Machine 1"]);
+  });
+
+  test("may equal another's", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    for (const index of [1, 2]) {
+      await connected(t, id(index));
+      reports(t, id(index), 1, { name: "Studio", hostName: "forge" });
+    }
+    expect(names(t)).toEqual(["This computer", "Studio", "Studio"]);
+    expect(savedNames()).toEqual(["Studio", "Studio"]);
+  });
+
+  test("follows an edited host until the server has given one", async () => {
+    const t = setup();
+    const added = t.machines.save({ host: "one.test", connectAtStart: true });
+    if (!added.ok) throw new Error(added.message);
+    const edit = (host: string) => t.machines.save({ id: added.id, host, connectAtStart: true });
+    edit("two.test");
+    expect(names(t)[1]).toBe("two.test");
+    await connected(t, added.id);
+    reports(t, added.id, 1, { name: "Studio", hostName: "two" });
+    edit("three.test");
+    expect(names(t)[1]).toBe("Studio");
+  });
+
+  test("is cut to 64 characters when the host is longer", () => {
+    const t = setup();
+    expect(t.machines.save({ host: "h".repeat(200), connectAtStart: false }).ok).toBe(true);
+    expect(names(t)[1]).toBe("h".repeat(64));
+  });
+});
+
 describe("saving", () => {
-  const input = { name: "Build box", host: "build.example.test", connectAtStart: true };
+  const input = { host: "build.example.test", connectAtStart: true };
 
   test("a Windows identity must be valid on both creation and edit", () => {
     const t = setup({ platform: platformFor("win32") });
@@ -350,10 +432,13 @@ describe("saving", () => {
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
     ).toEqual({
-      machines: [{ id: added, ...input }],
+      machines: [{ id: added, name: input.host, ...input }],
       "chosen-machine": added,
     });
-    expect(t.machines.list().map((item) => item.name)).toEqual(["This computer", "Build box"]);
+    expect(t.machines.list().map((item) => item.name)).toEqual([
+      "This computer",
+      "build.example.test",
+    ]);
   });
 
   test("an entry that fails a rule is refused with its field, and nothing changes", () => {
@@ -363,7 +448,6 @@ describe("saving", () => {
       field: "host",
       message: "A host cannot start with -.",
     });
-    expect(t.machines.save({ ...input, name: "MACHINE 1" })).toMatchObject({ field: "name" });
     expect(t.machines.list()).toHaveLength(2);
     expect(t.machines.chosen()).toBeNull();
   });
@@ -377,7 +461,7 @@ describe("saving", () => {
     expect(t.machines.list()).toHaveLength(33);
   });
 
-  test("editing changes the entry in place; a new name or connect-at-start leaves the link alone", async () => {
+  test("editing changes the entry in place; connect-at-start leaves the link and the name alone", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, id(1));
     const first = t.last(id(1));
@@ -388,7 +472,7 @@ describe("saving", () => {
     expect(t.count(id(1))).toBe(1);
     expect(first.closed).toBe(false);
     expect(t.machines.list()[1]).toMatchObject({
-      name: "Renamed",
+      name: "Machine 1",
       connectAtStart: false,
       active: true,
     });
@@ -396,7 +480,7 @@ describe("saving", () => {
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")).machines[0]
         .name,
-    ).toBe("Renamed");
+    ).toBe("Machine 1");
   });
 
   test.each([
@@ -413,15 +497,6 @@ describe("saving", () => {
     expect(t.count(id(1))).toBe(2);
     expect(t.machines.list()[1]?.state).toMatchObject({ state: "connecting" });
     expect(t.entriesSeen).toHaveLength(1);
-  });
-
-  test("an edit may keep its own name, but not take another's", () => {
-    const t = setup({ entries: [machine(1), machine(2)] });
-    expect(t.machines.save({ ...machine(1), port: 1 }).ok).toBe(true);
-    expect(t.machines.save({ ...machine(1), name: "machine 2" })).toMatchObject({
-      field: "name",
-      message: "Another connection has this name.",
-    });
   });
 
   test("an edit of an entry that is gone, or of this computer, is refused", () => {
@@ -657,7 +732,7 @@ describe("changes and descriptions", () => {
     t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
     await vi.advanceTimersByTimeAsync(1000);
     await connected(t, id(1));
-    t.machines.save({ ...machine(1), name: "N" });
+    t.machines.save({ ...machine(1), connectAtStart: false });
     expect(heard).toEqual(["unavailable", "connected", "connected"]);
     stop();
     t.machines.disconnect(id(1));
@@ -723,7 +798,7 @@ test("only the attempt started by the person's action may ask", async () => {
   const t = setup({ entries: [machine(1), machine(2, { connectAtStart: false })] });
   expect(t.attempts.splice(0)).toEqual(["background"]);
   t.registry.save({ ...machine(2), host: "other.test", connectAtStart: false });
-  t.registry.save({ ...machine(1), name: "Renamed" });
+  t.registry.save({ ...machine(1), connectAtStart: false });
   expect(t.attempts).toEqual([]);
   t.registry.choose(id(2));
   expect(t.attempts).toEqual([]);
@@ -743,7 +818,7 @@ test("only the attempt started by the person's action may ask", async () => {
   expect(t.attempts.splice(0)).toEqual(["person"]);
   t.registry.save({ ...machine(1), host: "else.test" });
   expect(t.attempts.splice(0)).toEqual(["person"]);
-  t.registry.save({ name: "New", host: "new.test", connectAtStart: false });
+  t.registry.save({ host: "new.test", connectAtStart: false });
   expect(t.attempts.splice(0)).toEqual(["person"]);
   await connected(t, id(2));
   await t.registry.retry(id(2));
@@ -902,7 +977,7 @@ describe("the page on every link", () => {
 
   test("adding and removing a link attaches and retires the page without another listener", async () => {
     const t = setup();
-    const added = t.machines.save({ name: "New", host: "new.test", connectAtStart: true });
+    const added = t.machines.save({ host: "new.test", connectAtStart: true });
     if (!added.ok) throw new Error(added.message);
     const target = added.id;
     await connected(t, target);
@@ -1029,7 +1104,7 @@ describe("a client without a local server", () => {
       expect(t.count("local")).toBe(0);
     };
     await empty();
-    const input = { name: "Box", host: "box.test", connectAtStart: false };
+    const input = { host: "box.test", connectAtStart: false };
     t.store.fail = true;
     expect(t.machines.save(input)).toEqual({
       ok: false,

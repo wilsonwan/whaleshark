@@ -55,12 +55,12 @@ test("the picker names each machine by its name alone", async () => {
   expect(items()).toEqual(["desk · Connected", "Forge · Connected"]);
 });
 
-test("the picker shows the stand-in until the name is known, and keeps equal names apart", async () => {
+test("the picker shows the stand-in until the name is known", async () => {
   const { machines, local, forge } = await start("This computer");
   act(openPicker);
   await screen.findByRole("menuitem", { name: "Connection: This computer, Connected" });
-  act(() => machines.set([{ ...local, name: "Forge (this computer)" }, forge]));
-  expect(items()).toEqual(["Forge (this computer) · Connected", "Forge · Connected"]);
+  act(() => machines.set([{ ...local, name: "Studio" }, forge]));
+  expect(items()).toEqual(["Studio · Connected", "Forge · Connected"]);
 });
 
 test("Settings name the machine in captions, on project rows and under Connections", async () => {

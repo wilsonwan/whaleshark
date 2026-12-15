@@ -41,6 +41,8 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   worktreeFolder?: string | null;
   branchPrefix?: string;
+  /** Absent or empty while the machine goes by its host name. */
+  displayName?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
   priceOverrides?: PriceRow[];
@@ -75,6 +77,7 @@ export type SettingsChange =
   | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
+  | { displayName: string }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
@@ -165,6 +168,8 @@ export type ConnectionStatus =
       state: ServerState;
       /** The machine's name, once the directory has given it. */
       machine: string | null;
+      /** Absent until the directory has given it, and from a server too old to be renamed. */
+      hostName?: string;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
       syncFailed?: boolean;

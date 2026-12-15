@@ -487,11 +487,8 @@ async function checkWordList() {
   );
 }
 
-function chosenMachine(root: ParentNode): string | null {
-  const label = root
-    .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Connections: "]')
-    ?.getAttribute("aria-label");
-  return label ? label.slice("Connection: ".length) : null;
+function machineRow(root: ParentNode, name: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`);
 }
 
 function listedMachines(root: ParentNode): string[] {
@@ -521,7 +518,7 @@ function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null
   );
 }
 
-const smokeMachineName = "Smoke connection";
+const smokeHost = "127.0.0.1";
 
 async function checkCleanup() {
   settingsPageButton(document, "General")!.click();
@@ -544,6 +541,8 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   const local = await channel.machineName();
   if (!local || local === "This computer")
     throw new Error("The server's machine has no name of its own");
+  const here = `${local} (this computer)`;
+  const overSsh = `${local} (${smokeHost})`;
   function copies(...names: string[]) {
     const rows = [
       ...document.querySelectorAll<HTMLButtonElement>(
@@ -575,14 +574,9 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   addButton()!.click();
   const dialog = () => dialogTitled(document, "Add a connection");
   await until(() => dialog() !== null, "the connection dialog");
-  for (const [label, text] of [
-    ["Name", smokeMachineName],
-    ["Host", "127.0.0.1"],
-  ] as const) {
-    const field = fieldLabelled(dialog()!, label);
-    if (!field) throw new Error(`The connection dialog has no ${label} field`);
-    typeInto(field, text);
-  }
+  const host = fieldLabelled(dialog()!, "Host");
+  if (!host) throw new Error("The connection dialog has no Host field");
+  typeInto(host, smokeHost);
   await until(
     () => buttonWithText(dialog()!, "Save")?.disabled === false,
     "the Save button to take the typed connection",
@@ -590,12 +584,12 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   buttonWithText(dialog()!, "Save")!.click();
   await until(() => dialog() === null, "the connection dialog to close");
   await until(
-    () => chosenMachine(document) === `${smokeMachineName}, Connected`,
-    () => `the picker to show ${smokeMachineName} connected, not "${chosenMachine(document)}"`,
+    () => !!machineRow(document, overSsh)?.textContent?.includes("Connected"),
+    `the row of ${overSsh} to say Connected`,
     turnTimeoutMs,
   );
   await until(
-    () => directoryShown() && copies(smokeMachineName),
+    () => directoryShown() && copies(overSsh),
     "the directory of the machine reached over SSH",
   );
   dialogTitled(document, "Connections")!
@@ -607,7 +601,7 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   await until(() => {
     const listing = add()?.querySelector('[role="listbox"]');
     return (
-      !!listing?.getAttribute("aria-label")?.endsWith(" on " + smokeMachineName) &&
+      !!listing?.getAttribute("aria-label")?.endsWith(" on " + overSsh) &&
       !!listing.querySelector('[role="option"][aria-label^="' + smokeProjectName + '"]')
     );
   }, "the home folder on the stand-in SSH machine");
@@ -616,28 +610,20 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
   );
-  const both = [`${local}, Connected`, `${smokeMachineName}, Connected`];
+  const both = [`${here}, Connected`, `${overSsh}, Connected`];
   await until(
     () => listedMachines(document).join() === both.join(),
     () => `the picker to list both connections, not "${listedMachines(document).join()}"`,
   );
   menuItem(document, "All connections")!.click();
-  await until(
-    () =>
-      copies(local, smokeMachineName) &&
-      !!document.querySelector('[aria-label="Connections: all, 2 connected of 2"]'),
-    "both copies under All connections",
-  );
-  await until(() => !machineItem(document, local), "the picker to close");
+  await until(() => copies(here, overSsh), "both copies under All connections");
+  await until(() => !machineItem(document, here), "the picker to close");
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
   );
-  await until(() => !!machineItem(document, local), "the local filter");
-  machineItem(document, local)!.click();
-  await until(
-    () => chosenMachine(document) === `${local}, Connected` && directoryShown() && copies(local),
-    () => `the directory of ${local} again, not that of "${chosenMachine(document)}"`,
-  );
+  await until(() => !!machineItem(document, here), "the local filter");
+  machineItem(document, here)!.click();
+  await until(() => directoryShown() && copies(here), `the directory of ${here} again`);
 }
 
 /**

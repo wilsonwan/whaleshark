@@ -24,7 +24,13 @@ type Page = {
 };
 const refusal = (code: string) => ({ error: expect.stringMatching(new RegExp("^" + code + ": ")) });
 const direct = ["branchPrefix", "priceOverrides", "worktreeIdleDays"];
-const confirm = ["worktreeFolder", "worktreeSweep", "continueAfterLimit", "snoozeUntilLimit"];
+const confirm = [
+  "displayName",
+  "worktreeFolder",
+  "worktreeSweep",
+  "continueAfterLimit",
+  "snoozeUntilLimit",
+];
 const protectedNames = [
   "defaultPermissionMode",
   "defaultProjectTrust",
@@ -102,6 +108,7 @@ test("strict bounded listings and the grant distinguish reading from changing se
               },
             },
             branchPrefix: { maxLength: 50 },
+            displayName: { maxLength: 64 },
             worktreeFolder: { anyOf: [{ maxLength: 4096 }, { type: "null" }] },
             defaultPermissionMode: { maxLength: 64 },
             defaultProjectTrust: { maxLength: 9 },
@@ -142,7 +149,7 @@ test("unknown names, forged authority and invalid nested values fail without ech
     ["branchPrefix", "unknown"],
   ])
     expect(await h.call("settings_read", { names })).toEqual(invalid);
-  for (const offset of [-1, 0.5, 8, 257])
+  for (const offset of [-1, 0.5, 9, 257])
     expect(await h.call("settings_read", { offset })).toEqual(invalid);
   for (const key of [
     "session",
@@ -178,6 +185,8 @@ test("unknown names, forged authority and invalid nested values fail without ech
     { worktreeFolder: "/" + "é".repeat(2048) },
     { branchPrefix: "é".repeat(26) },
     { branchPrefix: "a", hidden: true },
+    { displayName: "a".repeat(65) },
+    { displayName: "a\u0007" },
     { priceOverrides: [inheritedPrice] },
     { priceOverrides: [{ ...row, grant: "hidden" }] },
     { priceOverrides: [{ ...row, ["__proto__"]: true }] },
@@ -227,6 +236,7 @@ test.each(["default", "widened"])(
     const values: Record<string, unknown> = {
       ...defaultSettings,
       priceOverrides: [],
+      displayName: "",
       agentSettingsAccess: access,
     };
     const all = await h.read();
@@ -252,6 +262,7 @@ test.each(["default", "widened"])(
     ).toEqual({ text: '{"updated":[]}' });
     expect(h.items()).toHaveLength(1);
     const proposed: Record<string, unknown> = {
+      displayName: "Studio",
       worktreeFolder: "/new",
       worktreeSweep: true,
       continueAfterLimit: true,
@@ -691,7 +702,7 @@ test("reads stay out of the directory, project settings and MCP credentials", as
   using directory = vi.spyOn(Directory.prototype, "subscribe").mockImplementation(unexpected);
   using project = vi.spyOn(Projects.prototype, "worktreeSettings").mockImplementation(unexpected);
   using secrets = vi.spyOn(Secrets.prototype, "values").mockImplementation(unexpected);
-  expect((await h.read()).entries).toHaveLength(7);
+  expect((await h.read()).entries).toHaveLength(8);
   for (const name of [
     "projectTrust",
     "dictation",

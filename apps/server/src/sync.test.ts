@@ -97,7 +97,11 @@ describe("on the real server", () => {
         kind: "machine",
         id: expect.any(String) as string,
         seq: expect.any(Number) as number,
-        data: { name: machineName(readMachineName()), archivedSessions: 0 },
+        data: {
+          name: machineName(readMachineName()),
+          hostName: machineName(readMachineName()),
+          archivedSessions: 0,
+        },
       },
       {
         kind: "settings",
@@ -140,7 +144,8 @@ describe("on the real server", () => {
   test("after a restart the old cursor gets a reset and a new epoch", async () => {
     const server = await startListening(dataDir);
     const before = await subscribe();
-    await stop(server);
+    server.child.kill("SIGTERM");
+    await server.exited;
     expect(before.client.client.end).toMatchObject({ kind: "bye", bye: { reason: "stopping" } });
     const restarted = await startListening(dataDir);
     const after = await subscribe(cursorOf(before.result));
@@ -199,13 +204,13 @@ describe("a changed host name", () => {
             kind: "machine",
             id: machine?.id,
             seq: watching.result.seq + 1,
-            data: { name: "second-name", archivedSessions: 0 },
+            data: { name: "second-name", hostName: "second-name", archivedSessions: 0 },
           },
         ],
       },
     });
     expect(server.stderr()).toContain(
-      `The machine's name changed from "first-name" to "second-name"`,
+      `The machine's host name changed from "first-name" to "second-name"`,
     );
 
     const back = await subscribe(cursorOf(away.result));
@@ -218,13 +223,67 @@ describe("a changed host name", () => {
           kind: "machine",
           id: machine?.id,
           seq: away.result.seq + 1,
-          data: { name: "second-name", archivedSessions: 0 },
+          data: { name: "second-name", hostName: "second-name", archivedSessions: 0 },
         },
       ],
     });
     await sleep(300);
     expect(watching.client.events).toHaveLength(1);
   });
+});
+
+describe("a display name", () => {
+  const named = (name: string, hostName: string) => ({
+    kind: "machine",
+    data: { name, hostName },
+  });
+
+  const machineOf = (result: DirectorySubscribeResult) =>
+    result.entities.find((entity) => entity.kind === "machine");
+
+  test("reaches every client, outlives a host name check and a restart, and clears", async () => {
+    writeFileSync(hostNameFile(dataDir), "box");
+    const start = async () => {
+      const server = startTestServer("host-name-file", ["run", "--data-dir", dataDir]);
+      await server.waitForLog(/^Listening on /m);
+      return server;
+    };
+    const server = await start();
+    const person = await subscribe();
+    const other = await subscribe();
+    expect(await person.client.client.call("settings.update", { displayName: "Studio" })).toEqual(
+      {},
+    );
+    const event = await other.client.waitForEvent(isChange, 2000);
+    expect(event).toMatchObject({ data: { entities: [named("Studio", "box")] } });
+
+    writeFileSync(hostNameFile(dataDir), "second-box");
+    await server.waitForLog(/host name changed from "box" to "second-box"/);
+    expect(machineOf((await subscribe()).result)).toMatchObject(named("Studio", "second-box"));
+    expect(server.stderr()).not.toContain("Studio");
+    await stop(server);
+
+    await start();
+    const again = await subscribe();
+    expect(machineOf(again.result)).toMatchObject(named("Studio", "second-box"));
+    await again.client.client.call("settings.update", { displayName: "" });
+    expect(await again.client.waitForEvent(isChange, 2000)).toMatchObject({
+      data: { entities: [named("second-box", "second-box")] },
+    });
+  });
+
+  test.each(["x".repeat(65), "a\u0000b", "a\nb", " Studio", "Studio "])(
+    "refuses %j and keeps the host name",
+    async (displayName) => {
+      await startListening(dataDir);
+      const { client, result } = await subscribe();
+      const failure = await client.client
+        .call("settings.update", { displayName })
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({ failure: { code: "invalid_params" } });
+      expect((await subscribe()).result.entities[0]).toEqual(result.entities[0]);
+    },
+  );
 });
 
 describe("a client that does not read", () => {

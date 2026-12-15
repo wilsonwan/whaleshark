@@ -84,6 +84,7 @@ export class Directory {
   #activity: Activity = "unknown";
   #revision = 0;
   #machineName?: string;
+  #renamable = false;
 
   constructor(request: () => Promise<RequestOutcome>, limits: { events: number; bytes: number }) {
     this.#request = request;
@@ -111,11 +112,16 @@ export class Directory {
   get machineName() {
     return this.#machineName;
   }
+  /** Whether that name is one the person can set on the server, which older servers do not take. */
+  get renamable() {
+    return this.#renamable;
+  }
   #readName(entities: Entity[]) {
     for (const entity of entities) {
       if (entity.kind !== "machine") continue;
+      this.#renamable = entity.data.hostName !== undefined;
       const name = entity.data.name.replace(/\p{Cc}/gu, " ").trim();
-      if (!name || name === unknownName || name === this.#machineName) continue;
+      if (!name || name === unknownName) continue;
       this.#machineName = name;
       for (const listener of this.#listeners) listener();
     }

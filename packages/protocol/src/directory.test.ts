@@ -116,6 +116,12 @@ describe("entities", () => {
     expect(entityListSchema.safeParse([machine({ id: "" })]).success).toBe(false);
   });
 
+  test("a machine's host name is kept, and absent from an older server", () => {
+    const data = { name: "Studio", hostName: "workstation" };
+    expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
+    expect(entityListSchema.safeParse([machine({ data: { name: "w" } })]).success).toBe(true);
+  });
+
   test("a machine's name has 1 to 255 characters", () => {
     const named = (name: unknown) => entityListSchema.safeParse([machine({ data: { name } })]);
     expect(named("n".repeat(255)).success).toBe(true);

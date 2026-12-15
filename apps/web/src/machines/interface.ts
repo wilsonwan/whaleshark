@@ -7,9 +7,11 @@ import {
   type DesktopServer,
   type MachineState,
 } from "../desktop/server";
+import { withDistinctNames } from "./distinct";
 
 export interface MachineSummary {
   id: string;
+  /** With the address after it when another connection has the same name. */
   name: string;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
@@ -28,7 +30,6 @@ export interface MachineSummary {
 export interface MachineEntryInput {
   /** Set to edit a saved connection. */
   id?: string;
-  name: string;
   host: string;
   user?: string;
   port?: number;
@@ -36,7 +37,7 @@ export interface MachineEntryInput {
   connectAtStart: boolean;
 }
 
-export const entryFields = ["name", "host", "user", "port", "identityFile"] as const;
+export const entryFields = ["host", "user", "port", "identityFile"] as const;
 
 export type EntryField = (typeof entryFields)[number];
 
@@ -144,7 +145,7 @@ function readList(value: unknown, localServer: boolean): MachineSummary[] {
     seen.add(machine.id);
     machines.push(machine);
   }
-  return machines;
+  return withDistinctNames(machines);
 }
 
 const unreadableResult: MachineResult = { ok: false, message: unreadableResultText };

@@ -34,7 +34,6 @@ export const messages = {
   nameEmpty: "Enter a name.",
   nameLong: "Use at most 64 characters.",
   nameControl: "Use no control characters.",
-  nameTaken: "Another connection has this name.",
   hostEmpty: "Enter a host.",
   hostDash: "A host cannot start with -.",
   host: "Use a host name, an address, an alias from your SSH configuration, or an IPv6 address in [ ].",
@@ -45,6 +44,11 @@ export const messages = {
   tooMany: "At most 32 connections can be saved.",
   notAnEntry: "The connection is not valid.",
 } as const;
+
+/** A host or a server's name, cut to the length a connection's name can have. */
+export function connectionName(text: string): string {
+  return Array.from(text).slice(0, maxNameCharacters).join("").trimEnd();
+}
 
 export function newMachineId(): string {
   return randomBytes(6).toString("hex");
@@ -74,6 +78,12 @@ export function checkEntry(
   if (otherEntries.length >= maxEntries) return { ok: false, message: messages.tooMany };
 
   const { name, host, user, port, identityFile, connectAtStart, id } = given;
+  if (typeof host !== "string" || host === "") {
+    return { ok: false, field: "host", message: messages.hostEmpty };
+  }
+  if (host.startsWith("-")) return { ok: false, field: "host", message: messages.hostDash };
+  if (!isHost(host)) return { ok: false, field: "host", message: messages.host };
+
   if (typeof name !== "string" || name === "") {
     return { ok: false, field: "name", message: messages.nameEmpty };
   }
@@ -83,16 +93,6 @@ export function checkEntry(
   if (controlCharacter.test(name)) {
     return { ok: false, field: "name", message: messages.nameControl };
   }
-  const lowered = name.toLowerCase();
-  if (otherEntries.some((other) => other.name.toLowerCase() === lowered)) {
-    return { ok: false, field: "name", message: messages.nameTaken };
-  }
-
-  if (typeof host !== "string" || host === "") {
-    return { ok: false, field: "host", message: messages.hostEmpty };
-  }
-  if (host.startsWith("-")) return { ok: false, field: "host", message: messages.hostDash };
-  if (!isHost(host)) return { ok: false, field: "host", message: messages.host };
 
   if (!unset(user)) {
     if (

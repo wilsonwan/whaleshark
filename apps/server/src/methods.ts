@@ -129,7 +129,7 @@ export interface ServerParts {
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
-  machine: Pick<Machine, "start" | "setArchivedSessions">;
+  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplayName">;
 }
 
 export interface HandlerOptions {
@@ -238,6 +238,7 @@ function serverHandlers(
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
+      if (params.displayName !== undefined) parts.machine.setDisplayName(params.displayName);
     },
   });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
@@ -557,6 +558,7 @@ function serverHandlers(
     send,
   });
   settings.load();
+  parts.machine.setDisplayName(settings.values.displayName ?? "");
   sessions.recover();
   projects.load();
   sessions.load();

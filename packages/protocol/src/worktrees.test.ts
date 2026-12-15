@@ -218,6 +218,20 @@ describe("the settings update", () => {
     ).toBe(true);
   });
 
+  test.each(["", "Studio", "🐋".repeat(64), 'Ada\'s "big" box'])(
+    "takes the display name %j",
+    (displayName) => {
+      expect(settingsUpdateParamsSchema.safeParse({ displayName }).success).toBe(true);
+    },
+  );
+
+  test.each(["x".repeat(65), "a\u0007b", "a\nb", " a", "a ", "  ", null, 3])(
+    "refuses the display name %j",
+    (displayName) => {
+      expect(settingsUpdateParamsSchema.safeParse({ displayName }).success).toBe(false);
+    },
+  );
+
   test("refuses a bad value, even next to a good one, and an empty update", () => {
     expect(
       settingsUpdateParamsSchema.safeParse({ worktreeFolder: "wt", branchPrefix: "x/" }).success,

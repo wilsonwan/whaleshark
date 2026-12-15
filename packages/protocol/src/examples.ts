@@ -1450,6 +1450,8 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
     { branchPrefix: "" },
+    { displayName: "Studio" },
+    { displayName: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { priceOverrides },

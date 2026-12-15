@@ -8,6 +8,7 @@ import {
   type Approval,
   subagentSettings,
   branchPrefixSchema,
+  displayNameSchema,
   defaultBranchPrefix,
   maxSettingsBytes,
   permissionModeSchema,
@@ -53,6 +54,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   defaultProjectTrust: projectTrustSchema,
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
+  displayName: displayNameSchema,
   priceOverrides: priceOverridesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
@@ -67,6 +69,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
+  "displayName",
   "priceOverrides",
 ]);
 
@@ -82,6 +85,7 @@ type Rule =
 
 const settingAccess: Record<Name, Rule> = {
   branchPrefix: { access: "agent", confirm: false },
+  displayName: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
@@ -222,7 +226,9 @@ export class Settings {
   }
 
   #value(name: Name) {
-    return name === "priceOverrides" ? (this.#values.priceOverrides ?? []) : this.#values[name];
+    if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
+    if (name === "displayName") return this.#values.displayName ?? "";
+    return this.#values[name];
   }
 
   #checkValue(value: SettingsValues[Name], scrub?: (text: string) => string) {

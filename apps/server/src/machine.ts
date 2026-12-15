@@ -105,7 +105,8 @@ export interface MachineOptions {
 export class Machine {
   readonly id: string;
   #options: MachineOptions;
-  #name: string | undefined;
+  #hostName: string | undefined;
+  #displayName = "";
   #archivedSessions: number | undefined;
 
   constructor(options: MachineOptions) {
@@ -115,7 +116,7 @@ export class Machine {
 
   /** The name the directory holds, once started. */
   get name(): string | undefined {
-    return this.#name;
+    return this.#displayName || this.#hostName;
   }
 
   /**
@@ -123,25 +124,33 @@ export class Machine {
    * host name that cannot be read gives `unknown`.
    */
   start(archivedSessions?: number): MachineEntity {
-    this.#name = machineName(this.#read() ?? "");
+    this.#hostName = machineName(this.#read() ?? "");
     this.#archivedSessions = archivedSessions;
-    return this.#put(this.#name);
+    return this.#put(this.#hostName);
+  }
+
+  /** Names the machine for people. An empty name restores the host name. */
+  setDisplayName(displayName: string): void {
+    if (this.#hostName === undefined) throw new Error("Start the machine before naming it");
+    if (displayName === this.#displayName) return;
+    this.#displayName = displayName;
+    this.#put(this.#hostName);
   }
 
   /**
-   * Reads the host name again, and changes the machine when its name changed. A read that fails
-   * changes nothing. Returns whether the machine changed.
+   * Reads the host name again, and changes the machine when it changed. A display name stays. A
+   * read that fails changes nothing. Returns whether the machine changed.
    */
   check(): boolean {
-    if (this.#name === undefined) throw new Error("Start the machine before checking it");
+    if (this.#hostName === undefined) throw new Error("Start the machine before checking it");
     const read = this.#read();
     if (read === undefined) return false;
     const name = machineName(read);
-    if (name === this.#name) return false;
+    if (name === this.#hostName) return false;
     this.#options.log(
-      `The machine's name changed from ${quote(this.#name, maxMachineNameLength)} to ${quote(name, maxMachineNameLength)}`,
+      `The machine's host name changed from ${quote(this.#hostName, maxMachineNameLength)} to ${quote(name, maxMachineNameLength)}`,
     );
-    this.#name = name;
+    this.#hostName = name;
     this.#put(name);
     return true;
   }
@@ -153,9 +162,10 @@ export class Machine {
   }
 
   setArchivedSessions(count: number): void {
-    if (this.#name === undefined) throw new Error("Start the machine before counting its sessions");
+    if (this.#hostName === undefined)
+      throw new Error("Start the machine before counting its sessions");
     this.#archivedSessions = count;
-    this.#put(this.#name);
+    this.#put(this.#hostName);
   }
 
   #read(): string | undefined {
@@ -166,14 +176,15 @@ export class Machine {
     }
   }
 
-  #put(name: string): MachineEntity {
+  #put(hostName: string): MachineEntity {
+    const name = this.#displayName || hostName;
     return this.#options.directory.put({
       kind: "machine",
       id: this.id,
       data:
         this.#archivedSessions === undefined
-          ? { name }
-          : { name, archivedSessions: this.#archivedSessions },
+          ? { name, hostName }
+          : { name, hostName, archivedSessions: this.#archivedSessions },
     }) as MachineEntity;
   }
 }
