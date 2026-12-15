@@ -35,10 +35,11 @@ export function sampleReport(
       kind,
     };
   });
-  return async ({ since, until, project, agent: filterAgent, by, offset = 0 }) => {
+  return async ({ since, until, project, agent: filterAgent, buckets, by, offset = 0 }) => {
     const overrides = prices();
     const totals = empty();
     const groups = new Map<string, Row>();
+    const trend = new Map<string, [number, number][]>();
     const estimates = new Map<Figures, Map<string, bigint>>();
     for (const turn of turns) {
       const { session, at, agent, model, kind } = turn;
@@ -65,6 +66,20 @@ export function sampleReport(
         (kind === 1 ? { input: 3, output: 12, cacheRead: 0.3, cacheWrite: 4 } : null);
       const usage = { input: 80000, output: 12000, cacheRead: 40000, cacheWrite: 2000 };
       const priced = kind === 0 ? "reported" : price ? "estimated" : "unpriced";
+      if (buckets?.length) {
+        const line = trend.get(agent) ?? buckets.map((): [number, number] => [0, 0]);
+        const point = line[buckets.findLastIndex((start) => start <= at)];
+        if (point) {
+          point[0] += Number(tokens({ ...empty(), ...usage }));
+          point[1] +=
+            kind === 0
+              ? 570000
+              : price
+                ? Math.round(counts.reduce((sum, k) => sum + usage[k] * price[k], 0))
+                : 0;
+        }
+        trend.set(agent, line);
+      }
       for (const target of [totals, row]) {
         for (const field of counts) target[field] = Number(target[field]) + usage[field];
         target.cacheHitRate = 1 / 3;
@@ -94,6 +109,7 @@ export function sampleReport(
     return ok({
       rows: rows.slice(offset, offset + 200),
       totals,
+      ...(buckets && { trend: Array.from(trend, ([agent, values]) => ({ agent, values })) }),
       next: null,
       pricesAsOf: "2026-10-01",
       overridden: overrides.length,

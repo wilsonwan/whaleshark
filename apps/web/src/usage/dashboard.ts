@@ -1,0 +1,81 @@
+import type { AgentLimits, LimitWindow, Limits } from "@whaleshark/protocol";
+import { interval, type Report } from "./report";
+export type Metric = "Cost" | "Tokens" | "Limits";
+export const providers = new Map(
+  Object.entries({
+    codex: "Codex",
+    claudecode: "Claude Code",
+    opencode: "OpenCode Go",
+    grok: "Grok Build",
+    antigravity: "Antigravity",
+    copilot: "GitHub Copilot",
+    pi: "Pi",
+  }),
+);
+export const agentName = (id: string) => providers.get(id) ?? id;
+export function range(days: number, now = Date.now()) {
+  const { since, until } = interval(days, now);
+  const first = days === 1 ? until - 86400000 : since;
+  return {
+    since: first,
+    until,
+    buckets: Array.from({ length: days === 1 ? 24 : days }, (_, i) => {
+      if (days === 1) return first + i * 3600000;
+      const date = new Date(first);
+      return date.setDate(date.getDate() + i);
+    }),
+  };
+}
+export interface Reading {
+  machine: string;
+  name: string;
+  entry: AgentLimits;
+}
+export interface Plan {
+  key: string;
+  names: string[];
+  agent: string;
+  limits: Limits;
+  at: number;
+  current: boolean;
+}
+export function accounts(readings: Reading[]) {
+  const plans = new Map<string, Plan>();
+  for (const { machine, name, entry } of readings) {
+    const { agent, limits } = entry;
+    if (!limits || (!limits.windows.length && !limits.banked && !limits.credits?.length)) continue;
+    const key = JSON.stringify([
+      agent,
+      limits.account?.key ?? null,
+      limits.account ? null : machine,
+    ]);
+    const prior = plans.get(key);
+    const names = prior?.names ?? [];
+    if (!names.includes(name)) names.push(name);
+    const at = entry.readAt ?? 0,
+      current = entry.state === "ok";
+    if (!prior || (current !== prior.current ? current : at > prior.at))
+      plans.set(key, { agent, key, names, limits, at, current });
+  }
+  return [...plans.values()].sort((a, b) => agentName(a.agent).localeCompare(agentName(b.agent)));
+}
+export function windowName(agent: string, w: LimitWindow) {
+  const period = w.lengthMs === 18000000 ? "5h" : w.lengthMs === 604800000 ? "Weekly" : w.label;
+  if (agent === "claudecode" && period === "Weekly") return "Weekly · " + (w.scope ?? "All models");
+  if (agent === "grok") return w.label;
+  if (!w.scope || period.includes(w.scope)) return period;
+  return w.scope + " · " + period;
+}
+export function trends(reports: Report[], size: number, tokens: boolean) {
+  const values = new Map<string, number[]>();
+  for (const report of reports)
+    for (const { agent, values: points } of report.trend ?? []) {
+      if (points.length !== size) continue;
+      const row = values.get(agent) ?? Array<number>(size).fill(0);
+      points.forEach(([count, cost], i) => {
+        row[i] = row[i]! + (tokens ? Number(count) : Number(cost) / 1e6);
+      });
+      values.set(agent, row);
+    }
+  return [...values].sort(([a], [b]) => a.localeCompare(b));
+}

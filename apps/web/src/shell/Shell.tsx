@@ -1,3 +1,4 @@
+import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { openSettings } from "./overlays";
 import { Forge } from "../forge/Forge";
 import { SchedulesView } from "../schedules/SchedulesView";
@@ -34,7 +35,7 @@ import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
 import { FirstConnection } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { canGoBack, canGoForward, currentView, useHistory } from "../history/history";
+import { canGoBack, canGoForward, currentView, useHistory, showView } from "../history/history";
 import {
   bottomHeights,
   paneSizes,
@@ -351,7 +352,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           label="Usage"
           icon={<ChartColumn />}
           className="mr-auto"
-          onClick={() => openSettings("usage")}
+          onClick={() => showView({ kind: "usage" })}
         />
         <HelpMenu />
       </div>
@@ -487,7 +488,9 @@ export function Shell({
                       ? "Forge"
                       : view.kind === "schedules"
                         ? "Schedules"
-                        : "New session"}
+                        : view.kind === "usage"
+                          ? "Usage"
+                          : "New session"}
                   </span>
                 )}
               </div>
@@ -506,6 +509,10 @@ export function Shell({
               loaded ? (
                 <FirstConnection />
               ) : null
+            ) : view.kind === "usage" ? (
+              <SourceProvider source={directory ?? scope}>
+                <UsageWorkspace />
+              </SourceProvider>
             ) : view.kind === "forge" && forge ? (
               <Forge view={view} navigation={forge} />
             ) : view.kind === "schedules" ? (

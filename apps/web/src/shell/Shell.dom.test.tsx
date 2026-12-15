@@ -70,10 +70,11 @@ describe("regions", () => {
     expect(within(region("Main")!).getAllByText("Schedules").length).toBeGreaterThan(0);
   });
 
-  test("the sidebar Usage button opens usage settings", async () => {
+  test("the sidebar Usage button opens the usage workspace", async () => {
     const { user } = renderApp();
     await user.click(button("Usage", region("Sidebar")!));
-    expect(await screen.findByRole("dialog", { name: "Usage" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Limits", pressed: true })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Usage" })).toBeNull();
   });
 
   test("the sidebar has the search button, an empty list and the footer", () => {

@@ -1,0 +1,57 @@
+import { expect, test } from "vite-plus/test";
+import { accounts, range, windowName, type Reading } from "./dashboard";
+function read(machine: string, key?: string, at = 5, agent = "codex"): Reading {
+  return {
+    machine,
+    name: machine,
+    entry: {
+      agent,
+      state: "ok",
+      message: null,
+      spendReset: false,
+      readAt: at,
+      limits: { ...(key && { account: { key } }), plan: "Plus", banked: 1, windows: [] },
+    },
+  };
+}
+test("an account on two machines has one balance and the newest successful reading", () => {
+  const failed = read("third", "a", 10);
+  failed.entry.state = "failed";
+  const result = accounts([read("local", "a"), read("remote", "a", 8), failed]);
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({
+    names: ["local", "remote", "third"],
+    at: 8,
+    limits: { banked: 1 },
+  });
+});
+test("a shared plan name or an unknown identity never joins accounts", () => {
+  expect(
+    accounts([
+      read("a"),
+      read("b"),
+      read("c", "a"),
+      read("d", "b"),
+      read("e", "a", 5, "claudecode"),
+    ]),
+  ).toHaveLength(5);
+});
+test("history ranges include today and the short range covers a rolling day", () => {
+  const now = Date.now();
+  expect(range(1, now).buckets).toHaveLength(24);
+  expect(range(1, now).until - range(1, now).since).toBe(86400000);
+  expect(range(90, now).buckets).toHaveLength(90);
+  expect(new Date(range(90, now).buckets[89]!).getDate()).toBe(new Date(now).getDate());
+});
+test("weekly scopes are distinct", () => {
+  const row = {
+    lengthMs: 604800000,
+    label: "Weekly",
+    id: "week",
+    resetsAt: null,
+    percentUsed: 10,
+    scope: null,
+  };
+  expect(windowName("claudecode", row)).toBe("Weekly · All models");
+  expect(windowName("claudecode", { ...row, scope: "Fable" })).toBe("Weekly · Fable");
+});

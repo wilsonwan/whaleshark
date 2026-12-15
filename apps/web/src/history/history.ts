@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 
 export type View =
   | ForgeView
+  | { kind: "usage" }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "new" }
   | { kind: "session"; id: string };
@@ -18,6 +19,7 @@ export const historyLimit = 50;
 const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
+  if (a.kind === "usage") return b.kind === "usage";
   if (a.kind === "forge")
     return (
       b.kind === "forge" &&

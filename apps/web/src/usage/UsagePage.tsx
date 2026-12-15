@@ -1,3 +1,4 @@
+import { showView } from "../history/history";
 import { plainText } from "../git/paths";
 import { Reports } from "./Reports";
 import { useState, useSyncExternalStore } from "react";
@@ -170,34 +171,49 @@ function VisibleUsage() {
   const chosen = machines[0];
   return (
     <SettingsPageBody>
-      <SettingsGroup title="Plan limits">
-        <div className="flex items-center justify-between px-3 py-2">
-          <span>{state.filter === null ? "All machines" : chosen?.name}</span>
-          <Button
-            disabled={!live.size}
-            onClick={() => {
-              setRefresh((value) => value + 1);
-              for (const { usage } of live.values()) void usage.read(true);
-            }}
-          >
-            Refresh usage
-          </Button>
-        </div>
+      {machines.length > 1 ? (
+        <Button
+          onClick={() => {
+            closeSettings();
+            showView({ kind: "usage" });
+          }}
+        >
+          View plan limits
+        </Button>
+      ) : (
+        <SettingsGroup title="Plan limits">
+          <div className="flex items-center justify-between px-3 py-2">
+            <span>{state.filter === null ? "All machines" : chosen?.name}</span>
+            <Button
+              disabled={!live.size}
+              onClick={() => {
+                setRefresh((value) => value + 1);
+                for (const { usage } of live.values()) void usage.read(true);
+              }}
+            >
+              Refresh usage
+            </Button>
+          </div>
 
-        {machines.map((machine) => {
-          const target = live.get(machine.id);
-          return (
-            <section key={machine.id} aria-label={machine.name} className="px-3 py-2 wrap-anywhere">
-              <h4 className={target ? "font-medium" : "text-muted"}>{machine.name}</h4>
-              {target ? (
-                <PlanLimits target={target} now={now} />
-              ) : (
-                <span className="sr-only">{directorySummary(machine).text}</span>
-              )}
-            </section>
-          );
-        })}
-      </SettingsGroup>
+          {machines.map((machine) => {
+            const target = live.get(machine.id);
+            return (
+              <section
+                key={machine.id}
+                aria-label={machine.name}
+                className="px-3 py-2 wrap-anywhere"
+              >
+                <h4 className={target ? "font-medium" : "text-muted"}>{machine.name}</h4>
+                {target ? (
+                  <PlanLimits target={target} now={now} />
+                ) : (
+                  <span className="sr-only">{directorySummary(machine).text}</span>
+                )}
+              </section>
+            );
+          })}
+        </SettingsGroup>
+      )}
       <Stopped sessions={state.sessions} live={live} now={now} />
       {state.filter !== null && (
         <SettingsGroup title="When a limit stops a turn">

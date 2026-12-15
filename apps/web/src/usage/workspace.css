@@ -1,0 +1,236 @@
+.usage-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.usage-body {
+  display: grid;
+  gap: 16px;
+  max-width: 1250px;
+  margin: auto;
+  padding: 20px clamp(14px, 3cqw, 44px) 48px;
+}
+.usage-body small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.usage-header,
+.usage-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.usage-body h3 {
+  font-weight: 550;
+}
+.usage-body article,
+.usage-plan {
+  background: var(--bg-surface);
+  padding: 20px;
+  border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.usage-action {
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: var(--text-muted);
+  transition: background-color 0.2s;
+}
+.usage-action[aria-pressed="true"],
+.usage-detail .usage-action,
+.usage-action:hover,
+.usage-plan:hover,
+.usage-plan[aria-pressed="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.usage-plans,
+.usage-lower {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.usage-plan {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  transition: background-color 0.2s;
+}
+.usage-plan[aria-pressed="true"] {
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+.usage-plan[aria-pressed="true"] svg:last-child {
+  transform: rotate(90deg);
+}
+.usage-track {
+  display: block;
+  margin-top: 7px;
+  background: var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  height: 5px;
+}
+.usage-track > span {
+  display: block;
+  height: 100%;
+  background: var(--text-muted);
+  border-radius: 6px;
+  transform-origin: left;
+  animation: usage-fill 0.43s ease-out;
+  transition: width 0.44s ease;
+}
+@keyframes usage-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.usage-detail h3 {
+  margin-top: 24px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.usage-entry {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.usage-lower {
+  grid-template-columns: 1fr 1.2fr;
+}
+.usage-mix {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 24px;
+  margin: 22px auto;
+  max-width: 450px;
+}
+.usage-ring {
+  width: clamp(100px, 15cqw, 166px);
+  flex: none;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.usage-ring span {
+  display: grid;
+  place-items: center;
+  width: 65%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  font-weight: 550;
+}
+.usage-graph {
+  margin: 22px 6px 26px 62px;
+  height: clamp(170px, 23cqw, 275px);
+  position: relative;
+  cursor: crosshair;
+}
+.usage-graph svg {
+  display: block;
+  overflow: visible;
+}
+.usage-guide {
+  position: absolute;
+  width: 100%;
+  height: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+}
+.usage-guide small {
+  position: absolute;
+  right: calc(100% + 9px);
+  transform: translateY(-50%);
+}
+.usage-cursor {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--text-muted);
+}
+.usage-cursor > div {
+  position: absolute;
+  background: var(--bg-elevated);
+  padding: 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.7;
+}
+@container (max-width:950px) {
+  .usage-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:760px) {
+  .usage-lower {
+    grid-template-columns: 1fr;
+  }
+  .usage-body article,
+  .usage-plan {
+    padding: 14px;
+  }
+}
+@container (max-width:580px) {
+  .usage-plans {
+    grid-template-columns: 1fr;
+  }
+  .usage-graph small {
+    font-size: 10px;
+  }
+  .usage-graph {
+    margin-left: 44px;
+  }
+  .usage-mix {
+    gap: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-body * {
+    animation: none;
+    transition: none;
+  }
+}
+.usage-body button[role="combobox"],
+.usage-body button[data-popup-open],
+.usage-body button[aria-haspopup="listbox"],
+.usage-body button[aria-label="Breakdown"],
+.usage-header button[aria-label^="Usage "] {
+  width: auto;
+  max-width: 190px;
+}
+.usage-guide small,
+.usage-graph small,
+.usage-lower h3 {
+  white-space: nowrap;
+}
+
+.usage-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.usage-body .usage-detail {
+  animation: usage-in 0.23s ease-out;
+}
+@keyframes usage-in {
+  from {
+    opacity: 0.5;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-body .usage-detail {
+    animation: none;
+  }
+}
