@@ -111,7 +111,8 @@ export function AgentPicker({ session }: { session: Session }) {
   const picker = useId();
   const models = useModelList(source, session.agent, !!known?.capabilities.models);
   const permission = useSessionMode(session);
-  const action = useSelectAction();
+  const trigger = () => document.getElementById(picker);
+  const action = useSelectAction(trigger);
   function changeModel(model: string | null, level: string | null, fast?: boolean) {
     const draft = sessionDraft(source, session.id);
     draft.update({ failure: null });
@@ -148,7 +149,6 @@ export function AgentPicker({ session }: { session: Session }) {
       return state?.sessions.find((row) => row.id === id);
     });
   const disabled = !!reason || !target || !canRun(target) || mode === null;
-  const trigger = () => document.getElementById(picker);
   useLayoutEffect(() => {
     if (reason) return;
     return registerAgentPicker({

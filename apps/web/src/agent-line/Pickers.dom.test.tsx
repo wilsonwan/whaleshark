@@ -271,6 +271,38 @@ describe("the model and thinking pickers of a session", () => {
     expect(effortSlider()).toBeNull();
   });
 
+  test.each([
+    ["the model", "stays open", () => screen.getByRole("button", { name: "Small model" })],
+    ["the effort", "stays open", () => effortSlider()!],
+    ["the model", "closes", () => picker()],
+  ] as const)(
+    "take focus again after a switch of %s by keyboard when the picker %s",
+    async (control, after, focused) => {
+      const { user, source } = startApp({
+        sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
+      });
+      const pending = deferred<ReturnType<typeof done>>();
+      source.setModel.mockReturnValue(pending.promise);
+      await openSession();
+      await listed();
+      await openPicker(user);
+      if (control === "the effort") {
+        effortSlider()!.focus();
+        await user.keyboard("{ArrowRight}");
+      } else {
+        screen.getByRole("button", { name: "Small model" }).focus();
+        await user.keyboard("{Enter}");
+      }
+      expect(source.setModel).toHaveBeenCalledOnce();
+      if (after === "closes") await closePicker(user);
+      // A browser takes focus from a control that becomes disabled. jsdom does not.
+      act(() => (document.activeElement as HTMLElement).blur());
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => pending.resolve(done()));
+      await waitFor(() => expect(document.activeElement).toBe(focused()));
+    },
+  );
+
   test("show a failed switch on the failure line with the server's words, and keep the session's values", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large", thinkingLevel: "low" })],
