@@ -8,7 +8,7 @@ import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { fakeServer } from "../test/server";
 
-const heading = "Connect to a machine";
+const heading = "Add a connection";
 const name = () => screen.getByRole("textbox", { name: "Name" });
 const button = (label: string) => screen.getByRole("button", { name: label });
 const app = { version: "0.0.1+abc" };
@@ -36,7 +36,7 @@ test("waits for the first list, keeps the store warning and lets the person add,
   await act(async () => machines.set([]));
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
   expect(
-    screen.getByText("Whaleshark on Windows works with servers on your other machines over SSH."),
+    screen.getByText("Whaleshark on Windows works with servers on your other computers over SSH."),
   ).toBeTruthy();
   expect(screen.getByText("The saved connections could not be read.")).toBeTruthy();
   expect(document.activeElement).toBe(name());
@@ -58,13 +58,13 @@ test("waits for the first list, keeps the store warning and lets the person add,
     return { ok: true, id: forgeId };
   });
   await user.click(button("Save"));
-  expect(await screen.findByRole("button", { name: "Machine: Forge, Connecting" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Connection: Forge, Connecting" })).toBeTruthy();
   await act(async () => pending.resolve([]));
   expect(screen.queryByText(heading)).toBeNull();
   await act(async () => machines.set([]));
   expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/This computer|Sample data|Pair Android/);
-  await user.click(button("Choose a machine"));
+  await user.click(button("Choose a connection"));
   expect(await screen.findByRole("menuitem", { name: "Add a connection…" })).toBeTruthy();
   await user.keyboard("{Escape}");
 });
@@ -84,7 +84,7 @@ test("removing the last connection in Settings focuses Name when Settings closes
   });
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
-  await screen.findByRole("button", { name: "Machine: Forge, Connecting" });
+  await screen.findByRole("button", { name: "Connection: Forge, Connecting" });
   await user.click(button("Settings"));
   await user.click(button("Connections"));
   await user.click(button("Remove…"));

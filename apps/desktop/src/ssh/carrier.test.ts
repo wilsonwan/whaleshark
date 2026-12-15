@@ -198,7 +198,7 @@ describe("the status line", () => {
     const { child } = await run();
     child.out(Buffer.alloc(maxBytesBeforeStatus + 1, 0x61), okLine);
     expect(record.connected).toBe(0);
-    const message = `The machine printed more than 64 KiB before the server answered. Check the login scripts on ${entry.name}.`;
+    const message = `${entry.name} printed more than 64 KiB before the server answered. Check its login scripts.`;
     expect(record.failures).toEqual([{ message, outcome: { state: "unavailable", message } }]);
     expect(log).toEqual([`SSH ${entry.id}: too-much-output (exit none)`]);
     expect(child.signals).toEqual(["SIGTERM"]);

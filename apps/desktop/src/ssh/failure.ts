@@ -49,7 +49,7 @@ const failureRows: readonly Row[] = [
           state: "needs-person",
           reason: "host-key-changed",
           message: [
-            `The host key of ${host} has changed. Someone may be intercepting the connection, or the machine was reinstalled. Whaleshark will not connect to it.`,
+            `The host key of ${host} has changed. Someone may be intercepting the connection, or the computer was reinstalled. Whaleshark will not connect to it.`,
             fingerprint && boundedMessage(fingerprint),
             "If you know why it changed, check the host and port and remove the old key from your known_hosts file in a terminal, then try again.",
           ]

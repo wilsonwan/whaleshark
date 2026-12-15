@@ -893,7 +893,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const capRefusal = () =>
     refusal<void>(
-      `This machine already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+      `This connection already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       errorCode.tooManySessions,
     );
 

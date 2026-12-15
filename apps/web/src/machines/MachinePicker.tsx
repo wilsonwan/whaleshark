@@ -46,7 +46,7 @@ export function MachinePicker({ anchor }: { anchor: HTMLElement | null }) {
           aria-current={all ? "true" : undefined}
           onClick={() => store.desktop.choose(null)}
         >
-          All machines
+          All connections
         </MenuItem>
       )}
       {machines.map((machine) => {
@@ -56,7 +56,7 @@ export function MachinePicker({ anchor }: { anchor: HTMLElement | null }) {
         return (
           <Fragment key={machine.id}>
             <MenuItem
-              aria-label={`Machine: ${machine.name}, ${summary.text}${waiting ? ", Update waiting for idle" : ""}`}
+              aria-label={`Connection: ${machine.name}, ${summary.text}${waiting ? ", Update waiting for idle" : ""}`}
               aria-current={current ? "true" : undefined}
               icon={<StateDot tone={summary.tone} />}
               onClick={() => store.desktop.choose(machine.id)}

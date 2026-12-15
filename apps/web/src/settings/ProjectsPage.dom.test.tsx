@@ -119,7 +119,7 @@ test("a project says that MCP preview is unavailable only when its file is opene
   vi.spyOn(source, "getState").mockReturnValue({ ...source.getState()!, mcp: undefined });
   const { user } = renderApp({ source });
   const dialog = await openProjects(user);
-  const note = () => within(dialog).queryByText("MCP preview unavailable on this machine.");
+  const note = () => within(dialog).queryByText(/^MCP preview unavailable on /);
   expect(note()).toBeNull();
   for (const shown of [true, false]) {
     await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));

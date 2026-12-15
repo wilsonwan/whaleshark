@@ -130,7 +130,7 @@ test("all watch states update one persistent live line including changes made on
     ],
     [
       { state: "paused", wakes: 1, reason: "signed-out" },
-      "Paused: gh is not signed in on this machine.",
+      "Paused: gh is not signed in on local.",
       true,
     ],
     [

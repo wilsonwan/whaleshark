@@ -239,9 +239,9 @@ export function FirstConnection() {
   return (
     <div className="min-h-0 overflow-y-auto px-5 py-4">
       <section className="mx-auto flex max-w-110 flex-col gap-4">
-        <h1 className="text-title font-semibold">Connect to a machine</h1>
+        <h1 className="text-title font-semibold">Add a connection</h1>
         <p className="text-muted">
-          Whaleshark on Windows works with servers on your other machines over SSH.
+          Whaleshark on Windows works with servers on your other computers over SSH.
         </p>
         {storeProblem && (
           <p role="status" className="text-error">

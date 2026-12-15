@@ -1,3 +1,4 @@
+import { inSentence, useMachineName } from "../machines/name";
 import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useAgentList, useKnownAgent, type AgentList } from "../new-session/agents";
@@ -68,9 +69,9 @@ function connectionId(status: ConnectionStatus) {
 const uncertain =
   "The server did not reply. The agent may have switched. Check the session before trying again.";
 
-function failureMessage(failure: Failure) {
+function failureMessage(failure: Failure, machine: string) {
   if (failure.code === errorCode.unknownMethod)
-    return "This machine's server cannot switch agents. Update the server.";
+    return `The server on ${inSentence(machine)} cannot switch agents. Update the server.`;
   if (
     !failure.code &&
     (failure.message === appFailures.timeout ||
@@ -99,6 +100,7 @@ function AncestorReference({ id }: { id: string }) {
 export function AgentPicker({ session }: { session: Session }) {
   const source = useSource();
   const connection = connectionId(useConnection());
+  const machine = useMachineName(session.machine);
   const { list, reload } = useAgentList(source);
   const known = useKnownAgent(source, session.agent);
   const [open, setOpen] = useState(false);
@@ -129,7 +131,7 @@ export function AgentPicker({ session }: { session: Session }) {
   const items = options(list, session, known);
   const reason =
     connection === null
-      ? "This machine is not connected."
+      ? `${machine} is not connected.`
       : pending
         ? "Switching agent…"
         : (switchBlock(session)?.message ??
@@ -196,7 +198,7 @@ export function AgentPicker({ session }: { session: Session }) {
     setChoice((active) => {
       if (active !== request) return active;
       if (outcome.ok) return undefined;
-      return { ...choice, failure: failureMessage(outcome.failure) };
+      return { ...choice, failure: failureMessage(outcome.failure, machine) };
     });
   }
 

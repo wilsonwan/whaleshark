@@ -50,7 +50,7 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
     connection.source === "server" &&
     (!connection.live || connection.state.state !== "connected" || connection.tooOld)
   )
-    return "Not connected to this machine";
+    return "Not connected";
   const state = source.getState();
   const row = state?.sessions.find((s) => s.id === session.id && s.machine === session.machine);
   if (

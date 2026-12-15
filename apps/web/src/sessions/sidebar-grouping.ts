@@ -3,7 +3,7 @@ const key = "whaleshark.sidebarGrouping";
 export const groupingItems = [
   { value: "none", label: "None" },
   { value: "project", label: "Project" },
-  { value: "machine", label: "Machine" },
+  { value: "machine", label: "Connection" },
 ] as const;
 type Grouping = (typeof groupingItems)[number]["value"];
 const listeners = new Set<() => void>();

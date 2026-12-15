@@ -210,7 +210,7 @@ async function copying(count?: number) {
   click("Review selection");
   expect(screen.getByRole("dialog").textContent).toContain("https://localhost:443");
   expect(screen.getByRole("dialog").textContent).toContain(
-    "Sign in again and enter secrets on this machine.",
+    "Sign in again and enter secrets on works",
   );
   expect(change).not.toHaveBeenCalled();
   return { local, remote, change, here, view };

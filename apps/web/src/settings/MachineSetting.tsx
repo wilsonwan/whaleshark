@@ -94,6 +94,6 @@ export function DefaultProjectTrust() {
 export function MachineSettingsUnavailable() {
   const settings = useSourceState()?.settings ?? null;
   return settings === null ? (
-    <p className="px-3.5 py-1.5 text-small text-muted">Connect to the machine to change these.</p>
+    <p className="px-3.5 py-1.5 text-small text-muted">Connect to change these.</p>
   ) : null;
 }

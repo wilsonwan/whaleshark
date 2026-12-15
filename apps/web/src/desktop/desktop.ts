@@ -272,7 +272,7 @@ export type SetupReply = ({ ok: true; message?: string } | { ok: false; message:
   preview?: RollbackPreview;
 };
 export const stepNames = {
-  probe: "Checking the machine",
+  probe: "Checking the computer",
   space: "Checking free space",
   download: "Downloading",
   verify: "Verifying the download",

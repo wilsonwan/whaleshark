@@ -102,7 +102,7 @@ describe("the tailnet hint", () => {
 
   test("names the address for any other state, or output it cannot read", async () => {
     const message =
-      "laptop.tail1234.ts.net is a Tailscale address. Check that Tailscale is on for both machines.";
+      "laptop.tail1234.ts.net is a Tailscale address. Check that Tailscale is on for both computers.";
     expect(await tailnetHint(target, { env })).toBe(message);
     for (const text of [status("Running"), status("Starting"), "not json", "", "{}"]) {
       tailscale(text);

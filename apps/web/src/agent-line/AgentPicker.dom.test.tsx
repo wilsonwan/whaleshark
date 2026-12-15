@@ -138,7 +138,7 @@ test("the picker and command follow directory restrictions even if the queue rea
   if (connection.source !== "server") throw Error();
   vi.spyOn(source, "getConnection").mockReturnValue({ ...connection, live: false });
   act(() => source.reconnect());
-  expect(description()).toBe("This machine is not connected.");
+  expect(description()).toBe("This server is not connected.");
   expect(command.available()).toBe(false);
 });
 
@@ -293,7 +293,7 @@ test.each(["reconnect", "navigate"])("ignores a late result after %s", async (ac
 test.each([
   [
     failed<void>("Unknown", "unknown_method"),
-    "This machine's server cannot switch agents. Update the server.",
+    "The server on this server cannot switch agents. Update the server.",
   ],
   [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
   [failed<void>(appFailures.timeout), "may have switched"],

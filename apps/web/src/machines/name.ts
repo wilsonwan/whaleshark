@@ -44,5 +44,5 @@ export function useNoticeMachine(state: ServerState | undefined): NoticeMachine 
   const name = useMachineName(id);
   const row = machines.find((machine) => machine.id === id);
   if (id === localMachine && state?.machine !== null) return { name, local: true };
-  return { name: row?.name ?? (state?.socket || "the machine"), local: false };
+  return { name: row?.name ?? (state?.socket || "this connection"), local: false };
 }

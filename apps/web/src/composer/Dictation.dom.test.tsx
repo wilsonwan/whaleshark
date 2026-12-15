@@ -1430,7 +1430,7 @@ test("pending saves survive a change of session and cannot run twice", async () 
 test("a filtered-out remote conversation uses its own machine and only server project ids", async () => {
   const workspace = createWorkspace({});
   renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   const machine = "000000000001";
   const id = machine + "/s05";
   const current = workspace.source.getState()!.sessions.find((item) => item.id === id)!;

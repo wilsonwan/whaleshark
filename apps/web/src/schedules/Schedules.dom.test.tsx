@@ -330,7 +330,7 @@ test("the command pins the filtered machine across filter changes, qualifying li
     await user.click(screen.getAllByRole("button", { name: "Remote session" })[0]!);
     expect(view()).toEqual({ kind: "session", id: forgeId + "/same/id" });
     act(goBack);
-    await user.click(screen.getByLabelText("Machine"));
+    await user.click(screen.getByLabelText("Connection"));
     await user.click(await screen.findByRole("option", { name: /This computer/ }));
     expect(view()).toEqual({ kind: "schedules", machine: "local" });
     expect(await screen.findAllByRole("button", { name: "Local session" })).toHaveLength(2);
@@ -408,13 +408,13 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Unsent draft" },
   });
   await user.click(button("Schedules"));
   expect(await screen.findByRole("button", { name: "Daily project check" })).toBeTruthy();
-  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  await user.click(screen.getByRole("combobox", { name: "Connection" }));
   await user.click(await screen.findByRole("option", { name: /^vps-eu/ }));
   expect(screen.getByText("Disconnected.")).toBeTruthy();
   expect(screen.queryByText("New schedule")).toBeNull();

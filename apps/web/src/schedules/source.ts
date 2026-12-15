@@ -15,7 +15,7 @@ type Request = <M extends Method>(method: M, params: Params<M>) => Promise<Reque
 type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
 export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
-export const updateAdvice = "Update this machine’s server to use schedules.";
+export const updateAdvice = "Update the server on this connection to use schedules.";
 export const uncertain =
   "The connection was lost or timed out. The change may have gone through. Check before trying again.";
 export class ScheduleError extends Error {

@@ -42,9 +42,9 @@ export function McpPage() {
   return (
     <SettingsPageBody>
       <div className="flex items-center gap-3">
-        Machine{" "}
+        Connection{" "}
         <Select
-          aria-label="MCP machine"
+          aria-label="MCP connection"
           items={machines.map((row) => ({ value: row.id, label: row.name }))}
           value={machine?.id ?? null}
           onValueChange={choose}
@@ -55,7 +55,7 @@ export function McpPage() {
           <Machine key={source.routeKey ?? id} id={machine.id} name={machine.name} />
         </SourceProvider>
       ) : (
-        <p>{state ? "Choose a connected machine." : "Loading machines…"}</p>
+        <p>{state ? "Choose a connection that is on." : "Loading connections…"}</p>
       )}
     </SettingsPageBody>
   );
@@ -67,7 +67,7 @@ function Machine({ name, id }: { name: string; id: string }) {
   const connection = useConnection();
   const machines = useMachinesStore();
   if (connection.source === "server") {
-    if (connection.tooOld) return <p>Update this machine's server.</p>;
+    if (connection.tooOld) return <p>Update the server on {inSentence(name)}.</p>;
     if (connection.state.state !== "connected" || !connection.live) {
       const loading =
         connection.state.state === "connecting" || connection.state.state === "connected";
@@ -77,7 +77,7 @@ function Machine({ name, id }: { name: string; id: string }) {
             ? "Directory sync failed."
             : loading
               ? "Loading directory…"
-              : "Disconnected. Check this machine’s connection."}{" "}
+              : `Disconnected from ${inSentence(name)}.`}{" "}
           <Button
             onClick={() => {
               const machine = machines?.get().machines.find((row) => row.id === id);
@@ -93,7 +93,7 @@ function Machine({ name, id }: { name: string; id: string }) {
     }
   }
   if (!state) return <p>Loading directory…</p>;
-  if (!state.mcp || !source.changeMcp) return <p>Update this machine’s server.</p>;
+  if (!state.mcp || !source.changeMcp) return <p>Update the server on {inSentence(name)}.</p>;
   return (
     <Servers
       key={

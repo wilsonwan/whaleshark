@@ -222,7 +222,7 @@ export function createMockDictationSource({
       return Promise.resolve(failed(message));
     }
     if (unavailable !== null) {
-      return Promise.resolve(failed("The app is not connected to the machine"));
+      return Promise.resolve(failed("The app is not connected"));
     }
     return Promise.resolve(run());
   }
@@ -232,7 +232,10 @@ export function createMockDictationSource({
   }
 
   const noModel = (id: string) =>
-    failed<void>(`This machine has no dictation model with the id ${id}`, errorCode.invalidParams);
+    failed<void>(
+      `This connection has no dictation model with the id ${id}`,
+      errorCode.invalidParams,
+    );
 
   function clearRecording() {
     recording?.stop();

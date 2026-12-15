@@ -30,15 +30,15 @@ export interface Target {
 }
 export type Dispatch = (target: Target, action: Action) => Promise<Outcome<void>>;
 
-export const stale = "The machine or its settings changed. Reload and review again.";
+export const stale = "The connection or its settings changed. Reload and review again.";
 export const uncertain = "The result is uncertain. Check the synced list before deciding again.";
-export const unsupported = "Update this machine's server to use this action.";
+export const unsupported = "Update the server on this connection to use this action.";
 export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.outcome === "result") return ok(undefined);
   if (reply.outcome === "failure") return failed(uncertain, "uncertain");
   if (reply.code === "unknown_method") return failed(unsupported, "unknown_method");
   if (method === "mcp.setSecret" && reply.code === "not_found")
-    return failed("This server is no longer on this machine. Reload the list.");
+    return failed("This server is no longer on this connection. Reload the list.");
   if (method === "mcp.setSecret")
     return failed("Could not change the credential. Check the saved declaration and try again.");
   if (method === "mcp.signOut")
@@ -48,10 +48,10 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.code === "not_found")
     return failed("The server or scope no longer exists. Reload the list.");
   if (reply.code === "limit_reached" && method === "mcp.add")
-    return failed("This machine already has 50 servers. Remove one before adding another.");
+    return failed("This connection already has 50 servers. Remove one before adding another.");
   if (reply.code === "limit_reached" && method === "mcp.setSwitch")
     return failed(
-      "This machine already has 1,000 overrides. Reset one to Default before adding another.",
+      "This connection already has 1,000 overrides. Reset one to Default before adding another.",
     );
   if (reply.code === "limit_reached")
     return failed("The list is full. Remove a server or reset an override to Default.");

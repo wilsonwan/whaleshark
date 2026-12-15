@@ -76,10 +76,11 @@ export function CloneNotice() {
   const source = useSource();
   const connection = useConnection();
   const { current, failure } = useClones();
+  const machine = inSentence(useMachineName() ?? "this connection");
   if (source.forMachine && !ready(connection))
     return <p role="status">Disconnected. Clone information may be out of date.</p>;
   if (failure?.code === "unknown_method")
-    return <p role="alert">Update the server on this machine to use cloning.</p>;
+    return <p role="alert">Update the server on {machine} to use cloning.</p>;
   if (failure)
     return (
       <div role="alert" className="wrap-anywhere">
@@ -105,7 +106,7 @@ export function CloneRow({
 }) {
   const source = useSource();
   const snapshot = useClones();
-  const machine = useMachineName() ?? "the machine";
+  const machine = useMachineName() ?? "this connection";
   const live = ready(useConnection()) && snapshot.current;
   const destination = entryPath(job.parent, job.name);
   const stop = snapshot.stops.get(job.id);
@@ -158,7 +159,7 @@ export function CloneRow({
 export function Clones() {
   const { clones, dismissed, current } = useClones();
   const source = useSource();
-  const machine = inSentence(useMachineName() ?? "the machine");
+  const machine = inSentence(useMachineName() ?? "this connection");
   const visible = clones.filter((job) => !dismissed.has(job.id));
   if (current && !visible.length) return null;
   return (

@@ -56,7 +56,7 @@ export function DictationPage() {
       <div className="contents">
         {source.sample ? (
           <p className="text-muted">
-            This page shows sample data. It is not connected to a machine.
+            This page shows sample data. It is not connected to a server.
           </p>
         ) : null}
         <p role="status" className="text-muted empty:hidden">
@@ -67,7 +67,7 @@ export function DictationPage() {
         <DictationControls
           state={dictation.state}
           source={source}
-          machine={inSentence(machine ?? "this machine")}
+          machine={inSentence(machine ?? "this connection")}
         />
       ) : null}
     </SettingsPageBody>

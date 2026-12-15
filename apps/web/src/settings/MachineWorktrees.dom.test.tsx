@@ -152,14 +152,14 @@ test("a Windows client without a machine cannot start cleanup or edit worktree s
     throw Error("Unexpected sample data");
   });
   const { user } = renderApp({ desktop, source });
-  await screen.findByRole("heading", { name: "Connect to a machine" });
+  await screen.findByRole("heading", { name: "Add a connection" });
   const command = commandById("worktrees.cleanup");
   expect(command.available()).toBe(false);
   expect(runCommand(command)).toBe(false);
   act(() => openSettings("worktrees"));
   const general = await screen.findByRole("dialog", { name: "Worktrees" });
   expect(general.textContent).toContain("Not connected.");
-  expect(general.textContent).toContain("Connect to a machine to change this setting.");
+  expect(general.textContent).toContain("Choose a connection to change this setting.");
   expect(cleanup().disabled).toBe(true);
   await user.click(cleanup());
   expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();

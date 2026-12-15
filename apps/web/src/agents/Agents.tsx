@@ -28,7 +28,7 @@ export function Agents({ compact = false }: { compact?: boolean }) {
   const connection = useConnection();
   const server = connection.source === "server" ? connection : null;
   const name = useMachineName(server?.state.machine ?? localMachine);
-  if (server?.state.state === "no-machine") return <p>Connect to a machine to see its agents.</p>;
+  if (server?.state.state === "no-machine") return <p>Choose a connection to see its agents.</p>;
   const machine = server?.state.machine ?? "";
   let setups = stores.get(source);
   if (!setups || setups.machine !== machine) {

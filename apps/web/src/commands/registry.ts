@@ -167,7 +167,7 @@ export const commands: readonly Command[] = [
   },
   {
     id: "machine.switch",
-    title: "Switch machine…",
+    title: "Switch connection…",
     words: ["machine", "computer", "connection", "server", "ssh", "remote", "choose", "picker"],
     shortcut: "Ctrl+Shift+M",
     available: pickerAvailable,

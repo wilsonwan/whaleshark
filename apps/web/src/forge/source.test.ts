@@ -164,7 +164,7 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
   source.forge = forge;
   const part = {
     source,
-    name: "Machine",
+    name: "Connection",
     translate: translated(machine),
     ready: () => !controller.signal.aborted,
     retired: controller.signal,

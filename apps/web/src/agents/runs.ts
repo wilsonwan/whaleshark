@@ -138,7 +138,7 @@ export class Setups {
 
   reason(agent: string, action: Action) {
     if (this.#connection === undefined || this.#connection !== this.#current())
-      return "Connect to the machine first.";
+      return "Connect first.";
     if (this.status !== "ready") return "Waiting for the list of setups.";
     if (this.#starting) return "Waiting for setup to start.";
     return blocked(

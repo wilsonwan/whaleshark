@@ -489,19 +489,21 @@ async function checkWordList() {
 
 function chosenMachine(root: ParentNode): string | null {
   const label = root
-    .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Machine: "]')
+    .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Connections: "]')
     ?.getAttribute("aria-label");
-  return label ? label.slice("Machine: ".length) : null;
+  return label ? label.slice("Connection: ".length) : null;
 }
 
 function listedMachines(root: ParentNode): string[] {
-  const items = root.querySelectorAll('[role="menu"] [role="menuitem"][aria-label^="Machine: "]');
-  return [...items].map((item) => item.getAttribute("aria-label")!.slice("Machine: ".length));
+  const items = root.querySelectorAll(
+    '[role="menu"] [role="menuitem"][aria-label^="Connection: "]',
+  );
+  return [...items].map((item) => item.getAttribute("aria-label")!.slice("Connection: ".length));
 }
 
 function machineItem(root: ParentNode, name: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `[role="menu"] [role="menuitem"][aria-label^="Machine: ${name}, "]`,
+    `[role="menu"] [role="menuitem"][aria-label^="Connection: ${name}, "]`,
   );
 }
 
@@ -519,7 +521,7 @@ function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null
   );
 }
 
-const smokeMachineName = "Smoke machine";
+const smokeMachineName = "Smoke connection";
 
 async function checkCleanup() {
   settingsPageButton(document, "General")!.click();
@@ -617,14 +619,14 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   const both = [`${local}, Connected`, `${smokeMachineName}, Connected`];
   await until(
     () => listedMachines(document).join() === both.join(),
-    () => `the picker to list both machines, not "${listedMachines(document).join()}"`,
+    () => `the picker to list both connections, not "${listedMachines(document).join()}"`,
   );
-  menuItem(document, "All machines")!.click();
+  menuItem(document, "All connections")!.click();
   await until(
     () =>
       copies(local, smokeMachineName) &&
-      !!document.querySelector('[aria-label="Machines: all, 2 connected of 2"]'),
-    "both copies under All machines",
+      !!document.querySelector('[aria-label="Connections: all, 2 connected of 2"]'),
+    "both copies under All connections",
   );
   await until(() => !machineItem(document, local), "the picker to close");
   document.body.dispatchEvent(
@@ -1344,9 +1346,9 @@ function clientRendered(root: ParentNode) {
   const main = root.querySelector('main[aria-label="Main"]');
   return (
     !!main &&
-    main.querySelector("h1")?.textContent === "Connect to a machine" &&
+    main.querySelector("h1")?.textContent === "Add a connection" &&
     main.textContent.includes(
-      "Whaleshark on Windows works with servers on your other machines over SSH.",
+      "Whaleshark on Windows works with servers on your other computers over SSH.",
     ) &&
     !!fieldLabelled(main, "Name") &&
     !!fieldLabelled(main, "Host") &&
@@ -1357,7 +1359,7 @@ function clientRendered(root: ParentNode) {
 
 async function checkWindows(version: string) {
   if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
-    throw Error("Unexpected local or sample machine");
+    throw Error("Unexpected local or sample connection");
   document
     .querySelector<HTMLButtonElement>('aside[aria-label="Sidebar"] button[aria-label="Settings"]')!
     .click();
@@ -1423,7 +1425,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   }
   await until(
     () => connectedToMachine(document),
-    `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
+    `the Connections button to say "Connected to" a server, not "${connectionText(document)}"`,
   );
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
   await until(() => {

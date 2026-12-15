@@ -212,7 +212,7 @@ describe("the Connections page", () => {
     const terms = row.getAllByRole("term").map((term) => term.textContent);
     expect(terms).toEqual([
       "State",
-      "Machine name",
+      "Host name",
       "Socket",
       "Server version",
       "Server protocol",
@@ -269,7 +269,7 @@ describe("a machine reached over SSH", () => {
 
   const fingerprint = "SHA256:" + "A".repeat(43);
   const changed = [
-    "The host key of forge.example has changed. Someone may be intercepting the connection, or the machine was reinstalled. Whaleshark will not connect to it.",
+    "The host key of forge.example has changed. Someone may be intercepting the connection, or the computer was reinstalled. Whaleshark will not connect to it.",
     fingerprint,
     "If you know why it changed, check the host and port and remove the old key from your known_hosts file in a terminal, then try again.",
   ].join("\n");

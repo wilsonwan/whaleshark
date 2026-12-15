@@ -38,11 +38,11 @@ export function MachineChoice({
   return (
     <div className="flex flex-col gap-2">
       <Select
-        aria-label="Machine"
+        aria-label="Connection"
         icon={icon}
         className={selected?.disabled ? "opacity-45" : undefined}
         value={selected?.value ?? null}
-        placeholder="Choose a machine"
+        placeholder="Choose a connection"
         disabled={disabled}
         items={options}
         onValueChange={onChoose}

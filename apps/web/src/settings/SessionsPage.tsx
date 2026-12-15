@@ -1,3 +1,4 @@
+import { inSentence, useMachineName } from "../machines/name";
 import { useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
@@ -21,6 +22,7 @@ function LimitSwitch({ setting }: { setting: LimitSetting }) {
   const value = useSourceState()?.settings?.[setting];
   const target = machine && source.forMachine ? source.forMachine(machine) : source;
   const { name, edits } = limitSettings[setting];
+  const where = inSentence(useMachineName() ?? "this connection");
   const save = edits(target);
   const state = useSyncExternalStore(save.subscribe, save.read);
   const [failure, setFailure] = useState<string | null>(null);
@@ -29,8 +31,7 @@ function LimitSwitch({ setting }: { setting: LimitSetting }) {
     if (disabled || save.read() === "saving" || target.getConnection() !== connection) return;
     save.set("saving");
     setFailure(null);
-    const unconfirmed =
-      "Could not confirm the change. Check this machine’s setting before trying again.";
+    const unconfirmed = `Could not confirm the change. Check the setting on ${where} before trying again.`;
     try {
       const outcome = await target.updateSettings(
         setting === "continueAfterLimit"
@@ -47,7 +48,7 @@ function LimitSwitch({ setting }: { setting: LimitSetting }) {
   return (
     <SettingsRow
       name={name}
-      description={value === undefined ? "This setting is unavailable on this machine." : undefined}
+      description={value === undefined ? `This setting is unavailable on ${where}.` : undefined}
       failure={failure}
       control={(id) => (
         <Switch

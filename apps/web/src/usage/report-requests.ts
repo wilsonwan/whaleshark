@@ -46,13 +46,13 @@ export function append(page: Page, query: Query, result: Outcome<Report>): Page 
       ...page,
       unsupported,
       error: unsupported
-        ? "This machine's server is too old for usage reports"
+        ? "The server is too old for usage reports"
         : result.failure.message.trim() || "Could not read the usage report.",
     };
   }
   const reply = result.value;
   if (!readable(reply, query.by) || (reply.next !== null && reply.next <= (query.offset ?? 0)))
-    return { ...page, error: "This machine returned an unreadable usage report." };
+    return { ...page, error: "The server returned an unreadable usage report." };
   return {
     report: page.report
       ? { ...page.report, rows: [...page.report.rows, ...reply.rows], next: reply.next }

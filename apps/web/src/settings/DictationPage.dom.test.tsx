@@ -455,10 +455,10 @@ describe("on the server", () => {
 
 describe("the heading", () => {
   const lines: Record<UnavailableReason, string> = {
-    "not-connected": "Not connected to the machine",
+    "not-connected": "Not connected",
     "no-dictation": "This server has no dictation. Update it to use dictation.",
-    subscribing: "Reading dictation from the machine",
-    unreadable: "The machine's dictation could not be read. The app asks again shortly.",
+    subscribing: "Reading dictation…",
+    unreadable: "Dictation could not be read. The app asks again shortly.",
   };
 
   test.each(Object.entries(lines))(
@@ -477,7 +477,7 @@ describe("the heading", () => {
   test("sample data is labelled as such", async () => {
     await openPage();
     expect(
-      screen.getByText("This page shows sample data. It is not connected to a machine."),
+      screen.getByText("This page shows sample data. It is not connected to a server."),
     ).toBeTruthy();
   });
 
@@ -489,7 +489,7 @@ describe("the heading", () => {
       )?.textContent;
     for (const name of ["Engine", "Transcription", "Models"])
       expect(caption(name)).toBe("Applies to this server");
-    expect(caption("Input")).toBe("Applies to this app, on every machine");
+    expect(caption("Input")).toBe("Applies to this app");
     expect(within(page).getByRole("heading", { name: "Engine" }).textContent).toBe("Engine");
   });
 

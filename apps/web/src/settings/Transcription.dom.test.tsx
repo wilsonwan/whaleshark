@@ -11,7 +11,7 @@ import { deferred, done } from "../test/agents";
 import { renderApp } from "../test/app";
 import { connectedState, fakeServer } from "../test/server";
 
-const local = "On this machine (local model)";
+const local = "Local model";
 const custom = "Custom (OpenAI-compatible)";
 const address = "https://example.test/v1";
 const where = () => screen.getByRole("combobox", { name: "Where speech is transcribed" });

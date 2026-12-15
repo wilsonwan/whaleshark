@@ -31,8 +31,8 @@ export function PairAndroid({ sample = false }: { sample?: boolean }) {
   if (!pairing)
     return (
       <p className="px-3.5 py-1.5 text-small text-muted">
-        To add a machine to your phone, open Whaleshark on that machine, or add it by hand in the
-        Android app.
+        To add a connection to your phone, open Whaleshark on that computer, or add it by hand in
+        the Android app.
       </p>
     );
   return (

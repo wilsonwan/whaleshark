@@ -292,7 +292,7 @@ test("with several machines the price dialog saves to the machine chosen in it",
   await user.click(await screen.findByRole("button", { name: "Usage" }));
   await user.click(await screen.findByRole("button", { name: "Price overrides" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Price overrides" }));
-  await user.click(dialog.getByRole("combobox", { name: "Price overrides machine" }));
+  await user.click(dialog.getByRole("combobox", { name: "Price overrides connection" }));
   await user.click(await screen.findByRole("option", { name: "build-linux" }));
   const local = vi.spyOn(workspace.source.forMachine!("local"), "updateSettings");
   const remote = vi.spyOn(workspace.source.forMachine!("000000000001"), "updateSettings");

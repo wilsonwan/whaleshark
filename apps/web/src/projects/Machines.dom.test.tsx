@@ -16,7 +16,7 @@ const dialog = () => within(screen.getByRole("dialog", { name: "Add project" }))
 const field = () => dialog().getByLabelText<HTMLInputElement>("Folder");
 const url = () => dialog().getByLabelText<HTMLInputElement>("Repository URL");
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-const machine = () => screen.getByRole("combobox", { name: "Machine" });
+const machine = () => screen.getByRole("combobox", { name: "Connection" });
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
 const enter = (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" });
 type User = ReturnType<typeof renderApp>["user"];
@@ -41,7 +41,7 @@ async function setup() {
       fake.subscribed(1, directory);
     }
   });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 2" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 2" });
   return { a, b, user, machines, workspace };
 }
 
@@ -66,7 +66,7 @@ async function listed(fake: FakeServer, path = input.parent, connection = 1) {
 test("the sample folder trees, tab and parent picker follow the explicit machine, including a switch back", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   await user.click(button("Add project"));
   await waitFor(() => expect(document.activeElement).toBe(machine()));
   expect(machine().textContent).toContain("This computer");
@@ -294,7 +294,7 @@ test("a dropped source keeps stale clones until a fresh snapshot and an older se
   await act(async () =>
     b.replyTo("clones.subscribe", { outcome: "error", code: "unknown_method", message: "Old" }),
   );
-  expect(screen.getByText(/Update the server on this machine to use cloning/)).toBeTruthy();
+  expect(screen.getByText(/Update the server on .* to use cloning/)).toBeTruthy();
   expect(stop("Forge").disabled).toBe(true);
   expect(stop("This computer").disabled).toBe(false);
   await act(async () => {
@@ -421,7 +421,7 @@ test("a typed folder is checked by code point before the request on the chosen s
 test("Try again makes the third sample tree available without losing the path or adding it", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   act(() => openAddProject());
   await select(user, /^vps-eu/);
   type(field(), "/home/dev/vps-eu");

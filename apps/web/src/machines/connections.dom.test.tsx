@@ -168,7 +168,7 @@ describe("the Connections page with machines", () => {
     const local = row(page, "This computer");
     expect(local.getByText("Connected")).toBeTruthy();
     expect(local.getByText("0.4.0")).toBeTruthy();
-    expect(local.queryByText("Machine name")).toBeNull();
+    expect(local.queryByText("Host name")).toBeNull();
     expect(row(page, "Forge").getByText("0.7.0")).toBeTruthy();
   });
 });
@@ -290,7 +290,7 @@ describe("a connection's actions", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
     expect(
       dialog.getByText(
-        "This ends the link and deletes the saved connection. Nothing changes on the machine.",
+        "This ends the link and deletes the saved connection. Nothing changes on Forge.",
       ),
     ).toBeTruthy();
     expect(machines.mocks.remove).not.toHaveBeenCalled();

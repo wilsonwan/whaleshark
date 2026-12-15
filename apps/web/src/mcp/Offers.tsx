@@ -76,7 +76,7 @@ export function Offers({
         disabled={disabled("mcp.update")}
         onCheckedChange={(enabled) =>
           review({
-            title: "Machine default → " + (enabled ? "On" : "Off"),
+            title: "Default → " + (enabled ? "On" : "Off"),
             change: { method: "mcp.update", params: { id, enabled } },
           })
         }
@@ -86,8 +86,8 @@ export function Offers({
         {expanded && (
           <div className="mt-2 flex flex-col gap-2">
             <p>
-              Off in either scope wins, then On, otherwise the machine default. These choices set
-              eligibility only. Project trust, permission and agent checks still apply.
+              Off in either scope wins, then On, otherwise the default of this connection. These
+              choices set eligibility only. Project trust, permission and agent checks still apply.
             </p>
             {switches.length >= maxMcpSwitches && (
               <p>1,000 overrides saved. Reset one to Default before adding another.</p>

@@ -93,7 +93,7 @@ describe("row actions, as the server does them", () => {
     source.put({ sessions: [archived("z", hour)] });
     const cap = refused(
       "too_many_sessions",
-      "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+      "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
     );
     expect(await source.unarchive("z")).toEqual(cap);
     expect(await source.send("z", "Hello", "start")).toEqual(cap);

@@ -1,3 +1,4 @@
+import { inSentence, useMachineName } from "../machines/name";
 import { machineSave } from "./machine-save";
 import { useSyncExternalStore } from "react";
 import { windowsNotice } from "../browser/desktop";
@@ -14,6 +15,7 @@ export function ForwardSetting() {
   const machine = connection.source === "server" ? connection.state.machine : "local";
   const value = useSourceState()?.settings?.allowPortForwardStreams;
   const target = machine && source.forMachine ? source.forMachine(machine) : source;
+  const name = inSentence(useMachineName() ?? "this connection");
   const save = edits(target);
   const state = useSyncExternalStore(save.subscribe, save.read);
   const disabled = !machine || !ready(connection) || value === undefined || state === "saving";
@@ -38,7 +40,7 @@ export function ForwardSetting() {
       }
       failure={
         state === "failed"
-          ? "Could not confirm the change. Check this machine’s setting before trying again."
+          ? `Could not confirm the change. Check the setting on ${name} before trying again.`
           : null
       }
       control={(id) => (

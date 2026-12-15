@@ -38,7 +38,7 @@ async function page(name: SettingsPage) {
 }
 
 const items = () =>
-  screen.getAllByRole("menuitem", { name: /^Machine: / }).map((item) => item.textContent);
+  screen.getAllByRole("menuitem", { name: /^Connection: / }).map((item) => item.textContent);
 
 test("only a stand-in for a name changes inside a sentence", () => {
   expect(["This computer", "This server", "Studio"].map(inSentence)).toEqual([
@@ -51,14 +51,14 @@ test("only a stand-in for a name changes inside a sentence", () => {
 test("the picker names each machine by its name alone", async () => {
   await start("desk");
   act(openPicker);
-  await screen.findByRole("menuitem", { name: "Machine: desk, Connected" });
+  await screen.findByRole("menuitem", { name: "Connection: desk, Connected" });
   expect(items()).toEqual(["desk · Connected", "Forge · Connected"]);
 });
 
 test("the picker shows the stand-in until the name is known, and keeps equal names apart", async () => {
   const { machines, local, forge } = await start("This computer");
   act(openPicker);
-  await screen.findByRole("menuitem", { name: "Machine: This computer, Connected" });
+  await screen.findByRole("menuitem", { name: "Connection: This computer, Connected" });
   act(() => machines.set([{ ...local, name: "Forge (this computer)" }, forge]));
   expect(items()).toEqual(["Forge (this computer) · Connected", "Forge · Connected"]);
 });
@@ -92,7 +92,7 @@ test("a name that arrives late replaces the stand-in everywhere at once", async 
 test("a plain browser marks no machine as the local one", async () => {
   renderApp({ workspace: createWorkspace({}) });
   act(openPicker);
-  await screen.findByRole("menuitem", { name: "Machine: workstation, Connected" });
+  await screen.findByRole("menuitem", { name: "Connection: workstation, Connected" });
   expect(document.body.textContent).not.toContain("This computer");
   const connections = within(await page("connections"));
   expect(connections.queryByText("Local")).toBeNull();

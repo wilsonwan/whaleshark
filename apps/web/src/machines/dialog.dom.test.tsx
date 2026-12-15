@@ -369,8 +369,8 @@ describe("adding a connection", () => {
         sshSummary(anvilId, "anvil", sshState(anvilId, { state: "connecting" })),
       ]),
     );
-    await user.click(screen.getByRole("button", { name: /^Machine: anvil/ }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Machine: This computer/ }));
+    await user.click(screen.getByRole("button", { name: /^Connection: anvil/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Connection: This computer/ }));
     act(() => fake.setState(connectedState(2)));
     await act(async () => {
       fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: directory("s1") });

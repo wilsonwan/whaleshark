@@ -327,7 +327,7 @@ test("older and empty servers, hostile credential errors and checked calls", asy
       <McpPage />
     </SourceProvider>,
   );
-  expect(screen.getByText(/Update this machine/)).toBeTruthy();
+  expect(screen.getByText(/Update the server on/)).toBeTruthy();
   act(() =>
     fake.changed(1, "e1", 1, 2, [
       { kind: "mcp", id: "machine", seq: 2, data: { servers: [], switches: [] } },
@@ -440,7 +440,7 @@ test("failed directory sync can be retried on the same connection", async () => 
   click("Retry");
   expect(fake.waiting()).toContain("directory.subscribe");
   await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, entities: [], reset: true }));
-  expect(screen.getByText(/Update this machine/)).toBeTruthy();
+  expect(screen.getByText(/Update the server on/)).toBeTruthy();
   source.close();
 });
 
@@ -494,9 +494,9 @@ test("the workspace selector keeps namesakes separate and Escape closes only the
   const local = workspace.source.forMachine!("local");
   const change = vi.spyOn(remote, "changeMcp");
   const here = vi.spyOn(local, "changeMcp");
-  const picker = screen.getByRole("combobox", { name: "MCP machine" });
+  const picker = screen.getByRole("combobox", { name: "MCP connection" });
   await user.click(picker);
-  expect(screen.queryByRole("option", { name: "All machines" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "All connections" })).toBeNull();
   await user.click(await screen.findByRole("option", { name: "build-linux" }));
   await user.click(button("Remove docs"));
   expect(screen.getByRole("dialog", { name: "Remove server" }).textContent).toContain(
@@ -565,7 +565,7 @@ test("Retry brings the disconnected sample machine online", async () => {
   const { user } = renderApp({ workspace });
   await user.click(button("Settings"));
   await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
-  await user.click(screen.getByRole("combobox", { name: "MCP machine" }));
+  await user.click(screen.getByRole("combobox", { name: "MCP connection" }));
   await user.click(await screen.findByRole("option", { name: "vps-eu" }));
   await user.click(button("Retry"));
   expect(await screen.findByRole("button", { name: "Edit docs" })).toBeTruthy();

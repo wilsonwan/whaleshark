@@ -45,7 +45,7 @@ function VoiceDetection({ download }: { download: ModelDownload }) {
 }
 
 function providerLabel(provider: Provider) {
-  if (provider === "local") return "On this machine (local model)";
+  if (provider === "local") return "Local model";
   return provider === "custom" ? "Custom (OpenAI-compatible)" : providerNames[provider];
 }
 
@@ -152,7 +152,7 @@ function ProviderFields({
           description={
             <span className="block whitespace-normal">
               Enter a base URL. The server adds /audio/transcriptions. Use HTTPS for a public host,
-              or HTTP or HTTPS for loopback on that machine.
+              or HTTP or HTTPS for loopback on the computer that runs it.
             </span>
           }
           failure={address.failure}

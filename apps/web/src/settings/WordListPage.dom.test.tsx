@@ -198,7 +198,7 @@ test("unavailable shows the reason and never reads a list", async () => {
   dictation.setUnavailable("not-connected");
   const read = vi.spyOn(dictation, "wordList");
   await page(dictation);
-  expect(screen.getByText("Not connected to the machine")).toBeTruthy();
+  expect(screen.getByText("Not connected")).toBeTruthy();
   expect(screen.queryByRole("combobox", { name: "Word list" })).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
@@ -207,7 +207,7 @@ test("Projects opens the chosen machine's list using the server id", async () =>
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   const machine = "000000000001";
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   const read = vi.spyOn(workspace.tools.get(machine)!.dictation, "wordList");
   const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
   act(() => openSettings("projects"));
@@ -368,7 +368,7 @@ test("a stale route cannot select a project on its replacement", async () => {
 test("the current machine filter supplies the default Personal list and limits project options", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   const remote = "000000000001";
   act(() => workspace.store.desktop.choose(remote));
   await waitFor(() => expect(workspace.source.getState()?.filter).toBe(remote));

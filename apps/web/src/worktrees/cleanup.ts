@@ -14,5 +14,5 @@ export function useCleanupMachine(connection: ConnectionStatus): string {
   const machine = connection.source === "server" ? connection.state.machine : null;
   const name = useMachineName(machine ?? undefined);
   if (connection.source === "sample") return "Sample data";
-  return (machine !== null && name) || "No machine";
+  return (machine !== null && name) || "No connection";
 }

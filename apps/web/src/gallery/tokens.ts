@@ -25,7 +25,7 @@ export const colourTokenGroups: ReadonlyArray<{
     tokens: [
       ["--text-primary", "Main text, titles, code"],
       ["--text-muted", "Secondary labels, descriptions, inactive tabs, an off switch's thumb"],
-      ["--text-subtle", "Timestamps, machine names, key hints"],
+      ["--text-subtle", "Timestamps, connection names, key hints"],
     ],
   },
   {

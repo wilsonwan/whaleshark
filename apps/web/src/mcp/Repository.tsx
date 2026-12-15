@@ -76,12 +76,12 @@ export function useRepository(project: Project, machine: string) {
   }
   const panel = (shown || add) && (
     <div className="flex flex-col items-start gap-2 px-3.5 pb-2.5 text-small">
-      {shown && !available && <p>MCP preview unavailable on this machine.</p>}
+      {shown && !available && <p>MCP preview unavailable on {where}.</p>}
       {view && view.kind !== "unavailable" && (
         <>
           <p>
             Whaleshark never starts servers from this file. Add creates an independent definition.
-            Enter secrets on this machine after saving.
+            Enter secrets on {where} after saving.
           </p>
           {view.kind === "reading" && <p role="status">Reading repository MCP files…</p>}
           {view.kind === "error" && <p role="alert">{refusal}</p>}

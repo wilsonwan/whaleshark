@@ -53,7 +53,7 @@ test("without pairing the app explains how to add another machine", async () => 
   expect(page.queryByRole("button", { name: button })).toBeNull();
   expect(
     page.getByText(
-      "To add a machine to your phone, open Whaleshark on that machine, or add it by hand in the Android app.",
+      "To add a connection to your phone, open Whaleshark on that computer, or add it by hand in the Android app.",
     ),
   ).toBeTruthy();
 });

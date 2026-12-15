@@ -44,14 +44,14 @@ const button = (name: string) => screen.getByRole("button", { name });
 const build = "000000000001";
 const view = () => currentView(getHistory());
 async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: RegExp) {
-  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  await user.click(screen.getByRole("combobox", { name: "Connection" }));
   await user.click(await screen.findByRole("option", { name }));
 }
 
 test("the sample picker filters the sidebar and Projects without leaving a conversation or moving its recording", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  const all = await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  const all = await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   expect(all.querySelector(".bg-appr-badge-fg")).toBeTruthy();
   expect(document.body.textContent).toContain("Sample data");
   const state = workspace.source.getState()!;
@@ -77,7 +77,9 @@ test("the sample picker filters the sidebar and Projects without leaving a conve
   expect(here).not.toHaveBeenCalled();
   const history = getHistory();
   fireEvent.keyDown(document, { key: "m", ctrlKey: true, shiftKey: true });
-  const choice = await screen.findByRole("menuitem", { name: "Machine: This computer, Connected" });
+  const choice = await screen.findByRole("menuitem", {
+    name: "Connection: This computer, Connected",
+  });
   expect(screen.queryByRole("menuitem", { name: "Manage connections…" })).toBeNull();
   await user.click(choice);
   expect(row(id)).toBeNull();
@@ -97,8 +99,8 @@ test("the sample picker filters the sidebar and Projects without leaving a conve
     ),
   ).toBe(true);
   await user.keyboard("{Escape}");
-  await user.click(button("Machine: This computer, Connected"));
-  await user.click(await screen.findByRole("menuitem", { name: "All machines" }));
+  await user.click(button("Connection: This computer, Connected"));
+  await user.click(await screen.findByRole("menuitem", { name: "All connections" }));
   expect(row(id)).toBeTruthy();
   expect(view()).toEqual({ kind: "session", id });
 });
@@ -139,7 +141,7 @@ async function desktopApp() {
       });
     }
   });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 2" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 2" });
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
@@ -375,7 +377,7 @@ test("page keys keep a whole session in the tab and only its suffix in the isola
   tabs.close(tab);
 });
 
-test("the All machines dot follows the worst active state, including a directory that has not caught up", () => {
+test("the All connections dot follows the worst active state, including a directory that has not caught up", () => {
   const statuses = [
     ["needs-person", "Needs you"],
     ["incompatible", "Server incompatible"],
@@ -436,8 +438,8 @@ test("All on a client without a local server shows the remote directory but neve
       entities: [machine("server", 1), sessionEntity(raw, 1)],
     });
   });
-  await screen.findByRole("button", { name: "Machines: all, 1 connected of 1" });
-  expect(screen.getByText("Choose a machine to start a session.")).toBeTruthy();
+  await screen.findByRole("button", { name: "Connections: all, 1 connected of 1" });
+  expect(screen.getByText("Choose a connection to start a session.")).toBeTruthy();
   expect(workspace.source.getConnection()).toMatchObject({ state: noMachine });
   expect(server).toHaveBeenCalledExactlyOnceWith(forgeId);
   expect(document.body.textContent).not.toContain("This computer");
@@ -462,19 +464,19 @@ test("removing the chosen machine on a client without This computer requires ano
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(forge.waiting()).toContain("directory.subscribe"));
   await act(async () => forge.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  await screen.findByRole("button", { name: "Machines: all, 1 connected of 2" });
+  await screen.findByRole("button", { name: "Connections: all, 1 connected of 2" });
   await chooseMachine(user, /^Forge/);
-  const picker = () => screen.getByRole("combobox", { name: "Machine" });
+  const picker = () => screen.getByRole("combobox", { name: "Connection" });
   fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
   expect(picker().textContent).toContain("Forge");
   fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/old" } });
   act(() => machines.set([other]));
-  expect(picker().textContent).toBe("Choose a machine");
+  expect(picker().textContent).toBe("Choose a connection");
   expect(screen.getByLabelText<HTMLInputElement>("Folder").value).toBe("");
   expect((button("Home") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(button("Cancel"));
-  expect(picker().textContent).toBe("Choose a machine");
-  expect(screen.getByText("Choose a machine to start a session.")).toBeTruthy();
+  expect(picker().textContent).toBe("Choose a connection");
+  expect(screen.getByText("Choose a connection to start a session.")).toBeTruthy();
   expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
   await chooseMachine(user, /^Anvil/);
   expect(picker().textContent).toContain("Anvil");
@@ -532,7 +534,9 @@ test("a clone retry stays on its machine through filter changes and clears on re
   await screen.findByDisplayValue(retry.url);
   act(() => machines.set([local, { ...remote, selection: 1 }]));
   expect(screen.getByDisplayValue(retry.url)).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("This computer");
+  expect(screen.getByRole("combobox", { name: "Connection" }).textContent).toContain(
+    "This computer",
+  );
   act(() => machines.set([{ ...local, route: 2 }, remote]));
   expect(screen.queryByDisplayValue(retry.url)).toBeNull();
   expect(screen.getByLabelText<HTMLInputElement>("Repository URL").value).toBe("");
@@ -765,7 +769,7 @@ test("a filtered-out conversation looks up and opens its own archived launcher w
 test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   const sessions = () => workspace.source.getState()!.sessions;
   const first = sessions().find((s) => s.id.endsWith("/s01"))!;
   await user.click(row(first.id)!);
@@ -855,7 +859,7 @@ test("the composer lists local and uninstalled machines even before session data
   const local = localSummary();
   const remote = sshSummary(
     forgeId,
-    "neptune",
+    "harbor",
     sshState(forgeId, { state: "not-installed", reason: "missing" }),
   );
   const machines = fakeMachines([local, remote]);
@@ -864,18 +868,18 @@ test("the composer lists local and uninstalled machines even before session data
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(2));
   const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
-  expect(sidebar.queryByRole("button", { name: /Machines: all/ })).toBeNull();
+  expect(sidebar.queryByRole("button", { name: /Connections: all/ })).toBeNull();
   expect(sidebar.queryByText(/not installed|No sessions yet/i)).toBeNull();
   await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
-  expect(await screen.findByRole("menuitem", { name: /Machine: neptune/ })).toBeTruthy();
+  expect(await screen.findByRole("menuitem", { name: /Connection: harbor/ })).toBeTruthy();
   await user.keyboard("{Escape}");
   const here = workspace.source.forMachine!("local");
   const state = vi.spyOn(here, "getState").mockReturnValue(undefined);
-  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  await user.click(screen.getByRole("combobox", { name: "Connection" }));
   expect(await screen.findByRole("option", { name: "This computer" })).toBeTruthy();
-  const target = await screen.findByRole("option", { name: "neptune" });
+  const target = await screen.findByRole("option", { name: "harbor" });
   expect(target.getAttribute("aria-disabled")).toBe("true");
   state.mockRestore();
   await user.click(target);
-  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toBe("This computer");
+  expect(screen.getByRole("combobox", { name: "Connection" }).textContent).toBe("This computer");
 });

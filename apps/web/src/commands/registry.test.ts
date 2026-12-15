@@ -14,7 +14,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Add project", undefined],
   ["Open schedules", undefined],
   ["New session", "Ctrl+N"],
-  ["Switch machine…", "Ctrl+Shift+M"],
+  ["Switch connection…", "Ctrl+Shift+M"],
   ["Toggle sidebar", "Ctrl+B"],
   ["Toggle tools pane", "Ctrl+Alt+B"],
   ["Toggle bottom pane", "Ctrl+`"],

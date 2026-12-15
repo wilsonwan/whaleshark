@@ -491,7 +491,7 @@ test.each([
   { ...incompatible, serverProtocol: 3 },
 ])("no exception for %j", async (state) => {
   const { user } = remoteSetup(older, state);
-  await screen.findByRole("button", { name: /^Machine: Forge/ });
+  await screen.findByRole("button", { name: /^Connection: Forge/ });
   const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
   await row.findByText("Installed server 1.0.0");
   if ("serverProtocol" in state) {
@@ -517,12 +517,12 @@ test("the wait stays on the named row and the picker can cancel it", async () =>
   expect(page.getByText("Update waiting for idle")).toBeTruthy();
   expect(page.getByRole("button", { name: "Update now" }).hasAttribute("disabled")).toBe(true);
   await user.keyboard("{Escape}");
-  screen.getByRole("button", { name: /^Machine: Forge/ }).focus();
+  screen.getByRole("button", { name: /^Connection: Forge/ }).focus();
   await user.keyboard("{Enter}");
   const menu = within(await screen.findByRole("menu"));
   expect(menu.getByText(/Update waiting for idle/)).toBeTruthy();
   expect(
-    menu.getByRole("menuitem", { name: /Machine: Forge, .*Update waiting for idle/ }),
+    menu.getByRole("menuitem", { name: /Connection: Forge, .*Update waiting for idle/ }),
   ).toBeTruthy();
   expect(menu.getByRole("menuitem", { name: "Update now on Forge" })).toBeTruthy();
   await user.click(menu.getByRole("menuitem", { name: "Cancel update on Forge" }));

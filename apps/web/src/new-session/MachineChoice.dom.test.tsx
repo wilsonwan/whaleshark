@@ -20,7 +20,7 @@ const view = () => currentView(getHistory());
 async function sample() {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
   const here = workspace.source.forMachine!("local");
   const there = workspace.source.forMachine!(build);
   async function choose(name: string, option: RegExp) {
@@ -33,8 +33,8 @@ async function sample() {
     there,
     user,
     choose,
-    remote: () => choose("Machine", /^build-linux/),
-    local: () => choose("Machine", /^workstation/),
+    remote: () => choose("Connection", /^build-linux/),
+    local: () => choose("Connection", /^workstation/),
   };
 }
 
@@ -42,7 +42,7 @@ test("the remembered project selects a machine until a person chooses one, then 
   const { local, remote, choose } = await sample();
   act(() => showView({ kind: "session", id: build + "/s01" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toBe("build-linux");
+  expect(picker("Connection").textContent).toBe("build-linux");
   expect(picker("Project").textContent).toContain("whaleshark");
   await choose("Project", /^api-gateway/);
   await local();
@@ -50,7 +50,7 @@ test("the remembered project selects a machine until a person chooses one, then 
   write("local only");
   act(() => showView({ kind: "session", id: build + "/s02" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toContain("workstation");
+  expect(picker("Connection").textContent).toContain("workstation");
   expect(message().value).toBe("local only");
   await remote();
   expect(picker("Project").textContent).toContain("api-gateway");
@@ -214,7 +214,7 @@ test("opening a conversation on another machine abandons the previous New sessio
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   act(() => showView({ kind: "session", id: build + "/s01" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toBe("build-linux");
+  expect(picker("Connection").textContent).toBe("build-linux");
   await act(async () =>
     pending.resolve(
       ok({
@@ -239,12 +239,12 @@ test("remounting the composer keeps the workspace connected and its controls usa
   first.unmount();
   const { user } = renderApp({ workspace });
   await screen.findByRole("combobox", { name: "Project" });
-  expect(picker("Machine").textContent).toContain("workstation");
-  await user.click(picker("Machine"));
+  expect(picker("Connection").textContent).toContain("workstation");
+  await user.click(picker("Connection"));
   await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
-  expect(picker("Machine").textContent).toBe("build-linux");
+  expect(picker("Connection").textContent).toBe("build-linux");
   expect(picker("Project").textContent).not.toContain(" · ");
   expect(screen.getByRole("checkbox", { name: "Worktree" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Agent and model/ })).toBeTruthy();
-  expect(screen.queryByText("Choose a machine to start a session.")).toBeNull();
+  expect(screen.queryByText("Choose a connection to start a session.")).toBeNull();
 });

@@ -32,7 +32,7 @@ function useSessionBranch(session: Session) {
 }
 
 export function AgentLine({ session }: { session: Session }) {
-  const machine = useMachineName() ?? "the machine";
+  const machine = useMachineName() ?? "this connection";
   const branch = useSessionBranch(session);
   return (
     <div className="flex items-center gap-1 pt-1">

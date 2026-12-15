@@ -91,7 +91,7 @@ export function CloneForm({
   const source = useSource();
   const connection = useConnection();
   const sample = useMachinesStore()?.sample;
-  const machine = useMachineName() ?? "the machine";
+  const machine = useMachineName() ?? "this connection";
   const directory = useSourceState();
   const snapshot = useClones();
   const current = useMemory();

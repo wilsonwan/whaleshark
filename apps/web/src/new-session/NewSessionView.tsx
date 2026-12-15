@@ -336,7 +336,7 @@ export function NewSessionView() {
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
             <MachineChoice compact icon={<Cloud aria-hidden />} onChoose={chooseTarget} />
             {source.forMachine && !target ? (
-              <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
+              <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (
               <div className="flex items-center gap-3 px-3 text-small text-muted">
                 <span>

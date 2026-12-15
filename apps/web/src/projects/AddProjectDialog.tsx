@@ -144,7 +144,7 @@ export function FolderDialog({
   const source = useSource();
   const addProject = !picker && !worktree;
   const connection = useConnection();
-  const machine = useMachineName() ?? "the machine";
+  const machine = useMachineName() ?? "this connection";
   const scoped = !!source.forMachine && !worktree;
   const live = !scoped || ready(connection);
   const link =

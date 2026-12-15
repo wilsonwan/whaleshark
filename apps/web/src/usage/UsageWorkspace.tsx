@@ -199,7 +199,7 @@ function Panel({
           </small>
         )
       ) : scanning ? (
-        <small role="status">Reading machine history…</small>
+        <small role="status">Reading history…</small>
       ) : populated ? (
         <UsageCharts
           reports={data.reports}
@@ -279,10 +279,10 @@ export function UsageWorkspace() {
             )}
             {state?.filter !== undefined && (
               <Select
-                aria-label="Usage machine"
+                aria-label="Usage connection"
                 className="w-auto"
                 items={[
-                  { value: "", label: "All machines" },
+                  { value: "", label: "All connections" },
                   ...machines.map((row) => ({
                     value: row.id,
                     label: row.name,

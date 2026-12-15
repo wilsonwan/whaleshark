@@ -24,7 +24,7 @@ export function WordListPage() {
   const state = useSourceState();
   const { wordList } = useOverlays();
   const machine = wordList?.machine ?? state?.filter ?? "local";
-  const name = inSentence(useMachineName(machine) ?? "this machine");
+  const name = inSentence(useMachineName(machine) ?? "this connection");
   const chosen = wordList?.route === directory.routeKey ? wordList?.project : null;
   const projects = state?.projects.filter((project) => project.machine === machine) ?? [];
   const selected = projects.find((project) => project.id === chosen);
@@ -34,7 +34,7 @@ export function WordListPage() {
     <SettingsPageBody>
       {source.sample && (
         <p className="text-small text-muted">
-          This page shows sample data. It is not connected to a machine.
+          This page shows sample data. It is not connected to a server.
         </p>
       )}
       {status.status === "unavailable" ? (

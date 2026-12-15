@@ -161,7 +161,7 @@ function MachineRow({
         </summary>
         <dl className="mt-1 flex flex-col gap-1 text-small">
           {entry ? <ConnectsAs machine={entry} /> : null}
-          {!entry && row.serverName ? <Detail term="Machine name">{row.serverName}</Detail> : null}
+          {!entry && row.serverName ? <Detail term="Host name">{row.serverName}</Detail> : null}
           {!entry && state.socket ? (
             <Detail term="Socket">
               <span className="font-code text-code">{state.socket}</span>
@@ -273,7 +273,7 @@ export function ConnectionsPage() {
         </p>
       ) : null}
       <SettingsGroup
-        title="Machines"
+        title="Connections"
         actions={
           store ? (
             <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>

@@ -82,7 +82,7 @@ export function mockSchedules(session?: Session) {
       }
     }
     if (!current && records.size >= 100)
-      return { code: "limit", message: "This machine already has 100 schedules." };
+      return { code: "limit", message: "This connection already has 100 schedules." };
     const {
       script,
       approveScript: _approve,

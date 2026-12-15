@@ -11,7 +11,7 @@ import { SetupError, type Local, type Result } from "./run";
 import type { ConnectionState } from "../server-state";
 
 export const noRelease = "This build of the app carries no server release.";
-const malformed = "Could not read the machine's setup information.";
+const malformed = "Could not read the computer's setup information.";
 interface Versions {
   current: string | null;
   versions: string[];
@@ -75,7 +75,7 @@ export function localVersions(local: Local): Versions {
 }
 
 export function parseProbe({ output, code }: Result): Facts {
-  if (code) throw output.failure(code, "Could not check the machine.");
+  if (code) throw output.failure(code, "Could not check the computer.");
   const fields = new Map<string, string>();
   const versions: string[] = [];
   if (output.truncated || !output.text.endsWith("\n")) throw new SetupError(malformed);

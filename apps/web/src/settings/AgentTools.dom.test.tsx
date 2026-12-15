@@ -48,7 +48,7 @@ test("older servers show read-only defaults, then follow settings and report ref
   renderApp({ source });
   const fields = await open();
   expect(fields.every((i) => i.disabled && i.readOnly)).toBe(true);
-  expect(screen.getAllByText(/Update this machine/)).toHaveLength(2);
+  expect(screen.getAllByText(/Update the server on/)).toHaveLength(2);
   for (const control of screen.getAllByRole("switch")) {
     expect(control.getAttribute("aria-checked")).toBe("false");
     expect(control.getAttribute("aria-disabled")).toBe("true");
@@ -206,7 +206,7 @@ test("unknown access values leave snapshots and changes readable without accepti
   function restrictive(control: HTMLElement) {
     expect(control.getAttribute("aria-checked")).toBe("false");
     expect(control.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByText(/Update this machine/)).toBeTruthy();
+    expect(screen.getByText(/Update the server on/)).toBeTruthy();
     fireEvent.click(control);
   }
   restrictive(access());

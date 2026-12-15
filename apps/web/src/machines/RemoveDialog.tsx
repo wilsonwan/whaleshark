@@ -29,7 +29,7 @@ export function RemoveDialog({
         if (!open) onClose();
       }}
       title={`Remove ${machine.name}?`}
-      description="This ends the link and deletes the saved connection. Nothing changes on the machine."
+      description={`This ends the link and deletes the saved connection. Nothing changes on ${machine.name}.`}
       footer={
         <>
           <DialogClose>

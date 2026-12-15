@@ -1,3 +1,4 @@
+import { inSentence, useMachineName } from "../machines/name";
 import { machineSave } from "./machine-save";
 import { useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -131,7 +132,7 @@ const access = [
     on: "any",
     name: "Let agents answer ordinary questions from other sessions",
     description:
-      "When off, agents can only answer sessions they launched directly. When on, they can also answer other sessions on this machine. Agents cannot answer themselves, act above their mode, or answer or dismiss approvals, secret requests, trust questions or person-only requests.",
+      "When off, agents can only answer sessions they launched directly. When on, they can also answer other sessions on the same connection. Agents cannot answer themselves, act above their mode, or answer or dismiss approvals, secret requests, trust questions or person-only requests.",
   },
 ] as const;
 
@@ -139,6 +140,7 @@ function Access({ item }: { item: (typeof access)[number] }) {
   const source = useSource();
   const connection = useConnection();
   const { field, name, description, off, on } = item;
+  const machine = inSentence(useMachineName() ?? "this connection");
   const value = useSourceState()?.settings?.[field];
   const known = value === off || value === on;
   const save = item.save(source);
@@ -167,10 +169,10 @@ function Access({ item }: { item: (typeof access)[number] }) {
   return (
     <SettingsRow
       name={name}
-      failure={state === "failed" ? "The machine refused the change or did not confirm it." : null}
+      failure={state === "failed" ? "The server refused the change or did not confirm it." : null}
       description={
         <span className="whitespace-normal">
-          {description} {!known && "Update this machine’s server to change this setting."}
+          {description} {!known && `Update the server on ${machine} to change this setting.`}
           {pending && <span role="status">Saving…</span>}
         </span>
       }
@@ -187,6 +189,7 @@ function Access({ item }: { item: (typeof access)[number] }) {
 }
 
 export function AgentTools() {
+  const machine = inSentence(useMachineName() ?? "this connection");
   const settings = useSourceState()?.settings;
   const source = useSource();
   const connection = useConnection();
@@ -210,7 +213,7 @@ export function AgentTools() {
         </p>
       </SettingsGroup>
       {limits.some((limit) => settings?.[limit.field] === undefined) && (
-        <p>This machine’s server is too old for these settings</p>
+        <p>The server on {machine} is too old for these settings</p>
       )}
       <SettingsGroup title="Agent access">
         {access.map((item) => (

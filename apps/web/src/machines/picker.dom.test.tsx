@@ -102,14 +102,14 @@ const rows = () =>
 const pickerButton = (name: string | RegExp) => screen.getByRole("button", { name });
 
 async function openMenu(user: ReturnType<typeof renderApp>["user"]) {
-  await user.click(pickerButton(/^Machine: /));
+  await user.click(pickerButton(/^Connection: /));
   return within(await screen.findByRole("menu"));
 }
 
 describe("the machine picker", () => {
   test("shows the chosen machine's name, and its state in words in its accessible name", async () => {
     await renderDesktop();
-    const button = pickerButton("Machine: This computer, Connected");
+    const button = pickerButton("Connection: This computer, Connected");
     expect(button.textContent).toBe("This computer");
     expect(button.getAttribute("aria-haspopup")).toBe("menu");
   });
@@ -122,19 +122,21 @@ describe("the machine picker", () => {
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
-      "Machine: This computer, Connected",
-      "Machine: Forge, Needs you",
-      "Machine: Anvil, Not connected",
+      "Connection: This computer, Connected",
+      "Connection: Forge, Needs you",
+      "Connection: Anvil, Not connected",
       "Add a connection…",
       "Manage connections…",
     ]);
     expect(
-      menu.getByRole("menuitem", { name: /^Machine: This computer/ }).getAttribute("aria-current"),
+      menu
+        .getByRole("menuitem", { name: /^Connection: This computer/ })
+        .getAttribute("aria-current"),
     ).toBe("true");
     expect(
-      menu.getByRole("menuitem", { name: /^Machine: Forge/ }).getAttribute("aria-current"),
+      menu.getByRole("menuitem", { name: /^Connection: Forge/ }).getAttribute("aria-current"),
     ).toBeNull();
-    expect(menu.getByRole("menuitem", { name: /^Machine: Forge/ }).textContent).toContain(
+    expect(menu.getByRole("menuitem", { name: /^Connection: Forge/ }).textContent).toContain(
       "Needs you",
     );
   });
@@ -187,30 +189,30 @@ describe("the machine picker", () => {
         .getAllByRole("menuitem")
         .slice(1, 1 + states.length)
         .map((item) => item.getAttribute("aria-label")),
-    ).toEqual(states.map(([, words], index) => `Machine: Box ${index}, ${words}`));
+    ).toEqual(states.map(([, words], index) => `Connection: Box ${index}, ${words}`));
   });
 
   test("has no picker with sample data", () => {
     renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
-    expect(screen.queryByRole("button", { name: /^Machine: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connection: / })).toBeNull();
   });
 
   test("has no picker in a desktop with no machines part", async () => {
     const fake = fakeServer(connectedState(1));
     renderApp({ source: createServerSource(fake.server), desktop: { server: fake.server } });
     await flush();
-    expect(screen.queryByRole("button", { name: /^Machine: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connection: / })).toBeNull();
   });
 
   test("has no picker when the machines part comes with no server part", async () => {
     const machines = fakeMachines([localSummary()]);
     const { user } = renderApp({ desktop: { machines: machines.part } });
     await flush();
-    expect(screen.queryByRole("button", { name: /^Machine: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connection: / })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("switch machine");
-    expect(within(palette).queryByRole("option", { name: /Switch machine…/ })).toBeNull();
+    await user.keyboard("switch connection");
+    expect(within(palette).queryByRole("option", { name: /Switch connection…/ })).toBeNull();
   });
 
   test("follows a change of state in the list", async () => {
@@ -221,7 +223,7 @@ describe("the machine picker", () => {
         sshSummary(forgeId, "Forge"),
       ]),
     );
-    expect(pickerButton("Machine: This computer, Connecting")).toBeTruthy();
+    expect(pickerButton("Connection: This computer, Connecting")).toBeTruthy();
   });
 
   test("Manage connections opens the Connections page", async () => {
@@ -246,11 +248,11 @@ async function leaveAndReturn(
   back: { connection: number; sessions: string[]; meanwhile?: () => void },
 ) {
   let menu = await openMenu(user);
-  await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
+  await user.click(menu.getByRole("menuitem", { name: /^Connection: Forge/ }));
   act(() => fake.setState(hostKeyChanged));
   act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
   menu = await openMenu(user);
-  await user.click(menu.getByRole("menuitem", { name: /^Machine: This computer/ }));
+  await user.click(menu.getByRole("menuitem", { name: /^Connection: This computer/ }));
   act(() => fake.setState(connectedState(back.connection)));
   if (back.meanwhile) act(back.meanwhile);
   await act(async () => {
@@ -269,7 +271,7 @@ describe("choosing a machine", () => {
     const { user, fake, machines, source } = await renderDesktop({ sessions: ["s1", "s2"] });
     expect(rows()).toEqual(["s1", "s2"]);
     const menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: Forge/ }));
     expect(machines.mocks.choose).toHaveBeenCalledExactlyOnceWith(forgeId);
     act(() => fake.setState(hostKeyChanged));
     expect(rows()).toEqual([]);
@@ -278,7 +280,7 @@ describe("choosing a machine", () => {
     expect(notice.getByText("The host key of Forge has changed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Connections: Host key changed$/ })).toBeTruthy();
     act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
-    expect(pickerButton("Machine: Forge, Needs you").textContent).toBe("Forge");
+    expect(pickerButton("Connection: Forge, Needs you").textContent).toBe("Forge");
   });
 
   test("closes the open conversation, and opens it again when the machine is chosen again", async () => {
@@ -286,13 +288,13 @@ describe("choosing a machine", () => {
     act(() => showView({ kind: "session", id: "s2" }));
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
     let menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: Forge/ }));
     act(() => fake.setState(hostKeyChanged));
     expect(currentView(getHistory())).toEqual({ kind: "new" });
 
     act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
     menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: This computer/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: This computer/ }));
     expect(machines.mocks.choose).toHaveBeenLastCalledWith("local");
     act(() => fake.setState(connectedState(2)));
     expect(currentView(getHistory())).toEqual({ kind: "new" });
@@ -450,7 +452,7 @@ describe("choosing a machine", () => {
     const forgeList = [localSummary(), sshSummary(forgeId, "Forge", forgeConnected)];
     act(() => machines.set(forgeList));
     let menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: Forge/ }));
     act(() => fake.setState(forgeConnected));
     await act(async () => {
       fake.subscribed(1, {
@@ -463,7 +465,7 @@ describe("choosing a machine", () => {
     await flush();
     act(() => showView({ kind: "session", id: "s1" }));
     menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: This computer/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: This computer/ }));
     act(() => fake.setState(connectedState(2)));
     await act(async () => {
       fake.subscribed(2, {
@@ -476,7 +478,7 @@ describe("choosing a machine", () => {
     await flush();
     expect(currentView(getHistory())).toEqual({ kind: "new" });
     menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: Forge/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: Forge/ }));
     await act(async () => {
       fake.changed(2, "e2", 1, 2, [machineEntity("renamed", 2)]);
     });
@@ -487,7 +489,7 @@ describe("choosing a machine", () => {
   test("choosing the machine already chosen asks the main process, which connects it if it is off", async () => {
     const { user, machines } = await renderDesktop();
     const menu = await openMenu(user);
-    await user.click(menu.getByRole("menuitem", { name: /^Machine: This computer/ }));
+    await user.click(menu.getByRole("menuitem", { name: /^Connection: This computer/ }));
     expect(machines.mocks.choose).toHaveBeenCalledExactlyOnceWith("local");
   });
 });
@@ -502,7 +504,7 @@ describe("Ctrl+Shift+M and the palette", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     await waitFor(() =>
-      expect(document.activeElement).toBe(pickerButton("Machine: This computer, Connected")),
+      expect(document.activeElement).toBe(pickerButton("Connection: This computer, Connected")),
     );
   });
 
@@ -515,13 +517,13 @@ describe("Ctrl+Shift+M and the palette", () => {
     expect(await screen.findByRole("menu")).toBeTruthy();
   });
 
-  test("the palette lists Switch machine… with its shortcut, and running it opens the picker", async () => {
+  test("the palette lists Switch connection… with its shortcut, and running it opens the picker", async () => {
     const { user } = await renderDesktop();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
-    await user.keyboard("switch machine");
-    const entry = within(palette).getByRole("option", { name: /Switch machine…/ });
+    await user.keyboard("switch connection");
+    const entry = within(palette).getByRole("option", { name: /Switch connection…/ });
     expect(entry.textContent).toContain("Ctrl+Shift+M");
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("menu")).toBeTruthy();
@@ -533,9 +535,9 @@ describe("Ctrl+Shift+M and the palette", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("switch machine");
-    expect(within(palette).queryByRole("option", { name: /Switch machine…/ })).toBeNull();
-    expect(commands.some((command) => command.title === "Switch machine…")).toBe(true);
+    await user.keyboard("switch connection");
+    expect(within(palette).queryByRole("option", { name: /Switch connection…/ })).toBeNull();
+    expect(commands.some((command) => command.title === "Switch connection…")).toBe(true);
   });
 });
 

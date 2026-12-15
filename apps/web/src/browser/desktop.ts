@@ -2,21 +2,21 @@ import { callable } from "../desktop/callable";
 import { agentIdSchema, entityIdSchema, forwardingDisabledMessage } from "@whaleshark/protocol";
 
 export const reasons = {
-  offline: "Connect to this machine to forward a port.",
-  "needs-person": "Choose Connect to sign in to this machine.",
-  syncing: "Waiting for this machine’s directory and forwarding settings.",
+  offline: "Connect to forward a port.",
+  "needs-person": "Choose Connect to sign in.",
+  syncing: "Waiting for this connection’s directory and forwarding settings.",
   archived: "An archived session cannot forward ports.",
   update: "Update the server to forward ports from Windows.",
   forwarding_disabled: forwardingDisabledMessage,
   bind: "Could not listen on a port on this computer.",
-  connect_failed: "Could not connect to the port on this machine.",
+  connect_failed: "Could not connect to the port over this connection.",
   limit_reached: "Too many connections. Try again when one closes.",
   timed_out: "The connection to the port timed out.",
   invalid_params: "The server refused the port.",
 };
 export const limits = {
   session: "This session already has 8 forwards.",
-  machine: "This machine already has 16 forwards.",
+  machine: "This connection already has 16 forwards.",
   app: "This app already has 64 forwards.",
 };
 

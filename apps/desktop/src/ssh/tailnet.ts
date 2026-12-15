@@ -11,7 +11,7 @@ export const tailscaleMaxBytes = 1024 * 1024;
 
 export const tailscaleOffMessage = "Tailscale is off on this computer. Turn it on and try again.";
 export const tailscaleAddressMessage = (host: string) =>
-  `${host} is a Tailscale address. Check that Tailscale is on for both machines.`;
+  `${host} is a Tailscale address. Check that Tailscale is on for both computers.`;
 
 function expandIPv6(address: string): number[] | undefined {
   const bare = address.split("%")[0] ?? address;

@@ -291,7 +291,7 @@ export function UsageCharts({
         )}
         {lines.length > 0 && <Graph lines={lines} dates={dates} showTokens={showTokens} />}
         {reports.some((r) => !r.trend && r.totals.turns > 0) && (
-          <small>Some machines did not report history.</small>
+          <small>Some connections did not report history.</small>
         )}
       </article>
       <Totals total={total} />

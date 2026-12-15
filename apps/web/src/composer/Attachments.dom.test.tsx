@@ -122,7 +122,7 @@ test("removing a pasted file drops its upload and a late result stays gone", asy
 
 test("a failed upload explains itself and blocks Send until removed and attached again", async () => {
   const { source, user } = start();
-  const message = "The machine has no room for this attachment.";
+  const message = "The server has no room for this attachment.";
   vi.spyOn(source, "upload")
     .mockResolvedValueOnce(failed(message, "storage_full"))
     .mockResolvedValueOnce(ok(stored));

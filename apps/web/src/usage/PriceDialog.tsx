@@ -31,7 +31,7 @@ function MachinePrices({
   settings: MachineSettings | null;
 }) {
   const table = usePriceTable(machine.source);
-  if (!settings) return <p>Price overrides require a connected machine with settings.</p>;
+  if (!settings) return <p>Price overrides need a connection whose server has settings.</p>;
   if (!table) return <p role="status">Reading the price table…</p>;
   if (!table.report) return <p role="alert">{table.error}</p>;
   const prices = settings.priceOverrides ?? [];
@@ -51,12 +51,12 @@ function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
   const state = useSourceState();
   const [chosen, choose] = useState("");
   const machine = machines.find((row) => row.id === chosen) ?? machines[0];
-  if (!machine) return <p>Price overrides require a connected machine.</p>;
+  if (!machine) return <p>Price overrides need a connection that is on.</p>;
   return (
     <>
       {machines.length > 1 && (
         <Select
-          aria-label="Price overrides machine"
+          aria-label="Price overrides connection"
           items={machines.map((row) => ({ value: row.id, label: row.name }))}
           value={machine.id}
           onValueChange={choose}
