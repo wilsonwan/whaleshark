@@ -45,9 +45,9 @@ test("Usage hides the account until requested, simulates a reset and separates h
   expect(report.mock.calls.at(-1)?.[0].buckets).toHaveLength(90);
   expect(await screen.findByText("Token mix")).toBeTruthy();
   expect(report.mock.calls.at(-1)?.[0].scope).toBe("all");
-  await user.click(screen.getByLabelText("Usage scope"));
-  await user.click(await screen.findByRole("option", { name: "WhaleShark only" }));
-  expect(report.mock.calls.at(-1)?.[0]).toMatchObject({ scope: "whaleshark", by: "model" });
+  expect(screen.queryByLabelText("Usage scope")).toBeNull();
+  await click("Cost");
+  expect(screen.queryByLabelText("Usage scope")).toBeNull();
   await click("Limits");
   expect(screen.queryByLabelText("Usage scope")).toBeNull();
   expect(screen.queryByText("me@example.org")).toBeNull();

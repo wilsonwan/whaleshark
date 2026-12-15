@@ -40,7 +40,6 @@ function useDashboard(
   agent: string,
   by: Query["by"],
   refresh: number,
-  scope: Query["scope"],
 ) {
   const [data, update] = useState(empty);
   useEffect(() => {
@@ -49,7 +48,7 @@ function useDashboard(
     let timer: ReturnType<typeof setTimeout>;
     function read(force: boolean) {
       cancels = [];
-      const query: Query = { ...range(days), by, scope, ...(agent && { agent }) };
+      const query: Query = { ...range(days), by, scope: "all", ...(agent && { agent }) };
       const next: Snapshot = {
         ...empty,
         reports: [],
@@ -117,7 +116,7 @@ function useDashboard(
       clearTimeout(timer);
       for (const cancel of cancels) cancel();
     };
-  }, [machines, limits, days, agent, by, refresh, scope]);
+  }, [machines, limits, days, agent, by, refresh]);
   return data;
 }
 function Panel({
@@ -126,18 +125,16 @@ function Panel({
   days,
   agent,
   refresh,
-  scope,
 }: {
   machines: Machine[];
   metric: Metric;
   days: number;
   agent: string;
   refresh: number;
-  scope: Query["scope"];
 }) {
   const [by, group] = useState<Query["by"]>("model");
   const now = useMinuteClock();
-  const data = useDashboard(machines, metric === "Limits", days, agent, by, refresh, scope);
+  const data = useDashboard(machines, metric === "Limits", days, agent, by, refresh);
   const plans = accounts(data.readings.filter((r) => !agent || r.entry.agent === agent));
   const waiting =
     data.pending ||
@@ -181,7 +178,6 @@ export function UsageWorkspace() {
     connection = useConnection();
   const [metric, setMetric] = useState<Metric>("Limits"),
     [days, setDays] = useState(7),
-    [scope, setScope] = useState("all"),
     [machine, choose] = useState(""),
     [agent, filter] = useState(""),
     [refresh, reload] = useState(0);
@@ -243,18 +239,6 @@ export function UsageWorkspace() {
                 ))}
               </div>
             )}
-            {metric !== "Limits" && (
-              <Select
-                aria-label="Usage scope"
-                className="w-auto"
-                items={[
-                  { value: "all", label: "All usage" },
-                  { value: "whaleshark", label: "WhaleShark only" },
-                ]}
-                value={scope}
-                onValueChange={setScope}
-              />
-            )}
             {state?.filter !== undefined && (
               <Select
                 aria-label="Usage machine"
@@ -296,7 +280,6 @@ export function UsageWorkspace() {
           metric={metric}
           days={days}
           agent={agent}
-          scope={scope === "all" ? "all" : "whaleshark"}
           refresh={refresh}
         />
       </div>
