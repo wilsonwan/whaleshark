@@ -38,7 +38,7 @@ function LimitSettings({
   useUsage(usage);
   return (
     <>
-      <p className="p-3.5 text-small text-muted">
+      <p className="px-3 py-2 text-small text-muted">
         Snooze lasts until a known reset. Continuation schedules a fixed message one minute after
         the reset, up to three consecutive automatic turns to avoid an endless loop. Sending a
         message or switching continuation off cancels pending continuation. Both settings can be on
@@ -99,7 +99,7 @@ function Stopped({
         const target = live.get(session.machine)!;
         const wait = session.limitWait!;
         return (
-          <div key={session.id} className="flex flex-col items-start gap-2 p-3.5 wrap-anywhere">
+          <div key={session.id} className="flex flex-col items-start gap-2 px-3 py-2 wrap-anywhere">
             <Button
               onClick={() => {
                 const source = target.usage.source;
@@ -171,7 +171,7 @@ function VisibleUsage() {
   return (
     <SettingsPageBody>
       <SettingsGroup title="Plan limits">
-        <div className="flex items-center justify-between p-3.5">
+        <div className="flex items-center justify-between px-3 py-2">
           <span>{state.filter === null ? "All machines" : chosen?.name}</span>
           <Button
             disabled={!live.size}
@@ -183,35 +183,33 @@ function VisibleUsage() {
             Refresh usage
           </Button>
         </div>
-        {!machines.length && <p className="p-3.5">No machines available.</p>}
+
         {machines.map((machine) => {
           const target = live.get(machine.id);
           return (
-            <section key={machine.id} aria-label={machine.name} className="p-3.5 wrap-anywhere">
-              <h4 className="font-semibold">{machine.name}</h4>
+            <section key={machine.id} aria-label={machine.name} className="px-3 py-2 wrap-anywhere">
+              <h4 className={target ? "font-medium" : "text-muted"}>{machine.name}</h4>
               {target ? (
                 <PlanLimits target={target} now={now} />
               ) : (
-                <p>{directorySummary(machine).text}</p>
+                <span className="sr-only">{directorySummary(machine).text}</span>
               )}
             </section>
           );
         })}
       </SettingsGroup>
       <Stopped sessions={state.sessions} live={live} now={now} />
-      <SettingsGroup title="When a limit stops a turn">
-        {state.filter === null ? (
-          <p className="p-3.5">Choose a machine to change these settings.</p>
-        ) : (
-          chosen && (
+      {state.filter !== null && (
+        <SettingsGroup title="When a limit stops a turn">
+          {chosen && (
             <LimitSettings
               usage={usageOf(source.forMachine?.(chosen.id) ?? source)}
               settings={chosen.settings}
               online={live.has(chosen.id)}
             />
-          )
-        )}
-      </SettingsGroup>
+          )}
+        </SettingsGroup>
+      )}
       <Reports machines={machines} live={live} state={state} refresh={refresh} />
     </SettingsPageBody>
   );

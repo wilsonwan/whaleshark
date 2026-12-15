@@ -14,7 +14,7 @@ import { SettingsGroup } from "../settings/SettingsGroup";
 import { closeSettings } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { RadioGroup } from "../ui/RadioGroup";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Tabs } from "../ui/Tabs";
 import { Tooltip } from "../ui/Tooltip";
 import type { Target } from "./PlanLimits";
@@ -194,16 +194,17 @@ function Results({
                 }}
               />
             )}
-            <strong>{plainText(name)}</strong> ·{" "}
+            <strong className={target ? "font-medium" : "text-muted"}>{plainText(name)}</strong>{" "}
             {report && (
               <>
-                Price table {report.pricesAsOf ?? "unknown"} · {report.overridden} overrides ·{" "}
-                {report.totals.turns ? <Cost row={report.totals} /> : "No usage"}{" "}
+                {report.pricesAsOf && (
+                  <span className="text-meta text-muted">Price table {report.pricesAsOf} </span>
+                )}
+                {report.overridden > 0 && <span>{report.overridden} overrides </span>}
+                {report.totals.turns ? <Cost row={report.totals} /> : null}{" "}
               </>
             )}
-            {!target ? (
-              "Unavailable"
-            ) : busy ? (
+            {!target ? null : busy ? (
               "Loading usage…"
             ) : page?.error ? (
               <>
@@ -253,7 +254,7 @@ function Results({
             </thead>
             <tbody>
               {rows.map(({ machine, target, row, index }) => (
-                <tr key={machine.id + "/" + index} className="border-t border-line">
+                <tr key={machine.id + "/" + index} className="hover:bg-hover">
                   <td>{plainText(machine.name)}</td>
                   <td className="p-2 text-left">
                     <Identity
@@ -371,7 +372,7 @@ export function Reports({
   return (
     <>
       <SettingsGroup title="Tokens and cost">
-        <div className="flex min-w-0 flex-col gap-3 p-3.5">
+        <div className="flex min-w-0 flex-col gap-3 px-3 py-2">
           <RadioGroup
             aria-label="Time range"
             options={ranges}
@@ -401,7 +402,7 @@ export function Reports({
       </SettingsGroup>
       <SettingsGroup title="Price overrides">
         {state.filter === null ? (
-          <p className="p-3.5">Choose one machine to edit prices.</p>
+          <p className="px-3 py-2">Choose one machine to edit prices.</p>
         ) : chosen?.machine.settings &&
           chosen.target &&
           support?.machineKey === machineKey &&
@@ -415,7 +416,7 @@ export function Reports({
             prices={chosen.machine.settings.priceOverrides ?? []}
           />
         ) : (
-          <p className="p-3.5">
+          <p className="px-3 py-2">
             Price overrides require a connected machine with settings and usage reports.
           </p>
         )}

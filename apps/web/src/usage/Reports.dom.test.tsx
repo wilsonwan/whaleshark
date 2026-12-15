@@ -622,7 +622,7 @@ test("an empty agent list still shows reported agent ids and allows general pric
   vi.spyOn(source, "usageReport").mockResolvedValue(ok(page));
   renderApp({ source });
   await open();
-  expect(screen.getByText("No agents are listed.")).toBeTruthy();
+  expect(screen.queryByText("No agents are listed.")).toBeNull();
   expect(screen.getByText("former · Unknown model")).toBeTruthy();
   expect((await addPrice()).disabled).toBe(false);
 });

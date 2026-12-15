@@ -53,7 +53,7 @@ test("All machines isolates old and unreachable servers and routes refresh, spen
   expect(
     region("build-linux").getByRole("progressbar", { name: /build-linux, Sample agent, Session/ }),
   ).toBeTruthy();
-  expect(screen.getByText("Choose a machine to change these settings.")).toBeTruthy();
+  expect(screen.queryByText("Choose a machine to change these settings.")).toBeNull();
   expect(screen.queryAllByRole("switch")).toHaveLength(0);
   expect(region("Stopped sessions").getByText("Sample agent · build-linux")).toBeTruthy();
   expect(region("Stopped sessions").getByText(/Reset time not known/)).toBeTruthy();

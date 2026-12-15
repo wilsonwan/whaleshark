@@ -60,12 +60,12 @@ test("Activity opens with the keyboard, joins sample readings in agent order and
       .map((row) => row.textContent),
   ).toEqual(sampleAgents.map((agent) => agent.name));
   expect(page().getByText("Session · All models · 5h")).toBeTruthy();
-  expect(page().getByText("Not reported")).toBeTruthy();
+  expect(page().getByLabelText("Not reported")).toBeTruthy();
   expect(page().getByText("Limit reached")).toBeTruthy();
   expect(page().getByText("Reading…")).toBeTruthy();
   expect(page().getByText("Sign in to read plan limits.")).toBeTruthy();
-  expect(page().getByText("No plan limits are read for Sample agent, not installed.")).toBeTruthy();
-  expect(page().getByText("No plan limits are read for Sample agent, out of date.")).toBeTruthy();
+  expect(page().queryByText("No plan limits are read for Sample agent, not installed.")).toBeNull();
+  expect(page().queryByText("No plan limits are read for Sample agent, out of date.")).toBeNull();
   expect(page().getAllByRole("progressbar")).toHaveLength(2);
   expect(
     page().getByRole("progressbar", {
@@ -110,12 +110,12 @@ test("a failed or loading list does not imply missing support, and an absent rea
   await act(async () => {
     fireEvent.click(button("Retry"));
   });
-  expect(page().getByText("No agents are listed.")).toBeTruthy();
+  expect(page().queryByText("No agents are listed.")).toBeNull();
   vi.spyOn(source, "listAgents").mockResolvedValueOnce(
     ok([agentWith("other", { limits: true, spendReset: true })]),
   );
   await act(async () => listAgents(source, true));
-  expect(page().getByText("No reading is available.")).toBeTruthy();
+  expect(page().queryByText("No reading is available.")).toBeNull();
   expect(resets()).toHaveLength(0);
 });
 

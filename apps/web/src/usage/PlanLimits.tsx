@@ -1,3 +1,5 @@
+import { AgentMark } from "../agent-line/AgentMark";
+import { Clock } from "lucide-react";
 import { plainText } from "../git/paths";
 import type { AgentLimits } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
@@ -97,17 +99,21 @@ function Reading({
   target: Target;
   now: number;
 }) {
-  if (!agent.capabilities.limits || entry?.state === "missing")
-    return <p>No plan limits are read for {plainText(agent.name)}.</p>;
-  if (!entry) return <p>No reading is available.</p>;
+  if (!agent.capabilities.limits || entry?.state === "missing") return null;
+  if (!entry) return null;
   const { limits, state, message, readAt } = entry;
   return (
     <>
-      {state === "waiting" && <p role="status">Reading…</p>}
+      {state === "waiting" && (
+        <span role="status" className="text-muted">
+          <Clock className="size-3.5" />
+          <span className="sr-only">Reading…</span>
+        </span>
+      )}
       {state === "failed" && (
         <p role="alert">{message ? plainText(message) : "Could not read plan limits."}</p>
       )}
-      {state === "ok" && !limits && <p>No reading is available.</p>}
+
       {limits && (
         <>
           <p className="text-muted">
@@ -123,7 +129,9 @@ function Reading({
                 )}
               </p>
               {percentUsed === null ? (
-                <p>Not reported</p>
+                <span aria-label="Not reported" className="text-muted">
+                  —
+                </span>
               ) : (
                 <div className="flex items-center gap-2">
                   <progress
@@ -131,7 +139,7 @@ function Reading({
                     aria-valuenow={percentUsed}
                     value={percentUsed}
                     max={100}
-                    className="min-w-0 flex-1 accent-accent"
+                    className="min-w-0 flex-1 accent-current text-muted"
                   />
                   {percentUsed}%{" "}
                   {percentUsed === 100 && <Badge variant="approval">Limit reached</Badge>}
@@ -173,8 +181,13 @@ export function PlanLimits({ target, now }: { target: Target; now: number }) {
           )}
         </p>
       )}
-      {usage.loading && <p role="status">Reading…</p>}
-      {list.status === "listed" && !list.agents.length && <p>No agents are listed.</p>}
+      {usage.loading && (
+        <span role="status" className="text-muted">
+          <Clock className="size-3.5" />
+          <span className="sr-only">Reading…</span>
+        </span>
+      )}
+
       {list.status === "listed" &&
         list.agents.map((agent) => {
           const spend = usage.spends.get(agent.id);
@@ -182,9 +195,19 @@ export function PlanLimits({ target, now }: { target: Target; now: number }) {
             <section
               key={agent.id}
               aria-label={plainText(agent.name)}
-              className="flex flex-col items-start gap-2 py-2"
+              className="flex flex-col items-start gap-1 py-1.5"
             >
-              <h5 className="font-medium">{plainText(agent.name)}</h5>
+              <h5
+                className={
+                  "flex items-center gap-2 font-medium " +
+                  (!agent.capabilities.limits || !usage.entries.get(agent.id)?.limits
+                    ? "text-muted grayscale"
+                    : "")
+                }
+              >
+                <AgentMark agent={agent.id} />
+                {plainText(agent.name)}
+              </h5>
               {spend && (
                 <p role="status">
                   {spend.state === "pending"
