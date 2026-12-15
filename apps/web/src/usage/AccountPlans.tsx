@@ -1,7 +1,7 @@
 import { Eye, EyeOff, ChevronRight } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
 import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
@@ -122,8 +122,42 @@ function ResetAction({
   );
 }
 
-function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpend: Spend }) {
+const blurMs = 200;
+
+function AccountLabel({ account }: { account: string }) {
   const [visible, setVisible] = useState(false);
+  const [masked, setMasked] = useState(true);
+  const maskTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(maskTimer.current), []);
+  function toggle() {
+    clearTimeout(maskTimer.current);
+    if (visible) maskTimer.current = setTimeout(() => setMasked(true), blurMs);
+    else setMasked(false);
+    setVisible(!visible);
+  }
+  return (
+    <button
+      type="button"
+      className="mt-2 flex items-center gap-2 text-muted"
+      aria-label={visible ? "Hide account" : "Reveal account"}
+      onClick={toggle}
+    >
+      <span
+        aria-hidden={!visible}
+        style={{ transitionDuration: blurMs + "ms" }}
+        className={
+          "break-all transition-[filter] motion-reduce:transition-none " +
+          (visible ? "blur-none" : "blur-xs select-none")
+        }
+      >
+        {masked ? "user@example.com" : account}
+      </span>
+      {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+    </button>
+  );
+}
+
+function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpend: Spend }) {
   const locked = useRef(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -166,28 +200,7 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
         </small>
         <small className="ml-auto">{plan.names.join(", ")}</small>
       </div>
-      {account && (
-        <button
-          type="button"
-          className="mt-2 flex items-center gap-2 text-muted"
-          aria-label={visible ? "Hide account" : "Reveal account"}
-          onClick={() => setVisible(!visible)}
-        >
-          {visible ? (
-            <>
-              <span className="break-all">{account}</span>
-              <EyeOff size={15} />
-            </>
-          ) : (
-            <>
-              <span aria-hidden className="blur-xs select-none">
-                user@example.com
-              </span>
-              <Eye size={15} />
-            </>
-          )}
-        </button>
-      )}
+      {account && <AccountLabel account={account} />}
       {limits.windows.some((w) => usable(w.resetsAt)) && (
         <>
           <h3>Automatic resets</h3>
