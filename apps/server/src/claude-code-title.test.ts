@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
-import { readClaudeTitle } from "./claude-code-title.ts";
+import { messageOnly, readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
@@ -68,7 +68,7 @@ test("a branch name is the answer to the given instructions, as it is", async ({
     }),
   ).toBe('{"title":"Task First"}');
   expect(JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8"))).toMatchObject({
-    instructions: ["Name the task described in a branch"],
+    instructions: [`Name the task described in a branch ${messageOnly}`],
     model: "haiku",
     tools: "",
     persist: false,

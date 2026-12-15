@@ -416,3 +416,34 @@ test("a branch name runs beside two held titles, and its caller can cancel it", 
   expect(await queue.branchName("late", now, hold, controller.signal)).toBeUndefined();
   expect(held).toEqual(["one", "two", "cancel"]);
 });
+
+test("a title in a script the message does not use is logged and not applied", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const clock = new TestClock();
+  const logs: string[] = [];
+  const applied: string[] = [];
+  const queue = new TitleQueue({
+    clock,
+    dataDir: home.path,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path }),
+    log: (line) => logs.push(line),
+    apply: (session, title) => applied.push(`${session}: ${title}`),
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const adapter = { ...fakeAdapterWith({}), title: async () => "打招呼" };
+  queue.add("english", "hi", clock.now(), adapter);
+  queue.add("chinese", "你好", clock.now(), adapter);
+  await expect.poll(() => applied).toEqual(["chinese: 打招呼"]);
+  await expect
+    .poll(() => logs)
+    .toEqual(["The agent gave a title in another script for session english"]);
+});
