@@ -194,6 +194,7 @@ async function serve() {
       }
       return json({ data: pathname.endsWith("default") ? models[0] : models });
     }
+    if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });
     if (pathname === `/api/experimental/session/${session?.id}/context/usage`)
       return json({

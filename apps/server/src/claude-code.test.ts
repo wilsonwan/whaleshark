@@ -1072,6 +1072,23 @@ describe("models and effort", () => {
     ]);
   });
 
+  test("a null level goes back to the one the person saved for the model", async () => {
+    const run = await openSession("full-access", true, {
+      model: "stand-in-large",
+      thinkingLevel: "high",
+      flags: ["states-settings"],
+    });
+    await turn(run, "models");
+    const switched = async (model: string) => {
+      expect(await run.session.setModel(model, null)).toEqual({ outcome: "switched" });
+      const since = run.events.length;
+      await turn(run, "models");
+      return texts(run.events.slice(since));
+    };
+    expect(await switched("stand-in-small")).toEqual(["model: stand-in-small\neffort: max"]);
+    expect(await switched("stand-in-large")).toEqual(["model: stand-in-large\neffort: default"]);
+  });
+
   test("a switch sets the model and the level; a null level clears the level", async () => {
     const run = await openSession("full-access", true, { model: "default", thinkingLevel: "high" });
     await turn(run, "models");

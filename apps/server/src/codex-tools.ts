@@ -84,10 +84,7 @@ export class CodexTools {
     return this.#state === "checking" || this.#state === "offered";
   }
 
-  async config(rpc: CodexRpc, cwd: string) {
-    const result = await rpc
-      .request("config/read", { cwd, includeLayers: true }, requestTimeoutMs)
-      .catch(() => undefined);
+  config(result: Fields | undefined) {
     const grant = this.#grant;
     this.#grant = undefined;
     if (!grant) return;

@@ -262,6 +262,22 @@ const models = [
   { provider: "bad provider", id: "invalid", name: "Invalid", reasoning: false, input: ["text"] },
 ];
 const levels = ["off", "minimal", "low", "medium", "high"];
+const leveledModels = [
+  ...models,
+  {
+    provider: "other",
+    id: "lofty",
+    name: "Lofty",
+    reasoning: true,
+    input: ["text"],
+    thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, max: "max" },
+  },
+];
+const savedLevels: Readonly<Record<string, string>> = { vision: "high", "reason/v2": "low" };
+
+function levelAfterSwitch(id: string, current: string) {
+  return savedLevels[id] ?? (id === "lofty" && current !== "max" ? "high" : current);
+}
 const commands = [
   { name: "example", source: "extension" },
   { name: "quick", source: "prompt", description: "Quick reply" },
@@ -363,6 +379,8 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   if (listing && argument("--model") && existsSync(join(process.env.HOME!, "wrong-default")))
     model = models[0]!;
   let thinkingLevel = argument("--thinking") ?? (model.reasoning ? "medium" : "off");
+  const offered = scenario === "levels" ? leveledModels : models;
+  if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
   let stats = 0;
   let prompt: RecordData = {};
   let steering: RecordData | undefined;
@@ -607,7 +625,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
                   ...model,
                   cost: { input: 1, output: [5, 0, 2, 0][index] },
                 }))
-              : models,
+              : offered,
         });
         break;
       case "get_available_thinking_levels":
@@ -617,13 +635,14 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         respond({ commands: args.includes("--approve") ? commands : commands.slice(1) });
         break;
       case "set_model": {
-        const target = models.find(
+        const target = offered.find(
           (m) => m.provider === record.provider && m.id === record.modelId,
         );
         if (!target || script === "refuse-model")
           send("response", { id, command: type, success: false, error: "Model refused" });
         else {
           model = target;
+          if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
           respond(model);
         }
         break;

@@ -541,7 +541,14 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
       agents: [agentWith("claudecode", { models: true })],
       models: {
         claudecode: [
-          { id: "opus", name: "Opus", description: null, isDefault: true, levels },
+          {
+            id: "opus",
+            name: "Opus",
+            description: null,
+            isDefault: true,
+            levels,
+            defaultLevel: "high",
+          },
           { id: "sonnet", name: "Sonnet", description: null, isDefault: false, levels },
         ],
       },
@@ -582,9 +589,12 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "low" });
   await user.click(combobox("Thinking"));
-  await user.click(await screen.findByRole("option", { name: "Default" }));
+  const marked = await screen.findByRole("option", { name: /High/ });
+  expect(marked.textContent).toBe("HighDefault");
+  expect(screen.queryByRole("option", { name: "Default" })).toBeNull();
+  await user.click(marked);
   await user.click(button("Save"));
-  expect(save.mock.lastCall![0].target).not.toHaveProperty("model");
+  expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
 });
 test("an agent without models has no model or thinking controls", async () => {
   const source = createMockSource(

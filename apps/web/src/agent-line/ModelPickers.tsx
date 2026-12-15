@@ -13,6 +13,7 @@ import {
   levelItems,
   modelItems,
   toChoice,
+  unsetLevel,
 } from "./choices";
 
 const pickerWidth = "@container w-48 max-w-full min-w-0";
@@ -82,7 +83,7 @@ export function ThinkingPicker({
   busy: boolean;
   disabled: boolean;
   wrapper?: RefObject<HTMLDivElement | null>;
-  onChoose: (level: string | null) => void;
+  onChoose: (level: string) => void;
 }) {
   return (
     <div ref={wrapper} className="@container w-36 max-w-full min-w-0">
@@ -90,8 +91,9 @@ export function ThinkingPicker({
         aria-label="Thinking"
         aria-busy={busy || undefined}
         items={levelItems(model, value)}
-        value={value ?? model.defaultLevel ?? defaultChoice}
-        onValueChange={(next) => onChoose(next === model.defaultLevel ? null : toChoice(next))}
+        value={value ?? model.defaultLevel ?? null}
+        placeholder={unsetLevel}
+        onValueChange={onChoose}
         disabled={disabled}
         icon={busyIcon(busy)}
       />

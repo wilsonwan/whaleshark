@@ -36,7 +36,9 @@ import {
 } from "./agent-versions.ts";
 import { codexInput, readSkills } from "./codex-input.ts";
 import {
+  configuredModels,
   initialise,
+  readConfig,
   listCodexModels,
   readModels,
   requestTimeoutMs,
@@ -805,7 +807,9 @@ class CodexSession implements AdapterSession {
     await initialise(this.#rpc, true);
     this.#initialized = true;
     const { reference } = this.#open;
-    this.#models = await readModels((params) => this.#request("model/list", params));
+    const models = await readModels((params) => this.#request("model/list", params));
+    const config = await readConfig(this.#rpc, this.#open.folder);
+    this.#models = configuredModels(models, config);
     const model =
       this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
     const access = threadAccess(this.#mode);
@@ -825,7 +829,7 @@ class CodexSession implements AdapterSession {
     };
     let result: unknown;
     try {
-      const tools = await this.#tools?.config(this.#rpc, this.#open.folder);
+      const tools = this.#tools?.config(config);
       if (this.#over || this.#outputEnded || this.#failure) return;
       if (this.#turn?.interrupt !== "none")
         return this.#report({ type: "turn-ended", outcome: "interrupted" });

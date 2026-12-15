@@ -55,7 +55,7 @@ import {
   type InitDetails,
 } from "./claude-code-mapping.ts";
 import { claudeCodeCleanUp, claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
-import { defaultModelValue, listClaudeCodeModels } from "./claude-code-models.ts";
+import { defaultModelValue, listClaudeCodeModels, savedEffort } from "./claude-code-models.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
   claudeCodeModes,
@@ -566,6 +566,9 @@ class ClaudeCodeSession implements AdapterSession {
         ...(fast !== undefined && { fastMode: fast }),
         effortLevel: thinkingLevel as EffortLevel | null,
       });
+      // A null level goes to the model's own default and passes over the one the person saved.
+      const saved = thinkingLevel === null ? await savedEffort(this.#query) : undefined;
+      if (saved) await this.#query.applyFlagSettings({ effortLevel: saved as EffortLevel });
     } catch (error) {
       const failure = switchFailure(target, error, this.#alive());
       await this.#restoreModel();

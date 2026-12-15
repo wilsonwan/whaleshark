@@ -973,8 +973,10 @@ test("one private model listing is shared, leaves no history and ends with its f
   expect(first.models).toMatchObject([
     {
       id: "test/example",
+      description: "Provider: Test Cloud",
       default: true,
       thinkingLevels: [{ id: "low" }, { id: "high" }, { id: "refused" }],
+      defaultThinkingLevel: null,
     },
     { id: "test/plain", default: false, thinkingLevels: [] },
   ]);

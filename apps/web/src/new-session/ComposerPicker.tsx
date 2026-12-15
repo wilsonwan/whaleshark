@@ -2,14 +2,17 @@ import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Check, Search, Shield, Star, Zap } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   chosenModel,
+  defaultMark,
   defaultModel,
   findModel,
   levelItems,
   modelItems,
+  modelProviders,
   toChoice,
+  unsetLevel,
 } from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
 import { modeName, type PermissionMode } from "../permissions/modes";
@@ -29,6 +32,7 @@ interface Favorite {
   agent: string;
   model: string;
   name: string;
+  provider?: string;
 }
 
 function readFavorites(key: string): Favorite[] {
@@ -45,6 +49,7 @@ function readFavorites(key: string): Favorite[] {
             typeof row.agent === "string" &&
             typeof row.model === "string" &&
             typeof row.name === "string" &&
+            (!("provider" in row) || typeof row.provider === "string") &&
             chosenModel(row.agent, row.model) !== null,
         )
       : [];
@@ -124,17 +129,27 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available";
+  const providers = modelProviders(models);
   const items: Favorite[] = stars
-    ? favorites.filter((item) => !controls || item.agent === agent?.id)
+    ? favorites
+        .filter((item) => !controls || item.agent === agent?.id)
+        .map((item) =>
+          item.agent === agent?.id && providers.has(item.model)
+            ? { ...item, provider: providers.get(item.model) }
+            : item,
+        )
     : agent && agent.capabilities.models && models.status === "listed"
       ? modelItems(models, null).map((item) => ({
           agent: agent.id,
           model: item.value,
           name: item.label,
+          provider: providers.get(item.value),
         }))
       : [];
   const filtered = items.filter((item) =>
-    [item.name, item.model].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())),
+    [item.name, item.model, item.provider ?? ""].some((text) =>
+      text.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
   );
   function toggleFavorite(item: Favorite) {
     const next = favorites.some((f) => f.agent === item.agent && f.model === item.model)
@@ -279,6 +294,8 @@ export function ComposerPicker({
                       const owner = agents.find((candidate) => candidate.id === item.agent);
                       const selected =
                         agent?.id === item.agent && (model ?? current?.id ?? "") === item.model;
+                      const runsUnchosen =
+                        agent?.id === item.agent && defaultModel(models)?.id === item.model;
                       const saved = favorites.some(
                         (f) => f.agent === item.agent && f.model === item.model,
                       );
@@ -306,15 +323,29 @@ export function ComposerPicker({
                             onClick={() => choose(item.agent, toChoice(item.model))}
                           >
                             {stars && owner && <AgentMark agent={owner.id} />}
-                            <span className="min-w-0 flex-1 truncate">
+                            <span className="min-w-0 truncate">
                               <Revealed text={item.name} />
+                            </span>{" "}
+                            <span className="flex min-w-0 flex-1 gap-2 text-meta text-muted">
+                              {item.provider && (
+                                <>
+                                  <span className="truncate">
+                                    <Revealed text={item.provider} />
+                                  </span>{" "}
+                                </>
+                              )}
+                              {runsUnchosen && <span className="shrink-0">{defaultMark}</span>}
                             </span>
                             {selected && <Check className="size-4" />}
                           </button>
                           {item.model && (
                             <button
                               className={iconButton}
-                              aria-label={"Favorite " + item.name}
+                              aria-label={
+                                "Favorite " +
+                                item.name +
+                                (item.provider ? `, ${item.provider}` : "")
+                              }
                               aria-pressed={saved}
                               onClick={() => toggleFavorite(item)}
                             >
@@ -335,11 +366,10 @@ export function ComposerPicker({
                 <EffortSlider
                   key={current.id}
                   items={levelItems(current, null)}
-                  selected={selectedLevel}
+                  chosen={level}
+                  standard={current.defaultLevel}
                   disabled={disabled}
-                  onChoose={(value) =>
-                    update(value === current.defaultLevel ? null : toChoice(value), fast)
-                  }
+                  onChoose={(value) => update(value, fast)}
                 />
               )}
               {agent?.id === "claudecode" && (
@@ -429,12 +459,15 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
 
 function EffortSlider({
   items,
-  selected,
+  chosen,
+  standard,
   disabled,
   onChoose,
 }: {
   items: ReturnType<typeof levelItems>;
-  selected: string;
+  chosen: string | null;
+  /** The level that runs while none is chosen, when it is known. */
+  standard: string | undefined;
   disabled: boolean;
   onChoose: (value: string) => void;
 }) {
@@ -442,54 +475,81 @@ function EffortSlider({
   const [pending, setPending] = useState<number | null>(null);
   if (!disabled && pending !== null) setPending(null);
   const index =
-    preview ??
-    pending ??
-    Math.max(
-      0,
-      items.findIndex((item) => item.value === selected),
-    );
+    preview ?? pending ?? items.findIndex((item) => item.value === (chosen ?? standard));
+  const unset = index < 0;
   const last = items.length - 1;
+  const at = (position: number) => items[Math.min(last, Math.round(position))];
+  const betweenSteps = 0.0001;
+  const untouched = chosen === null && preview === null && pending === null;
+  const position = untouched ? index + (index > 0 ? betweenSteps : -betweenSteps) : index;
   return (
     <Slider.Root
       className="flex min-w-0 flex-1 items-center gap-3 px-2"
       min={0}
       max={Math.max(1, last)}
       step={0.001}
-      value={index}
-      disabled={disabled || last === 0}
+      value={position}
+      disabled={disabled || (last === 0 && !unset)}
       onValueChange={setPreview}
       onValueCommitted={(next) => {
         setPreview(null);
-        const item = items[Math.round(next)];
-        if (item && item.value !== selected) {
-          setPending(Math.round(next));
+        const item = at(next);
+        if (item && item.value !== chosen) {
+          setPending(items.indexOf(item));
           onChoose(item.value);
         }
       }}
     >
       <span className="w-18 shrink-0 truncate text-small text-muted">
-        {items[Math.round(index)]?.label}
+        {unset ? (chosen ?? unsetLevel) : at(index)?.label}
       </span>
-      <Slider.Control className="flex h-8 min-w-0 flex-1 touch-none items-center px-1.5 select-none">
+      <Slider.Control
+        className={cx(
+          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-md px-1.5 select-none",
+          unset && "has-focus-visible:outline-2 has-focus-visible:outline-accent",
+        )}
+      >
         <Slider.Track className="relative h-3 w-full before:absolute before:inset-y-0 before:-inset-x-1.5 before:rounded-full before:bg-accent/25">
-          <Slider.Indicator
-            className={cx(
-              "relative h-full bg-accent before:absolute before:inset-y-0 before:-left-1.5 before:w-1.5 before:rounded-l-full before:bg-accent",
-              preview === null && "motion-safe:transition-[width] duration-150 ease-out",
-            )}
-          />
-          {items.map((item, i) => (
-            <span
-              key={item.value}
-              aria-hidden
-              title={item.label}
+          {!unset && (
+            <Slider.Indicator
               className={cx(
-                "absolute top-1/2 size-1 -translate-1/2 rounded-full",
-                i <= index ? "bg-accent-fg" : "bg-accent/70",
+                "relative h-full bg-accent before:absolute before:inset-y-0 before:-left-1.5 before:w-1.5 before:rounded-l-full before:bg-accent",
+                preview === null && "motion-safe:transition-[width] duration-150 ease-out",
               )}
-              style={{ left: (100 * i) / Math.max(1, last) + "%" }}
             />
-          ))}
+          )}
+          {items.map((item, i) => {
+            const left = (100 * i) / Math.max(1, last) + "%";
+            return (
+              <Fragment key={item.value}>
+                <span
+                  aria-hidden
+                  title={item.label}
+                  className={cx(
+                    "absolute top-1/2 size-1 -translate-1/2 rounded-full",
+                    i <= index ? "bg-accent-fg" : "bg-accent/70",
+                  )}
+                  style={{ left }}
+                />
+                {item.value === standard && (
+                  <span
+                    aria-hidden
+                    className={cx(
+                      "pointer-events-none absolute top-full mt-1 text-micro leading-none font-normal tracking-normal text-muted",
+                      i === 0
+                        ? "-ml-1.5"
+                        : i === last
+                          ? "ml-1.5 -translate-x-full"
+                          : "-translate-x-1/2",
+                    )}
+                    style={{ left }}
+                  >
+                    {defaultMark}
+                  </span>
+                )}
+              </Fragment>
+            );
+          })}
           <Slider.Thumb
             aria-label="Effort"
             onKeyDownCapture={(event) => {
@@ -504,11 +564,17 @@ function EffortSlider({
               const item = items[Math.round(index) + delta];
               if (item && !disabled) onChoose(item.value);
             }}
-            getAriaValueText={(_, value) => items[Math.round(value)]?.label ?? ""}
+            getAriaValueText={(_, value) => {
+              if (unset) return chosen ?? unsetLevel;
+              const item = at(value);
+              return item ? item.label + (item.value === standard ? ", default" : "") : "";
+            }}
             className={cx(
               "size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
               preview === null &&
                 "motion-safe:transition-[inset-inline-start] duration-150 ease-out",
+              untouched && "pointer-events-none",
+              unset && "opacity-0",
             )}
           />
         </Slider.Track>

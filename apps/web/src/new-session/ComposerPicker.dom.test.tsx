@@ -51,7 +51,7 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   ]);
   await user.click(button("Small"));
   expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
-  await user.click(button("Large"));
+  await user.click(button("Large Default"));
   expect(button("Fast mode")).toBeTruthy();
   await user.type(screen.getByRole("searchbox"), "large");
   expect(screen.queryByRole("button", { name: "Small" })).toBeNull();
@@ -155,15 +155,17 @@ function claudeApp(models: Model[], stored?: Pick<Session, "model" | "thinkingLe
 
 const modelRows = () =>
   within(screen.getByRole("dialog", { name: "Agent and model" }))
-    .getAllByRole("button", { name: /^(Agent's default|Default.*|Opus|Sonnet|default)$/ })
-    .map((row) => row.textContent + (row.getAttribute("aria-pressed") === "true" ? " *" : ""));
+    .getAllByRole("button", { name: /^(Agent's default|Opus|Sonnet|default)( Default)?$/ })
+    .map(
+      (row) => row.textContent.trim() + (row.getAttribute("aria-pressed") === "true" ? " *" : ""),
+    );
 
 test("the default model is selected while nothing is chosen, and nothing is sent", async () => {
   const { user, start } = claudeApp([opus, sonnet]);
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
-  expect(modelRows()).toEqual(["Opus *", "Sonnet"]);
+  expect(modelRows()).toEqual(["Opus Default *", "Sonnet"]);
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -175,7 +177,7 @@ test("choosing the default model by hand sends its id", async () => {
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
-  await user.click(screen.getByRole("button", { name: "Opus" }));
+  await user.click(screen.getByRole("button", { name: "Opus Default" }));
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -210,9 +212,83 @@ test("a session stored with the old default entry shows the default model and it
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus High/ }),
   );
-  expect(modelRows()).toEqual(["Opus *", "Sonnet"]);
+  expect(modelRows()).toEqual(["Opus Default *", "Sonnet"]);
   const effort = screen.getByRole("slider", { name: "Effort" });
   effort.focus();
   await user.keyboard("{ArrowLeft}");
   expect(setModel).toHaveBeenCalledWith("a", "opus", "low");
+});
+
+const effortSlider = () => screen.getByRole("slider", { name: "Effort" });
+const pickerButton = () => screen.getByRole("button", { name: /^Agent and model, / });
+
+async function openPicker(user: ReturnType<typeof claudeApp>["user"]) {
+  await user.click(
+    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
+  );
+  return screen.findByRole("slider", { name: "Effort" });
+}
+
+async function sent({ user, start }: ReturnType<typeof claudeApp>) {
+  await user.keyboard("{Escape}");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  return start.mock.lastCall![0];
+}
+
+test("the slider rests on the default level, marked, and nothing is sent", async () => {
+  const app = claudeApp([{ ...opus, defaultLevel: "high" }, sonnet]);
+  const effort = await openPicker(app.user);
+  expect(effort.getAttribute("aria-valuetext")).toBe("High, default");
+  expect(pickerButton().textContent).toBe("OpusHigh");
+  expect(await sent(app)).toMatchObject({ model: null, thinkingLevel: null });
+});
+
+test("a level picked by hand is sent, the marked one too", async () => {
+  const app = claudeApp([{ ...opus, defaultLevel: "high" }, sonnet]);
+  (await openPicker(app.user)).focus();
+  await app.user.keyboard("{ArrowLeft}");
+  expect(effortSlider().getAttribute("aria-valuetext")).toBe("Low");
+  expect(pickerButton().textContent).toBe("OpusLow");
+  await app.user.keyboard("{ArrowRight}");
+  expect(effortSlider().getAttribute("aria-valuetext")).toBe("High, default");
+  expect(await sent(app)).toMatchObject({ thinkingLevel: "high" });
+});
+
+test("an unknown default level is not set, and nothing is sent", async () => {
+  const app = claudeApp([opus, sonnet]);
+  const effort = await openPicker(app.user);
+  expect(effort.getAttribute("aria-valuetext")).toBe("Not set");
+  expect(screen.getByText("Not set")).toBeTruthy();
+  expect(pickerButton().textContent).toBe("Opus");
+  expect(await sent(app)).toMatchObject({ thinkingLevel: null });
+});
+
+test("the first level can be picked while the level is not set", async () => {
+  const app = claudeApp([opus, sonnet]);
+  (await openPicker(app.user)).focus();
+  await app.user.keyboard("{ArrowRight}");
+  expect(effortSlider().getAttribute("aria-valuetext")).toBe("Low");
+  expect(screen.queryByText("Not set")).toBeNull();
+  expect(await sent(app)).toMatchObject({ thinkingLevel: "low" });
+});
+
+test("models of the same name show their provider, and the search finds it", async () => {
+  const from = (id: string, provider: string): Model => ({
+    ...sonnet,
+    id,
+    name: "Step 5",
+    description: `Provider: ${provider}`,
+  });
+  const { user } = claudeApp([opus, from("one/step", "First"), from("two/step", "Second")]);
+  await openPicker(user);
+  expect(
+    screen.getAllByRole("button", { name: /^Step 5/ }).map((row) => row.textContent.trim()),
+  ).toEqual(["Step 5 First", "Step 5 Second"]);
+  await user.type(screen.getByRole("searchbox"), "second");
+  expect(screen.getByRole("button", { name: "Step 5 Second" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Step 5 First" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Favorite Step 5, Second" }));
+  await user.click(screen.getByRole("button", { name: "Favorite models" }));
+  expect(screen.getByRole("button", { name: "Step 5 Second" })).toBeTruthy();
 });

@@ -155,6 +155,36 @@ describe("the default model of a listing", () => {
   });
 });
 
+describe("what Claude Code says is in effect", () => {
+  const effort: Partial<ModelInfo> = { supportedEffortLevels: ["low", "medium", "high"] };
+  const list = [
+    row({ value: "default", resolvedModel: "claude-opus-5-5" }),
+    row({ value: "opus", resolvedModel: "claude-opus-5-5", ...effort }),
+    row({ value: "sonnet", resolvedModel: "claude-sonnet-5-5", ...effort }),
+    row({ value: "haiku", resolvedModel: "claude-haiku-4-5" }),
+  ];
+  const listed = (levels: Record<string, string>, model?: string) =>
+    claudeCodeModels(list, { model, levels: new Map(Object.entries(levels)) }).map(
+      ({ id, default: isDefault, defaultThinkingLevel }) => [id, isDefault, defaultThinkingLevel],
+    );
+
+  test("each model has its own level, and a saved model wins over the default entry", () => {
+    expect(listed({ opus: "medium", sonnet: "high" }, "claude-sonnet-5-5")).toEqual([
+      ["opus", false, "medium"],
+      ["sonnet", true, "high"],
+      ["haiku", false, null],
+    ]);
+  });
+
+  test("a level the model does not offer, or that is not stated, stays unknown", () => {
+    expect(listed({ opus: "max", haiku: "low" })).toEqual([
+      ["opus", true, null],
+      ["sonnet", false, null],
+      ["haiku", false, null],
+    ]);
+  });
+});
+
 describe("listClaudeCodeModels", () => {
   let root: string;
   let home: string;
@@ -247,6 +277,17 @@ describe("listClaudeCodeModels", () => {
     expect(existsSync(join(home, ".claude-stand-in"))).toBe(false);
   });
 
+  test("the model and the levels the person saved are the defaults, and other levels are Claude Code's own", async () => {
+    const { listing } = list(new AbortController().signal, "states-settings");
+    expect(
+      (await listing).map((model) => [model.id, model.default, model.defaultThinkingLevel]),
+    ).toEqual([
+      ["stand-in-large", false, "high"],
+      ["stand-in-small", false, null],
+      ["stand-in-refused", true, "low"],
+    ]);
+  });
+
   test("a listing that does not answer rejects when aborted, and its process is gone and its folder removed", async () => {
     const controller = new AbortController();
     const { listing, pids } = list(controller.signal, "mute");
@@ -265,8 +306,14 @@ describe("listClaudeCodeModels", () => {
     const script = join(root, "long.mjs");
     writeFileSync(
       script,
-      `process.stdin.once("data", (data) => {
+      `let first = true;
+      process.stdin.on("data", (data) => {
         const { request_id } = JSON.parse(String(data).split("\\n")[0]);
+        if (!first)
+          return process.stdout.write(JSON.stringify({ type: "control_response", response: {
+            subtype: "error", request_id, error: "Not supported",
+          } }) + "\\n");
+        first = false;
         const answer = (value, displayName) =>
           process.stdout.write(JSON.stringify({ type: "control_response", response: {
             subtype: "success", request_id,

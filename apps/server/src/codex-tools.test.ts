@@ -5,6 +5,7 @@ import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { codexAdapter } from "./codex.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
+import { readConfig } from "./codex-models.ts";
 import { CodexRpc, type Fields } from "./codex-rpc.ts";
 import { CodexOutput } from "./codex-output.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
@@ -50,7 +51,7 @@ function fixture(access = grant()) {
   const push = (message: unknown) => rpc.push(JSON.stringify(message) + "\n");
   const reply = (result: unknown, id = sent.length) => push({ id, result });
   const config = (answer: unknown = { config: { mcp_servers: { other: {} } }, layers: [] }) => {
-    const promise = tools.config(rpc, folder);
+    const promise = readConfig(rpc, folder).then((result) => tools.config(result));
     reply(answer);
     return promise;
   };

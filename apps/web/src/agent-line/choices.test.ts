@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import type { ModelList } from "../new-session/models";
 import type { Model } from "../sessions/data";
-import { chosenModel, levelItems, modelItems } from "./choices";
+import { chosenModel, levelItems, modelItems, modelProviders } from "./choices";
 
 const model = (id: string, fields: Partial<Model> = {}): Model => ({
   id,
@@ -37,9 +37,34 @@ test("a current model the list does not hold is shown by its id, and cannot be c
   expect(labels(items)).toEqual(["retired", "A"]);
 });
 
-test("levels have a Default step only when the default level is not known", () => {
-  expect(labels(levelItems(model("a"), null))).toEqual(["Default", "Low", "High"]);
-  expect(labels(levelItems(model("a", { defaultLevel: "high" }), null))).toEqual(["Low", "High"]);
+test("the default model is marked, before its description", () => {
+  const items = modelItems(
+    list(model("a", { isDefault: true }), model("b", { isDefault: true, description: "Fast" })),
+    null,
+  );
+  expect(items.map((item) => item.detail)).toEqual(["Default", "Default · Fast"]);
+});
+
+test("levels are the model's own, with the default one marked when it is known", () => {
+  expect(levelItems(model("a"), null)).toEqual([
+    { value: "low", label: "Low" },
+    { value: "high", label: "High" },
+  ]);
+  expect(levelItems(model("a", { defaultLevel: "high" }), null)).toEqual([
+    { value: "low", label: "Low" },
+    { value: "high", label: "High", detail: "Default" },
+  ]);
+});
+
+test("providers are read only from an agent that lists models of several", () => {
+  const from = (id: string, provider: string) =>
+    model(id, { description: `Provider: ${provider}\nFast` });
+  expect([...modelProviders(list(from("a", "One"), from("b", "Two"), model("c")))]).toEqual([
+    ["a", "One"],
+    ["b", "Two"],
+  ]);
+  expect(modelProviders(list(from("a", "One"), from("b", "One"))).size).toBe(0);
+  expect(modelProviders(list(model("a", { description: "Fast\nProvider: One" }))).size).toBe(0);
 });
 
 test("only Claude Code's id for its own default counts as no choice", () => {

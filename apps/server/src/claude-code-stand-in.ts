@@ -26,6 +26,7 @@ const staticBehaviours = [
   "mcp-omitted",
   "mcp-missing",
   "mcp-needs-auth",
+  "states-settings",
   "mute",
 ];
 const staticBehaviourSet = new Set(staticBehaviours);
@@ -104,6 +105,8 @@ const [
     refusedModelText,
     standInCommands,
     standInModels,
+    savedEfforts,
+    savedModel,
     interruptedResult,
     lingerScripts,
     modeErrorText,
@@ -180,6 +183,7 @@ let currentModel = argumentValue("--model") ?? "default";
 let fastMode = argumentValue("--settings")?.includes('"fastMode":true') ?? false;
 let ultracode = argumentValue("--settings")?.includes('"ultracode":true') ?? false;
 let currentEffort = argumentValue("--effort");
+let effortChanged = false;
 let contextTokens = contextTokensBeforeCompaction;
 
 appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process.cwd()}\n`);
@@ -662,10 +666,12 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     answer(requestId, {});
   } else if (request.subtype === "apply_flag_settings") {
     const settings = (request.settings ?? {}) as {
+      model?: string;
       effortLevel?: unknown;
       ultracode?: boolean;
       fastMode?: boolean;
     };
+    if (settings.model !== undefined) currentModel = settings.model;
     if (settings.fastMode !== undefined) fastMode = settings.fastMode;
     if (settings.ultracode !== undefined) ultracode = settings.ultracode;
     const level = settings.effortLevel;
@@ -674,8 +680,17 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     }
     if ("effortLevel" in settings) {
       currentEffort = typeof settings.effortLevel === "string" ? settings.effortLevel : undefined;
+      effortChanged = true;
     }
     answer(requestId, {});
+  } else if (request.subtype === "get_settings" && flags.includes("states-settings")) {
+    const value = currentModel === "default" ? savedModel : currentModel;
+    const model = standInModels.find((row) => row.value === value)?.resolvedModel ?? value;
+    const unset = effortChanged ? undefined : savedEfforts[model]?.effortLevel;
+    answer(requestId, {
+      applied: { model, effort: currentEffort ?? unset ?? "high" },
+      effective: { modelSettings: savedEfforts },
+    });
   } else if (request.subtype === "get_usage") {
     if (!isolated || namesConversation || server || request.skip_behaviors !== true || running)
       return fail(requestId, "Unexpected usage options");

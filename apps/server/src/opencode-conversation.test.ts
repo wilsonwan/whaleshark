@@ -13,7 +13,7 @@ import type { AdapterAttachment, AgentAdapter } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxEventBytes } from "./opencode-http.ts";
 import { openCodeInput, openCodeCommands, commandFor } from "./opencode-input.ts";
-import { openCodeModels } from "./opencode-models.ts";
+import { describeProviders, openCodeModels } from "./opencode-models.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { folder, useSessionServers } from "./test-session-server.ts";
 
@@ -66,6 +66,30 @@ test("valid model pairs and listed defaults keep the provider, model and variant
   expect(
     openCodeModels([model], { ...model, variant: "absent" }, [])[0].model.defaultThinkingLevel,
   ).toBeNull();
+});
+
+test("a model's level stays unknown until a variant is set or the model has the one OpenCode runs unset", () => {
+  const level = (variants: string[]) =>
+    openCodeModels([{ ...model, variants: variants.map((id) => ({ id })) }], null, [])[0].model
+      .defaultThinkingLevel;
+  expect(level(["low", "high"])).toBeNull();
+  expect(level(["default", "high"])).toBe("default");
+});
+
+test("models of the same name are told apart by their provider's name, or its id", () => {
+  const rows = ["one", "two", "three"].map((providerID) => ({
+    ...model,
+    providerID,
+    description: "Fast",
+  }));
+  const models = openCodeModels(rows, null, []).map((row) => row.model);
+  const providers = { data: [{ id: "one", name: "First" }, { id: "two", name: "Second" }, null] };
+  expect(describeProviders(models, providers).map((row) => row.description)).toEqual([
+    "Provider: First\nFast",
+    "Provider: Second\nFast",
+    "Provider: three\nFast",
+  ]);
+  expect(describeProviders(models, undefined)[0].description).toBe("Provider: one\nFast");
 });
 
 test("maximum model and command lists fit a frame and cut each label by code point", () => {

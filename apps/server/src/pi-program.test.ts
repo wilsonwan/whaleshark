@@ -228,6 +228,20 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
   }
 }, 12000);
 
+test("each listed model has the level Pi starts it with, its own or the usual one within its range", async () => {
+  const pi = piAdapter(() => piStandIn(undefined, 0, "levels"));
+  const models = await pi.listModels({
+    env: { HOME: home },
+    signal: new AbortController().signal,
+  });
+  expect(models.map((model) => [model.id, model.default, model.defaultThinkingLevel])).toEqual([
+    ["example/vision", true, "high"],
+    ["other/reason/v2", false, "low"],
+    ["example/plain", false, "off"],
+    ["other/lofty", false, "high"],
+  ]);
+});
+
 test("aborting a listing removes the working folder and ends the child", async () => {
   const controller = new AbortController();
   const pi = piAdapter(() => piStandIn("hang-listing"));

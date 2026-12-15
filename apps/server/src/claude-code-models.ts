@@ -10,6 +10,7 @@ import {
   maxThinkingLevels,
   thinkingLevelIdSchema,
 } from "@whaleshark/protocol";
+import { z } from "zod";
 import type { ReportedModel } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -33,17 +34,28 @@ export function withoutControlCharacters(text: string): string {
   return text.replace(/\p{Cc}/gu, " ");
 }
 
-export function claudeCodeModels(list: readonly ModelInfo[]): ReportedModel[] {
+export interface InEffect {
+  /** The model that runs when none is chosen, which can be one the person saved. */
+  model?: string;
+  /** By the model's value, the level that runs when none is chosen. */
+  levels: ReadonlyMap<string, string>;
+}
+
+export function claudeCodeModels(list: readonly ModelInfo[], inEffect?: InEffect): ReportedModel[] {
   const pointer = list.find((info) => info.value === defaultModelValue);
   const models = list.filter((info) => info !== pointer).slice(0, maxModels);
-  const preferred = pointer && pointedModel(pointer, models);
-  return models.map((info) => claudeCodeModel(info, info === preferred));
+  const preferred = resolvedTo(inEffect?.model ?? pointer?.resolvedModel, models);
+  return models.map((info) =>
+    claudeCodeModel(info, info === preferred, inEffect?.levels.get(info.value)),
+  );
 }
 
 const contextSuffix = /\[[^[\]]*\]$/;
 
-function pointedModel(pointer: ModelInfo, models: readonly ModelInfo[]): ModelInfo | undefined {
-  const target = pointer.resolvedModel;
+function resolvedTo(
+  target: string | undefined,
+  models: readonly ModelInfo[],
+): ModelInfo | undefined {
   if (!target) return;
   const exact = models.find((info) => info.resolvedModel === target || info.value === target);
   if (exact) return exact;
@@ -54,7 +66,12 @@ function pointedModel(pointer: ModelInfo, models: readonly ModelInfo[]): ModelIn
   return alike.length === 1 ? alike[0] : undefined;
 }
 
-export function claudeCodeModel(info: ModelInfo, isDefault: boolean): ReportedModel {
+export function claudeCodeModel(
+  info: ModelInfo,
+  isDefault: boolean,
+  level?: string,
+): ReportedModel {
+  const levels = thinkingLevels(info.supportedEffortLevels ?? []);
   return {
     id: info.value,
     name: cutString(withoutControlCharacters(info.displayName), maxModelNameLength),
@@ -63,8 +80,8 @@ export function claudeCodeModel(info: ModelInfo, isDefault: boolean): ReportedMo
       : null,
     default: isDefault,
     ...(info.supportsFastMode && { fast: true }),
-    thinkingLevels: thinkingLevels(info.supportedEffortLevels ?? []),
-    defaultThinkingLevel: null,
+    thinkingLevels: levels,
+    defaultThinkingLevel: levels.find(({ id }) => id === level)?.id ?? null,
   };
 }
 
@@ -78,6 +95,64 @@ function thinkingLevels(levels: readonly string[]): { id: string; name: string }
     id,
     name: thinkingLevelNames[id] ?? cutString(id, maxThinkingLevelNameLength),
   }));
+}
+
+const settingsSchema = z.object({
+  applied: z.object({ model: z.string(), effort: z.string().nullish().catch(null) }),
+  effective: z
+    .object({
+      modelSettings: z.record(
+        z.string(),
+        z.object({ effortLevel: z.string().optional() }).catch({}),
+      ),
+    })
+    .catch({ modelSettings: {} }),
+});
+
+/**
+ * What Claude Code would use for the next message. The installed Agent SDK has this request and
+ * leaves it out of its types. Undefined when Claude Code does not answer it in a known shape.
+ */
+async function readSettings(session: Query) {
+  const { getSettings } = session as Query & { getSettings?: () => Promise<unknown> };
+  if (!getSettings) return;
+  try {
+    return settingsSchema.safeParse(await getSettings.call(session)).data;
+  } catch {
+    return;
+  }
+}
+
+/** The level the person saved in Claude Code for the session's current model. */
+export async function savedEffort(session: Query): Promise<string | undefined> {
+  const settings = await readSettings(session);
+  if (!settings) return;
+  const { modelSettings } = settings.effective;
+  return modelSettings[settings.applied.model.replace(contextSuffix, "")]?.effortLevel;
+}
+
+/**
+ * Asks what runs for each model. `setModel` would send a request to Anthropic to check the id, and
+ * the flag settings do not.
+ */
+async function readInEffect(
+  listing: Query,
+  list: readonly ModelInfo[],
+): Promise<InEffect | undefined> {
+  const start = await readSettings(listing);
+  if (!start) return;
+  const levels = new Map<string, string>();
+  for (const { value, supportedEffortLevels } of list.slice(0, maxModels + 1)) {
+    if (value === defaultModelValue || !supportedEffortLevels?.length) continue;
+    try {
+      await listing.applyFlagSettings({ model: value });
+    } catch {
+      continue;
+    }
+    const effort = (await readSettings(listing))?.applied.effort;
+    if (effort) levels.set(value, effort);
+  }
+  return { model: start.applied.model, levels };
 }
 
 export interface ListingOptions {
@@ -95,9 +170,10 @@ export interface ListingOptions {
  * before it settles.
  */
 export async function listClaudeCodeModels(options: ListingOptions): Promise<ReportedModel[]> {
-  return isolatedQuery(options, "models", async (listing) =>
-    claudeCodeModels(await listing.supportedModels()),
-  );
+  return isolatedQuery(options, "models", async (listing) => {
+    const list = await listing.supportedModels();
+    return claudeCodeModels(list, await readInEffect(listing, list));
+  });
 }
 
 export async function isolatedQuery<T>(

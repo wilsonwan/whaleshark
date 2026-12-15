@@ -5,6 +5,10 @@ import type { SelectItem } from "../ui/Select";
 
 export const defaultChoice = "";
 
+/** Beside the model or the level that runs when the person has picked none. */
+export const defaultMark = "Default";
+export const unsetLevel = "Not set";
+
 export const nameLimit = 80;
 export const descriptionLimit = 300;
 
@@ -44,19 +48,41 @@ export function modelItems(list: ModelList, current: string | null): SelectItem<
     ...models.map((model) => ({
       value: model.id,
       label: named(model.name),
-      detail: model.description ? cut(model.description, descriptionLimit) : undefined,
+      detail:
+        [
+          ...(model.isDefault ? [defaultMark] : []),
+          ...(model.description ? [cut(model.description, descriptionLimit)] : []),
+        ].join(" · ") || undefined,
     })),
   ];
 }
 
-/** The model's levels, after one row for its default when the default level is not known. */
+const providerLine = /^Provider: (.+)$/m;
+
+/**
+ * Each model's provider, from the first line of its description, for an agent that lists models
+ * from more than one. Empty for any other agent.
+ */
+export function modelProviders(list: ModelList): ReadonlyMap<string, string> {
+  const providers = new Map<string, string>();
+  for (const { id, description } of list.status === "listed" ? list.models : []) {
+    const name = providerLine.exec(description?.split("\n", 1)[0] ?? "")?.[1];
+    if (name) providers.set(id, cut(name, nameLimit));
+  }
+  return new Set(providers.values()).size > 1 ? providers : new Map();
+}
+
+/** The levels the model offers, with the one that runs when none is chosen marked. */
 export function levelItems(model: Model, current: string | null): SelectItem<string>[] {
   return [
-    ...(model.defaultLevel ? [] : [{ value: defaultChoice, label: "Default" }]),
     ...(current === null || model.levels.some((level) => level.id === current)
       ? []
       : [{ value: current, label: named(current), disabled: true }]),
-    ...model.levels.map((level) => ({ value: level.id, label: named(level.name) })),
+    ...model.levels.map((level) => ({
+      value: level.id,
+      label: named(level.name),
+      ...(level.id === model.defaultLevel && { detail: defaultMark }),
+    })),
   ];
 }
 

@@ -681,7 +681,7 @@ function request(id: unknown, method: string, params: Fields): void {
   else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
   else if (method === "model/list") listModels(id, params);
   else if (method === "config/read") {
-    if (params.cwd !== process.cwd() || params.includeLayers !== true)
+    if ((params.cwd ?? process.cwd()) !== process.cwd() || params.includeLayers !== true)
       return void fail(id, invalidRequest, "Wrong folder");
     const name = startMode === "mcp-clash" ? "WhaleShark" : "notes";
     const config = {

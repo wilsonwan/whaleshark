@@ -101,6 +101,36 @@ export function readModel(value: unknown): CodexModel | undefined {
   });
 }
 
+/** Codex's own resolved configuration, or undefined when Codex does not give it. */
+export async function readConfig(rpc: CodexRpc, cwd?: string): Promise<Fields | undefined> {
+  const answer = await rpc
+    .request(
+      "config/read",
+      { ...(cwd !== undefined && { cwd }), includeLayers: true },
+      requestTimeoutMs,
+    )
+    .catch(() => undefined);
+  return isFields(answer) ? answer : undefined;
+}
+
+/** With the model and the level the person set in Codex's configuration as the defaults. */
+export function configuredModels(models: readonly CodexModel[], answer?: Fields): CodexModel[] {
+  const config = isFields(answer?.config) ? answer.config : {};
+  const { model, model_reasoning_effort: effort } = config;
+  return models.map((entry) => {
+    const level = entry.listed.thinkingLevels.find(({ id }) => id === effort)?.id;
+    return {
+      ...entry,
+      ...(level && { effort: level }),
+      listed: {
+        ...entry.listed,
+        ...(typeof model === "string" && { default: entry.listed.id === model }),
+        ...(level && { defaultThinkingLevel: level }),
+      },
+    };
+  });
+}
+
 export async function readModels(
   request: (params: Fields) => Promise<unknown>,
 ): Promise<CodexModel[]> {
@@ -136,7 +166,7 @@ export async function listCodexModels(
     const models = await readModels((params) =>
       rpc.request("model/list", params, requestTimeoutMs),
     );
-    return models.map((model) => model.listed);
+    return configuredModels(models, await readConfig(rpc)).map((model) => model.listed);
   });
 }
 

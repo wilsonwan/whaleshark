@@ -57,7 +57,11 @@ test("the starting model uses Pi's levels, others use their own definitions", ()
     ["off"],
     ["off", "minimal", "low", "medium", "high"],
   ]);
-  expect(models.slice(1).every((m) => !m.default && m.defaultThinkingLevel === null)).toBe(true);
+  expect(models.slice(1).map((m) => [m.default, m.defaultThinkingLevel])).toEqual([
+    [false, null],
+    [false, "off"],
+    [false, null],
+  ]);
   expect(piModels([model], state, ["low"])[0]?.defaultThinkingLevel).toBeNull();
 });
 

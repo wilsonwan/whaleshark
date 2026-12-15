@@ -177,6 +177,7 @@ if (args[0] === "--version") {
       const data = ["model-1","model-2"].map(model=>({model,isDefault:model==="model-1",defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"},{reasoningEffort:"high"}]}));
       send({id,result:{data,nextCursor:null}});
     }
+    else if (method === "config/read") send({id,result:{config:JSON.parse(env.FAKE_CONFIG ?? "{}")}});
     else if(method==="thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
     else if (method === "skills/list") {
       if (env.FAKE_REFRESH) {
@@ -657,8 +658,9 @@ describe("open", () => {
         },
         { method: "initialized" },
         { id: 2, method: "model/list", params: { limit: 100 } },
+        { id: 3, method: "config/read", params: { cwd: project, includeLayers: true } },
         {
-          id: 3,
+          id: 4,
           method: "thread/start",
           params: {
             approvalPolicy: "never",
@@ -668,12 +670,12 @@ describe("open", () => {
           },
         },
         {
-          id: 4,
+          id: 5,
           method: "skills/list",
           params: { cwds: [project] },
         },
         {
-          id: 5,
+          id: 6,
           method: "turn/start",
           params: {
             threadId: "thread-1",
@@ -687,6 +689,22 @@ describe("open", () => {
           },
         },
       ]);
+    });
+
+    test("a turn with nothing chosen runs at the level the person set in Codex's configuration", async () => {
+      const h = harness();
+      const { session, events } = await open(h, {
+        FAKE_CONFIG: JSON.stringify({ model_reasoning_effort: "high" }),
+      });
+      await session.startTurn("hello there", []);
+      await vi.waitFor(
+        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
+        wait,
+      );
+      expect(h.received().at(-1)).toMatchObject({
+        method: "turn/start",
+        params: { model: "model-1", effort: "high" },
+      });
     });
 
     test("a second turn reuses the thread and the process", async () => {
@@ -708,6 +726,7 @@ describe("open", () => {
         "initialize",
         "initialized",
         "model/list",
+        "config/read",
         "thread/start",
         "skills/list",
         "turn/start",
@@ -747,8 +766,8 @@ describe("open", () => {
         () => expect(events.map((event) => event.type)).toContain("turn-ended"),
         wait,
       );
-      expect(h.received()[3]).toEqual({
-        id: 3,
+      expect(h.received()[4]).toEqual({
+        id: 4,
         method: "thread/start",
         params: {
           approvalPolicy: "never",
@@ -758,13 +777,13 @@ describe("open", () => {
           ephemeral: true,
         },
       });
-      expect(h.received()[4]).toEqual({
-        id: 4,
+      expect(h.received()[5]).toEqual({
+        id: 5,
         method: "thread/unsubscribe",
         params: { threadId: "temporary" },
       });
-      expect(h.received()[5]).toEqual({
-        id: 5,
+      expect(h.received()[6]).toEqual({
+        id: 6,
         method: "thread/resume",
         params: {
           threadId: "old-thread",
@@ -792,6 +811,7 @@ describe("open", () => {
         "initialize",
         "initialized",
         "model/list",
+        "config/read",
         "thread/start",
         "thread/unsubscribe",
         "thread/resume",
