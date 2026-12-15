@@ -678,7 +678,11 @@ function serverHandlers(
         agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
       };
     },
-    "usage.spendReset": (params) => limits.spend(params.agent, params.accountKey),
+    "usage.spendReset": async (params) =>
+      planForClient(
+        await limits.spend(params.agent, params.accountKey, params.handle),
+        params.handle !== undefined,
+      ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update("person", params);

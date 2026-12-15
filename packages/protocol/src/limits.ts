@@ -27,6 +27,9 @@ export const limitWindowSchema = z.object({
 });
 export type LimitWindow = z.output<typeof limitWindowSchema>;
 
+/** An opaque name the server gives one reset credit, valid for the sign-in it was read under. */
+export const resetHandleSchema = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/u);
+
 export const limitsSchema = z.object({
   account: z
     .object({ key: z.string().regex(/^[a-f0-9]{64}$/u), label: boundedText(254).optional() })
@@ -37,6 +40,7 @@ export const limitsSchema = z.object({
         kind: z.enum(["full", "session", "weekly", "fable"]),
         expiresAt: safeCount().nullable(),
         count: safeCount().min(1).max(1000),
+        handle: resetHandleSchema.optional(),
       }),
     )
     .max(64)
@@ -67,4 +71,5 @@ export const usageLimitsResultSchema = z.object({
 export const usageSpendResetParamsSchema = z.object({
   agent: agentIdSchema,
   accountKey: limitsSchema.shape.account.unwrap().shape.key.optional(),
+  handle: resetHandleSchema.optional(),
 });

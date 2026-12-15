@@ -518,3 +518,29 @@ test("a reset confirmation for a previous account cannot spend the new account's
   );
   expect(attempts).toBe(0);
 });
+
+test("a spend by handle needs that handle in the current reading and passes it to the adapter", async () => {
+  const handle = "h".repeat(32);
+  const spent: (string | undefined)[] = [];
+  const credit = { kind: "weekly" as const, count: 1, expiresAt: null, handle };
+  const account = { key: "a".repeat(64) };
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    async spendReset(_options, _accountKey, chosen) {
+      spent.push(chosen);
+    },
+    async readLimits() {
+      return { ...limits, banked: null, account, credits: [credit] };
+    },
+  });
+  await cache.list();
+  await expect(cache.spend("fake", account.key, "x".repeat(32))).rejects.toMatchObject({
+    code: "failed",
+    message: "The account or reset balance changed. Refresh usage.",
+  });
+  await expect(cache.spend("fake", "b".repeat(64), handle)).rejects.toMatchObject({
+    code: "failed",
+  });
+  expect(await cache.spend("fake", account.key, handle)).toMatchObject({ state: "ok" });
+  expect(spent).toEqual([handle]);
+});

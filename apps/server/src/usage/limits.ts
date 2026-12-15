@@ -242,7 +242,7 @@ export class PlanLimits {
     }
   }
 
-  async spend(agent: string, accountKey?: string) {
+  async spend(agent: string, accountKey?: string, handle?: string) {
     const adapter = this.#agents.find((candidate) => candidate.id === agent);
     const reading = this.#readings.get(agent);
     const log = (outcome: string) =>
@@ -255,18 +255,17 @@ export class PlanLimits {
         throw new MethodError(errorCode.unsupported, "This agent cannot spend a banked reset");
       if (reading.spending)
         throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
+      const limits = reading.value.state === "ok" ? reading.value.limits : null;
       if (
-        accountKey &&
-        (reading.value.state !== "ok" ||
-          reading.value.limits?.account?.key !== accountKey ||
-          !reading.value.limits.banked)
+        (handle && !limits?.credits?.some((credit) => credit.handle === handle)) ||
+        (accountKey && (limits?.account?.key !== accountKey || (!handle && !limits.banked)))
       )
         throw new MethodError(
           errorCode.failed,
           "The account or reset balance changed. Refresh usage.",
         );
       reading.spending = claimed = true;
-      await this.#run(adapter, (options) => adapter.spendReset!(options, accountKey));
+      await this.#run(adapter, (options) => adapter.spendReset!(options, accountKey, handle));
       log("spent");
       await reading.pending;
       await this.#request(adapter);

@@ -1,4 +1,4 @@
-import { claudeResets, readClaudeLimits } from "./claude-code-limits.ts";
+import { readClaudeLimits } from "./claude-code-limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -258,50 +258,4 @@ describe("listClaudeCodeModels", () => {
     expect(pids).toEqual([]);
     expect(readdirSync(root)).toEqual(["home"]);
   });
-});
-
-test("Claude reset counts exclude paused and expired grants and preserve unknown balances", () => {
-  const grant = { usable_now: true, resets_left: 2 };
-  const count = (grants: unknown[]) =>
-    claudeResets({ cedar_ember: { grants } }, Date.parse("2026-12-15T00:00:00Z")).banked;
-  expect(claudeResets({ cedar_ember: null }, 0).banked).toBeNull();
-  expect(count([])).toBe(0);
-  expect(
-    count([
-      grant,
-      { ...grant, resets_left: 1 },
-      { ...grant, paused: true },
-      { ...grant, usable_now: false },
-      { ...grant, ends_at: "2026-12-14T00:00:00Z" },
-    ]),
-  ).toBe(3);
-});
-
-test("Claude exposes usable reset types and expiries independently of redemption order", () => {
-  const grant = { id: "a", type: "weekly", usable_now: true, resets_left: 2 };
-  const grants = [
-    grant,
-    { ...grant, id: "b", gives_back_weekly: true, ends_at: "2027-01-01T00:00:00Z" },
-  ];
-  const read = (id: string) =>
-    claudeResets({ cedar_ember: { eligible: true, grants, next_grant_id: id } }, 0);
-  expect(read("a")).toEqual({
-    banked: 4,
-    credits: [
-      { kind: "weekly", count: 2, expiresAt: null },
-      { kind: "fable", count: 2, expiresAt: Date.UTC(2027, 0, 1) },
-    ],
-  });
-  expect(read("c")).toEqual(read("a"));
-});
-
-test("Claude reports the scope of untyped reset grants from the windows they clear", () => {
-  const grants = [["five_hour"], ["seven_day_opus"], ["five_hour", "seven_day"]].map((clears) => ({
-    clears,
-    usable_now: true,
-    resets_left: 1,
-  }));
-  const reading = claudeResets({ cedar_ember: { grants } }, 0);
-  expect(reading.credits?.map((c) => c.kind)).toEqual(["session", "weekly", "full"]);
-  expect(claudeResets({ cedar_ember: { eligible: false, grants } }, 0)).toEqual({ banked: null });
 });

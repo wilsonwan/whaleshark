@@ -162,12 +162,16 @@ function Panel({
           <AccountPlans
             plans={plans}
             now={now}
-            onSpend={async (plan) => {
+            onSpend={async (plan, handle) => {
               const machine = machines.find((m) => m.id === plan.reading.machine);
               const accountKey = plan.limits.account?.key;
               if (!machine || !plan.current || !plan.reading.entry.spendReset || !accountKey)
                 throw new Error("Refresh usage to verify this account.");
-              const result = await machine.source.spendReset({ agent: plan.agent, accountKey });
+              const result = await machine.source.spendReset({
+                agent: plan.agent,
+                accountKey,
+                ...(handle && { handle }),
+              });
               refreshAfterReset((n) => n + 1);
               if (!result.ok) throw new Error(result.failure.message);
               return result.value.state === "ok"

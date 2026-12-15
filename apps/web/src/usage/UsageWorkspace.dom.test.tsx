@@ -185,3 +185,51 @@ test("Claude shows reported credit types and filters expired grants across refre
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(spend).not.toHaveBeenCalled();
 });
+
+test("Claude offers one confirmed reset per kind and spends the chosen kind's handle", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const key = "c".repeat(64);
+  const later = Date.now() + 3 * 86400000;
+  const entry = {
+    agent: "claudecode",
+    state: "ok" as const,
+    readAt: Date.now(),
+    message: null,
+    spendReset: true,
+    limits: {
+      plan: "Ultra",
+      account: { key },
+      banked: null,
+      credits: [
+        { kind: "weekly" as const, count: 1, expiresAt: later, handle: "w".repeat(32) },
+        { kind: "fable" as const, count: 1, expiresAt: later, handle: "f".repeat(32) },
+        { kind: "fable" as const, count: 1, expiresAt: later - 60000, handle: "e".repeat(32) },
+      ],
+      windows: [],
+    },
+  };
+  const spend = vi.spyOn(source, "spendReset").mockResolvedValue(ok(entry));
+  const mock = vi.spyOn(source, "usageLimits").mockResolvedValue(ok({ agents: [entry] }));
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  await click("Usage");
+  expect(await screen.findAllByText("2 Fable resets")).toHaveLength(2);
+  expect(screen.getAllByText(/Expires in/)).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+  await click("Reset with a Fable reset");
+  expect(await screen.findByText(/Use one Claude Code Fable reset/)).toBeTruthy();
+  await click("Cancel");
+  expect(spend).not.toHaveBeenCalled();
+  await click("Reset with a Fable reset");
+  await click("Confirm reset");
+  await waitFor(() =>
+    expect(spend).toHaveBeenCalledWith({
+      agent: "claudecode",
+      accountKey: key,
+      handle: "e".repeat(32),
+    }),
+  );
+  expect(spend).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Reset used.")).toBeTruthy();
+  await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(1));
+});

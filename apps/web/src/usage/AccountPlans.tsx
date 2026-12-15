@@ -21,13 +21,17 @@ type Credit = NonNullable<Plan["limits"]["credits"]>[number];
 const names = { session: "5h", weekly: "Weekly", fable: "Fable", full: "Full" };
 function credits({ limits, agent }: Plan, now: number) {
   const groups = new Map<Credit["kind"], Map<number | null, number>>();
+  const handles = new Map<Credit["kind"], { handle: string; expiresAt: number | null }>();
   const grants =
     limits.credits ??
     (agent !== "claudecode" && limits.banked
       ? [{ kind: "full" as const, expiresAt: null, count: limits.banked }]
       : []);
-  for (const { kind, expiresAt, count } of grants) {
+  for (const { kind, expiresAt, count, handle } of grants) {
     if (expiresAt !== null && expiresAt <= now) continue;
+    const first = handles.get(kind);
+    if (handle && (!first || (expiresAt ?? Infinity) < (first.expiresAt ?? Infinity)))
+      handles.set(kind, { handle, expiresAt });
     const batches = groups.get(kind) ?? new Map<number | null, number>();
     batches.set(expiresAt, (batches.get(expiresAt) ?? 0) + count);
     groups.set(kind, batches);
@@ -37,8 +41,12 @@ function credits({ limits, agent }: Plan, now: number) {
     if (!group) return [];
     const batches = [...group].sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity));
     const count = batches.reduce((n, [, amount]) => n + amount, 0);
-    return [{ kind, count, batches }];
+    return [{ kind, count, batches, handle: handles.get(kind)?.handle }];
   });
+}
+function creditName(kind: Credit["kind"], capital = false) {
+  const name = kind === "full" ? "full" : kind === "weekly" ? "weekly" : names[kind];
+  return capital ? name[0]!.toUpperCase() + name.slice(1) : name;
 }
 function creditLabel(kind: Credit["kind"], count: number) {
   return (
@@ -49,16 +57,20 @@ function creditLabel(kind: Credit["kind"], count: number) {
     (count === 1 ? "" : "s")
   );
 }
-type Spend = (plan: Plan) => Promise<string>;
+type Spend = (plan: Plan, handle?: string) => Promise<string>;
 function ResetAction({
   plan,
   title,
+  label = "Reset",
+  kind = "",
   children,
   onSpend,
   blocked,
 }: {
   plan: Plan;
   title: string;
+  label?: string;
+  kind?: string;
   children: React.ReactNode;
   onSpend: (plan: Plan) => Promise<void>;
   blocked?: boolean;
@@ -69,7 +81,7 @@ function ResetAction({
   return (
     <Dialog
       trigger={
-        <button className="usage-action" disabled={!plan.current || blocked}>
+        <button className="usage-action" aria-label={label} disabled={!plan.current || blocked}>
           Reset
         </button>
       }
@@ -77,7 +89,9 @@ function ResetAction({
       description={
         "Use one " +
         agentName(plan.agent) +
-        " reset on " +
+        " " +
+        (kind && kind + " ") +
+        "reset on " +
         plan.reading.name +
         "? This cannot be undone."
       }
@@ -114,14 +128,14 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [attempt, setAttempt] = useState<number>();
-  async function spend(target: Plan) {
+  async function spend(target: Plan, handle?: string) {
     if (locked.current) return;
     locked.current = true;
     setPending(true);
     setAttempt(target.at);
     setNotice(undefined);
     try {
-      setNotice(await onSpend(target));
+      setNotice(await onSpend(target, handle));
     } catch (error) {
       setNotice(
         (error instanceof Error ? error.message + " " : "") +
@@ -135,6 +149,8 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
   const { agent, limits } = plan;
   const account = limits.account?.label;
   const available = credits(plan, now);
+  const blocked = pending || attempt === plan.at || !limits.account;
+  const chosen = available.some((c) => c.handle);
   return (
     <article className="usage-detail">
       <div className="flex flex-wrap items-center gap-2">
@@ -188,9 +204,23 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
       {available.length > 0 && (
         <>
           <h3>Reset credits</h3>
-          {available.map(({ kind, count, batches }) => (
+          {available.map(({ kind, count, batches, handle }) => (
             <div key={kind} className="usage-entry">
               <span>{creditLabel(kind, count)}</span>
+              {plan.reading.entry.spendReset && handle && (
+                <ResetAction
+                  plan={plan}
+                  title={"Use a " + creditName(kind) + " reset?"}
+                  label={"Reset with a " + creditName(kind) + " reset"}
+                  kind={creditName(kind)}
+                  onSpend={(target) => spend(target, handle)}
+                  blocked={blocked}
+                >
+                  <div>
+                    {creditName(kind, true)} resets {count} → {count - 1}
+                  </div>
+                </ResetAction>
+              )}
               {batches.map(
                 ([expiry, n]) =>
                   usable(expiry) && (
@@ -202,13 +232,13 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
               )}
             </div>
           ))}
-          {plan.reading.entry.spendReset && (
+          {plan.reading.entry.spendReset && !chosen && (
             <div className="usage-entry">
               <ResetAction
                 plan={plan}
                 title={"Reset " + agentName(agent) + " limits?"}
                 onSpend={spend}
-                blocked={pending || attempt === plan.at || !limits.account || !limits.banked}
+                blocked={blocked || !limits.banked}
               >
                 {limits.windows
                   .filter((w) => w.percentUsed !== null)

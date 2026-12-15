@@ -27,6 +27,7 @@ import {
 } from "./claude-code.ts";
 import { maxOpenMessages } from "./claude-code-mapping.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
+import { ClaudeResets } from "./claude-code-resets.ts";
 import { StreamBatch } from "./stream-batch.ts";
 import {
   autoCompactText,
@@ -1132,6 +1133,46 @@ describe("models and effort", () => {
     await expect(
       claudeCodeAdapter({ locate: () => undefined }).listModels({ env, signal }),
     ).rejects.toThrow(notInstalledText);
+  });
+
+  test("the adapter adds the resets read with the machine's sign-in and redeems one by handle", async () => {
+    const signal = new AbortController().signal;
+    const env = { PATH: process.env.PATH ?? "", HOME: home };
+    const agents: string[] = [];
+    const answers = [
+      {
+        cedar_ember: {
+          eligible: true,
+          grants: [{ id: "g1", type: "weekly", usable_now: true, resets_left: 2 }],
+        },
+      },
+      { result: "reset" },
+    ];
+    const files: Record<string, string> = {
+      [join(home, ".claude", ".credentials.json")]: JSON.stringify({
+        claudeAiOauth: { accessToken: "t" },
+      }),
+      [join(home, ".claude.json")]: JSON.stringify({ oauthAccount: { organizationUuid: "o" } }),
+    };
+    const resets = new ClaudeResets({
+      platform: "linux",
+      readFile: async (path) => files[path] ?? Promise.reject(new Error("missing")),
+      fetch: (async (_url: string, init: RequestInit) => {
+        agents.push(new Headers(init.headers).get("user-agent") ?? "");
+        return Response.json(answers.shift());
+      }) as typeof fetch,
+    });
+    const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion), resets });
+    expect(adapter.capabilities.spendReset).toBe(true);
+    const limits = await adapter.readLimits!({ env, signal });
+    expect(limits.banked).toBeNull();
+    expect(limits.credits).toEqual([
+      { kind: "weekly", count: 2, expiresAt: null, handle: expect.any(String) },
+    ]);
+    await expect(adapter.spendReset!({ env, signal })).rejects.toThrow("Choose which");
+    await adapter.spendReset!({ env, signal }, undefined, limits.credits![0]!.handle);
+    expect(agents).toEqual(Array(2).fill(`claude-cli/${standInVersion} (external, cli)`));
+    expect(claudeCodeAdapter({ locate: () => undefined }).capabilities.spendReset).toBe(false);
   });
 });
 

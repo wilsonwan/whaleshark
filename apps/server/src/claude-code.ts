@@ -1,4 +1,5 @@
 import { ClaudeLimits, readClaudeLimits } from "./claude-code-limits.ts";
+import type { ClaudeResets } from "./claude-code-resets.ts";
 import { ownMcpServers } from "./mcp/claude-code.ts";
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -91,6 +92,8 @@ export interface ClaudeCodeOptions {
   /** Finds the program, each time a process is about to start. */
   locate: (env: AgentEnvironment) => ClaudeCodeProgram | undefined;
   clock?: SessionClock;
+  /** Reads and redeems resets with the machine's Claude Code sign-in; absent, none are reported. */
+  resets?: ClaudeResets;
 }
 
 export const claudeCodeId = "claudecode";
@@ -163,7 +166,17 @@ export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | 
  */
 export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
+  const resets = options.resets;
   let cancelsQueued = true;
+  async function installedVersion(
+    program: ClaudeCodeProgram,
+    env: AgentEnvironment,
+    signal: AbortSignal,
+  ) {
+    const cwd = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
+    const version = await readProgramVersion({ ...program, env, cwd, clock, signal });
+    return version && formatVersion(version);
+  }
   return {
     id: claudeCodeId,
     name: claudeCodeName,
@@ -183,7 +196,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       contextUsage: true,
       limits: true,
       limitStop: true,
-      spendReset: false,
+      spendReset: resets?.supported ?? false,
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
@@ -207,7 +220,22 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     async readLimits({ env, signal }) {
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
-      return readClaudeLimits({ program, env, signal, processes: noRecorder, clock });
+      const [limits, credits] = await Promise.all([
+        readClaudeLimits({ program, env, signal, processes: noRecorder, clock }),
+        resets
+          ? installedVersion(program, env, signal).then((version) =>
+              resets.read(env, signal, version),
+            )
+          : [],
+      ]);
+      return { ...limits, ...(credits.length > 0 && { credits }) };
+    },
+    async spendReset({ env, signal }, _accountKey, handle) {
+      if (!resets) throw new Error("Claude Code resets are not available on this machine.");
+      if (!handle) throw new Error("Choose which Claude Code reset to use on the Limits page.");
+      const program = options.locate(env);
+      if (!program) throw new Error(notInstalledText);
+      await resets.redeem(env, signal, handle, await installedVersion(program, env, signal));
     },
     async title(request) {
       const program = options.locate(request.env);
