@@ -11,7 +11,7 @@ import {
 export const maxStream = 0xffff_ffff;
 export const streamWindow = 64 * 1024;
 export const maxStreamData = maxStreamDataBody - 4;
-export const forwardingDisabledMessage = "Port forwarding is turned off on this machine.";
+export const forwardingDisabledMessage = "Port forwarding is turned off on this connection.";
 
 const stream = z.int().min(1).max(maxStream);
 const open = z.strictObject({

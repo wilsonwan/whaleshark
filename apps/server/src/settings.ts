@@ -168,7 +168,7 @@ function preview(changes: unknown) {
     );
   return {
     kind: "approval",
-    title: "Change machine settings?",
+    title: "Change this connection's settings?",
     reason: null,
     subject: { kind: "tool", name: "settings_update", input },
     choices: [

@@ -105,7 +105,7 @@ export const claudeCodeId = "claudecode";
 export const claudeCodeName = "Claude Code";
 
 export const notInstalledText =
-  "Claude Code is not installed on this machine. Install it, then send the message again.";
+  "Claude Code is not installed on this connection. Install it, then send the message again.";
 export const unreadableAttachmentText =
   "Whaleshark could not read an attachment of the message, so it did not send the message to Claude Code.";
 export const modelNotRestoredText =
@@ -114,7 +114,7 @@ export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
 
 export const missingMessage =
-  "Claude Code is not installed on this machine. Install it, then check again.";
+  "Claude Code is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Claude Code. Check that Claude Code runs, then check again.";
 export const signedOutMessage =
@@ -236,7 +236,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       return { ...limits, ...(credits.length > 0 && { credits }) };
     },
     async spendReset({ env, signal }, _accountKey, handle) {
-      if (!resets) throw new Error("Claude Code resets are not available on this machine.");
+      if (!resets) throw new Error("Claude Code resets are not available on this connection.");
       if (!handle) throw new Error("Choose which Claude Code reset to use on the Limits page.");
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);

@@ -133,7 +133,7 @@ export const settingsTools = [
   tool({
     name: "settings_read",
     area: "settings",
-    title: "Read machine settings",
+    title: "Read connection settings",
     description:
       "Read all accessible machine settings or select names. Each entry gives name, value and whether a change is direct or needs confirmation. Join folder chunks and concatenate price lists in zero-based part order. Pass next as offset with the same selection until next is null.",
     input: readInput,
@@ -159,7 +159,7 @@ export const settingsTools = [
   tool({
     name: "settings_update",
     area: "settings",
-    title: "Change machine settings",
+    title: "Change connection settings",
     description:
       "Change one to eight machine settings together. Use settings_read to check access first. A person decides the whole proposal if any change needs confirmation. Returns updated names. At most ten changes per session per hour.",
     input: updateInput,

@@ -82,7 +82,7 @@ test("a missing program, then 2.44, 2.45 and a newer version, each kept for a mi
   expect(await account()).toEqual({
     state: "unavailable",
     message:
-      "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
+      "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this connection.",
   });
   expect(gh.logs).toEqual(["gh version ended with forge_unavailable after 0 ms"]);
   gh.answer(success);

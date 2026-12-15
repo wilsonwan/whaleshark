@@ -498,7 +498,7 @@ describe("the limits", () => {
     const ended = world.named("dictation.ended")[0] as { reason: string; message: string };
     expect(ended.reason).toBe("too_slow");
     expect(ended.message).toBe(
-      "The model Big model is too slow for this machine. Choose a smaller model, such as Small model",
+      "The model Big model is too slow for this connection's computer. Choose a smaller model, such as Small model",
     );
   });
 
@@ -508,7 +508,7 @@ describe("the limits", () => {
     for (let chunk = 0; chunk <= 120; chunk++) world.recording.audio(chunk, silence(1000));
     await settle();
     expect(world.named("dictation.ended")[0]).toMatchObject({
-      message: "The model Small model is too slow for this machine",
+      message: "The model Small model is too slow for this connection's computer",
     });
   });
 

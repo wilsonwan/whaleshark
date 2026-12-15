@@ -948,7 +948,7 @@ const cloneStates = [
         ...endedClone,
         state: "failed",
         code: "network_failed",
-        message: "This machine could not reach example.org.",
+        message: "This connection's computer could not reach example.org.",
       },
     ],
   },
@@ -1040,7 +1040,7 @@ const agentsList = {
           name: "Codex",
           state: "missing",
           version: null,
-          message: "Codex is not installed on this machine. Install it, then try again.",
+          message: "Codex is not installed on this connection. Install it, then try again.",
         },
         {
           id: "gemini",
@@ -2526,9 +2526,9 @@ const projectRefusals = [
   refusal(
     315,
     "too_many_clones",
-    "Two clones are already running on this machine. Wait for one to finish.",
+    "Two clones are already running on this connection. Wait for one to finish.",
   ),
-  refusal(316, "network_failed", "This machine could not reach example.org."),
+  refusal(316, "network_failed", "This connection's computer could not reach example.org."),
   refusal(
     300,
     "invalid_params",
@@ -2592,7 +2592,7 @@ const sessionRefusals = [
   refusal(
     408,
     "agent_unavailable",
-    "Codex is not installed on this machine. Install it, then try again.",
+    "Codex is not installed on this connection. Install it, then try again.",
   ),
   refusal(409, "request_closed", "The request was answered, dismissed or cancelled already"),
   refusal(
@@ -2687,7 +2687,7 @@ const sessionRefusals = [
   refusal(
     1100,
     "too_many_sessions",
-    "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+    "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
   ),
   refusal(1101, "session_archived", "The session is archived, so it cannot be pinned"),
   refusal(1102, "session_archived", "The session is archived, so it cannot be snoozed"),
@@ -2712,7 +2712,7 @@ const gitRefusals = [
   refusal(
     501,
     "git_unavailable",
-    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this connection.",
   ),
   refusal(502, "not_a_repository", "The working folder is not in a Git repository."),
   refusal(503, "git_busy", "The server is running too many Git commands. Try again in a moment."),
@@ -2750,7 +2750,7 @@ const gitRefusals = [
   refusal(
     515,
     "signing_failed",
-    "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+    "Git could not sign the commit. Unlock the signing key on this connection, or sign from a terminal, then try again.",
   ),
   refusal(
     516,
@@ -2770,12 +2770,12 @@ const gitRefusals = [
   refusal(
     519,
     "authentication_failed",
-    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
   ),
   refusal(
     530,
     "authentication_failed",
-    "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it.",
+    "The SSH host key of origin is not trusted on this connection. Connect once with ssh in a terminal to check it.",
   ),
   refusal(531, "git_busy", "Another Git action is running in this folder. Try again when it ends."),
   refusal(
@@ -3052,7 +3052,7 @@ const dictationEnded = [
     },
     reason: "too_slow",
     message:
-      "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
+      "The model Cohere Transcribe 2 is too slow for this connection's computer. Choose a smaller model, such as Cohere Transcribe 2 Nano",
   },
   {
     dictation: dictationId,
@@ -3258,7 +3258,7 @@ const dictationRefusals = [
     "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
   ),
   refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
-  refusal(608, "dictation_busy", "A dictation is already running on this machine"),
+  refusal(608, "dictation_busy", "A dictation is already running on this connection"),
   refusal(
     670,
     "cloud_consent_needed",
@@ -3402,7 +3402,7 @@ const terminalRefusals = [
     "The terminal host did not answer within 10 seconds, so terminals are unavailable",
   ),
   refusal(701, "too_many_terminals", "A target holds at most 8 terminals"),
-  refusal(702, "too_many_terminals", "The machine holds at most 32 terminals"),
+  refusal(702, "too_many_terminals", "This connection holds at most 32 terminals"),
   refusal(703, "too_many_attachments", "A connection holds at most 16 open terminal transfers"),
   refusal(704, "too_many_attachments", "The server holds at most 256 open terminal transfers"),
   refusal(705, "terminal_busy", "The terminal already holds 1 MiB of input it has not taken"),
@@ -3423,7 +3423,7 @@ const attachmentRefusals = [
   refusal(
     852,
     "storage_full",
-    "Attachments would take more than 2 GiB on this machine, and none can be removed to make room",
+    "Attachments would take more than 2 GiB on this connection, and none can be removed to make room",
   ),
   refusal(853, "storage_full", "The disk is full, so the attachment could not be stored"),
   refusal(854, "invalid_params", "An image is at most 5 MiB"),
@@ -3563,12 +3563,12 @@ const forgeAccount = {
     {
       state: "signed-out",
       message:
-        "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.",
+        "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.",
     },
     {
       state: "unavailable",
       message:
-        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
+        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this connection.",
     },
   ],
 };
@@ -4258,7 +4258,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(1500 + index * 10, examples.result),
     ),
     refusal(1590, "conflict", "An MCP server already has this name."),
-    refusal(1591, "limit_reached", "The machine already has 50 MCP servers."),
+    refusal(1591, "limit_reached", "This connection already has 50 MCP servers."),
     { type: "reply", id: 0, result: {} },
     ...directorySubscribe.result.map((result, index) => ({
       type: "reply",

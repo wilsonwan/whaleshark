@@ -309,7 +309,7 @@ export class ClaudeResets {
     if (!userAgent) throw new Error("Whaleshark could not read the installed Claude Code version.");
     const signIn = await this.#signIn(env);
     if (signIn.state === "unsupported")
-      throw new Error("Claude Code resets need a claude.ai sign-in on this machine.");
+      throw new Error("Claude Code resets need a claude.ai sign-in on this connection.");
     if (signIn.state === "signed-out") throw new Error(signInAgainText);
     const target = this.#handles.get(handle);
     if (!target || target.signIn !== signIn.key) throw new Error(chooseAgainText);

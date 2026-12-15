@@ -230,7 +230,7 @@ export function applyUnit(
 
   context.out(`Wrote the unit to ${path}`);
   context.out(`Running: ${yesNo(manager.isActive())}`);
-  context.out(`Starts with the machine: ${yesNo(lingering)}`);
+  context.out(`Starts with this computer: ${yesNo(lingering)}`);
   context.out(`Log: ${logCommand}`);
   if (lingering !== true) {
     context.err(
@@ -313,12 +313,12 @@ export async function status(context: ServiceContext, dataDir: string): Promise<
     const lingering = manager.lingering();
     context.out(`Enabled: ${yesNo(enabled)}`);
     context.out(`Running: ${yesNo(manager.isActive())}`);
-    context.out(`Starts with the machine: ${startsWithMachine(enabled, lingering)}`);
+    context.out(`Starts with this computer: ${startsWithMachine(enabled, lingering)}`);
   } else {
     const unknown = `unknown, the user service manager cannot be reached (${problem})`;
     context.out(`Enabled: ${unknown}`);
     context.out(`Running: ${unknown}`);
-    context.out(`Starts with the machine: ${unknown}`);
+    context.out(`Starts with this computer: ${unknown}`);
   }
   const socketPath = socketPathFor(dataDir);
   const check = await checkServer(socketPath, 2000);

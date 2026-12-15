@@ -427,7 +427,10 @@ test("a granted fake discovers both settings tools and only a person can allow i
     next: null,
   });
   expect(sink.ended("settings_update")[0]!.outcome).toMatch(/^tool error: not_allowed:/);
-  expect(request!.details).toMatchObject({ kind: "approval", title: "Change machine settings?" });
+  expect(request!.details).toMatchObject({
+    kind: "approval",
+    title: "Change this connection's settings?",
+  });
   await client.client.call("sessions.answer", {
     session,
     request: request!.id,

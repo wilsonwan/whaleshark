@@ -64,7 +64,7 @@ describe("install", () => {
     answer("loginctl", "show-user", 0, "yes");
     expect(install(context)).toBe(0);
     expect(out).toContain("Running: yes");
-    expect(out).toContain("Starts with the machine: yes");
+    expect(out).toContain("Starts with this computer: yes");
     expect(takeCalls()).not.toContain("loginctl --no-ask-password enable-linger");
     expect(err).toEqual([]);
   });
@@ -102,7 +102,7 @@ describe("install", () => {
   test("lingering that cannot be turned on gives a warning and code 0", () => {
     answer("loginctl", "enable-linger", 1, "Access denied");
     expect(install(context)).toBe(0);
-    expect(out).toContain("Starts with the machine: no");
+    expect(out).toContain("Starts with this computer: no");
     expect(err.join("\n")).toMatch(/only at your first login and stop at your last logout/);
     expect(err.join("\n")).toContain("sudo loginctl enable-linger tester");
   });
@@ -207,7 +207,7 @@ describe("status", () => {
       'Program: checkout at "/checkout"',
       "Enabled: yes",
       "Running: yes",
-      "Starts with the machine: yes",
+      "Starts with this computer: yes",
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: yes",
       "Server version: 9.9.9",
@@ -245,7 +245,7 @@ describe("status", () => {
       "Program: none",
       "Enabled: no",
       "Running: no",
-      "Starts with the machine: no, lingering is off",
+      "Starts with this computer: no, lingering is off",
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: no",
     ]);
@@ -262,7 +262,7 @@ describe("status", () => {
   test("says when the service is not enabled although lingering is on", async () => {
     answer("loginctl", "show-user", 0, "yes");
     await status(context, dataDir());
-    expect(out).toContain("Starts with the machine: no, the service is not enabled");
+    expect(out).toContain("Starts with this computer: no, the service is not enabled");
   });
 
   test("without a user service manager the service lines say so and the socket lines work", async () => {
@@ -271,7 +271,7 @@ describe("status", () => {
     expect(await status(context, dataDir())).toBe(0);
     expect(out[2]).toMatch(/^Enabled: unknown, the user service manager cannot be reached/);
     expect(out[3]).toMatch(/^Running: unknown/);
-    expect(out[4]).toMatch(/^Starts with the machine: unknown/);
+    expect(out[4]).toMatch(/^Starts with this computer: unknown/);
     expect(out.slice(5)).toEqual([
       `Socket: ${join(dataDir(), "server.sock")}`,
       "Server answers: yes",

@@ -103,7 +103,7 @@ export class ScheduleStore {
       )
       .get(creator.kind === "agent" ? creator.session : null)!;
     if (Number(counts.total) >= 100)
-      throw new MethodError(errorCode.limitReached, "This machine already has 100 schedules");
+      throw new MethodError(errorCode.limitReached, "This connection already has 100 schedules");
     if (creator.kind === "person") return;
     if (Number(counts.agents) >= 20)
       throw new MethodError(errorCode.limitReached, "Agents have already made 20 schedules");

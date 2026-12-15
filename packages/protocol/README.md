@@ -716,7 +716,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `displayName`           | The name people see for the machine. Not set at first.    |
 | `displayIcon`           | The icon people see for the machine. Not set at first.    |
 
-- `allowPortForwardStreams` is an optional boolean for [session port forward streams](#session-port-forward-streams). It defaults to true. An invalid stored value disables forwarding. Setting it to false cancels pending and live streams on all connections at commit. A client displays “Port forwarding is turned off on this machine.” for `forwarding_disabled`.
+- `allowPortForwardStreams` is an optional boolean for [session port forward streams](#session-port-forward-streams). It defaults to true. An invalid stored value disables forwarding. Setting it to false cancels pending and live streams on all connections at commit. A client displays “Port forwarding is turned off on this connection.” for `forwarding_disabled`.
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.

@@ -489,7 +489,7 @@ export class Attachments implements SessionAttachments {
     if (freed < over) {
       throw new CopyError(
         errorCode.storageFull,
-        `Attachments would take more than ${sizeText(this.#limits.storeBytes)} on this machine, and none can be removed to make room`,
+        `Attachments would take more than ${sizeText(this.#limits.storeBytes)} on this connection, and none can be removed to make room`,
       );
     }
     this.#remove(chosen);

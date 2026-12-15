@@ -423,7 +423,7 @@ describe("the production server on a machine without Claude Code", () => {
         },
         state: "missing",
         version: null,
-        message: "OpenCode is not installed on this machine. Install it, then check again.",
+        message: "OpenCode is not installed on this connection. Install it, then check again.",
       },
       expect.objectContaining({ id: "copilot", state: "missing" }),
       expect.objectContaining({ id: "grok", state: "missing" }),

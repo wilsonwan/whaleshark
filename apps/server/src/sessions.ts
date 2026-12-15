@@ -2031,7 +2031,7 @@ export class Sessions implements ToolSessions {
     if (this.#sessions.size + this.#reserved + count > limit) {
       throw new SessionLimitError(
         errorCode.tooManySessions,
-        `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+        `This connection already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
     }
   }

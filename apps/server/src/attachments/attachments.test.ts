@@ -455,7 +455,7 @@ describe("making room", () => {
     expect(error).toMatchObject({
       code: "storage_full",
       message:
-        "Attachments would take more than 2 GiB on this machine, and none can be removed to make room",
+        "Attachments would take more than 2 GiB on this connection, and none can be removed to make room",
     });
     expect([1, 2, 3, 4].every((index) => rows.get(serial(index)) !== undefined)).toBe(true);
     expect(client.open.size).toBe(0);

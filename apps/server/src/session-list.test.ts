@@ -794,7 +794,7 @@ describe("queued messages of archived sessions", () => {
 
 describe("the cap on sessions that are not archived", () => {
   const capMessage =
-    "This machine already has 3 sessions that are not archived, its most. Archive some to make room.";
+    "This connection already has 3 sessions that are not archived, its most. Archive some to make room.";
 
   test("a start past the cap is refused, and archiving one makes room", async () => {
     const { sessions, start } = setup({ limit: 3 });
@@ -811,7 +811,7 @@ describe("the cap on sessions that are not archived", () => {
     expect(refusalOf(start)).toEqual({
       code: "too_many_sessions",
       message:
-        "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+        "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
     });
   });
 

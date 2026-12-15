@@ -386,7 +386,7 @@ test("one immutable escaped decision covers only actual changes, once, even in f
     outcome: "open",
     details: {
       kind: "approval",
-      title: "Change machine settings?",
+      title: "Change this connection's settings?",
       reason: null,
       subject: { kind: "tool", name: "settings_update", input: preview },
       choices: [
@@ -1006,7 +1006,7 @@ test("both abort listeners detach and an old withdrawal cannot cancel another pr
   const pending = caller.confirm(
     {
       kind: "approval",
-      title: "Change machine settings?",
+      title: "Change this connection's settings?",
       reason: null,
       subject: { kind: "tool", name: "settings_update", input: "[]" },
       choices: [{ id: "deny", label: "Deny", allows: false }],
