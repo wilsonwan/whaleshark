@@ -42,6 +42,18 @@ test("setup examples parse in full", () => {
       expect(spec.data.parse(data)).toEqual(data);
 });
 
+test("a setup input carries exactly one line or one of three terminal keys", () => {
+  for (const key of ["enter", "up", "down"]) {
+    const params = { run: run.id, key };
+    expect(input.parse(params)).toEqual(params);
+    expect(input.safeParse({ ...params, text: "yes" }).success).toBe(false);
+  }
+  for (const key of [undefined, null, "", "escape", "left", "Enter", "\x1b[A", 1])
+    expect(input.safeParse({ run: run.id, key }).success).toBe(false);
+  for (const text of ["\0", "\t", "\x1b[A", "\x7f", "\x9f"])
+    expect(input.safeParse({ run: run.id, text }).success).toBe(false);
+});
+
 test("one complete input line, counted in code points, and a UUID", () => {
   for (const text of ["X", "🐋".repeat(4096)])
     expect(input.safeParse({ run: run.id, text }).success).toBe(true);
@@ -112,7 +124,15 @@ test("64 fully populated agents fit a frame, old rows and documentation-only ins
   const full = "\0".repeat(1024);
   const row = { id: run.agent, name: full, version: full, message: full, state: "unknown" };
   expect(agentSchema.parse(row)).toEqual(row);
-  const setup = { install: { command, docs }, signIn: { command, docs, provider: true } };
+  const setup = {
+    install: { command, docs },
+    signIn: {
+      command,
+      docs,
+      provider: true,
+      providerMethods: { canAdd: true, apiKeyCommand: command },
+    },
+  };
   const mode = "\0".repeat(maxModeIdLength);
   const agent = {
     ...row,
@@ -155,4 +175,59 @@ test("a replacement is explicit and links exclude quotation marks and brackets",
   expect(output.safeParse({ ...event, replace: false }).success).toBe(false);
   for (const end of ['"', "'", "<", ">", "\r"])
     expect(output.safeParse({ ...event, link: "https://example.org/b" + end }).success).toBe(false);
+});
+
+test("Pi providers fit both Pi setup and new session identifiers", () => {
+  const schema = setupMethods["agents.setupProviders"].params;
+  const provider = {
+    id: "p",
+    api: "openai-completions",
+    baseUrl: link(2048),
+    models: Array.from({ length: 100 }, (_, i) => String(i).padStart(98, "a")),
+  };
+  const accepts = (change: Record<string, unknown>) =>
+    schema.safeParse({ agent: "example", action: "add", provider: { ...provider, ...change } })
+      .success;
+  expect(accepts({})).toBe(true);
+  expect(
+    accepts({ id: "a".repeat(64), models: ["x".repeat(35)], baseUrl: "http://localhost:1234" }),
+  ).toBe(true);
+  for (const change of [
+    { id: "-x" },
+    { id: "x".repeat(65) },
+    { api: "unknown" },
+    { models: [] },
+    { models: ["a", "a"] },
+    { models: ["a b"] },
+    { models: ["a\n"] },
+    { models: ["x".repeat(99)] },
+    { models: [...provider.models, "a"] },
+    { apiKey: "unused" },
+    ...[
+      "https://",
+      "ftp://x",
+      "http://user:pass@x",
+      "https://x?q",
+      "http://x#part",
+      "http://x\n",
+      link(2049),
+    ].map((baseUrl) => ({ baseUrl })),
+  ])
+    expect(accepts(change)).toBe(false);
+  const row = { id: "pi", account: true, apiKey: false, removable: false };
+  const result = setupMethods["agents.setupProviders"].result;
+  expect(result.safeParse({ providers: Array(512).fill(row) }).success).toBe(true);
+  expect(result.safeParse({ providers: Array(513).fill(row) }).success).toBe(false);
+});
+
+test("only a failed sign-in can carry the API key retry flag", () => {
+  const failed = { ...ended, state: "failed", apiKeyFailed: true };
+  expect(changed.parse({ run: failed })).toEqual({ run: failed });
+  for (const invalid of [
+    { ...run, apiKeyFailed: true },
+    { ...failed, action: "install" },
+    { ...failed, state: "succeeded" },
+    { ...failed, apiKeyFailed: "message" },
+  ])
+    expect(changed.safeParse({ run: invalid }).success).toBe(false);
 });

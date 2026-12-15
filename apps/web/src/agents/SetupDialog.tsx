@@ -1,3 +1,4 @@
+import { SetupProviders } from "./SetupProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
@@ -80,7 +81,7 @@ function RunInput({
   const canSend = !run.sending && !run.stopping && validLine(line);
   function send() {
     if (!canSend) return;
-    void setups.control(run, line);
+    void setups.control(run, { text: line });
     setLine("");
   }
   return (
@@ -96,7 +97,7 @@ function RunInput({
           Type into {name}
           <Input
             mono
-            type={hide ? "password" : "text"}
+            type={run.apiKey || hide ? "password" : "text"}
             autoComplete="off"
             spellCheck={false}
             value={line}
@@ -104,9 +105,14 @@ function RunInput({
             onPaste={checkPaste}
             onChange={(event) => setLine(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
                 event.preventDefault();
-                send();
+                if (line === "") void setups.control(run, { key: "enter" });
+                else send();
+              } else if (line === "" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                void setups.control(run, { key: event.key === "ArrowUp" ? "up" : "down" });
               }
             }}
           />
@@ -115,7 +121,11 @@ function RunInput({
           Send
         </Button>
       </div>
-      <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
+      {run.apiKey ? (
+        <p>Enter your API key when {name} prompts you. Output stays hidden after you send it.</p>
+      ) : (
+        <Switch label="Hide what I type" checked={hide} onCheckedChange={setHide} />
+      )}
     </>
   );
 }
@@ -174,6 +184,11 @@ function Progress({
                 Command: {results[summary.state]}
                 {summary.exitCode !== null && ` (exit code ${summary.exitCode})`}
               </p>
+              {summary.apiKeyFailed && (
+                <p>
+                  API key sign-in failed. Check the provider and key, then try signing in again.
+                </p>
+              )}
               {summary.check && (
                 <p>
                   {agent.name}: {states[summary.check]}
@@ -199,6 +214,8 @@ export function SetupDialog(props: Props) {
   const { selection, setups, select, machine, list, reload } = props;
   const { agent, action, run } = selection;
   const connection = useConnection();
+  const methods = action === "signIn" ? agent.setup?.signIn?.providerMethods : undefined;
+  const [apiKey, setApiKey] = useState(false);
   const [provider, setProvider] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
@@ -256,14 +273,15 @@ export function SetupDialog(props: Props) {
       if (!run.stopping) setConfirm(true);
     } else select(null);
   }
-  async function start() {
-    if (!before?.params || !current || starting || expired || reason) return;
+  async function start(added?: string) {
+    const params = added ? preview(agent, action, added)?.params : before?.params;
+    if (!params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
-    const result = await setups.start(before.params);
+    const result = await setups.start({ ...params, ...((apiKey || added) && { apiKey: true }) });
     if (!result) return select(null);
     setStarting(false);
-    setProvider("");
+    if (!methods || result.ok) setProvider("");
     if (result.ok) select({ agent: current, action, run: result.value });
     else setError(result.failure.message);
   }
@@ -316,7 +334,13 @@ export function SetupDialog(props: Props) {
               : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
           </p>
           <pre className="rounded-md border border-line bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
-            <Revealed text={before.command} />
+            <Revealed
+              text={
+                apiKey && provider
+                  ? (methods?.apiKeyCommand.replace("<provider>", () => provider) ?? before.command)
+                  : before.command
+              }
+            />
           </pre>
           {before.docs && (
             <a
@@ -328,7 +352,21 @@ export function SetupDialog(props: Props) {
               From <Revealed text={before.docs} />
             </a>
           )}
-          {before.required && (
+          {before.required && methods && (
+            <SetupProviders
+              agent={agent.id}
+              name={agent.name}
+              canAdd={methods.canAdd}
+              setups={setups}
+              disabled={starting || !!reason}
+              choose={(id, key) => {
+                setProvider(id);
+                setApiKey(key);
+              }}
+              added={(id) => void start(id)}
+            />
+          )}
+          {before.required && !methods && (
             <label className="flex flex-col gap-1">
               Provider
               <Input

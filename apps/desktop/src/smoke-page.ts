@@ -1,30 +1,30 @@
-export interface SmokeChannel {
+interface SmokeChannel {
   step: (name: string) => void;
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   projectFolder(): Promise<string>;
 }
 
-export const smokeProjectName = "smoke-project";
+const smokeProjectName = "smoke-project";
 
-export const smokeSessionName = "smoke-session";
+const smokeSessionName = "smoke-session";
 
-export const smokeAgentName = "Fake agent";
+const smokeAgentName = "Fake agent";
 
-export const smokeTitle = "smoke renamed";
+const smokeTitle = "smoke renamed";
 
-export const approvalCommand = "pnpm install";
+const approvalCommand = "pnpm install";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
 const sessionRowLabel = new RegExp(
   `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
-export const expectedCanvas = {
+const expectedCanvas = {
   light: "rgb(255, 255, 255)",
   dark: "rgb(16, 18, 22)",
 } as const;
 
-export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
+const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 
 export const sampleRowTitle = "Release checklist v0.0.1";
 
@@ -73,7 +73,7 @@ export function waitForEmptyDownloads(read: () => string[]) {
   );
 }
 
-export function shellRendered(root: ParentNode, client = false) {
+function shellRendered(root: ParentNode, client = false) {
   const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
   return (
     root.querySelector('aside[aria-label="Sidebar"]') !== null &&
@@ -87,40 +87,40 @@ export function shellRendered(root: ParentNode, client = false) {
 }
 
 /** The Connections button's state in words, or null while it is missing. */
-export function connectionText(root: ParentNode): string | null {
+function connectionText(root: ParentNode): string | null {
   const label = root
     .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Connections: "]')
     ?.getAttribute("aria-label");
   return label ? label.slice("Connections: ".length) : null;
 }
 
-export function connectedToMachine(root: ParentNode): boolean {
+function connectedToMachine(root: ParentNode): boolean {
   return /^Connected to \S/.test(connectionText(root) ?? "");
 }
 
-export function newSessionButton(root: ParentNode): HTMLButtonElement | null {
+function newSessionButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     'aside[aria-label="Sidebar"] button[aria-label="New session"]',
   );
 }
 
-export function pickerText(root: ParentNode, label: "Project" | "Agent"): string | null {
+function pickerText(root: ParentNode, label: "Project" | "Agent"): string | null {
   const picker = root.querySelector(
     `main[aria-label="Main"] [data-view="new-session"] [role="combobox"][aria-label="${label}"]`,
   );
   return picker ? (picker.textContent ?? "") : null;
 }
 
-export type View = "new-session" | "session";
+type View = "new-session" | "session";
 
-export function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
+function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(
     `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="${label}"]`,
   );
 }
 
 /** What a picker shows, or null while it is missing, busy or disabled. */
-export function viewPickerText(root: ParentNode, view: View, label: string): string | null {
+function viewPickerText(root: ParentNode, view: View, label: string): string | null {
   const picker = viewPicker(root, view, label);
   const ready =
     picker !== null &&
@@ -129,23 +129,23 @@ export function viewPickerText(root: ParentNode, view: View, label: string): str
   return ready ? (picker.textContent ?? "") : null;
 }
 
-export function modePicker(root: ParentNode, view: View): HTMLElement | null {
+function modePicker(root: ParentNode, view: View): HTMLElement | null {
   return viewPicker(root, view, "Permission mode");
 }
 
 /** What the picker shows, or null while it is missing or busy switching. */
-export function modePickerText(root: ParentNode, view: View): string | null {
+function modePickerText(root: ParentNode, view: View): string | null {
   const picker = modePicker(root, view);
   return picker && picker.getAttribute("aria-busy") !== "true" ? (picker.textContent ?? "") : null;
 }
 
 /** The option of the open list whose name starts with the label, if any. */
-export function optionNamed(root: ParentNode, label: string): HTMLElement | null {
+function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   const options = root.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]');
   return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
 }
 
-export function panelTitle(root: ParentNode): string | null {
+function panelTitle(root: ParentNode): string | null {
   for (const section of root.querySelectorAll<HTMLElement>(
     'main[aria-label="Main"] [data-view="session"] section[aria-labelledby]',
   )) {
@@ -156,14 +156,14 @@ export function panelTitle(root: ParentNode): string | null {
 }
 
 /** The button of the approvals panel with exactly this text, once its request is loaded. */
-export function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
+function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
     'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button:enabled:not([aria-disabled="true"])',
   );
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
 
-export function ranCount(root: ParentNode, command: string): number {
+function ranCount(root: ParentNode, command: string): number {
   const names = [
     ...conversationParts(root, "button[aria-label]").map((line) => line.getAttribute("aria-label")),
     ...conversationParts(root, ".sr-only").map((name) => name.textContent),
@@ -177,7 +177,7 @@ export function sessionRowCount(root: ParentNode): number {
   ).length;
 }
 
-export function smokeSessionRow(
+function smokeSessionRow(
   root: ParentNode,
   list: "Sessions" | "Archived" = "Sessions",
 ): HTMLButtonElement | null {
@@ -196,34 +196,34 @@ export function smokeSessionState(root: ParentNode): string | null {
   return smokeLabelPart(root, 2);
 }
 
-export function smokeSessionTitle(root: ParentNode): string | null {
+function smokeSessionTitle(root: ParentNode): string | null {
   return smokeLabelPart(root, 1);
 }
 
-export function smokeSessionPinned(root: ParentNode): boolean {
+function smokeSessionPinned(root: ParentNode): boolean {
   return smokeSessionRow(root)?.querySelector("[data-pinned]") != null;
 }
 
-export function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
+function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
   const buttons = root.querySelectorAll<HTMLButtonElement>('aside[aria-label="Sidebar"] button');
   return [...buttons].find((button) => button.firstElementChild?.textContent === drawer) ?? null;
 }
 
-export function drawerCount(root: ParentNode, drawer: "Snoozed" | "Archived"): string | null {
+function drawerCount(root: ParentNode, drawer: "Snoozed" | "Archived"): string | null {
   const count = drawerButton(root, drawer)?.children[1];
   return count?.tagName === "SPAN" ? count.textContent : null;
 }
 
-export function menuItem(root: ParentNode, text: string): HTMLElement | null {
+function menuItem(root: ParentNode, text: string): HTMLElement | null {
   const items = root.querySelectorAll<HTMLElement>('[role="menuitem"]');
   return [...items].find((item) => item.textContent === text) ?? null;
 }
 
-export function failureNotice(root: ParentNode): string | null {
+function failureNotice(root: ParentNode): string | null {
   return root.querySelector('aside[aria-label="Sidebar"] [data-notice]')?.textContent ?? null;
 }
 
-export function titleField(root: ParentNode): HTMLInputElement | null {
+function titleField(root: ParentNode): HTMLInputElement | null {
   return root.querySelector<HTMLInputElement>(
     'aside[aria-label="Sidebar"] input[aria-label="Session title"]',
   );
@@ -272,7 +272,7 @@ export function defaultTurnMissing(root: ParentNode): string | null {
   return null;
 }
 
-export function replyStreaming(root: ParentNode): boolean {
+function replyStreaming(root: ParentNode): boolean {
   const slow = conversationParts(root, 'article[aria-label="You"]').findLast((message) =>
     message.textContent?.includes("slow"),
   );
@@ -282,93 +282,93 @@ export function replyStreaming(root: ParentNode): boolean {
   );
 }
 
-export function stoppedShown(root: ParentNode): boolean {
+function stoppedShown(root: ParentNode): boolean {
   return conversationParts(root, 'article[aria-label="Stopped"]').length > 0;
 }
 
-export function messageField(root: ParentNode): HTMLTextAreaElement | null {
+function messageField(root: ParentNode): HTMLTextAreaElement | null {
   return root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
 }
 
-export function sendButton(root: ParentNode): HTMLButtonElement | null {
+function sendButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
 }
 
-export function stopButton(root: ParentNode): HTMLButtonElement | null {
+function stopButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
 }
 
 const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
 
-export const modelReply = "Running the model fake-large at the thinking level high.";
+const modelReply = "Running the model fake-large at the thinking level high.";
 
 /** The first row of the queue list above the composer whose text starts with the label. */
-export function queueRow(root: ParentNode, label: "Steering:" | "Follow-up:"): HTMLElement | null {
+function queueRow(root: ParentNode, label: "Steering:" | "Follow-up:"): HTMLElement | null {
   const rows = root.querySelectorAll<HTMLElement>(
     `${sessionViewSelector} ul[aria-label="Queued messages"] li`,
   );
   return [...rows].find((row) => row.textContent?.startsWith(label)) ?? null;
 }
 
-export function queueRowCount(root: ParentNode): number {
+function queueRowCount(root: ParentNode): number {
   return root.querySelectorAll(`${sessionViewSelector} ul[aria-label="Queued messages"] li`).length;
 }
 
-export function waitingLineShown(root: ParentNode): boolean {
+function waitingLineShown(root: ParentNode): boolean {
   const lines = root.querySelectorAll<HTMLElement>(`${sessionViewSelector} p`);
   return [...lines].some((line) => line.textContent?.startsWith("Queued messages wait."));
 }
 
-export function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
+function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
   return row.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 }
 
 /** How many of the user's messages in the conversation are exactly this text. */
-export function userMessageCount(root: ParentNode, text: string): number {
+function userMessageCount(root: ParentNode, text: string): number {
   return conversationParts(root, 'article[aria-label="You"]').filter(
     (message) => message.textContent === text,
   ).length;
 }
 
-export function agentReplyShown(root: ParentNode, text: string): boolean {
+function agentReplyShown(root: ParentNode, text: string): boolean {
   return conversationParts(root, 'article[aria-label="Fake agent"]').some((message) =>
     message.textContent?.includes(text),
   );
 }
 
-export function contextMeter(root: ParentNode): HTMLButtonElement | null {
+function contextMeter(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     `${sessionViewSelector} button[aria-label^="Context: "]`,
   );
 }
 
 /** The meter's whole percentage, such as "42%", or null while it says the figure is not known. */
-export function contextPercentShown(root: ParentNode): string | null {
+function contextPercentShown(root: ParentNode): string | null {
   const name = contextMeter(root)?.getAttribute("aria-label");
   return name ? (/^Context: (\d+%) used$/.exec(name)?.[1] ?? null) : null;
 }
 
-export function contextPopover(root: ParentNode): HTMLElement | null {
+function contextPopover(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>('[role="dialog"][aria-label="Context"]');
 }
 
-export function popoverButton(popover: ParentNode, name: string): HTMLButtonElement | null {
+function popoverButton(popover: ParentNode, name: string): HTMLButtonElement | null {
   const buttons = popover.querySelectorAll<HTMLButtonElement>("button");
   return [...buttons].find((button) => button.textContent === name) ?? null;
 }
 
-export function popoverPercentShown(popover: ParentNode): boolean {
+function popoverPercentShown(popover: ParentNode): boolean {
   return [...popover.querySelectorAll("p")].some((line) =>
     /^\d+% of the context used$/.test(line.textContent ?? ""),
   );
 }
 
 /** Whether the conversation holds a compaction line with exactly these words. */
-export function compactionShown(root: ParentNode, words: string): boolean {
+function compactionShown(root: ParentNode, words: string): boolean {
   return conversationParts(root, "[data-words]").some((line) => line.textContent === words);
 }
 
-export function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
+function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
   for (const dialog of root.querySelectorAll<HTMLElement>('[role="dialog"]')) {
     const label = dialog.getAttribute("aria-labelledby");
     const heading = label ? dialog.ownerDocument.getElementById(label) : null;
@@ -377,13 +377,13 @@ export function dialogTitled(root: ParentNode, title: string): HTMLElement | nul
   return null;
 }
 
-export function addProjectButton(root: ParentNode): HTMLButtonElement | null {
+function addProjectButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(
     'aside[aria-label="Sidebar"] button[aria-label="Add project"]',
   );
 }
 
-export function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
+function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
   return (
     [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Add project",
@@ -391,7 +391,7 @@ export function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
   );
 }
 
-export function projectRowShown(root: ParentNode, name: string): boolean {
+function projectRowShown(root: ParentNode, name: string): boolean {
   const page = dialogTitled(root, "Projects");
   if (!page) return false;
   for (const group of page.querySelectorAll("section[aria-labelledby]")) {
@@ -402,14 +402,14 @@ export function projectRowShown(root: ParentNode, name: string): boolean {
   return false;
 }
 
-export function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
+function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
     '[role="dialog"] nav[aria-label="Settings pages"] button',
   );
   return [...buttons].find((button) => button.textContent === title) ?? null;
 }
 
-export async function checkNotifications(step: SmokeChannel["step"]) {
+async function checkNotifications(step: SmokeChannel["step"]) {
   step("Notifications");
   settingsPageButton(document, "Notifications")!.click();
   await until(() => {
@@ -423,7 +423,7 @@ export async function checkNotifications(step: SmokeChannel["step"]) {
   }, "the Notifications page to show a choice for each kind");
 }
 
-export function dictationModels(root: ParentNode): string[] {
+function dictationModels(root: ParentNode): string[] {
   const page = dialogTitled(root, "Dictation");
   if (!page) return [];
   const radios = page.querySelectorAll('[role="radiogroup"][aria-label="Model"] [role="radio"]');
@@ -433,7 +433,7 @@ export function dictationModels(root: ParentNode): string[] {
   });
 }
 
-export function transcriptionShown(root: ParentNode): boolean {
+function transcriptionShown(root: ParentNode): boolean {
   const page = dialogTitled(root, "Dictation");
   return (
     !!page &&
@@ -443,7 +443,7 @@ export function transcriptionShown(root: ParentNode): boolean {
   );
 }
 
-export async function checkDictation() {
+async function checkDictation() {
   await until(
     () => settingsPageButton(document, "Dictation") !== null,
     "the settings window's Dictation page button",
@@ -485,30 +485,30 @@ async function checkWordList() {
   );
 }
 
-export function chosenMachine(root: ParentNode): string | null {
+function chosenMachine(root: ParentNode): string | null {
   const label = root
     .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Machine: "]')
     ?.getAttribute("aria-label");
   return label ? label.slice("Machine: ".length) : null;
 }
 
-export function listedMachines(root: ParentNode): string[] {
+function listedMachines(root: ParentNode): string[] {
   const items = root.querySelectorAll('[role="menu"] [role="menuitem"][aria-label^="Machine: "]');
   return [...items].map((item) => item.getAttribute("aria-label")!.slice("Machine: ".length));
 }
 
-export function machineItem(root: ParentNode, name: string): HTMLElement | null {
+function machineItem(root: ParentNode, name: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(
     `[role="menu"] [role="menuitem"][aria-label^="Machine: ${name}, "]`,
   );
 }
 
-export function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
+function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>("button");
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
 
-export function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null {
+function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null {
   const fields = root.querySelectorAll<HTMLInputElement>("input");
   return (
     [...fields].find((field) =>
@@ -650,7 +650,7 @@ function pressEnter(field: HTMLInputElement | HTMLTextAreaElement, alt: boolean)
   );
 }
 
-export async function checkAddProject(channel: SmokeChannel) {
+async function checkAddProject(channel: SmokeChannel) {
   const folder = await channel.projectFolder();
   if (!folder.endsWith(`/${smokeProjectName}`)) {
     throw new Error(`The smoke check got no ${smokeProjectName} folder, but "${folder}"`);
@@ -682,7 +682,7 @@ export async function checkAddProject(channel: SmokeChannel) {
 const turnTimeoutMs = 30_000;
 
 /** Base UI's Select opens on a mouse button going down, and takes an option on a press that began on it. */
-export async function choose(picker: HTMLElement, label: string) {
+async function choose(picker: HTMLElement, label: string) {
   picker.focus();
   picker.dispatchEvent(
     new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
@@ -824,7 +824,7 @@ async function sha256(file: Blob) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function sentAttachments(root: ParentNode, hashes: readonly string[]) {
+function sentAttachments(root: ParentNode, hashes: readonly string[]) {
   const message = conversationParts(root, 'article[aria-label="You"]').findLast((entry) =>
     entry.textContent?.startsWith("attachments"),
   );
@@ -890,7 +890,7 @@ async function checkComposerInputs() {
   await received;
 }
 
-export function buildNoticeShown(root: ParentNode) {
+function buildNoticeShown(root: ParentNode) {
   return conversationParts(root, '[role="note"][aria-label="Session notice"]').some(
     (note) =>
       note.textContent === "The build passed." &&
@@ -1269,7 +1269,7 @@ async function checkTerminal() {
   pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
 }
 
-export async function checkSession(step: SmokeChannel["step"]) {
+async function checkSession(step: SmokeChannel["step"]) {
   step("New session");
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();

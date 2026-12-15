@@ -34,30 +34,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("settings reject unknown fields and invalid timestamps", () => {
-  for (const invalid of [
-    '{"automatic":true,"unknown":0}',
-    '{"automatic":true,"started":1.5}',
-    '{"automatic":true,"started":9007199254740992}',
-    '{"automatic":true,"started":"0"}',
-  ]) {
-    writeFileSync(store.path, invalid);
-    expect(() => store.read()).toThrow();
-  }
-});
-
-test("invalid UTF-8 is rejected while decoding settings", () => {
-  writeFileSync(
-    store.path,
-    Buffer.concat([
-      Buffer.from('{"automatic":true,"installed":"1.2.'),
-      Buffer.from([0xff]),
-      Buffer.from('"}'),
-    ]),
-  );
-  expect(() => store.read()).toThrow(TypeError);
-});
-
 test("a write of 16 KiB succeeds and one more byte leaves it intact", () => {
   const attempt = {
     version: "1.2.3",

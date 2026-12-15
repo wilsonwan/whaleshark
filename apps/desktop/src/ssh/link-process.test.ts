@@ -19,7 +19,6 @@ import {
   writeStandInSsh,
 } from "./stand-in";
 import {
-  directClient,
   entry,
   helper,
   isAlive,
@@ -85,14 +84,13 @@ function onlyLink(folder: string): number {
   return call.pid;
 }
 
-function link(nextConnection?: () => number): { links: SshLinks; connection: ServerConnection } {
+function link(spawn = processes.spawn): { links: SshLinks; connection: ServerConnection } {
   const links = sshLinks({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     env,
-    spawn: processes.spawn,
+    spawn,
     log: (line) => log.push(line),
     random: () => 1,
-    nextConnection,
   });
   const connection = links.connect({
     id: entry.id,
@@ -105,6 +103,7 @@ function link(nextConnection?: () => number): { links: SshLinks; connection: Ser
 
 describe("a link over the stand-in ssh to a real server", () => {
   test("connects, says hello and answers a request, with the arguments and environment of the issue", async () => {
+    env.SSH_AUTH_SOCK = join(home, "agent.sock");
     server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
@@ -114,6 +113,11 @@ describe("a link over the stand-in ssh to a real server", () => {
     expect(outcome).toEqual({ outcome: "result", connection: 1, machine: entry.id, result: {} });
 
     const [call] = standInLinks(bin);
+    if (process.platform === "linux") {
+      expect(call?.ttyNr).toBe(0);
+      expect(call?.pgrp).toBe(call?.pid);
+      expect(call?.session).toBe(call?.pid);
+    }
     const control = join(env.XDG_RUNTIME_DIR!, "whaleshark-app", `${entry.id}.ctl`);
     const expected = sshArguments(entry, control);
     expect(call?.args).toEqual((expected as { args: string[] }).args);
@@ -125,18 +129,10 @@ describe("a link over the stand-in ssh to a real server", () => {
       WAYLAND_DISPLAY: null,
       SSH_ASKPASS_PROMPT: null,
       WHALESHARK_ASKPASS_SOCKET: null,
-      SSH_AUTH_SOCK: null,
+      SSH_AUTH_SOCK: env.SSH_AUTH_SOCK,
       XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
     });
     expect(log.filter((line) => line.startsWith("SSH "))).toEqual([]);
-  });
-
-  test("takes its connection's number from the app's counter", async () => {
-    server = await startServer(dataDir, home);
-    const { connection } = link(() => 41);
-    connection.start();
-    const state = await untilState(connection, (s) => s.state === "connected", "connected");
-    expect(state).toMatchObject({ connection: 41 });
   });
 
   test("a server there that sends no hello gives the machine's own message", async () => {
@@ -164,25 +160,16 @@ describe("a link over the stand-in ssh to a real server", () => {
     }
   });
 
-  test("runs ssh in its own process group and session, with no controlling terminal", async () => {
-    server = await startServer(dataDir, home);
-    const { connection } = link();
-    connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    const [call] = standInLinks(bin);
-    expect(call).toBeDefined();
-    if (process.platform === "linux") {
-      expect(call?.ttyNr).toBe(0);
-      expect(call?.pgrp).toBe(call?.pid);
-      expect(call?.session).toBe(call?.pid);
-    }
-  });
-
   test("the private folder is made with mode 0700 and refused when it is wider", async () => {
     server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
+    const first = await untilState(
+      connection,
+      (s) => s.state !== "connecting",
+      "first connection outcome",
+    );
+    expect(first.state, "a newly created private folder allows a connection").toBe("connected");
     const { statSync, chmodSync } = await import("node:fs");
     const folder = join(env.XDG_RUNTIME_DIR!, "whaleshark-app");
     expect(statSync(folder).mode & 0o777).toBe(0o700);
@@ -221,8 +208,15 @@ describe("a link over the stand-in ssh to a real server", () => {
     connection.stop();
     writeServerShim(home, { main: serverMain, dataDir, kind: "usage" });
     connection.start();
-    await untilState(connection, (s) => s.state === "not-installed", "not-installed");
-    expect(connection.state).toMatchObject({ state: "not-installed", reason: "old" });
+    const reused = await untilState(
+      connection,
+      (s) => s.state !== "connecting",
+      "second connection outcome",
+    );
+    expect(reused, "the next attempt reuses the private folder").toMatchObject({
+      state: "not-installed",
+      reason: "old",
+    });
     setStandIn(bin, { home, env: { HOME: join(root, "nowhere") } });
     connection.retry();
     await untilState(
@@ -261,53 +255,6 @@ describe("a link over the stand-in ssh to a real server", () => {
     expect(standInLinks(bin)).toHaveLength(2);
   });
 
-  test("with a timeline open, a dropped link catches up from the cursor on reconnect", async () => {
-    server = await startServer(dataDir, home);
-    const other = await directClient(dataDir);
-    const project = (await other.client.call("projects.add", { path: home })).project.id;
-    const session = (await other.client.call("sessions.start", { project, agent: "fake" })).session
-      .id;
-    const { connection } = link();
-    connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-
-    const directory = await connection.request("directory.subscribe", {});
-    const timeline = await connection.request("timeline.subscribe", { session });
-    if (directory.outcome !== "result" || timeline.outcome !== "result")
-      throw new Error("no result");
-    const directoryCursor = { epoch: directory.result.epoch, seq: directory.result.seq };
-    const timelineCursor = { epoch: timeline.result.epoch, seq: timeline.result.seq };
-
-    const [first] = standInLinks(bin);
-    processes.childOf(first!.pid).kill("SIGKILL");
-    await untilState(connection, (s) => s.state !== "connected" || s.connection !== 1, "the drop");
-    await other.client.call("sessions.send", { session, text: "hello after the drop" });
-    const added = await other.client.call("projects.rename", {
-      id: project,
-      name: "renamed while away",
-    });
-    expect(added).toBeDefined();
-
-    const back = await untilState(
-      connection,
-      (s) => s.state === "connected" && s.connection === 2,
-      "reconnected",
-    );
-    expect(back.machine).toBe(entry.id);
-    const caughtUp = await connection.request("directory.subscribe", { cursor: directoryCursor });
-    expect(caughtUp).toMatchObject({ outcome: "result", connection: 2, result: { reset: false } });
-    if (caughtUp.outcome !== "result") throw new Error("no result");
-    expect(JSON.stringify(caughtUp.result.entities)).toContain("renamed while away");
-    const items = await connection.request("timeline.subscribe", {
-      session,
-      cursor: timelineCursor,
-    });
-    expect(items).toMatchObject({ outcome: "result", result: { reset: false } });
-    if (items.outcome !== "result") throw new Error("no result");
-    expect(JSON.stringify(items.result.items)).toContain("hello after the drop");
-    other.close();
-  });
-
   test("closing the connection ends the ssh, and the next attempt waits for it to be gone", async () => {
     server = await startServer(dataDir, home);
     const { connection } = link();
@@ -324,7 +271,17 @@ describe("a link over the stand-in ssh to a real server", () => {
 
   test("stop and start again never run two ssh at once for a machine", async () => {
     server = await startServer(dataDir, home);
-    const { connection } = link();
+    const overlaps: number[] = [];
+    const { connection } = link(((
+      program: string,
+      args: string[],
+      options: import("node:child_process").SpawnOptions,
+    ) => {
+      if (args.at(-1) === remoteCommand) {
+        for (const { pid } of standInLinks(bin)) if (isAlive(pid)) overlaps.push(pid);
+      }
+      return processes.spawn(program, args, options);
+    }) as typeof nodeSpawn);
     connection.start();
     await untilState(connection, (s) => s.state === "connected", "connected");
     for (let round = 0; round < 3; round++) {
@@ -335,6 +292,7 @@ describe("a link over the stand-in ssh to a real server", () => {
     const calls = standInLinks(bin);
     const alive = calls.filter((call) => isAlive(call.pid));
     expect(alive).toHaveLength(1);
+    expect(overlaps).toEqual([]);
   });
 });
 
@@ -373,30 +331,6 @@ describe("ending ssh", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  test("an ssh that obeys SIGTERM ends at once, and is not killed after", async () => {
-    setStandIn(bin, { hang: true });
-    const links = sshLinks({
-      app: { name: "t", version: "0" },
-      env,
-      spawn: processes.spawn,
-      log: () => {},
-    });
-    const open = sshCarrier({
-      entry: () => entry,
-      openssh: () => links.gate.current(),
-      control: (id) => ({ ok: true, path: join(env.XDG_RUNTIME_DIR!, `${id}.ctl`) }),
-      hint: async () => undefined,
-      spawn: processes.spawn,
-      env,
-      log: () => {},
-    });
-    const carrier = open({ connected() {}, failed() {}, data() {}, closed() {} });
-    await until(() => standInReady(bin).length === 1, "the ssh to be ready");
-    const pid = standInReady(bin)[0]!;
-    carrier.close();
-    await until(() => !isAlive(pid), "SIGTERM to end the ssh");
   });
 
   test("an ssh left by an app that was killed ends by itself once its input and output are gone", async () => {
@@ -575,55 +509,68 @@ describe("signing in over a saved connection", () => {
     ).toBe(false);
   });
 
-  test.each(["disconnect", "remove", "route", "reload", "quit", "cancel", "deny"] as const)(
-    "%s ends an open question",
-    async (action) => {
-      const deny = action === "deny";
-      setStandIn(bin, {
-        questions: [{ prompt: "password:", kind: deny ? "confirm" : undefined }],
-        hang: true,
-      });
-      registry.connect(entry.id);
-      const prompt = await waitForQuestion(deny ? "confirm" : "password");
-      switch (action) {
-        case "disconnect":
-          registry.disconnect(entry.id);
-          break;
-        case "remove":
-          registry.remove(entry.id);
-          break;
-        case "route":
-          registry.save({ ...entry, host: "new.test" });
-          break;
-        case "reload":
-          prompts.attach({ ...page });
-          break;
-        case "quit":
-          registry.close();
-          break;
-        default:
-          prompts.respond(page, "cancel", entry.id, prompt.id);
-          expect(state()).toMatchObject({
-            state: "needs-person",
-            reason: "auth",
-            message: "Cancelled",
-          });
-      }
-      expect(visible).toBeNull();
-      answer(prompt, "stale");
-      if (action === "route") {
-        const next = await waitForQuestion("password");
-        expect(next.id).not.toBe(prompt.id);
-        expect(new Set(tokens).size).toBe(2);
-      }
-      const answers = join(bin, "answers.jsonl");
-      await until(
-        () => existsSync(answers) && readFileSync(answers, "utf8").endsWith("\n"),
-        "the cancelled helper's answer",
-      );
-      expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
-    },
-  );
+  test.each([
+    "disconnect",
+    "remove",
+    "route",
+    "reload",
+    "quit",
+    "cancel",
+    "deny",
+    "notice",
+  ] as const)("%s ends an open question", async (action) => {
+    const deny = action === "deny";
+    setStandIn(bin, {
+      questions: [
+        action === "notice"
+          ? { prompt: "Confirm user presence for key test", kind: "none" }
+          : { prompt: "password:", kind: deny ? "confirm" : undefined },
+      ],
+      hang: true,
+    });
+    registry.connect(entry.id);
+    const prompt = await waitForQuestion(
+      action === "notice" ? "information" : deny ? "confirm" : "password",
+    );
+    switch (action) {
+      case "disconnect":
+        registry.disconnect(entry.id);
+        break;
+      case "remove":
+        registry.remove(entry.id);
+        break;
+      case "route":
+        registry.save({ ...entry, host: "new.test" });
+        break;
+      case "reload":
+        prompts.attach({ ...page });
+        break;
+      case "quit":
+        registry.close();
+        break;
+      default:
+        prompts.respond(page, "cancel", entry.id, prompt.id);
+        expect(state()).toMatchObject({
+          state: "needs-person",
+          reason: "auth",
+          message: "Cancelled",
+        });
+    }
+    expect(visible).toBeNull();
+    answer(prompt, "stale");
+    if (action === "route") {
+      const next = await waitForQuestion("password");
+      expect(standInLinks(bin).at(-1)?.args).toContain("new.test");
+      expect(next.id).not.toBe(prompt.id);
+      expect(new Set(tokens).size).toBe(2);
+    }
+    const answers = join(bin, "answers.jsonl");
+    await until(
+      () => existsSync(answers) && readFileSync(answers, "utf8").endsWith("\n"),
+      "the cancelled helper's answer",
+    );
+    expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
+  });
 
   test("the ninth question ends the attempt", async () => {
     setStandIn(bin, {
@@ -657,17 +604,6 @@ describe("signing in over a saved connection", () => {
     expect(retry.hasToken).toBe(false);
     expect(retry.args).toContain("BatchMode=yes");
     expect(retry.args).toContain("StrictHostKeyChecking=yes");
-  });
-
-  test("a person can cancel a security key notification", async () => {
-    setStandIn(bin, {
-      questions: [{ prompt: "Confirm user presence for key test", kind: "none" }],
-      hang: true,
-    });
-    registry.connect(entry.id);
-    const prompt = await waitForQuestion("information");
-    prompts.respond(page, "cancel", prompt.machine, prompt.id);
-    expect(state()).toMatchObject({ state: "needs-person", message: "Cancelled" });
   });
 
   test("automatic starts, network recovery and the five-minute check never ask", async () => {

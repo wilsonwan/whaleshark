@@ -62,6 +62,13 @@ export const copilot: AcpHooks = {
     });
   },
   name: "GitHub Copilot CLI",
+  setup: {
+    install: {
+      command: "curl -fsSL https://gh.io/copilot-install | bash",
+      docs: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    },
+    signIn: { args: ["login", "--device-code"] },
+  },
   program: { file: "copilot" },
   args: ["--acp"],
   minimumVersion: "copilot",

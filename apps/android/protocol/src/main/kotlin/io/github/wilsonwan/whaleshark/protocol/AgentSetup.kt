@@ -16,6 +16,12 @@ enum class SetupAction(val wire: String) {
     SIGN_IN("signIn"),
 }
 
+enum class SetupKey(val wire: String) {
+    UP("up"),
+    DOWN("down"),
+    ENTER("enter"),
+}
+
 enum class SetupState {
     RUNNING,
     SUCCEEDED,
@@ -58,7 +64,7 @@ fun validProvider(value: String) = providerName.matches(value)
 
 fun validSetupInput(value: String) =
     value.codePointCount(0, value.length) in 1..4096 &&
-        value.none { it in "\r\n\u0085\u2028\u2029" }
+        value.none { it.isISOControl() || it in "\u2028\u2029" }
 
 fun validSetupCommand(value: String) =
     value.codePointCount(0, value.length) in 1..500 &&
@@ -261,13 +267,17 @@ fun readSetupOutput(data: JsonObject): SetupOutputEvent {
 
 fun setupRuns() = SessionCall(SessionMethods.setupRuns, buildJsonObject {})
 
-fun setupStart(agent: String, action: SetupAction, provider: String?) =
+fun setupStart(agent: String, action: SetupAction, provider: String?, apiKey: Boolean = false) =
     SessionCall(
         SessionMethods.setupStart,
         buildJsonObject {
             require(agent.length in 1..Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("agent", agent)
             put("action", action.wire)
+            if (apiKey) {
+                require(provider != null && action == SetupAction.SIGN_IN)
+                put("apiKey", true)
+            }
             if (provider != null) {
                 require(action == SetupAction.SIGN_IN && validProvider(provider))
                 put("provider", provider)
@@ -282,6 +292,16 @@ fun setupInput(run: String, text: String) =
             require(uuid.matches(run) && validSetupInput(text))
             put("run", run)
             put("text", text)
+        },
+    )
+
+fun setupInput(run: String, key: SetupKey) =
+    SessionCall(
+        SessionMethods.setupInput,
+        buildJsonObject {
+            require(uuid.matches(run))
+            put("run", run)
+            put("key", key.wire)
         },
     )
 

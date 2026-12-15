@@ -2,11 +2,9 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClientConnection } from "@whaleshark/protocol";
 import { vi } from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
@@ -162,7 +160,6 @@ export function trackedSpawn() {
   };
   return {
     spawn: tracked as unknown as Spawn,
-    last: () => children.at(-1)!,
     childOf: (pid: number) => children.find((child) => child.pid === pid)!,
     killAll: () => {
       for (const child of children.splice(0)) child.kill("SIGKILL");
@@ -208,33 +205,4 @@ export function untilState(
       resolve(state);
     });
   });
-}
-
-export async function directClient(dataDir: string) {
-  const socket = connect(join(dataDir, "server.sock"));
-  const events: { name: string; data: unknown }[] = [];
-  const client = new ClientConnection({
-    app: { name: "test", version: "0.0.0" },
-    write: (bytes) => {
-      if (!socket.destroyed) socket.write(bytes);
-    },
-    close: () => socket.end(),
-    onEvent: (event) => events.push({ name: event.name, data: event.data }),
-  });
-  socket.on("data", (chunk: Buffer) => client.receive(chunk));
-  socket.once("close", () => client.streamClosed());
-  await new Promise<void>((resolve, reject) => {
-    socket.once("connect", resolve);
-    socket.once("error", reject);
-  });
-  client.open();
-  await client.ready;
-  return {
-    client,
-    events,
-    close() {
-      client.close();
-      socket.destroy();
-    },
-  };
 }

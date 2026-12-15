@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { agentStateSchema, httpsAddress } from "./agents.ts";
-import { agentIdSchema } from "./directory.ts";
+import { agentIdSchema, modelIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
 export const maxSetupTextBytes = 256 * 1024;
@@ -24,11 +24,13 @@ const summary = z.object({
   ended: safeCount().nullable(),
   exitCode: z.int().nullable(),
   check: agentStateSchema.nullable(),
+  apiKeyFailed: z.literal(true).optional(),
 });
 
 export type SetupRun = z.output<typeof summary>;
 
 function consistent(value: SetupRun) {
+  if (value.apiKeyFailed && (value.action !== "signIn" || value.state !== "failed")) return false;
   return value.state === "running"
     ? value.ended === null && value.check === null && value.exitCode === null
     : value.ended !== null && value.check !== null;
@@ -45,16 +47,84 @@ const listed = summary
 const empty = z.object({});
 export const setupLinkSchema = httpsAddress(maxSetupLinkLength);
 
+export const setupLineSchema = boundedText(4096).refine(
+  (line) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line),
+);
+const setupKey = z.enum(["enter", "up", "down"]);
+export type SetupKey = z.output<typeof setupKey>;
+
+export const setupProviderId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
+export const providerApiKinds = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+export const setupProviderConfig = z
+  .strictObject({
+    id: setupProviderId,
+    baseUrl: z
+      .string()
+      .max(2048)
+      .refine((value) => {
+        if (!/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value) || !URL.canParse(value))
+          return false;
+        const url = new URL(value);
+        return !url.username && !url.password && !url.search && !url.hash;
+      }),
+    api: z.enum(providerApiKinds),
+    models: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(98)
+          .regex(/^[^\s\p{Cc}]+$/u),
+      )
+      .min(1)
+      .max(100)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .refine(({ id, models }) =>
+    models.every((model) => modelIdSchema.safeParse(id + "/" + model).success),
+  );
+export const setupProviderList = z
+  .array(
+    z.object({
+      id: setupProviderId,
+      account: z.boolean(),
+      apiKey: z.boolean(),
+      removable: z.boolean(),
+    }),
+  )
+  .max(512);
 export const setupMethods = {
+  "agents.setupProviders": {
+    params: z.discriminatedUnion("action", [
+      z.strictObject({ agent: agentIdSchema, action: z.literal("list") }),
+      z.strictObject({
+        agent: agentIdSchema,
+        action: z.literal("add"),
+        provider: setupProviderConfig,
+      }),
+      z.strictObject({ agent: agentIdSchema, action: z.literal("remove"), id: setupProviderId }),
+    ]),
+    result: z.object({ providers: setupProviderList }),
+  },
   "agents.setupStart": {
-    params: z.object({ agent: agentIdSchema, action, provider: z.string().optional() }),
+    params: z.object({
+      agent: agentIdSchema,
+      action,
+      apiKey: z.literal(true).optional(),
+      provider: z.string().optional(),
+    }),
     result: changed,
   },
   "agents.setupInput": {
-    params: z.object({
-      run,
-      text: boundedText(4096).refine((line) => !/[\r\n\u0085\u2028\u2029]/u.test(line)),
-    }),
+    params: z.union([
+      z.object({ run, text: setupLineSchema, key: z.never().optional() }),
+      z.object({ run, key: setupKey, text: z.never().optional() }),
+    ]),
     result: empty,
   },
   "agents.setupStop": { params: z.object({ run }), result: empty },

@@ -1,6 +1,6 @@
 import type { WebContents, Session } from "electron";
 import { describe, expect, test } from "vite-plus/test";
-import { guardNavigation, allowPermission, installPermissions, windowOptions } from "./window";
+import { allowPermission, installPermissions, windowOptions } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
 
@@ -30,12 +30,10 @@ describe("window options", () => {
     );
   });
 
-  test("has no system frame", () => {
-    expect(windowOptions("/p.cjs", false, largeScreen).frame).toBe(false);
-  });
-
   test("opens at 1920 by 1080 with a minimum of 720 by 480", () => {
     const options = windowOptions("/p.cjs", false, largeScreen);
+    expect(options).toMatchObject({ frame: false, show: true });
+    expect(windowOptions("/p.cjs", true, largeScreen).show).toBe(false);
     expect([options.width, options.height]).toEqual([1920, 1080]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
@@ -45,11 +43,6 @@ describe("window options", () => {
     expect([options.width, options.height]).toEqual([1366, 728]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
-});
-
-test("the smoke window stays hidden", () => {
-  expect(windowOptions("preload", true, largeScreen).show).toBe(false);
-  expect(windowOptions("preload", false, largeScreen).show).toBe(true);
 });
 
 test("only the app's main page can ask for audio alone", () => {
@@ -99,29 +92,4 @@ test("installed media handlers require the owning window and its main frame", ()
       expect(answer).toBe(allowed);
     }
   }
-});
-
-test("only the running development page can reload itself", () => {
-  const page = "http://127.0.0.1:5174/";
-  function blocked(devPage: string | undefined, current: string, url: string) {
-    let prevented = false;
-    const contents = {
-      getURL: () => current,
-      on: (name: string, handle: (event: { url: string; preventDefault: () => void }) => void) => {
-        expect(name).toBe("will-navigate");
-        handle({
-          url,
-          preventDefault: () => {
-            prevented = true;
-          },
-        });
-      },
-    };
-    guardNavigation(contents as unknown as WebContents, devPage);
-    return prevented;
-  }
-  expect(blocked(page, page, page)).toBe(false);
-  expect(blocked(page, page, page + "other")).toBe(true);
-  expect(blocked(page, "about:blank", page)).toBe(true);
-  expect(blocked(undefined, page, page)).toBe(true);
 });

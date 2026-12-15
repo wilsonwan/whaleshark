@@ -114,14 +114,14 @@ test.each(["not_found", "not_allowed"])(
   async (code) => {
     const { fake, store, start } = await follow();
     const run = await start(running("agent"));
-    const pending = store.control(run, "one");
-    await store.control(run, "another");
+    const pending = store.control(run, { text: "one" });
+    await store.control(run, { text: "another" });
     expect(fake.waiting()).toEqual(["agents.setupInput"]);
     fake.replyTo("agents.setupInput", { outcome: "error", code, message: "No control" });
     await pending;
     expect(run.error).toBe("No control");
     await store.control(run);
-    await store.control(run, "again");
+    await store.control(run, { text: "again" });
     expect(fake.waiting()).toEqual(["agents.setupRuns"]);
   },
 );
@@ -129,7 +129,7 @@ test.each(["not_found", "not_allowed"])(
 test("reconnect never replays a pending write or restores control from a late reply", async () => {
   const { fake, store, start } = await follow();
   const install = await start(running("first", "install"));
-  const input = store.control(install, "one");
+  const input = store.control(install, { text: "one" });
   const stop = store.control(install);
   const pending = store.start({ agent: "second", action: "signIn" });
   fake.setState(connectedState(2));

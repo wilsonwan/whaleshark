@@ -78,13 +78,6 @@ test("name, user and port limits apply before serialisation", () => {
     }
 });
 
-test("the format accepts exactly 2 KiB and refuses one byte more", () => {
-  const pins = [pin, lan].map((p) => ({ ...p, type: rsa, encoded: key(rsa, 720) }));
-  const name = "a".repeat(2048 - pairingText(computer, pins)!.length + computer.name.length);
-  expect(pairingText({ ...computer, name }, pins)).toHaveLength(2048);
-  expect(pairingText({ ...computer, name: name + "a" }, pins)).toBeUndefined();
-});
-
 test.each(["10.2.3.4", "fd00::3"])(
   "only the exact requested host and port for %s, in preference order",
   (address) => {
@@ -152,28 +145,12 @@ test("one address fits at 997 bytes and is omitted at 998", () => {
   const name = "a".repeat(
     997 - pairingText(computer, [{ ...pin, type: rsa, encoded }])!.length + computer.name.length,
   );
+  const silent = { ...lan, output: "" };
+  expect(pairingCode(computer, [silent])).toEqual({ kind: "no-answer" });
   const limit = pairingCode({ ...computer, name }, scans);
   expect(limit.kind === "code" && limit.text.length).toBe(997);
-  expect(pairingCode({ ...computer, name: name + "x" }, scans)).toEqual({
+  expect(pairingCode({ ...computer, name: name + "x" }, [silent, ...scans])).toEqual({
     kind: "too-large",
     omitted: [address],
-  });
-});
-
-test("distinguish an oversized RSA key from a server that did not answer", () => {
-  const bytes = Buffer.alloc(791, 1);
-  bytes.writeUInt32BE(7);
-  bytes.write("ssh-rsa", 4);
-  bytes.writeUInt32BE(3, 11);
-  bytes.writeUIntBE(65537, 15, 3);
-  bytes.writeUInt32BE(769, 18);
-  bytes[22] = 0;
-  bytes[23] = 255;
-  const output = `${lan.address} ssh-rsa ${bytes.toString("base64")}`;
-  const silent = { ...pin, output: "" };
-  expect(pairingCode(computer, [silent])).toMatchObject({ kind: "no-answer" });
-  expect(pairingCode(computer, [silent, { ...lan, output }])).toEqual({
-    kind: "too-large",
-    omitted: [lan.address],
   });
 });

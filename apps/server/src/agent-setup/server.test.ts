@@ -73,6 +73,39 @@ function noMarker() {
   }
 }
 
+test("setup keys reach the terminal as individual raw key sequences", async () => {
+  writeFileSync(
+    join(home, "agent"),
+    `#!${process.execPath}
+process.stdin.setRawMode(true);
+console.log("ready");
+process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`,
+    { mode: 0o700 },
+  );
+  await launch();
+  const owner = await connect();
+  const { run } = await owner.client.call("agents.setupStart", login);
+  await owner.waitForEvent((e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"));
+  let expected = "ready\n";
+  for (const [key, sequence] of [
+    ["enter", "\r"],
+    ["up", "\x1b[A"],
+    ["down", "\x1b[B"],
+  ] as const) {
+    await owner.client.call("agents.setupInput", { run: run.id, key });
+    expected += Buffer.from(sequence).toString("hex");
+    await vi.waitFor(() =>
+      expect(
+        output(owner)
+          .map((part) => part.text)
+          .join(""),
+      ).toBe(expected),
+    );
+  }
+  await owner.client.call("agents.setupStop", { run: run.id });
+  expect(await finished(owner, run.id)).toMatchObject({ state: "stopped" });
+});
+
 test("sign-in stays with its starter, submits one line and leaves no transcript", async () => {
   writeFileSync(
     join(home, "agent"),
@@ -324,4 +357,28 @@ read -r line`,
   await owner.client.call("agents.setupInput", { run: run.id, text: "finish" });
   await finished(owner, run.id);
   await stop(server);
+});
+
+test("even an echoed key stays out of events, replies, files and logs", async () => {
+  script(
+    "agent",
+    '[[ "$*" == "own login studio --api-key" ]] || exit 1\necho ready\nread -r line\necho "$line"',
+  );
+  const server = await launch();
+  const peer = await connect();
+  const start = await peer.client.call("agents.setupStart", {
+    ...login,
+    provider: "studio",
+    apiKey: true,
+  });
+  await peer.waitForEvent((e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"));
+  const reply = await peer.client.call("agents.setupInput", { run: start.run.id, text: marker });
+  const end = await finished(peer, start.run.id);
+  expect(end.state).toBe("succeeded");
+  const listed = await peer.client.call("agents.setupRuns", {});
+  expect(JSON.stringify([start, reply, listed, peer.events]).includes(marker)).toBe(false);
+  noMarker();
+  await stop(server);
+  noMarker();
+  expect((server.stdout() + server.stderr()).includes(marker)).toBe(false);
 });

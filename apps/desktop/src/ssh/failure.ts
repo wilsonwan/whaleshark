@@ -2,7 +2,7 @@ import type { FailureOutcome } from "../server-state";
 import { boundedMessage, lastLine } from "./text";
 
 /** `ssh` exits with this when it failed itself. Any other code is the remote command's. */
-export const sshFailedExit = 255;
+const sshFailedExit = 255;
 /** A server's usage error, which one that has no `attach` gives. */
 export const usageExit = 2;
 
@@ -35,7 +35,7 @@ const unreachable = (phrase: string) => () => ({
   unreachable: true,
 });
 
-export const failureRows: readonly Row[] = [
+const failureRows: readonly Row[] = [
   {
     classification: "host-key-changed",
     pattern: /REMOTE HOST IDENTIFICATION HAS CHANGED/,

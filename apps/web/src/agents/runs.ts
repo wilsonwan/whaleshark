@@ -1,4 +1,10 @@
-import { errorCode, setupEvents, type Params, type SetupRun } from "@whaleshark/protocol";
+import {
+  errorCode,
+  setupEvents,
+  type Params,
+  type SetupKey,
+  type SetupRun,
+} from "@whaleshark/protocol";
 import { listAgents } from "../new-session/agents";
 import type { SessionSource, SetupEvent, SetupSnapshot } from "../sessions/data";
 import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
@@ -8,6 +14,7 @@ export interface Run {
   summary: SetupRun;
   text: string;
   link?: string;
+  apiKey?: boolean;
   owned: boolean;
   interrupted?: boolean;
   missing?: boolean;
@@ -306,7 +313,10 @@ export class Setups {
     const run = result.ok ? this.#track(result.value) : undefined;
     if (run && !known && run.summary.state !== "running") listAgents(this.source, true);
     this.#starting = undefined;
-    if (run) run.owned = true;
+    if (run) {
+      run.owned = true;
+      run.apiKey = params.apiKey;
+    }
     if (!result.ok) this.#refused(result.failure);
     this.#early.clear();
     for (const [id, item] of this.#runs) {
@@ -323,9 +333,9 @@ export class Setups {
     if (run.summary.state !== "running") this.#runs.delete(run.summary.id);
   }
 
-  async control(run: Run, text?: string) {
+  async control(run: Run, input?: { text: string } | { key: SetupKey }) {
     const id = run.summary.id;
-    const sending = text !== undefined;
+    const sending = input !== undefined;
     if (
       !run.owned ||
       run.summary.state !== "running" ||
@@ -340,7 +350,7 @@ export class Setups {
     else run.stopping = true;
     this.#notify();
     const result = await (sending
-      ? this.source.setupInput({ run: id, text })
+      ? this.source.setupInput({ run: id, ...input })
       : this.source.setupStop({ run: id }));
     if (!run.owned || run.summary.state !== "running") return;
     if (sending) run.sending = false;

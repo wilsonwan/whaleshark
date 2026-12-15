@@ -62,7 +62,7 @@ export interface HostTarget {
   user?: string;
 }
 
-export function configArguments(target: HostTarget): string[] {
+function configArguments(target: HostTarget): string[] {
   return [
     "-G",
     ...(target.port === undefined ? [] : ["-p", String(target.port)]),
@@ -100,7 +100,7 @@ export async function readConfig(target: HostTarget, deps: TailnetDeps) {
   );
 }
 
-export async function configuredHostname(
+async function configuredHostname(
   target: HostTarget,
   deps: TailnetDeps,
 ): Promise<string | undefined> {

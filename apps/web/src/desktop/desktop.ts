@@ -26,6 +26,7 @@ export interface Desktop {
   update?: DesktopUpdate;
   platform?: "linux" | "windows";
   localServer?: boolean;
+  sandboxOff?: boolean;
   microphoneDenied?: () => Promise<boolean>;
   sshMultiplexing?: boolean;
   instance?: { kind: "default" } | { kind: "other"; label: string };
@@ -156,6 +157,7 @@ export function readDesktop(source: unknown): Desktop {
   return {
     ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
+    ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
     ...(platform === "windows" &&
       denied && { microphoneDenied: async () => (await denied()) === true }),

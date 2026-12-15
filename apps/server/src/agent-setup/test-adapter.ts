@@ -9,6 +9,7 @@ export const setupAdapter: AgentAdapter = {
     install: { command: '"$HOME/install"', docs: "https://example.org/install" },
     signIn: {
       program: (env) => ({ command: join(env.HOME, "agent"), args: ["own"] }),
+      apiKeyArgs: ["login", "{provider}", "--api-key"],
       args: ["login", "{provider}", "last"],
     },
   },

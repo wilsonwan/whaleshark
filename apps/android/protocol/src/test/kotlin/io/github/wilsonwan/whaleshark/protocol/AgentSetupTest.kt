@@ -134,15 +134,29 @@ class AgentSetupTest {
         val line = "🐋".repeat(4096)
         assertEquals(line, setupInput(id, line).params.str("text"))
         for (text in
-            listOf("", line + "x", "x\n", "x\r", "a\u0085", "a\u2028", "a\u2029")) assertThrows(
-            IllegalArgumentException::class.java
-        ) {
+            listOf(
+                "",
+                line + "x",
+                "\u001b[A",
+                "\t",
+                "\u007f",
+                "x\n",
+                "x\r",
+                "a\u0085",
+                "a\u2028",
+                "a\u2029",
+            )) assertThrows(IllegalArgumentException::class.java) {
             setupInput(id, text)
         }
         for (provider in listOf("", "-x", ".a", "_a", "a b", "a".repeat(65), "é")) assertFalse(
             validProvider(provider)
         )
         assertTrue(validProvider("0._-" + "A".repeat(60)))
+        assertTrue(setupStart("pi", SetupAction.SIGN_IN, "studio", true).params.flag("apiKey"))
+        assertFalse("apiKey" in setupStart("pi", SetupAction.SIGN_IN, "studio").params)
+        assertThrows(IllegalArgumentException::class.java) {
+            setupStart("fake", SetupAction.SIGN_IN, null, true)
+        }
         assertThrows(IllegalArgumentException::class.java) {
             setupStart("fake", SetupAction.INSTALL, "x")
         }

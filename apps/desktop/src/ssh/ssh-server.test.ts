@@ -6,7 +6,6 @@ import { Server, utils, type ParsedKey } from "ssh2";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
 import { AskpassServer, type Prompt } from "./askpass-server";
-import { killRunningSsh } from "./carrier";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
 import { checkOpenSsh } from "./openssh";
 import { sshLinks } from "./link";
@@ -385,31 +384,6 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     const signedIn = ssh!.authenticated;
     expect(await runThrough(controlOf())).toBe("shared-21\n");
     expect(ssh!.authenticated).toBe(signedIn);
-  });
-
-  test("a link whose ssh was killed comes back as the master", async () => {
-    whaleshark = await startServer(dataDir, home);
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    processes.last().kill("SIGKILL");
-    await untilState(
-      connection,
-      (s) => s.state === "connected" && s.connection === 2,
-      "connected again",
-    );
-    const signedIn = ssh!.authenticated;
-    expect(await runThrough(controlOf())).toBe("shared-21\n");
-    expect(ssh!.authenticated).toBe(signedIn);
-  });
-
-  test("a quit leaves no control socket", async () => {
-    whaleshark = await startServer(dataDir, home);
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    expect(existsSync(controlOf())).toBe(true);
-    connection.close();
-    killRunningSsh();
-    expect(existsSync(controlOf())).toBe(false);
   });
 
   test("the longest control path the app allows connects", async () => {

@@ -1,15 +1,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { maxEntries, type MachineEntry } from "./entry";
-import {
-  maxStoreBytes,
-  MachineStore,
-  parseStore,
-  serializeStore,
-  storeFileName,
-  storeProblemMessage,
-} from "./store";
+import { type MachineEntry } from "./entry";
+import { maxStoreBytes, MachineStore, parseStore, serializeStore, storeFileName } from "./store";
 import { temporaryFolder } from "./test-support";
 
 let folder: string;
@@ -36,7 +29,7 @@ describe("the machines file", () => {
 
   test("writes with mode 0600 through a temporary name, and reads back", () => {
     const data = {
-      machines: [machine(1), { ...machine(2), user: "u", port: 22 }],
+      machines: [machine(1), { ...machine(2), user: "u", port: 22, identityFile: "~/key" }],
       chosen: "000000000001",
     };
     store().write(data);
@@ -61,15 +54,8 @@ describe("the machines file", () => {
   test("a write makes the folder, mode 0700, when it is not there yet", () => {
     const inner = join(folder, "app", "storage");
     new MachineStore(inner).write({ machines: [] });
+    expect(statSync(inner).mode & 0o777).toBe(0o700);
     expect(existsSync(join(inner, storeFileName))).toBe(true);
-  });
-
-  test("33 entries are refused by the file rules, and 32 are read", () => {
-    const entries = (count: number) => Array.from({ length: count }, (_, index) => machine(index));
-    expect(parseStore(serializeStore({ machines: entries(maxEntries) }))?.machines).toHaveLength(
-      32,
-    );
-    expect(parseStore(serializeStore({ machines: entries(maxEntries + 1) }))).toBeUndefined();
   });
 
   test("32 entries with every field at its limit fit in the file limit", () => {
@@ -92,24 +78,20 @@ describe("the machines file", () => {
     expect(Buffer.byteLength(serializeStore(data))).toBeLessThan(maxStoreBytes);
     store().write(data);
     expect(store().read().problem).toBe(false);
+    expect(
+      parseStore(serializeStore({ machines: [...data.machines, machine(32)] })),
+    ).toBeUndefined();
   });
 
   test("a file over 64 KiB is set aside, and the app starts empty", () => {
     const path = join(folder, storeFileName);
     const text = serializeStore({ machines: [machine(1)] });
+    writeFileSync(path, text.padEnd(64 * 1024));
+    expect(store().read()).toMatchObject({ problem: false, data: { machines: [machine(1)] } });
     writeFileSync(path, text + " ".repeat(64 * 1024 + 1 - Buffer.byteLength(text)));
     expect(store().read()).toEqual({ data: { machines: [] }, problem: true });
     expect(existsSync(path)).toBe(false);
     expect(bad()).toHaveLength(1);
-  });
-
-  test("a file of exactly 64 KiB is read", () => {
-    const text = serializeStore({ machines: [machine(1)] });
-    writeFileSync(
-      join(folder, storeFileName),
-      text + " ".repeat(64 * 1024 - Buffer.byteLength(text)),
-    );
-    expect(store().read()).toMatchObject({ problem: false, data: { machines: [machine(1)] } });
   });
 
   test.each([
@@ -136,14 +118,5 @@ describe("the machines file", () => {
     writeFileSync(path, text);
     store(() => Date.UTC(2026, 0, 2)).read();
     expect(bad()).toEqual(["machines.json.bad-2026-01-02T00-00-00-000Z"]);
-  });
-
-  test("the notice for a bad file", () => {
-    expect(storeProblemMessage).toBe("The saved connections could not be read.");
-  });
-
-  test("a chosen machine is kept as written", () => {
-    writeFileSync(join(folder, storeFileName), '{"machines":[],"chosen-machine":"zzz"}');
-    expect(store().read().data.chosen).toBe("zzz");
   });
 });

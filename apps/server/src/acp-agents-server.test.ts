@@ -72,7 +72,19 @@ function listing(
   return {
     id: hooks.id,
     name: hooks.name,
-    ...(hooks.setup && { setup: { install: hooks.setup.install, signIn: null } }),
+    ...(hooks.setup && {
+      setup: {
+        install: hooks.setup.install,
+        signIn:
+          state === "missing" || !hooks.setup.signIn
+            ? null
+            : {
+                command: expect.stringContaining(" " + hooks.setup.signIn.args.join(" ")),
+                docs: hooks.setup.install?.docs,
+                provider: false,
+              },
+      },
+    }),
     tools: false,
     permissionModes: [
       ...(hooks === antigravity

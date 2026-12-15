@@ -55,6 +55,9 @@ export function installSmokeChecks(
   ipcMain.on("smoke-passed", (event, badge: unknown) => {
     if (!own(event)) return;
     step("Desktop bridge");
+    const expected = process.env.WHALESHARK_SMOKE_SANDBOX;
+    if (expected && app.commandLine.hasSwitch("no-sandbox") !== (expected === "off"))
+      return fail("Unexpected Chromium sandbox state");
     if (badge !== label) return fail("Wrong instance badge");
     if (clientVersion !== undefined) {
       void window.webContents

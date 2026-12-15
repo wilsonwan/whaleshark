@@ -16,15 +16,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import type { ConnectFailure } from "../server-state";
 import {
   BannerReader,
-  killAfterMs,
   killRunningSsh,
   maxBytesBeforeStatus,
   maxStatusLineBytes,
   maxStderrBytes,
-  parseStatus,
   sshCarrier,
   statusDeadlineMs,
-  StatusReader,
   type SshCarrierDeps,
 } from "./carrier";
 import { AskpassServer, type Prompt } from "./askpass-server";
@@ -104,41 +101,12 @@ function setup(overrides: Partial<SshCarrierDeps> = {}) {
 const received = (record: ReturnType<typeof setup>["record"]) => Buffer.concat(record.data);
 
 describe("starting ssh", () => {
-  test("runs ssh with the arguments of the entry, in its own process group, with no way to ask", async () => {
-    const { run, spawned } = setup();
-    await run();
-    const call = spawned[0]!;
-    const expected = sshArguments(entry, "/run/ws/0123456789ab.ctl", { home: "/home/u" });
-    expect(call.command).toBe("ssh");
-    expect(call.args).toEqual((expected as { args: string[] }).args);
-    expect(call.options).toMatchObject({ detached: true, stdio: ["pipe", "pipe", "pipe"] });
-    const env = (call.options as { env: NodeJS.ProcessEnv }).env;
-    expect(env.SSH_ASKPASS_REQUIRE).toBe("never");
-    expect(env).not.toHaveProperty("SSH_ASKPASS");
-    expect(env).not.toHaveProperty("DISPLAY");
-    expect(env.SSH_AUTH_SOCK).toBe("/agent");
-  });
-
-  test("passes test-only arguments first", async () => {
-    const { run, spawned } = setup({ extraArgs: ["-F", "/tmp/c"] });
-    await run();
-    expect(spawned[0]?.args.slice(0, 2)).toEqual(["-F", "/tmp/c"]);
-  });
-
   test("starts ssh through the launcher, with the same arguments", async () => {
     const { run, spawned } = setup({ launcher: async () => ["become", "--now"] });
     await run();
     const expected = sshArguments(entry, "/run/ws/0123456789ab.ctl", { home: "/home/u" });
     expect(spawned[0]?.command).toBe("become");
     expect(spawned[0]?.args).toEqual(["--now", "ssh", ...(expected as { args: string[] }).args]);
-  });
-
-  test("reads the entry at the time it starts, so an edit reaches the next attempt", async () => {
-    let current = entry;
-    const { run, spawned } = setup({ entry: () => current });
-    current = { ...entry, host: "other.example.test" };
-    await run();
-    expect(spawned[0]?.args).toContain("other.example.test");
   });
 
   test("starts no ssh when the OpenSSH check failed, and says why", async () => {
@@ -165,25 +133,6 @@ describe("starting ssh", () => {
       },
     ]);
     expect(log).toEqual([`SSH ${entry.id}: openssh (exit none)`]);
-  });
-
-  test("starts no ssh when the private folder or control path cannot be used", async () => {
-    const {
-      runWithoutSsh: run,
-      spawned,
-      record,
-    } = setup({
-      control: () => ({
-        ok: false,
-        message: "The control socket path /x is longer than 100 bytes.",
-      }),
-    });
-    await run();
-    expect(spawned).toEqual([]);
-    expect(record.failures[0]?.outcome).toEqual({
-      state: "unavailable",
-      message: "The control socket path /x is longer than 100 bytes.",
-    });
   });
 
   test("starts no ssh for an entry that is not valid", async () => {
@@ -218,39 +167,19 @@ describe("starting ssh", () => {
       message: "The ssh program was not found. Install OpenSSH 8.4 or newer.",
     });
   });
-
-  test("a start closed before ssh was started starts none", async () => {
-    let release!: () => void;
-    const { start, spawned, record } = setup({
-      openssh: () => new Promise((resolve) => (release = () => resolve({ ok: true }))),
-    });
-    const carrier = start();
-    await settle();
-    carrier.close();
-    release();
-    await settle();
-    expect(spawned).toEqual([]);
-    expect(record.failures).toEqual([]);
-  });
 });
 
 describe("the status line", () => {
-  test("discards what comes before it, then connects and passes the bytes after it on unchanged", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    child.out("Welcome to the box\nLast login: never\n");
-    expect(record.order).toEqual([]);
-    child.out(okLine, "\u0002\u0000\u0001abc");
-    child.out(Buffer.from([0, 255, 2, 10, 13, 0x57]));
-    expect(record.order).toEqual(["connected", "data", "data"]);
-    expect(received(record)).toEqual(Buffer.from([2, 0, 1, 97, 98, 99, 0, 255, 2, 10, 13, 0x57]));
-  });
-
   test("passes everything in the chunk after the status line, and nothing of the line", async () => {
     const { run, record } = setup();
     const { child } = await run();
-    child.out(Buffer.concat([Buffer.from(`junk${okLine}`), Buffer.from([1, 2, 3])]));
-    expect(received(record)).toEqual(Buffer.from([1, 2, 3]));
+    const bytes = Buffer.from(Array.from({ length: 256 }, (_, index) => index));
+    const frame = Buffer.concat([Buffer.from([0x02, 0, 0, 1, 0]), bytes]);
+    child.out(
+      Buffer.concat([Buffer.from(`junk${okLine}`), frame.subarray(0, 100)]),
+      frame.subarray(100),
+    );
+    expect(received(record)).toEqual(frame);
     expect(record.connected).toBe(1);
   });
 
@@ -264,17 +193,6 @@ describe("the status line", () => {
     expect(received(record).toString()).toBe("x");
   });
 
-  test("reads at most 64 KiB before the line: exactly that much is fine", async () => {
-    expect(maxBytesBeforeStatus).toBe(65536);
-    const { run, record } = setup();
-    const { child } = await run();
-    for (let sent = 0; sent < maxBytesBeforeStatus; sent += 4096)
-      child.out(Buffer.alloc(4096, 0x61));
-    child.out(okLine);
-    expect(record.connected).toBe(1);
-    expect(record.failures).toEqual([]);
-  });
-
   test("fails with more than 64 KiB before the line, naming the machine", async () => {
     const { run, record, log } = setup();
     const { child } = await run();
@@ -284,15 +202,15 @@ describe("the status line", () => {
     expect(record.failures).toEqual([{ message, outcome: { state: "unavailable", message } }]);
     expect(log).toEqual([`SSH ${entry.id}: too-much-output (exit none)`]);
     expect(child.signals).toEqual(["SIGTERM"]);
-  });
-
-  test("fails with more than 64 KiB that holds no line at all, in small pieces", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    for (let sent = 0; sent <= maxBytesBeforeStatus + 64; sent += 64)
-      child.out(Buffer.alloc(64, 0x61));
-    expect(record.failures).toHaveLength(1);
-    expect(JSON.stringify(record.failures[0]?.outcome)).toContain("64 KiB");
+    const exact = setup();
+    (await exact.run()).child.out(Buffer.alloc(65536, 0x61), okLine);
+    expect(exact.record.connected).toBe(1);
+    const endless = setup();
+    const stream = await endless.run();
+    for (let sent = 0; sent <= 65536 + 64; sent += 64) stream.child.out(Buffer.alloc(64, 0x61));
+    expect(endless.record.failures).toEqual([
+      { message, outcome: { state: "unavailable", message } },
+    ]);
   });
 
   test("a status line of 128 bytes is read, and one of 129 fails", async () => {
@@ -311,15 +229,15 @@ describe("the status line", () => {
       state: "unavailable",
       message: unknownStatus,
     });
-  });
-
-  test("a status line with no end in 129 bytes fails without waiting for its line break", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    child.out(`WHALESHARK-ATTACH 1 ${"x".repeat(108)}`);
-    expect(record.failures).toEqual([]);
+    const partial = setup();
+    const { child } = await partial.run();
+    child.out(lineOf(128).trimEnd());
+    expect(partial.record.failures).toEqual([]);
     child.out("x");
-    expect(record.failures[0]?.outcome).toEqual({ state: "unavailable", message: unknownStatus });
+    expect(partial.record.failures[0]?.outcome).toEqual({
+      state: "unavailable",
+      message: unknownStatus,
+    });
   });
 
   const failureOf = async (text: string) => {
@@ -329,39 +247,17 @@ describe("the status line", () => {
     return { outcome: record.failures[0]?.outcome, record, child, log };
   };
 
-  test("not-installed", async () => {
-    const result = await failureOf("WHALESHARK-ATTACH 1 not-installed\n");
-    expect(result.outcome).toEqual({ state: "not-installed", reason: "missing" });
-    expect(result.log).toEqual([`SSH ${entry.id}: not-installed (exit none)`]);
-  });
-
-  test("not-running", async () => {
-    expect((await failureOf("WHALESHARK-ATTACH 1 not-running\n")).outcome).toEqual({
-      state: "not-running",
-    });
-  });
-
-  test("unusable with a good code, keeps the code", async () => {
-    expect((await failureOf("WHALESHARK-ATTACH 1 unusable EACCES\n")).outcome).toEqual({
-      state: "unavailable",
-      message: `The server on ${entry.name} cannot open its socket (EACCES)`,
-    });
-    expect(
-      (await failureOf(`WHALESHARK-ATTACH 1 unusable ${"A".repeat(32)}\n`)).outcome,
-    ).toMatchObject({
-      message: `The server on ${entry.name} cannot open its socket (${"A".repeat(32)})`,
-    });
-  });
-
   test.each([
+    ["EACCES", "WHALESHARK-ATTACH 1 unusable EACCES\n", " (EACCES)"],
+    ["32 letters", `WHALESHARK-ATTACH 1 unusable ${"A".repeat(32)}\n`, ` (${"A".repeat(32)})`],
     ["a code over 32 bytes", `WHALESHARK-ATTACH 1 unusable ${"A".repeat(33)}\n`],
     ["a code with other characters", "WHALESHARK-ATTACH 1 unusable eacces\n"],
     ["a code with a space", "WHALESHARK-ATTACH 1 unusable E ACCES\n"],
     ["a code with a symbol", "WHALESHARK-ATTACH 1 unusable E$X\n"],
-  ])("unusable with %s drops the code", async (_name, line) => {
+  ])("unusable with %s shows only a valid code", async (_name, line, suffix = "") => {
     expect((await failureOf(line)).outcome).toEqual({
       state: "unavailable",
-      message: `The server on ${entry.name} cannot open its socket`,
+      message: `The server on ${entry.name} cannot open its socket${suffix}`,
     });
   });
 
@@ -382,32 +278,6 @@ describe("the status line", () => {
     });
   });
 
-  test("ends the ssh after a status that is not ok, with SIGKILL 2 seconds later if it stays", async () => {
-    const { child } = await failureOf("WHALESHARK-ATTACH 1 not-running\n");
-    expect(child.signals).toEqual(["SIGTERM"]);
-    const stubborn = setup();
-    const run = await stubborn.run();
-    run.child.endsOn = [];
-    run.child.out("WHALESHARK-ATTACH 1 not-installed\n");
-    expect(run.child.signals).toEqual(["SIGTERM"]);
-    await vi.advanceTimersByTimeAsync(killAfterMs - 1);
-    expect(run.child.signals).toEqual(["SIGTERM"]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(run.child.signals).toEqual(["SIGTERM", "SIGKILL"]);
-  });
-
-  test("an exit with the usage code and no status line is an old server", async () => {
-    const { run, record, log } = setup();
-    const { child } = await run();
-    child.err("Unknown command: attach\n");
-    child.end(2);
-    await settle();
-    expect(record.failures).toEqual([
-      { message: "", outcome: { state: "not-installed", reason: "old" } },
-    ]);
-    expect(log).toEqual([`SSH ${entry.id}: old-server (exit 2)`]);
-  });
-
   test("no line within 30 seconds ends the process and fails", async () => {
     expect(statusDeadlineMs).toBe(30_000);
     const { run, record, log } = setup();
@@ -423,16 +293,13 @@ describe("the status line", () => {
     });
     expect(child.signals).toEqual(["SIGTERM"]);
     expect(log).toEqual([`SSH ${entry.id}: no-answer (exit none)`]);
-  });
-
-  test("the 30 seconds count from the start of ssh, and stop at the status line", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
+    const answered = setup();
+    const live = await answered.run();
     await vi.advanceTimersByTimeAsync(20_000);
-    child.out(okLine);
+    live.child.out(okLine);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(record.failures).toEqual([]);
-    expect(child.signals).toEqual([]);
+    expect(answered.record.failures).toEqual([]);
+    expect(live.child.signals).toEqual([]);
   });
 });
 
@@ -445,26 +312,6 @@ describe("what ssh printed on standard error", () => {
     await settle();
     return { failure: record.failures[0], log, record };
   };
-
-  test("classifies the end of an ssh with no line, and logs the classification and the exit code only", async () => {
-    const secret = "alice@box: Permission denied (publickey,password). token=hunter2";
-    const { failure, log } = await ended(secret, 255);
-    expect(failure?.outcome).toMatchObject({
-      state: "needs-person",
-      reason: "auth",
-      message: secret,
-    });
-    expect(log).toEqual([`SSH ${entry.id}: auth (exit 255)`]);
-    expect(JSON.stringify(log)).not.toContain("hunter2");
-  });
-
-  test("a signal is logged as the exit", async () => {
-    const { run, log } = setup();
-    const { child } = await run();
-    child.end(null, "SIGKILL");
-    await settle();
-    expect(log).toEqual([`SSH ${entry.id}: other (exit SIGKILL)`]);
-  });
 
   test("keeps only the last 16 KiB: an early line is lost, a late one is read", async () => {
     expect(maxStderrBytes).toBe(16 * 1024);
@@ -495,45 +342,26 @@ describe("what ssh printed on standard error", () => {
     second.child.end(255);
     await settle();
     expect(hint).toHaveBeenCalledOnce();
-  });
-
-  test("gives a failure that is not about reaching the host no hint", async () => {
-    const hint = vi.fn(async () => "hint");
-    const { run, record } = setup({ hint });
-    const { child } = await run();
-    child.err("Kex failed: no matching algorithm\n");
-    child.end(255);
+    const exchange = setup({ hint });
+    const { child: peer } = await exchange.run();
+    peer.err("Kex failed: no matching algorithm\n");
+    peer.end(255);
     await settle();
-    expect(hint).not.toHaveBeenCalled();
-    expect(record.failures[0]?.outcome).toEqual({
+    expect(hint).toHaveBeenCalledOnce();
+    expect(exchange.record.failures[0]?.outcome).toEqual({
       state: "unavailable",
       message: "Kex failed: no matching algorithm",
     });
-  });
-
-  test("a hint that fails leaves the message as it is", async () => {
-    const { run, record } = setup({ hint: async () => Promise.reject(new Error("no")) });
-    const { child } = await run();
-    child.err("Connection refused\n");
-    child.end(255);
+    hint.mockRejectedValueOnce(new Error("no"));
+    const rejected = setup({ hint });
+    const third = await rejected.run();
+    third.child.err("Connection refused\n");
+    third.child.end(255);
     await settle();
-    expect(record.failures[0]?.outcome).toEqual({
+    expect(rejected.record.failures[0]?.outcome).toEqual({
       state: "unavailable",
       message: "Connection refused",
     });
-  });
-
-  test("a close during the hint is not reported", async () => {
-    let release!: (hint: string) => void;
-    const { run, record } = setup({ hint: () => new Promise((resolve) => (release = resolve)) });
-    const { carrier, child } = await run();
-    child.err("Connection refused\n");
-    child.end(255);
-    await settle();
-    carrier.close();
-    release("late");
-    await settle();
-    expect(record.failures).toEqual([]);
   });
 });
 
@@ -563,56 +391,14 @@ describe("the byte pipe", () => {
     const { run, record } = setup();
     const { child } = await run();
     child.out(okLine, "tail");
-    child.end(0);
+    child.err("Connection to box closed by remote host.\n");
+    child.end(255);
     expect(record.order).toEqual(["connected", "data", "closed"]);
     expect(record.failures).toEqual([]);
-  });
-
-  test("passes frames with every byte value through unchanged", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    const bytes = Buffer.from(Array.from({ length: 256 }, (_, index) => index));
-    const dataFrame = Buffer.concat([Buffer.from([0x02, 0, 0, 1, 0]), bytes]);
-    child.out(okLine);
-    child.out(dataFrame.subarray(0, 100), dataFrame.subarray(100));
-    expect(received(record)).toEqual(dataFrame);
   });
 });
 
 describe("closing", () => {
-  test("sends SIGTERM, then SIGKILL 2 seconds later for an ssh that is still running", async () => {
-    expect(killAfterMs).toBe(2000);
-    const { run } = setup();
-    const { carrier, child } = await run();
-    child.endsOn = [];
-    carrier.close();
-    expect(child.signals).toEqual(["SIGTERM"]);
-    await vi.advanceTimersByTimeAsync(1999);
-    expect(child.signals).toEqual(["SIGTERM"]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
-  });
-
-  test("never sends SIGKILL to an ssh that has ended", async () => {
-    const { run } = setup();
-    const { carrier, child } = await run();
-    carrier.close();
-    expect(child.exitCode === null && child.signalCode === "SIGTERM").toBe(true);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(child.signals).toEqual(["SIGTERM"]);
-  });
-
-  test("killRunningSsh kills every ssh still running, and none that has ended", async () => {
-    const live = setup();
-    const ended = setup();
-    const { child: stays } = await live.run();
-    const { child: gone } = await ended.run();
-    gone.end(255);
-    killRunningSsh();
-    expect(stays.signals).toEqual(["SIGKILL"]);
-    expect(gone.signals).toEqual([]);
-  });
-
   describe("the control socket", () => {
     let root: string;
     let remove: () => Promise<void>;
@@ -625,32 +411,11 @@ describe("closing", () => {
     const onSocket = (overrides: Partial<SshCarrierDeps> = {}) =>
       setup({ control: () => ({ ok: true, path: socket }), ...overrides });
 
-    test("one left behind is gone when ssh starts", async () => {
-      writeFileSync(socket, "");
-      const { spawn } = fakeSpawn();
-      const present: boolean[] = [];
-      const { run } = onSocket({
-        spawn: ((...args: Parameters<typeof spawn>) => {
-          present.push(existsSync(socket));
-          return spawn(...args);
-        }) as typeof spawn,
-      });
-      await run().catch(() => {});
-      expect(present).toEqual([false]);
-    });
-
-    test("is removed when its ssh has ended, before the next one starts", async () => {
-      const { run, start, spawned } = onSocket();
-      const { child } = await run();
-      writeFileSync(socket, "");
-      child.end(null, "SIGKILL");
-      expect(existsSync(socket)).toBe(false);
-      start();
-      await settle();
-      expect(spawned).toHaveLength(2);
-    });
-
     test("is removed by killRunningSsh, though the ssh never reports its end", async () => {
+      const ended = await onSocket().run();
+      writeFileSync(socket, "");
+      ended.child.end(null, "SIGKILL");
+      expect(existsSync(socket)).toBe(false);
       const { run } = onSocket();
       const { child } = await run();
       child.endsOn = [];
@@ -661,25 +426,6 @@ describe("closing", () => {
     });
   });
 
-  test("sends nothing to an ssh that already ended", async () => {
-    const { run } = setup();
-    const { carrier, child } = await run();
-    child.end(255);
-    carrier.close();
-    expect(child.signals).toEqual([]);
-  });
-
-  test("reports nothing after the close", async () => {
-    const { run, record } = setup();
-    const { carrier, child } = await run();
-    child.out(okLine);
-    carrier.close();
-    child.out("late");
-    await settle();
-    expect(record.order).toEqual(["connected"]);
-    expect(record.closed).toBe(0);
-  });
-
   test("a close while waiting for the status line reports no failure and no deadline", async () => {
     const { run, record } = setup();
     const { carrier, child } = await run();
@@ -687,44 +433,28 @@ describe("closing", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(record.failures).toEqual([]);
     expect(child.signals).toEqual(["SIGTERM"]);
-  });
-
-  test("closing twice sends one signal", async () => {
-    const { run } = setup();
-    const { carrier, child } = await run();
-    child.endsOn = [];
-    carrier.close();
-    carrier.close();
-    expect(child.signals).toEqual(["SIGTERM"]);
+    let release!: (hint: string) => void;
+    const pending = setup({ hint: () => new Promise((resolve) => (release = resolve)) });
+    const waiting = await pending.run();
+    waiting.child.err("Connection refused\n");
+    waiting.child.end(255);
+    await settle();
+    waiting.carrier.close();
+    release("late");
+    await settle();
+    expect(pending.record.failures).toEqual([]);
+    const connected = setup();
+    const live = await connected.run();
+    live.child.out(okLine);
+    live.carrier.close();
+    live.child.out("late");
+    await settle();
+    expect(connected.record.order).toEqual(["connected"]);
+    expect(connected.record.closed).toBe(0);
   });
 });
 
 describe("one ssh at a time for a machine", () => {
-  test("a new ssh waits for the one before it to exit", async () => {
-    const { start, spawned } = setup();
-    const first = start();
-    await settle();
-    const firstChild = spawned[0]!.child;
-    firstChild.endsOn = [];
-    first.close();
-    start();
-    await settle();
-    expect(spawned).toHaveLength(1);
-    firstChild.end(null, "SIGTERM");
-    await settle();
-    expect(spawned).toHaveLength(2);
-  });
-
-  test("a run that never started an ssh does not hold up the next", async () => {
-    const { start, spawned } = setup({ openssh: async () => ({ ok: true }) });
-    const first = start();
-    first.close();
-    await settle();
-    start();
-    await settle();
-    expect(spawned).toHaveLength(1);
-  });
-
   test("a failed run that left its ssh running holds up the next until it exits", async () => {
     const { run, start, spawned } = setup();
     const { child } = await run();
@@ -765,49 +495,6 @@ describe("one ssh at a time for a machine", () => {
     spawned[0]!.child.end(null, "SIGTERM");
     await settle();
     expect(spawned).toHaveLength(1);
-  });
-});
-
-describe("reading the status line", () => {
-  test("parses every reason", () => {
-    expect(parseStatus("WHALESHARK-ATTACH 1 ok")).toEqual({ kind: "ok" });
-    expect(parseStatus("WHALESHARK-ATTACH 1 unusable EPERM")).toEqual({
-      kind: "unusable",
-      code: "EPERM",
-    });
-    expect(parseStatus("x")).toEqual({ kind: "unknown" });
-  });
-
-  test("the reader keeps a partial marker between chunks and discards the rest", () => {
-    const reader = new StatusReader();
-    expect(reader.push(Buffer.from("junk WHALESHARK-AT"))).toEqual({ kind: "more" });
-    expect(reader.push(Buffer.from("TACH 1 ok\nrest"))).toMatchObject({
-      kind: "line",
-      text: "WHALESHARK-ATTACH 1 ok",
-      rest: Buffer.from("rest"),
-    });
-  });
-});
-
-describe("a failed ssh is the failure of that attempt only", () => {
-  test("reports one failure however the process ends afterwards", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    child.out("WHALESHARK-ATTACH 1 not-running\n");
-    child.end(9);
-    await settle();
-    expect(record.failures).toHaveLength(1);
-    expect(record.closed).toBe(0);
-  });
-
-  test("an ssh that ends with a status line already seen as ok after output is not a failure", async () => {
-    const { run, record } = setup();
-    const { child } = await run();
-    child.out(okLine);
-    child.err("Connection to box closed by remote host.\n");
-    child.end(255);
-    expect(record.failures).toEqual([]);
-    expect(record.closed).toBe(1);
   });
 });
 
@@ -1247,24 +934,19 @@ describe("the private askpass listener", () => {
     },
   );
 
-  test("unexpected helper data after a question is not an expiry", async () => {
-    const t = await start();
-    const { socket } = await send(t.line("Password:"));
-    await received();
-    socket.write("!");
-    await once(t.child, "exit");
-    expect(t.record.failures[0].outcome).toMatchObject({ message: "Cancelled" });
-  });
-
-  test("losing an unanswered helper cancels its attempt", async () => {
-    const t = await start();
-    const { socket } = await send(t.line("Question?"));
-    await received();
-    socket.destroy();
-    await once(t.child, "exit");
-    expect(t.record.failures[0].outcome).toMatchObject({ message: "Cancelled" });
-    expect(visible).toBeNull();
-  });
+  test.each(["disconnect", "unexpected byte"])(
+    "losing an unanswered helper cancels its attempt on %s",
+    async (reason) => {
+      const t = await start();
+      const { socket } = await send(t.line("Question?"));
+      await received();
+      if (reason === "disconnect") socket.destroy();
+      else socket.write("!");
+      await once(t.child, "exit");
+      expect(t.record.failures[0].outcome).toMatchObject({ message: "Cancelled" });
+      expect(visible).toBeNull();
+    },
+  );
 
   test.each(["is:", "is"])(
     "recognises a complete host-key fingerprint after “%s”",

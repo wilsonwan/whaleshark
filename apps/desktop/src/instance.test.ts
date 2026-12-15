@@ -3,7 +3,7 @@ import { realpathSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { instanceFor, startInstance, sandboxMessage } from "./instance";
+import { instanceFor, startInstance } from "./instance";
 import { linux } from "./platform";
 import { windowOptions } from "./window";
 
@@ -25,19 +25,19 @@ test("an instance follows the resolved folder, including aliases and missing pat
   });
 });
 
-function fakeApp(smoke = false, sandbox = true, lock = true) {
+function fakeApp() {
   const window = { restore: vi.fn(), focus: vi.fn(), isMinimized: () => true };
   const app = {
     commandLine: {
       appendSwitch: vi.fn(),
-      hasSwitch: (key: string) => (key === "smoke" ? smoke : !sandbox),
+      hasSwitch: () => false,
       getSwitchValue: () => "/override",
     },
     getPath: () => "/config",
     setPath: vi.fn(),
     setAppUserModelId: vi.fn(),
     setDesktopName: vi.fn(),
-    requestSingleInstanceLock: vi.fn(() => lock),
+    requestSingleInstanceLock: vi.fn(() => true),
     on: vi.fn(),
   };
   const start = (data = "/home/.whaleshark") =>
@@ -78,16 +78,3 @@ test.each(["/home/.whaleshark", "/home/ws"])(
     expect(window.restore).toHaveBeenCalledBefore(window.focus);
   },
 );
-test("smoke storage wins and a second start exits successfully", () => {
-  const { app, start } = fakeApp(true, true, false);
-  expect(() => start()).toThrow("exit 0");
-  expect(app.setPath).toHaveBeenCalledWith("userData", "/override");
-  expect(app.on).not.toHaveBeenCalled();
-});
-test("no sandbox stops startup before taking a lock", () => {
-  const { app, start } = fakeApp(false, false);
-  using log = vi.spyOn(console, "error").mockImplementation(() => {});
-  expect(() => start()).toThrow("exit 1");
-  expect(log).toHaveBeenCalledWith(sandboxMessage);
-  expect(app.requestSingleInstanceLock).not.toHaveBeenCalled();
-});

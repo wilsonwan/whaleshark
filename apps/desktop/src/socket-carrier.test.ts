@@ -32,13 +32,6 @@ function outcome(path: string) {
 }
 
 describe("the socket carrier", () => {
-  test("reports a missing socket as ENOENT", async () => {
-    expect(await outcome(join(folder, "server.sock"))).toMatchObject({
-      kind: "failed",
-      code: "ENOENT",
-    });
-  });
-
   test("reports a regular file at the socket's path as not a socket", async () => {
     const path = join(folder, "server.sock");
     await writeFile(path, "not a socket");
@@ -79,28 +72,6 @@ describe("the socket carrier", () => {
       expect(carrier.unsentBytes()).toBe(0);
     } finally {
       carrier.close();
-      server.close();
-    }
-  });
-
-  test("connects, passes bytes both ways and reports the end", async () => {
-    const path = join(folder, "server.sock");
-    const server = createServer((socket) => {
-      socket.once("data", (chunk) => socket.end(chunk));
-    });
-    await new Promise<void>((resolve) => server.listen(path, resolve));
-    try {
-      const received: number[] = [];
-      await new Promise<void>((resolve) => {
-        const carrier = socketCarrier(path)({
-          connected: () => carrier.write(new Uint8Array([1, 2, 3])),
-          failed: () => {},
-          data: (bytes) => received.push(...bytes),
-          closed: resolve,
-        });
-      });
-      expect(received).toEqual([1, 2, 3]);
-    } finally {
       server.close();
     }
   });

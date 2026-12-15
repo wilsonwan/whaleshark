@@ -19,7 +19,9 @@ carry no server release for remote installation.
 
 On x64 Linux with glibc and FUSE, move the verified AppImage where you want to keep it,
 run `chmod +x Whaleshark-*-x86_64.AppImage` in that folder and open the file.
-Whaleshark needs user namespaces for its sandbox.
+If your system blocks user namespaces, the AppImage starts without Chromium’s sandbox.
+Settings → General and the terminal explain why. Whaleshark still refuses an explicit
+`--no-sandbox` option.
 
 Choose **Install the server** to start a systemd user service at boot and add Whaleshark
 to the applications menu. **Settings → Connections → This computer** shows both versions

@@ -36,6 +36,7 @@ export interface Startup {
   update?: boolean;
   platform?: "linux" | "windows";
   localServer?: boolean;
+  sandboxOff?: boolean;
   instance: { kind: "default" } | { kind: "other"; label: string };
   app: { version: string };
   carriedServer?: { version: string };

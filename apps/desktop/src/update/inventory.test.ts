@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import {
@@ -152,6 +152,12 @@ test("only the canonical inventory of the extracted files is accepted", async ()
 });
 
 test("staging and cleanup refuse links, even to identical bytes", async () => {
+  await expect(verifyInventory(app, version)).rejects.toThrow(
+    /^Could not read the payload inventory$/,
+  );
+  const alias = join(root, "alias");
+  symlinkSync(app, alias);
+  await expect(verifyInventory(alias, version)).rejects.toThrow(/^Invalid inventory root$/);
   await writeInventory(app, version);
   const digest = check();
   for (const name of ["resources", inventoryName, "resources/app.asar"]) {
@@ -172,6 +178,10 @@ test("staging and cleanup refuse links, even to identical bytes", async () => {
 
 test("rejects aliases, a second helper, server files and unknown resources at packaging", async () => {
   for (const name of [
+    "server/node",
+    "CON .txt",
+    "lpt1  .log",
+    "Aux .txt/file",
     "extra.exe",
     "CON.txt",
     "a.",
@@ -184,10 +194,11 @@ test("rejects aliases, a second helper, server files and unknown resources at pa
     "WHALESHARK-INVENTORY.JSON",
   ]) {
     const path = join(app, name);
-    if (name === "resources/server/node") mkdirSync(join(app, "resources/server"));
+    const directory = name.includes("/") && name !== "resources/extra" ? dirname(path) : undefined;
+    if (directory) mkdirSync(directory);
     writeFileSync(path, "x");
     await expect(writeInventory(app, version)).rejects.toThrow();
-    rmSync(name === "resources/server/node" ? join(app, "resources/server") : path, {
+    rmSync(directory ?? path, {
       recursive: true,
     });
   }
@@ -286,21 +297,6 @@ test("exactly 256 KiB of inventory fits and one more byte fails packaging", asyn
   await expect(writeInventory(app, version)).rejects.toThrow();
 });
 
-test("inventory diagnostics identify a redirected root without disclosing the path", async () => {
-  const alias = join(root, "alias");
-  symlinkSync(app, alias);
-  await expect(verifyInventory(alias, version)).rejects.toThrow(/^Invalid inventory root$/);
-});
-
-test.each(["server/node", "CON .txt", "lpt1  .log", "Aux .txt/file"])(
-  "reject the Windows payload name %s",
-  async (name) => {
-    if (name.includes("/")) mkdirSync(join(app, name.split("/")[0]));
-    writeFileSync(join(app, name), "x");
-    await expect(writeInventory(app, version)).rejects.toThrow();
-  },
-);
-
 test("the parser counts the inventory itself against 1 GiB before reading payload files", async () => {
   await writeInventory(app, version);
   const value = JSON.parse(readFileSync(inventory, "utf8")) as { files: Array<{ size: number }> };
@@ -333,10 +329,4 @@ test("inventory paths count 32767 UTF-16 units including separators", () => {
   const folder = "/" + "🦈".repeat(16381);
   expect(inventoryPath(folder, "abc")).toHaveLength(32767);
   expect(() => inventoryPath(folder, "abcd")).toThrow("Inventory path too long");
-});
-
-test("a missing inventory reports a fixed read failure", async () => {
-  await expect(verifyInventory(app, version)).rejects.toThrow(
-    /^Could not read the payload inventory$/,
-  );
 });
