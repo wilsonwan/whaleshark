@@ -494,7 +494,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         stopConnection();
       };
     }
-    requestRead();
+    if (!reading) startRead();
     reads.request("show");
     let detached = false;
     return () => {
