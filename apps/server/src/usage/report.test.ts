@@ -249,3 +249,22 @@ test("one session can cross a page boundary with different agents and their own 
   expect(last.totals).toEqual(first.totals);
   expect(last.next).toBeNull();
 });
+
+test("trend buckets follow the supplied local boundaries and restart with the report", async () => {
+  const { db, history } = setup();
+  db.exec(
+    "INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write,cost_micros) VALUES ('s','p','fake',1,10,'m',1,2,3,4,500),('s','p','fake',2,15,'m',2,3,4,5,600)",
+  );
+  const result = await usageReport(history, { ...params, buckets: [10, 14, 15] }, [], 1);
+  expect(usageReportResultSchema.parse(result).trend).toEqual([
+    {
+      agent: "fake",
+      values: [
+        [10, 500],
+        [0, 0],
+        [14, 600],
+      ],
+    },
+  ]);
+  db.close();
+});

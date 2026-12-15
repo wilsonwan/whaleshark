@@ -6,12 +6,18 @@ import { maxTitleLength } from "./sessions.ts";
 export const usageReportParamsSchema = z
   .object({
     since: safeCount(),
+    buckets: z.array(safeCount()).min(1).max(90).optional(),
     until: safeCount(),
     project: entityIdSchema.optional(),
     agent: agentIdSchema.optional(),
     by: z.enum(["model", "project", "session"]),
     offset: safeCount().max(100_000).default(0),
   })
+  .refine(
+    ({ buckets, since, until }) =>
+      !buckets ||
+      buckets.every((at, i) => at < until && (i === 0 ? at === since : at > buckets[i - 1]!)),
+  )
   .refine(
     ({ since, until }) => since < until && until - since <= 400 * 86_400_000,
     "Choose a time range longer than zero and no longer than 400 days.",
@@ -33,6 +39,10 @@ const figures = z.object({
 
 export const usageReportResultSchema = z.object({
   totals: figures,
+  trend: z
+    .array(z.object({ agent: agentIdSchema, values: z.array(z.tuple([amount, amount])).max(90) }))
+    .max(64)
+    .optional(),
   rows: z
     .array(
       z.union([

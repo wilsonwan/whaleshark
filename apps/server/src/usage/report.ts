@@ -147,6 +147,9 @@ export async function usageReport(
   const price = prices(overrides);
   let totals = new Figures();
   const groups = new Map<string, Group>();
+  const series = new Map<string, Figures[]>();
+  const buckets = offset === 0 ? params.buckets : undefined;
+  let bucket = 0;
   const fields =
     "at,id,session_id,turn_seq,project_id,agent,model,input,output,cache_read,cache_write,cost_micros";
   const query = db.prepare(`SELECT ${fields} FROM usage WHERE at = ? AND id > ?
@@ -180,7 +183,17 @@ export async function usageReport(
       }
       if (first || by === "model") group.figures.turns++;
       const rates = cost === null && model !== null ? price(agentId, model) : undefined;
-      for (const figures of [totals, group.figures]) {
+      const targets = [totals, group.figures];
+      if (buckets) {
+        while (bucket + 1 < buckets.length && at >= BigInt(buckets[bucket + 1]!)) bucket++;
+        let line = series.get(agentId);
+        if (!line && series.size < 64) {
+          line = buckets.map(() => new Figures());
+          series.set(agentId, line);
+        }
+        if (line) targets.push(line[bucket]!);
+      }
+      for (const figures of targets) {
         figures.record(
           modelKey,
           BigInt(input),
@@ -202,6 +215,8 @@ export async function usageReport(
       id = 0n;
       totals = new Figures();
       groups.clear();
+      series.clear();
+      bucket = 0;
       turnsAtTime.clear();
     }
   }
@@ -212,6 +227,15 @@ export async function usageReport(
   const end = offset + 200;
   const result = {
     totals: totals.result(),
+    ...(buckets && {
+      trend: Array.from(series, ([agent, line]) => ({
+        agent,
+        values: line.map((item): [number | string, number | string] => {
+          const figures = item.result();
+          return [exact(item.size), exact(item.reported + BigInt(figures.estimatedCostMicros))];
+        }),
+      })),
+    }),
     rows: page(db, by, sorted.slice(offset, end)),
     next: sorted.length > end && end <= 100_000 ? end : null,
     pricesAsOf,
