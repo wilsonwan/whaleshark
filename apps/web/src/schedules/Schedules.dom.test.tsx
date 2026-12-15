@@ -19,7 +19,8 @@ import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush } from "../test/server";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
-import { outcomes } from "./Runs";
+import { aheadText } from "../sessions/time";
+import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -127,7 +128,7 @@ test("review keeps exact characters and sends only the displayed hash once, then
 });
 test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and explains server failures", async () => {
   const { user, fake, reply, requests } = await start();
-  expect(screen.getByText("Every day at 07:00, Europe/London")).toBeTruthy();
+  expect(screen.getByText(/^Every day at 07:00/)).toBeTruthy();
   expect(screen.getByText("Timed out")).toBeTruthy();
   button(sample.name).focus();
   await user.keyboard("{Enter}");
@@ -331,7 +332,7 @@ test("the command pins the filtered machine across filter changes, qualifying li
     await user.click(screen.getAllByRole("button", { name: "Remote session" })[0]!);
     expect(view()).toEqual({ kind: "session", id: forgeId + "/same/id" });
     act(goBack);
-    await user.click(screen.getByLabelText("Connection"));
+    await user.click(screen.getByLabelText("Applies to"));
     await user.click(await screen.findByRole("option", { name: /This computer/ }));
     expect(view()).toEqual({ kind: "schedules", machine: "local" });
     expect(await screen.findAllByRole("button", { name: "Local session" })).toHaveLength(2);
@@ -415,7 +416,7 @@ test("the plain browser workspace preserves the new session draft and offers no 
   });
   await user.click(button("Automations"));
   expect(await screen.findByRole("button", { name: "Daily project check" })).toBeTruthy();
-  await user.click(screen.getByRole("combobox", { name: "Connection" }));
+  await user.click(screen.getByRole("combobox", { name: "Applies to" }));
   await user.click(await screen.findByRole("option", { name: /^vps-eu/ }));
   expect(screen.getByText("Disconnected.")).toBeTruthy();
   expect(screen.queryByText("New automation")).toBeNull();
@@ -784,4 +785,70 @@ test("a changed schedule disables an open delete confirmation", async () => {
   act(() => fake.changed(1, "e", 1, 2, [summary(2)]));
   expect(button("Delete").hasAttribute("disabled")).toBe(true);
   expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
+});
+test("a row reads name, time, last result and what needs the person, in the sidebar's look", async () => {
+  const row = summary(1);
+  row.data.lastRun = { outcome: "failed", at: 1 };
+  const { source, fake } = await setup([row]);
+  renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("schedules.get", result({ schedule: sample }));
+    await flush();
+  });
+  const review = button("Review script for Review builds · Needs you: script approval");
+  expect(review.textContent).toBe("Needs you: script approvalReview");
+  const icon = (within: Element, state: string) => within.querySelector(`[data-icon="${state}"]`);
+  expect(icon(review, "needs-you")).toBeTruthy();
+  const last = screen.getByText("Failed");
+  expect(last.className).toContain("text-error");
+  expect(icon(last.closest("summary")!, "error")).toBeTruthy();
+  const order = [button(sample.name), screen.getByText(/^Every day at 07:00/), last, review];
+  for (const [n, element] of order.slice(1).entries())
+    expect(
+      order[n]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+});
+test.each([1, 2])(
+  "with %i connections the page offers a choice only between several",
+  async (count) => {
+    const rows = [localSummary(), sshSummary(forgeId, "Forge")].slice(0, count);
+    const store = createMachinesStore(fakeMachines(rows).part);
+    const part = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+    const merged = mergedSource(store, () => part);
+    const stop = store.start();
+    const { unmount } = renderApp({ source: merged.root });
+    try {
+      await waitFor(() => expect(merged.root.getState()?.machines).toHaveLength(count));
+      open();
+      expect(await screen.findByRole("button", { name: "New automation" })).toBeTruthy();
+      expect(screen.queryAllByRole("combobox", { name: "Applies to" })).toHaveLength(count - 1);
+    } finally {
+      unmount();
+      stop();
+      merged.close();
+    }
+  },
+);
+test("the editor names the choice of time for a screen reader", async () => {
+  const { user } = await start();
+  await user.click(button("New automation"));
+  expect(screen.getByLabelText("When it runs")).toBeTruthy();
+});
+test("rows say near dates in words and keep the full date and time on hover", async () => {
+  const now = Date.now();
+  const row = summary(1);
+  row.data.lastRun = { outcome: "sent", at: now - 2 * 3_600_000 };
+  row.data.nextDueAt = now + 40 * 86_400_000;
+  const { source, fake } = await setup([row]);
+  renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("schedules.get", result({ schedule: sample }));
+    await flush();
+  });
+  expect(screen.getByText("2h ago").title).toBe(when(now - 2 * 3_600_000));
+  expect(screen.getByTitle(when(row.data.nextDueAt)).textContent).toBe(
+    aheadText(row.data.nextDueAt, now),
+  );
 });

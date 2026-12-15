@@ -18,7 +18,10 @@ export function sinceText(time: number, now: number): string {
   if (elapsed < hour) return `${Math.floor(elapsed / minute)}m`;
   if (elapsed < day) return `${Math.floor(elapsed / hour)}h`;
   if (elapsed < 7 * day) return `${Math.floor(elapsed / day)}d`;
-  const date = new Date(time);
+  return dateText(new Date(time), now);
+}
+
+function dateText(date: Date, now: number) {
   const text = `${date.getDate()} ${months[date.getMonth()]}`;
   return date.getFullYear() === new Date(now).getFullYear()
     ? text
@@ -33,10 +36,38 @@ function sameDay(a: Date, b: Date) {
   );
 }
 
+const clockText = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+/** "just now", "5m ago", "3h ago", "2d ago", and from 7 days a date such as "12 Mar". */
+export function agoText(time: number, now: number): string {
+  const since = sinceText(time, now);
+  if (since === "now") return "just now";
+  return now - time < 7 * day ? `${since} ago` : since;
+}
+
+/**
+  "today 18:00", "tomorrow 09:00", a weekday such as "Mon 09:00" up to 6 days ahead, and then a date
+  such as "12 Mar 09:00". A time that has passed reads as `agoText` gives it.
+*/
+export function aheadText(time: number, now: number): string {
+  if (time < now) return agoText(time, now);
+  const date = new Date(time);
+  const ahead = new Date(now);
+  const clock = clockText(date);
+  for (let days = 0; days < 7; days++) {
+    if (sameDay(date, ahead)) {
+      const name = ["today", "tomorrow"][days] ?? weekdays[date.getDay()];
+      return `${name} ${clock}`;
+    }
+    ahead.setDate(ahead.getDate() + 1);
+  }
+  return `${dateText(date, now)} ${clock}`;
+}
+
 /** "until 18:00" today, otherwise "until Mon 09:00". */
 export function untilText(time: number, now: number): string {
   const date = new Date(time);
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const clock = clockText(date);
   return sameDay(date, new Date(now))
     ? `until ${clock}`
     : `until ${weekdays[date.getDay()]} ${clock}`;

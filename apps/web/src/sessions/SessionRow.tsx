@@ -94,7 +94,7 @@ function DecisionIcon(props: React.ComponentProps<"svg">) {
     </svg>
   );
 }
-const states = {
+export const states = {
   working: [CirclePlay, "Running", "text-working"],
   "needs-you": [DecisionIcon, "Needs you", "text-appr-badge-fg"],
   done: [Check, "Done", "text-done"],

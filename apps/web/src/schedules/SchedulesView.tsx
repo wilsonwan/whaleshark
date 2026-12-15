@@ -1,37 +1,59 @@
-import { Ellipsis, Clock } from "lucide-react";
+import { ChevronRight, Ellipsis, Clock } from "lucide-react";
 import type { ScheduleRun } from "@whaleshark/protocol";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { showView } from "../history/history";
-import { MachineChoice } from "../machines/MachineChoice";
+import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import { useConnection, useSource } from "../sessions/data";
-import { Badge } from "../ui/Badge";
+import { useMinuteClock } from "../sessions/SessionLists";
+import { states } from "../sessions/SessionRow";
+import { agoText, aheadText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Actions, type Action } from "./Actions";
-import type { Time } from "./form";
 import { Target, useDetail } from "./Links";
 import { Runs, when, outcomes } from "./Runs";
+import { repeatText } from "./timing";
 import { ScheduleError, updateAdvice, type Row, type Schedules } from "./source";
 
-function timing(time: Time) {
-  switch (time.kind) {
-    case "every":
-      return "Every " + time.minutes + " minutes";
-    case "once":
-      return "Once, " + when(time.at);
-    case "daily":
-      return (
-        (time.days.length === 7 ? "Every day" : time.days.join(", ")) +
-        " at " +
-        time.times.join(", ") +
-        ", " +
-        time.zone
-      );
-  }
+const outcomeStates = {
+  starting: "working",
+  started: "done",
+  sent: "done",
+  "no-work": "idle",
+  skipped: "idle",
+  missed: "error",
+  failed: "error",
+  interrupted: "stopped",
+} as const satisfies Record<keyof typeof outcomes, keyof typeof states>;
+
+const [NeedsYouIcon, needsYou, needsYouColor] = states["needs-you"];
+const approvalNeeded = needsYou + ": script approval";
+
+function When({ at, children }: { at: number; children: string }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={when(at)}>
+      {children}
+    </time>
+  );
 }
+
+function LastRun({ outcome, at, now }: NonNullable<Row["data"]["lastRun"]> & { now: number }) {
+  const state = outcomeStates[outcome];
+  const [Icon, , color] = states[state];
+  return (
+    <>
+      <Icon aria-hidden data-icon={state} className={"size-3.5 shrink-0 " + color} />
+      <span>
+        <span className={"font-medium " + color}>{outcomes[outcome]}</span> · Last run{" "}
+        <When at={at}>{agoText(at, now)}</When>
+      </span>
+    </>
+  );
+}
+
 function ScheduleRow({
   store,
   row,
@@ -56,22 +78,24 @@ function ScheduleRow({
   const menu = useRef<HTMLButtonElement>(null);
   const { value, error, retry } = useDetail(store, row);
   const { enabled, nextDueAt, lastRun } = row.data;
+  const now = useMinuteClock();
   if (!value)
     return error ? (
-      <p role="alert">
+      <p role="alert" className="px-2.5 py-2">
         <Revealed text={error.message} controls /> <Button onClick={retry}>Retry</Button>
       </p>
     ) : (
-      <Clock aria-label="Loading automation" className="m-2 size-3.5 text-muted" />
+      <Clock aria-label="Loading automation" className="mx-2.5 my-2 size-3.5 text-muted" />
     );
   const { name } = value;
+  const { time } = value.trigger;
   const edit = () => open({ kind: "edit", row, name });
   const review = () => open({ kind: "review", row, name });
   const remove = () => open({ kind: "delete", row, name });
   return (
     <div
       className={
-        "action-row mx-1 rounded-lg px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
+        "action-row flex flex-col gap-1 rounded-lg px-2.5 py-2 text-small wrap-anywhere hover:bg-hover " +
         (selected ? "bg-surface-2 " : "") +
         (enabled ? "" : "text-muted")
       }
@@ -80,7 +104,7 @@ function ScheduleRow({
         <Button
           aria-pressed={selected}
           data-schedule-row=""
-          className="min-w-0 flex-1 justify-start! border-transparent! bg-transparent!"
+          className="min-w-0 flex-1 justify-start! border-x-0! border-transparent! bg-transparent! px-0!"
           onClick={select}
           onKeyDown={(event) => {
             if (
@@ -145,33 +169,68 @@ function ScheduleRow({
           </MenuItem>
         </Menu>
       </div>
+      <p className="text-meta text-muted">
+        {time.kind === "once" ? (
+          <>
+            Once, <When at={time.at}>{aheadText(time.at, now)}</When>
+          </>
+        ) : (
+          <>
+            <span>{repeatText(time)}</span>
+            {nextDueAt !== null && (
+              <>
+                {" · Next "}
+                <When at={nextDueAt}>{aheadText(nextDueAt, now)}</When>
+              </>
+            )}
+          </>
+        )}
+      </p>
       {value.disabledReason && (
-        <p>
+        <p className="text-meta text-muted">
           <Revealed text={value.disabledReason} controls />
         </p>
       )}
-      {value.waiting && (
-        <Button
-          disabled={disabled}
-          aria-label={"Review script for " + name + " · Script needs approval"}
-          onClick={review}
-        >
-          <Badge variant="approval">Script needs approval</Badge>
-        </Button>
-      )}
-      <div className="flex flex-wrap items-baseline gap-x-3 px-2 text-meta text-muted">
-        <p>{timing(value.trigger.time)}</p>
-        {nextDueAt !== null && <p>Next {when(nextDueAt)}</p>}
-      </div>
-      <details className="px-2 text-meta text-muted">
-        <summary className="cursor-pointer">
-          {lastRun
-            ? "Last run · " + outcomes[lastRun.outcome] + " · " + when(lastRun.at)
-            : "Details"}
+      <details className="group/details text-meta text-muted">
+        <summary className="flex w-fit cursor-pointer items-center gap-1">
+          {lastRun ? <LastRun {...lastRun} now={now} /> : "Details"}
+          <ChevronRight aria-hidden className="size-3 shrink-0 group-open/details:rotate-90" />
         </summary>
         <Target {...value} />
       </details>
+      {value.waiting && (
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={"Review script for " + name + " · " + approvalNeeded}
+          onClick={review}
+          className={
+            "group/review flex w-fit max-w-full items-center gap-1 rounded-md text-left text-meta font-medium disabled:opacity-45 " +
+            needsYouColor
+          }
+        >
+          <NeedsYouIcon aria-hidden data-icon="needs-you" className="size-3.5 shrink-0" />
+          <span>{approvalNeeded}</span>
+          <span className="ml-1 shrink-0 rounded-md border border-line-strong bg-elevated px-1.5 text-primary transition-colors group-enabled/review:group-hover/review:bg-hover">
+            Review
+          </span>
+        </button>
+      )}
     </div>
+  );
+}
+
+function Header({ children }: { children?: ReactNode }) {
+  return (
+    <>
+      <div className="flex min-h-8 flex-wrap items-center gap-2 px-2.5">
+        <PageMachine onChoose={(machine) => showView({ kind: "schedules", machine })} />
+        {children && <div className="ml-auto">{children}</div>}
+      </div>
+      <div className="flex flex-col gap-2 px-2.5 empty:hidden">
+        <MachineRecovery />
+      </div>
+    </>
   );
 }
 
@@ -237,39 +296,42 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const unavailable = old || offline || connection === undefined;
   return (
     <>
+      <Header>
+        {!unavailable && (
+          <Button
+            variant="primary"
+            disabled={pending.has("") || rows.size >= 100}
+            onClick={() => open({ kind: "new" })}
+          >
+            New automation
+          </Button>
+        )}
+      </Header>
       {old || (offline && status.tooOld) ? (
-        <p>{updateAdvice}</p>
+        <p className="px-2.5">{updateAdvice}</p>
       ) : offline && status.syncFailed ? (
-        <p role="alert">
+        <p role="alert" className="px-2.5">
           Could not load automations.{" "}
           <Button onClick={() => source.retryConnection()}>Retry</Button>
         </p>
       ) : unavailable ? (
-        <p role="status">
+        <p role="status" className="px-2.5">
           {offline && status.state.state === "connected" ? "Loading automations…" : "Disconnected."}{" "}
           {notice}
         </p>
       ) : (
         <>
-          <div className="flex items-center gap-2 p-2">
-            <Button
-              disabled={pending.has("") || rows.size >= 100}
-              onClick={() => open({ kind: "new" })}
-            >
-              New automation
-            </Button>
-            {(notice || error) && (
-              <p role="alert">
-                <Revealed text={notice || error} controls />
-              </p>
-            )}
-          </div>
-          <div className="flex min-h-0 flex-1 flex-wrap overflow-auto">
+          {(notice || error) && (
+            <p role="alert" className="px-2.5">
+              <Revealed text={notice || error} controls />
+            </p>
+          )}
+          <div className="flex min-h-0 flex-1 flex-wrap gap-2 overflow-auto">
             <section
               ref={list}
               tabIndex={-1}
               aria-label="Automations"
-              className="min-w-0 flex-1 overflow-y-auto"
+              className="min-w-0 flex-[1_1_18rem] overflow-y-auto"
             >
               {[...rows.values()].map((row) => (
                 <ScheduleRow
@@ -322,11 +384,13 @@ export function SchedulesView({ machine, linked }: { machine: string; linked?: s
   const name = useMachineName(machine) ?? machine;
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-1 p-3">
-      <MachineChoice onChoose={(machine) => showView({ kind: "schedules", machine })} />
       {source.schedules ? (
         <List key={linked} store={source.schedules} machine={name} linked={linked} />
       ) : (
-        <p>Disconnected.</p>
+        <>
+          <Header />
+          <p className="px-2.5">Disconnected.</p>
+        </>
       )}
     </div>
   );

@@ -52,7 +52,7 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
   return (
     <section
       aria-label="Run history"
-      className="min-w-0 flex-1 overflow-y-auto rounded-lg bg-surface p-2"
+      className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-lg bg-surface p-2"
     >
       {runs.map((run) => (
         <div
