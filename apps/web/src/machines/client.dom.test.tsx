@@ -63,9 +63,6 @@ test("waits for the first list, keeps the store warning and lets the person add,
   await act(async () => machines.set([]));
   expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/This computer|Sample data|Pair Android/);
-  await user.click(button("Choose a connection"));
-  expect(await screen.findByRole("menuitem", { name: "Add a connection…" })).toBeTruthy();
-  await user.keyboard("{Escape}");
 });
 
 test("removing the last connection in Settings focuses Host when Settings closes", async () => {

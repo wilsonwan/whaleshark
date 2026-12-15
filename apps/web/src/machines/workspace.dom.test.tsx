@@ -48,14 +48,12 @@ async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: R
   await user.click(await screen.findByRole("option", { name }));
 }
 
-test("the sample picker filters the sidebar and Projects without leaving a conversation or moving its recording", async () => {
+test("a limit to one connection filters the sidebar alone without leaving a conversation or moving its recording", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  const all = await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
-  expect(all.querySelector(".bg-appr-badge-fg")).toBeTruthy();
-  expect(document.body.textContent).toContain("Sample data");
+  await screen.findByRole("button", { name: /^Connections: / });
   const state = workspace.source.getState()!;
-  expect(state.machines.map((m) => m.name)).toEqual(["This computer", "build-linux", "vps-eu"]);
+  expect(state.machines.map((m) => m.name)).toEqual(["workstation", "build-linux", "vps-eu"]);
   expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
   const stale = row("000000000002/s03")!;
   expect(stale.textContent).toContain("On vps-eu, Reconnecting, last known");
@@ -76,12 +74,7 @@ test("the sample picker filters the sidebar and Projects without leaving a conve
   await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
   expect(here).not.toHaveBeenCalled();
   const history = getHistory();
-  fireEvent.keyDown(document, { key: "m", ctrlKey: true, shiftKey: true });
-  const choice = await screen.findByRole("menuitem", {
-    name: "Connection: This computer, Connected",
-  });
-  expect(screen.queryByRole("menuitem", { name: "Manage connections…" })).toBeNull();
-  await user.click(choice);
+  act(() => workspace.store.desktop.choose("local"));
   expect(row(id)).toBeNull();
   expect(row("000000000002/s03")).toBeTruthy();
   expect(row(build + "/s02")).toBeTruthy();
@@ -93,14 +86,9 @@ test("the sample picker filters the sidebar and Projects without leaving a conve
   await user.click(button("Projects"));
   const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
   expect(projects.length).toBeGreaterThan(0);
-  expect(
-    projects.every(
-      (p) => p.dataset.projectId!.startsWith("local/") && p.textContent.includes("This computer"),
-    ),
-  ).toBe(true);
+  expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
   await user.keyboard("{Escape}");
-  await user.click(button("Connection: This computer, Connected"));
-  await user.click(await screen.findByRole("menuitem", { name: "All connections" }));
+  await user.click(button("Show sessions from all connections"));
   expect(row(id)).toBeTruthy();
   expect(view()).toEqual({ kind: "session", id });
 });
@@ -141,7 +129,7 @@ async function desktopApp() {
       });
     }
   });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 2" });
+  await screen.findByRole("button", { name: /^Connections: / });
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
@@ -769,7 +757,7 @@ test("a filtered-out conversation looks up and opens its own archived launcher w
 test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: /^Connections: / });
   const sessions = () => workspace.source.getState()!.sessions;
   const first = sessions().find((s) => s.id.endsWith("/s01"))!;
   await user.click(row(first.id)!);
@@ -870,9 +858,6 @@ test("the composer lists local and uninstalled machines even before session data
   const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
   expect(sidebar.queryByRole("button", { name: /Connections: all/ })).toBeNull();
   expect(sidebar.queryByText(/not installed|No sessions yet/i)).toBeNull();
-  await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
-  expect(await screen.findByRole("menuitem", { name: /Connection: harbor/ })).toBeTruthy();
-  await user.keyboard("{Escape}");
   const here = workspace.source.forMachine!("local");
   const state = vi.spyOn(here, "getState").mockReturnValue(undefined);
   await user.click(screen.getByRole("combobox", { name: "Connection" }));

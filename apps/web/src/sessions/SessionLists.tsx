@@ -18,6 +18,7 @@ import { ready } from "./merged-source";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
+import { FilterNotice } from "../machines/filter";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
@@ -634,6 +635,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       {[...references].map(([id, target]) => (
         <ParentReference key={id} id={id} source={target} />
       ))}
+      <FilterNotice onEnd={() => fallbackFocus()?.focus()} />
       <ScrollArea className="min-h-0 flex-1">
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}

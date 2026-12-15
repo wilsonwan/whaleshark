@@ -1,6 +1,6 @@
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machineDescription } from "../connection/status";
-import { useMachines, useMachinesStore } from "../machines/context";
+import { useMachines } from "../machines/context";
 import { inSentence } from "../machines/name";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
@@ -16,6 +16,7 @@ import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { LeftOut, MachineScope } from "./MachineCaption";
 import { DefaultProjectTrust } from "./MachineSetting";
+import { ownScope } from "./scope";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -25,20 +26,15 @@ function sessionCount(count: number) {
 
 export const addProjectButtonMark = "data-add-project";
 
-function AddProjectButton({
-  machine,
-  named = false,
-}: {
-  machine?: { id: string; name: string };
-  named?: boolean;
-}) {
+function AddProjectButton() {
+  const machines = useSourceState()?.machines ?? [];
   return (
     <Button
-      {...{ [addProjectButtonMark]: machine?.id ?? "" }}
+      {...{ [addProjectButtonMark]: "" }}
       icon={<FolderPlus />}
-      onClick={() => openAddProject("projects", machine?.id)}
+      onClick={() => openAddProject("projects", ownScope(null, machines))}
     >
-      {machine && named ? "Add project on " + inSentence(machine.name) : "Add project…"}
+      Add project…
     </Button>
   );
 }
@@ -53,16 +49,13 @@ export function ProjectsPage() {
   const state = useSourceState();
   const source = useSource();
   const { reveal, revealSource } = useOverlays();
-  const store = useMachinesStore();
   const several = useSeveralMachines();
   const added = state?.machines.find((row) => row.id === revealSource?.machineId);
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
-  const hidden = !obsolete && added && state?.filter && state.filter !== added.id;
-  const machines = state?.machines.filter((row) => !state.filter || state.filter === row.id);
-  const projects = [
-    ...(state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? []),
-  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const projects = [...(state?.projects ?? [])].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+  );
   const group = useRef<HTMLDivElement>(null);
   const shown = reveal !== null && projects.some((project) => project.id === reveal);
 
@@ -80,17 +73,9 @@ export function ProjectsPage() {
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
-      {hidden && added && (
-        <div role="status">
-          Project added on {inSentence(added.name)}.{" "}
-          <Button onClick={() => store?.desktop.choose(added.id)}>
-            Show projects on {inSentence(added.name)}
-          </Button>
-        </div>
-      )}
       {source.forMachine ? (
-        machines
-          ?.filter((machine) => machine.active)
+        state?.machines
+          .filter((machine) => machine.active)
           .map((machine) => {
             const target = source.forMachine!(machine.id);
             return (
@@ -106,18 +91,7 @@ export function ProjectsPage() {
         <DefaultProjectTrust />
       </SettingsGroup>
       <div ref={group}>
-        <SettingsGroup
-          title="Projects"
-          actions={
-            source.forMachine ? (
-              machines?.map((machine) => (
-                <AddProjectButton key={machine.id} machine={machine} named={several} />
-              ))
-            ) : (
-              <AddProjectButton />
-            )
-          }
-        >
+        <SettingsGroup title="Projects" actions={<AddProjectButton />}>
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No projects</p>
           )}

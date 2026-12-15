@@ -52,6 +52,7 @@ describe("command palette", () => {
       "Add project",
       "Open schedules",
       "New session",
+      "Open connections",
       "Toggle sidebar",
       "Toggle tools pane",
       "Toggle bottom pane",
@@ -107,7 +108,7 @@ describe("command palette", () => {
     trigger.focus();
     await openPalette(user);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}".repeat(9));
+    await user.keyboard("{ArrowDown}".repeat(10));
     expect(highlighted()).toBe("Toggle tools pane");
     await user.keyboard("{ArrowUp}");
     expect(highlighted()).toBe("Toggle sidebar");

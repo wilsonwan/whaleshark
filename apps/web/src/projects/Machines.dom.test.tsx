@@ -41,7 +41,7 @@ async function setup() {
       fake.subscribed(1, directory);
     }
   });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 2" });
+  await screen.findByRole("button", { name: /^Connections: / });
   return { a, b, user, machines, workspace };
 }
 
@@ -66,7 +66,7 @@ async function listed(fake: FakeServer, path = input.parent, connection = 1) {
 test("the sample folder trees, tab and parent picker follow the explicit machine, including a switch back", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: /^Connections: / });
   await user.click(button("Add project"));
   await waitFor(() => expect(document.activeElement).toBe(machine()));
   expect(machine().textContent).toContain("This computer");
@@ -102,7 +102,7 @@ test("the sample folder trees, tab and parent picker follow the explicit machine
   expect(dialog().queryByRole("option", { selected: true })).toBeNull();
 });
 
-test("a late listing cannot cross a switch back or a new opening, and a hidden add offers the right filter", async () => {
+test("a late listing cannot cross a switch back or a new opening, and an add beside the filter shows its project", async () => {
   const { a, b, machines, user } = await setup();
   act(() => openAddProject());
   await select(user, /^Forge/);
@@ -156,19 +156,18 @@ test("a late listing cannot cross a switch back or a new opening, and a hidden a
   );
   expect(getOverlays().reveal).toBe(forgeId + "/p1");
   expect(machines.mocks.choose).not.toHaveBeenCalled();
-  fireEvent.click(button("Show projects on Forge"));
-  expect(machines.mocks.choose).toHaveBeenCalledWith(forgeId);
   act(() => {
-    machines.set([local, { ...forge, selection: 1 }]);
     for (const fake of [a, b])
       fake.changed(1, "e", 1, 2, [
         { kind: "project", id: "p1", seq: 2, data: { name: "repo", path: "/home/u/repo" } },
       ]);
   });
   await waitFor(() => expect(getOverlays().reveal).toBeNull());
-  expect(document.querySelector("[data-project-id]")?.getAttribute("data-project-id")).toBe(
-    forgeId + "/p1",
-  );
+  expect(
+    Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
+      row.getAttribute("data-project-id"),
+    ),
+  ).toEqual(["local/p1", forgeId + "/p1"]);
 });
 
 test("the full list includes inactive machines without prompting and the chosen target waits for a live directory", async () => {
@@ -226,21 +225,21 @@ test("the full list includes inactive machines without prompting and the chosen 
 const clone = (machineName: string) =>
   within(screen.getByRole("region", { name: "Clone into /home/u/repo on " + machineName }));
 
-test("equal clone ids keep independent snapshots, stops, failures, retries and dismissals under both filters", async () => {
+test("equal clone ids keep independent snapshots, stops, failures, retries and dismissals whatever the filter", async () => {
   const { a, b, machines, workspace } = await setup();
   await act(async () => {
     for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [running()] }));
     openSettings("projects");
   });
-  expect(button("Add project on this computer")).toBeTruthy();
-  expect(button("Add project on Forge")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Add project/ })).toEqual([button("Add project…")]);
   fireEvent.click(clone("Forge").getByRole("button", { name: "Stop clone" }));
   expect(b.requests.find((r) => r.method === "clones.cancel")?.params).toEqual({
     clone: running().id,
   });
   expect(a.waiting()).not.toContain("clones.cancel");
   act(() => machines.set([{ ...local, selection: 1 }, forge]));
-  expect(screen.queryByRole("region", { name: /Clone into .*Forge/ })).toBeNull();
+  expect(clone("Forge")).toBeTruthy();
+  expect(clone("This computer")).toBeTruthy();
   const suffix = "/" + "🐋".repeat(199);
   await act(async () => {
     b.replyTo("clones.cancel", result({}));
@@ -309,7 +308,7 @@ test("a dropped source keeps stale clones until a fresh snapshot and an older se
 test.each(["directory", "clone"])(
   "only the followed machine can open New session with an occupied draft when %s arrives first",
   async (first) => {
-    const { a, b, machines, workspace } = await setup();
+    const { a, b, machines, user, workspace } = await setup();
     const start = vi.spyOn(workspace.source.forMachine!(forgeId), "startSession");
     await act(async () => {
       for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [] }));
@@ -317,7 +316,9 @@ test.each(["directory", "clone"])(
       draftFor("", "local").update({ text: "Local draft" });
       openSettings("projects");
     });
-    fireEvent.click(button("Add project on Forge"));
+    fireEvent.click(button("Add project…"));
+    expect(machine().textContent).toContain("This computer");
+    await select(user, /^Forge/);
     await listed(b);
     fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
     type(url(), input.url);
@@ -421,7 +422,7 @@ test("a typed folder is checked by code point before the request on the chosen s
 test("Try again makes the third sample tree available without losing the path or adding it", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await screen.findByRole("button", { name: /^Connections: / });
   act(() => openAddProject());
   await select(user, /^vps-eu/);
   type(field(), "/home/dev/vps-eu");

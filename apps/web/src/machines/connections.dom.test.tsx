@@ -1,6 +1,6 @@
 import { placeNative } from "../shell/place-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
@@ -17,17 +17,11 @@ import {
 } from "../test/machines";
 import { fakeServer } from "../test/server";
 import type { MachineSummary, MachineView } from "./interface";
-import { setPickerOpen } from "./picker";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
   resetOverlays();
-  setPickerOpen(false);
-});
-
-afterEach(() => {
-  setPickerOpen(false);
 });
 
 const forgeConnected = sshState(forgeId, {

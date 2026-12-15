@@ -26,7 +26,6 @@ import {
   useHistory,
 } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
-import { setCommandMachines } from "./machines/current";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
@@ -155,11 +154,9 @@ export function App({
   useLayoutEffect(() => {
     setForgeNavigation(forge);
     setCommandSource(source);
-    setCommandMachines(machines);
     return () => {
       setForgeNavigation(null);
       setCommandSource(null);
-      setCommandMachines(null);
       abandonStart();
     };
   }, [source, machines, forge]);

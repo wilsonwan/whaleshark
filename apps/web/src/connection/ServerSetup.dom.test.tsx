@@ -503,29 +503,20 @@ test.each([
   }
   expect(screen.queryByText("Update anyway")).toBeNull();
 });
-test("the wait stays on the named row and the picker can cancel it", async () => {
+test("the wait stays on the named row, which can cancel it", async () => {
   const result = deferred<SetupReply>();
   const updateServer = vi.fn(() => result.promise);
   const { user, api, progress } = remoteSetup(older, missing, { update: updateServer });
-  await screen.findByText("Older");
-  const now = await openUpdate(user, within(document.body));
+  await screen.findByRole("button", { name: /^Connections: / });
+  const page = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const now = await openUpdate(user, page);
   expect(now.hasAttribute("disabled")).toBe(true);
   await user.click(screen.getByRole("button", { name: "Update when idle" }));
   expect(updateServer).toHaveBeenCalledExactlyOnceWith(forgeId, "idle");
   progress("update", true);
-  const page = await settings(user);
   expect(page.getByText("Update waiting for idle")).toBeTruthy();
   expect(page.getByRole("button", { name: "Update now" }).hasAttribute("disabled")).toBe(true);
-  await user.keyboard("{Escape}");
-  screen.getByRole("button", { name: /^Connection: Forge/ }).focus();
-  await user.keyboard("{Enter}");
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getByText(/Update waiting for idle/)).toBeTruthy();
-  expect(
-    menu.getByRole("menuitem", { name: /Connection: Forge, .*Update waiting for idle/ }),
-  ).toBeTruthy();
-  expect(menu.getByRole("menuitem", { name: "Update now on Forge" })).toBeTruthy();
-  await user.click(menu.getByRole("menuitem", { name: "Cancel update on Forge" }));
+  await user.click(page.getByRole("button", { name: "Cancel" }));
   expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
   await act(async () => result.resolve({ ok: true, message: "Update cancelled." }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();

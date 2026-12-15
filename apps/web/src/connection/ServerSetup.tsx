@@ -180,9 +180,6 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
 export function useDesktop() {
   return useContext(Context).desktop;
 }
-export function useUpdateControl() {
-  return useContext(Context).control;
-}
 export function useSetupRows() {
   return useContext(Context).rows;
 }
@@ -264,8 +261,8 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   return { action, message, exception };
 }
 
-export function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
-  const control = useUpdateControl();
+function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
+  const { control } = useContext(Context);
   return (
     <>
       <span role="status">Update waiting for idle</span>

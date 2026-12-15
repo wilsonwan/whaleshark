@@ -13,7 +13,6 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
-import { subscribeAddRequest, takeAddRequest } from "../machines/request";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -54,8 +53,8 @@ function State({ summary }: { summary: Summary }) {
   return (
     <span className="flex items-center gap-2">
       <StateDot tone={summary.tone} />
-      <span className="sr-only">{summary.text}</span>
-      <span title={summary.text}>Details</span>
+      <span>{summary.tone === "connected" ? "Connected" : summary.text}</span>
+      <span>· Details</span>
     </span>
   );
 }
@@ -218,13 +217,6 @@ export function ConnectionsPage() {
   const { machines, storeProblem } = useMachines();
   const name = useMachineName();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  useEffect(() => {
-    const take = () => {
-      if (takeAddRequest()) setDialog({ kind: "add" });
-    };
-    take();
-    return subscribeAddRequest(take);
-  }, []);
   if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>

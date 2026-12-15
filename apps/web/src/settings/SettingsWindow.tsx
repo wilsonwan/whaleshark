@@ -97,13 +97,8 @@ export function SettingsWindow() {
     scopes()[lastScope.current]?.focus();
   }, [source]);
   const initialFocus = () => {
-    const { focusAddProject, addMachine } = getOverlays();
-    if (!focusAddProject) return true;
-    const buttons = popup.current?.querySelectorAll<HTMLElement>(`[${addProjectButtonMark}]`);
-    if (!buttons) return true;
-    return (
-      [...buttons].find((button) => button.dataset.addProject === addMachine) ?? buttons[0] ?? true
-    );
+    if (!getOverlays().focusAddProject) return true;
+    return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
   };
   return (
     <DialogFrame

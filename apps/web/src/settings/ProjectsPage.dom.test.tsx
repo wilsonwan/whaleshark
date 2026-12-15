@@ -140,7 +140,7 @@ describe("the machine on a project row", () => {
     const dialog = await openProjects(several.user);
     expect(within(dialog).getAllByText(/On workstation$/).length).toBeGreaterThan(0);
     expect(within(dialog).queryByText(/, Connected/)).toBeNull();
-    expect(within(dialog).getByRole("button", { name: "Add project on workstation" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Add project…" })).toBeTruthy();
   });
 });
 

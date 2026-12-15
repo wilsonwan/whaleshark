@@ -38,8 +38,6 @@ import {
   showGitFiles,
 } from "../git/commands";
 import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
-import { pickerAvailable } from "../machines/current";
-import { openPicker } from "../machines/picker";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
@@ -166,12 +164,12 @@ export const commands: readonly Command[] = [
     focusAfter: () => composerOf(newSessionKey),
   },
   {
-    id: "machine.switch",
-    title: "Switch connection…",
-    words: ["machine", "computer", "connection", "server", "ssh", "remote", "choose", "picker"],
+    id: "settings.connections",
+    title: "Open connections",
+    words: ["machine", "computer", "server", "ssh", "remote", "settings", "manage connections"],
     shortcut: "Ctrl+Shift+M",
-    available: pickerAvailable,
-    run: openPicker,
+    available: always,
+    run: () => openSettings("connections"),
   },
   {
     id: "layout.sidebar",
