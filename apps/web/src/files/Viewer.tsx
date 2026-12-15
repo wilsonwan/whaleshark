@@ -1,3 +1,4 @@
+import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { languageForPath } from "../diff/language";
@@ -115,10 +116,10 @@ export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
       aria-label={plainText(file.path)}
       data-file-viewer=""
       tabIndex={0}
-      className="flex min-h-0 flex-[2] flex-col border-t border-line text-small"
+      className="flex min-h-0 flex-[2] flex-col  text-small"
     >
-      <div className="flex items-center gap-2 p-2">
-        <strong className="min-w-0 flex-1 break-all">
+      <div className="action-row flex items-center gap-2 rounded-lg bg-surface px-2 py-1">
+        <strong title={plainText(file.path)} className="min-w-0 flex-1 truncate">
           <PathText text={file.path} />
         </strong>
         {copyFailed ? "Could not copy path" : null}
@@ -126,10 +127,15 @@ export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
         {file.version !== undefined ? (
           <span className="text-muted">{fileSize(file.size)}</span>
         ) : null}
-        <IconButton label="Copy path" icon={<Copy />} onClick={() => void copy()} />
+        <IconButton
+          className="row-action"
+          label="Copy path"
+          icon={<Copy />}
+          onClick={() => void copy()}
+        />
       </div>
       <div role="status" className="px-2">
-        {file.loading ? "Loading…" : null}
+        {file.loading ? <Clock aria-label="Loading" className="size-3.5 text-muted" /> : null}
         {file.failure ? (
           <div>
             {file.failure.code === "not_found"

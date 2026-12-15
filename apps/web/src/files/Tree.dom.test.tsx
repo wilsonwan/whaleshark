@@ -96,7 +96,7 @@ test("reveals folder links once, reads file links by name and explains unavailab
     gone: { link: { to: "broken", target: null } },
     socket: { link: { to: "other", target: "pipe" } },
   });
-  expect(item("file, file, 6 bytes, ignored by Git").textContent).toContain("Ignored by Git");
+  expect(item("file, file, 6 bytes, ignored by Git").getAttribute("title")).toBe("Ignored by Git");
   for (const description of [
     "Link outside the working folder",
     "Broken link",
@@ -125,7 +125,7 @@ test("reveals folder links once, reads file links by name and explains unavailab
 test("reports waiting, failure, empty, unlisted, unknown and both cut counts", async () => {
   const held = deferred<Awaited<ReturnType<FilesSource["list"]>>>();
   const { files } = await start({}, { list: () => held.promise });
-  expect(within(tree()).getByRole("status").textContent).toContain("Loading");
+  expect(within(tree()).getByLabelText("Loading")).toBeTruthy();
   await act(async () => held.resolve(failed("Busy", "files_busy")));
   expect(tree().textContent).toContain("Busy");
   files.list.mockResolvedValueOnce(
