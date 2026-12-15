@@ -41,7 +41,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     private fun menu() {
-        tap("menu-Machines")
+        tap("menu-Connections")
         tap("menu-Notifications")
         awaitTag("notification-settings")
     }
@@ -118,7 +118,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         back()
         awaitTag("session-s1")
         back()
-        awaitTag("menu-Machines")
+        awaitTag("menu-Connections")
     }
 
     private fun requestPermission(grant: Boolean) {
@@ -291,7 +291,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         back()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         scenario.recreate()
-        awaitTag("menu-Machines")
+        awaitTag("menu-Connections")
         menu()
         for (maker in listOf("samsung", "SAMSUNG")) {
             resume(off.copy(manufacturer = maker))
@@ -304,7 +304,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         resume(off.copy(manufacturer = "samsung"))
         compose.onNodeWithText("You marked this as done.").assertExists()
         tap("back")
-        awaitTag("menu-Machines")
+        awaitTag("menu-Connections")
     }
 
     @Test
@@ -403,12 +403,12 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
             app.pauseStorage = { check(release.await(30, TimeUnit.SECONDS)) }
             app.watch = app.createWatch(scope)
             scenario.recreate()
-            awaitTag("menu-Machines")
-            tap("menu-Machines")
+            awaitTag("menu-Connections")
+            tap("menu-Connections")
             tap("menu-Notifications")
             compose.waitForIdle()
             assertFalse(owner.settingsLoaded)
-            tag("menu-Machines").assertDoesNotExist()
+            tag("menu-Connections").assertDoesNotExist()
             release.countDown()
             awaitTag("notification-settings")
             val date = DateFormat.getDateTimeInstance().format(Date(time))

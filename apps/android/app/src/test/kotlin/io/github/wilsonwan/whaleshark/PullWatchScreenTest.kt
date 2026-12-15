@@ -213,7 +213,7 @@ class PullWatchScreenTest : ShellFixture() {
             .assert(
                 SemanticsMatcher.expectValue(
                     SemanticsProperties.StateDescription,
-                    "Paused: gh is not signed in on this machine.",
+                    "Paused: gh is not signed in on office.",
                 )
             )
         fake.change(

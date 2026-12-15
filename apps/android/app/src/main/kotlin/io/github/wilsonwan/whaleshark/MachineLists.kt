@@ -88,7 +88,7 @@ internal fun MachinesList(
 ) {
     Column(Modifier.fillMaxSize().testTag("machines")) {
         Header(
-            "Machines",
+            "Connections",
             menu =
                 mapOf(
                     "Phone key" to key,
@@ -102,8 +102,8 @@ internal fun MachinesList(
                 verticalArrangement = Arrangement.Center,
             ) {
                 NotificationCards(activity, notifications)
-                Text("No machines yet. Add one to start.")
-                Action("Add a machine", "add", onClick = add)
+                Text("No connections yet. Add one to start.")
+                Action("Add a connection", "add", onClick = add)
             }
         } else
             Box(Modifier.fillMaxSize()) {
@@ -168,7 +168,7 @@ internal fun MachinesList(
                     onClick = add,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("add"),
                 ) {
-                    Text("Add a machine", Modifier.padding(horizontal = 18.dp))
+                    Text("Add a connection", Modifier.padding(horizontal = 18.dp))
                 }
             }
     }
@@ -198,7 +198,7 @@ private fun MachineMenu(
             for ((label, tag, action) in
                 listOf(
                     Triple("Name and icon…", "identify-$id", identify),
-                    Triple("Machine settings", "configure-$id", configure),
+                    Triple("Connection settings", "configure-$id", configure),
                 )) DropdownMenuItem(
                 text = { Text(label) },
                 onClick = {
@@ -317,7 +317,7 @@ internal fun SessionPane(
         if (!connected) put("Connect", connect)
         if (server != null) put("Server", server)
         if (identify != null) put("Name and icon…", identify)
-        put("Machine settings", settings)
+        put("Connection settings", settings)
         if (projects != null) put("Projects", projects)
         if (showAgents != null) put("Agents", showAgents)
         if (forge != null) put("Forge", forge)

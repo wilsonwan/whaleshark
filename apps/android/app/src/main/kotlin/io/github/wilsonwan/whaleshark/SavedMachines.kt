@@ -115,7 +115,7 @@ internal class SavedMachines(
     ) {
         validate(entries)
         val bytes = encode(entries).toString().toByteArray()
-        if (bytes.size > limit) throw IOException("The machines file is full.")
+        if (bytes.size > limit) throw IOException("The connections file is full.")
         val file = machinesFile()
         val temporary = Files.createTempFile(file.parentFile!!.toPath(), "machines", ".tmp")
         val inserted = mutableListOf<Address>()

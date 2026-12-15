@@ -31,7 +31,7 @@ internal fun PromptDialogs(queue: PromptQueue) {
                     title = { Text(question.connectionName) },
                     text = {
                         Text(
-                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the machine's before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
+                            "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
                             Modifier.verticalScroll(rememberScrollState()),
                         )
                     },

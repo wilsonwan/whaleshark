@@ -39,7 +39,7 @@ internal constructor(
         channel.execute(Operation.PROBE, probeInput.encodeToByteArray(), checkLaunch, progress) {
             output,
             code ->
-            if (code != 0) return@execute output.failure(code, "Could not check the machine.")
+            if (code != 0) return@execute output.failure(code, "Could not check the computer.")
             val facts =
                 if (output.stdout.truncated) null
                 else parseProbe(output.stdout.text(), name, release)
@@ -47,7 +47,7 @@ internal constructor(
             else
                 RunResult.Failure(
                     Step.PROBE,
-                    "Could not read the machine's setup information.",
+                    "Could not read the computer's setup information.",
                     code,
                 )
         }
@@ -84,7 +84,7 @@ internal constructor(
         if (release !== stage.release || !target.sameTarget(stage.target))
             return RunResult.Failure(
                 Step.INSTALL,
-                "The machine or server release changed. Check again.",
+                "The computer or server release changed. Check again.",
             )
         val file = release[stage.cpu]
         val script = if (ifStopped) file.installIfStopped else file.install

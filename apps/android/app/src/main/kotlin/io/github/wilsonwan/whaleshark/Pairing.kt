@@ -10,7 +10,7 @@ import java.util.Base64
 
 internal const val MAX_CODE_BYTES = 2048
 internal const val MAX_MACHINES = 32
-internal const val FULL = "You can save up to 32 machines."
+internal const val FULL = "You can save up to 32 connections."
 internal const val NOT_PAIRING = "This is not a Whaleshark code."
 private val userPattern = Regex("[a-z_][a-z0-9_.-]{0,31}")
 private val hostPattern = Regex("[A-Za-z0-9._:%-]{1,$MAX_HOST_BYTES}")

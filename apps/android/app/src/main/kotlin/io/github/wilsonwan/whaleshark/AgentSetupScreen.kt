@@ -173,8 +173,7 @@ internal fun AgentSetupScreen(
                     Text(
                         if (target.action == SIGN_IN)
                             "The connection was interrupted. A sign-in stops when its connection closes."
-                        else
-                            "The connection was interrupted. Installations continue on the machine."
+                        else "The connection was interrupted. Installations continue on $name."
                     )
                 target.error?.let { MessageLine(it) }
                 SetupFailure(setups)

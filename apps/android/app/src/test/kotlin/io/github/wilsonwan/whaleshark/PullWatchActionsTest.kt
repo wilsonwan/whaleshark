@@ -442,7 +442,7 @@ class PullWatchActionsTest {
         fun watch(state: String, reason: String? = null, wakes: Long = 0) =
             WatchSummary(state, reason, 300, wakes)
         fun check(value: WatchSummary, text: String, on: Boolean = true) {
-            assertEquals(text, value.description { "14:05" })
+            assertEquals(text, value.description("Studio") { "14:05" })
             assertEquals(on, value.checked)
         }
         check(watch("on"), "Watching.")
@@ -452,12 +452,12 @@ class PullWatchActionsTest {
         check(rate, "Paused: GitHub's rate limit is used up until 14:05.")
         assertEquals(
             "Paused: GitHub's rate limit is used up until 2:05 PM.",
-            rate.description {
+            rate.description("Studio") {
                 assertEquals(300L, it)
                 "2:05 PM"
             },
         )
-        check(watch("paused", "signed-out"), "Paused: gh is not signed in on this machine.")
+        check(watch("paused", "signed-out"), "Paused: gh is not signed in on Studio.")
         check(
             watch("paused", "unavailable"),
             "Paused: the pull request could not be checked. Trying again.",

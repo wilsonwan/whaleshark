@@ -35,7 +35,7 @@ internal fun interface Channel {
     ): CommandResult
 }
 
-private const val EXCESS = "The machine printed more than 64 KiB before setup."
+private const val EXCESS = "The computer printed more than 64 KiB before setup."
 
 internal suspend fun <T> Channel.execute(
     operation: Operation,
@@ -73,7 +73,7 @@ internal suspend fun <T> Channel.execute(
         is SetupResult.TargetLost ->
             RunResult.Failure(
                 step,
-                "The machine changed. Check again.",
+                "The computer changed. Check again.",
                 targetLost = true,
                 reason = result.reason,
             )

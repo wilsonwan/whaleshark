@@ -41,7 +41,7 @@ internal fun RowMenu(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (target == null) Revealed("Not connected to $name.")
-                if (step == null) MenuWatch(row, target, enabled)
+                if (step == null) MenuWatch(row, name, target, enabled)
                 when (step) {
                     RowAction.RENAME -> {
                         OutlinedTextField(

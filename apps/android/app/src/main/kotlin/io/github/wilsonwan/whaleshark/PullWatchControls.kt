@@ -21,7 +21,7 @@ import java.util.Date
 
 private const val UNKNOWN = "Watching is in a state this app does not know."
 
-internal fun WatchSummary.description(time: (Long) -> String): String =
+internal fun WatchSummary.description(machine: String, time: (Long) -> String): String =
     when (state) {
         "on" ->
             if (reason != null) UNKNOWN
@@ -36,7 +36,7 @@ internal fun WatchSummary.description(time: (Long) -> String): String =
                 "rate-limited" ->
                     until?.let { "Paused: GitHub's rate limit is used up until ${time(it)}." }
                         ?: UNKNOWN
-                "signed-out" -> "Paused: gh is not signed in on this machine."
+                "signed-out" -> "Paused: gh is not signed in on $machine."
                 "unavailable" -> "Paused: the pull request could not be checked. Trying again."
                 else -> UNKNOWN
             }
@@ -52,6 +52,7 @@ internal fun WatchSummary.description(time: (Long) -> String): String =
 
 @Composable
 private fun WatchControl(
+    machine: String,
     label: String,
     tag: String,
     watch: WatchSummary?,
@@ -59,7 +60,7 @@ private fun WatchControl(
     change: () -> Unit,
 ) {
     val context = LocalContext.current
-    val note = watch?.description { DateFormat.getTimeFormat(context).format(Date(it)) }
+    val note = watch?.description(machine) { DateFormat.getTimeFormat(context).format(Date(it)) }
     val allowed = enabled && watch.known
     Row(
         Modifier.fillMaxWidth()
@@ -106,7 +107,7 @@ internal fun WatchFailure(actions: PullWatchActions) {
 }
 
 @Composable
-internal fun MenuWatch(row: SessionRow, target: RowTarget?, enabled: Boolean) {
+internal fun MenuWatch(row: SessionRow, name: String, target: RowTarget?, enabled: Boolean) {
     val pull = row.session.pullRequest ?: return
     if (!pull.watchable || row.session.archivedAt != null) return
     val machine = target?.machine
@@ -147,6 +148,7 @@ internal fun MenuWatch(row: SessionRow, target: RowTarget?, enabled: Boolean) {
     val watch = if (actions != null) actions.position(row, repository) else pull.watch
     val check = foreground
     WatchControl(
+        name,
         "Watch pull request #${pull.number}",
         "menu-watch",
         watch,
@@ -197,7 +199,7 @@ internal fun PullWatchRows(
         if (!summary.watchable || pull.state !in setOf("open", "draft")) {
             if (watch?.state == "stopped")
                 Text(
-                    "$title. ${watch.description { "" }}",
+                    "$title. ${watch.description(machine.name) { "" }}",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             continue
@@ -223,6 +225,7 @@ internal fun PullWatchRows(
             }
             val matches = confirmed && actions.matchesRepository(row, repository)
             WatchControl(
+                machine.name,
                 "Watch pull request #${pull.number} for $title",
                 "watch-$id",
                 watch,

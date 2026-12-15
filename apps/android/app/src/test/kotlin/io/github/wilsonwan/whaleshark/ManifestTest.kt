@@ -76,7 +76,7 @@ class ManifestTest {
                         "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
             }
         assertEquals(
-            "Keeps the SSH connections to the user's own machines open while an agent session runs there, to notify the user when it needs them or finishes.",
+            "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
             property.getAttributeNS(ANDROID, "value"),
         )
     }

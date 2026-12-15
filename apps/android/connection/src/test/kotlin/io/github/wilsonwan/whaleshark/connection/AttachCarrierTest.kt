@@ -81,7 +81,7 @@ class AttachCarrierTest {
             phone.carrier(server.address).close()
             assertEquals(
                 AttachResult.Failed(
-                    "The machine printed more than 64 KiB before the server answered. " +
+                    "The computer printed more than 64 KiB before the server answered. " +
                         "Check the login scripts on Workbench."
                 ),
                 failure(

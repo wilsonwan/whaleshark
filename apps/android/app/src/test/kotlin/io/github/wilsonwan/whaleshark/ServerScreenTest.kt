@@ -168,7 +168,7 @@ class ServerScreenTest : ShellFixture() {
                 checking = false,
                 failure =
                     ServerFailure(
-                        "Could not read the machine's setup information.",
+                        "Could not read the computer's setup information.",
                         NeedsPersonReason.SignInNeeded,
                     ),
             )
@@ -603,7 +603,7 @@ class ServerScreenTest : ShellFixture() {
         tap("menu-office")
         tag("menu-Server").assertDoesNotExist()
         tag("menu-Connect").assertExists()
-        tag("menu-Machine settings").assertExists()
+        tag("menu-Connection settings").assertExists()
         assertTrue(panel.calls.isEmpty())
     }
 
@@ -795,8 +795,7 @@ class ServerScreenTest : ShellFixture() {
     fun markedMachineNameStillOffersTheLiteralLingerCommand() = runTest {
         val panel = machine(missing, offer(linger = "no"))
         val machine = shell.machines.value!!.single()
-        shell.machines.value =
-            listOf(machine.copy(entry = machine.entry.copy(name = "off\u200bice")))
+        shell.machines.value = listOf(machine.copy(name = "off\u200bice"))
         card()
         val message = admin.replace("office", "off[U+200B]ice")
         panel.report(
@@ -845,7 +844,7 @@ class ServerScreenTest : ShellFixture() {
         tag("server-offer-m").assertDoesNotExist()
         panel.link.value = missing
         panel.show(null)
-        panel.report(Progress(Operation.PROBE), ServerFailure("Could not check the machine."))
+        panel.report(Progress(Operation.PROBE), ServerFailure("Could not check the computer."))
         tag("server-offer-m").assertDoesNotExist()
         panel.show(offer())
         panel.report(Progress(Operation.UPDATE, Step.DOWNLOAD))

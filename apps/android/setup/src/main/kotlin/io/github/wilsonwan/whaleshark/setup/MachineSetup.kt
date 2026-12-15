@@ -20,7 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val CHANGED = "The installed server changed. Check again."
-private const val LOST = "The machine changed. Check again."
+private const val LOST = "The computer changed. Check again."
 private const val REVIEW = "Check the rollback plan again."
 
 private class Stop(val failure: Outcome.Failure, val restart: Boolean = false) : Exception()

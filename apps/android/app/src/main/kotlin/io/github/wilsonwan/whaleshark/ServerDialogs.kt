@@ -212,7 +212,7 @@ private fun InstallConfirmation(
         "The program goes in ~/.local/share/whaleshark/server or \$XDG_DATA_HOME/whaleshark/server if XDG_DATA_HOME is absolute. Data stays in ~/.whaleshark."
     )
     Text(
-        "This installs a user service that starts with the machine and can replace an existing service, including one running from a checkout."
+        "This installs a user service that starts with the computer and can replace an existing service, including one running from a checkout."
     )
     if (!install) Text("Updating restarts the server.")
     if (offer.canWait)
@@ -274,7 +274,7 @@ private fun KeepAwake() {
 internal val Step.title: String
     get() =
         when (this) {
-            Step.PROBE -> "Checking the machine"
+            Step.PROBE -> "Checking the computer"
             Step.SPACE -> "Checking free space"
             Step.DOWNLOAD -> "Downloading"
             Step.VERIFY -> "Verifying the download"

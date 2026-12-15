@@ -268,7 +268,7 @@ class Attacher(
                     when (line.failure) {
                         StatusLineFailure.TooMuchBeforeLine ->
                             failure(
-                                "The machine printed more than 64 KiB before the server answered. " +
+                                "The computer printed more than 64 KiB before the server answered. " +
                                     "Check the login scripts on ${entry.name}."
                             )
                         StatusLineFailure.LineTooLong ->

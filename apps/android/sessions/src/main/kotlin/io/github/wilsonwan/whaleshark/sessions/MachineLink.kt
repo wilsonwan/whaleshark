@@ -117,7 +117,7 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                                 "Too many uploads at once. Try again when one finishes."
                             method == SessionMethods.upload &&
                                 error.code == ErrorCodes.STORAGE_FULL ->
-                                "The machine has no room for this attachment."
+                                "The server has no room for this attachment."
                             method in ForgeWrites.methods -> forgeMessage(error.message)
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')

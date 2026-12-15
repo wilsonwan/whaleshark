@@ -49,7 +49,7 @@ private fun Field(
 }
 
 private fun warning(address: Address) =
-    "Forget the host key of ${address.host}? Only do this if you know the machine's key changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
+    "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
 @Composable
 internal fun MachineForm(
@@ -139,7 +139,7 @@ internal fun MachineForm(
             form.endpoints.none { it.validHost && it.validPort && it.address().same(key) }
         }
     Column(Modifier.fillMaxSize()) {
-        Header(if (adding) "Add a machine" else "Machine settings", back)
+        Header(if (adding) "Add a connection" else "Connection settings", back)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -162,9 +162,9 @@ internal fun MachineForm(
                     Action("Enter by hand", "manual") { paste("") }
                 if (duplicate != null) {
                     Text(
-                        "This machine is already saved as ${all.first { it.entry == duplicate }.name}."
+                        "This connection is already saved as ${all.first { it.entry == duplicate }.name}."
                     )
-                    Action("Open machine", "open-saved") { open(duplicate) }
+                    Action("Open connection", "open-saved") { open(duplicate) }
                 }
             }
             Field("User", "user", form.user, invalid) { form = form.copy(user = it) }
@@ -221,14 +221,18 @@ internal fun MachineForm(
             ) {
                 Text(if (adding) "Add" else "Save")
             }
-            if (old != null) Action("Remove machine", "remove", !busy) { dialog = "remove" }
+            if (old != null) Action("Remove connection", "remove", !busy) { dialog = "remove" }
         }
     }
     val close: () -> Unit = { dialog = null }
     when (dialog) {
         null -> Unit
         "remove" ->
-            Confirm("Remove ${machine?.name} and its saved host keys?", "Remove machine", close) {
+            Confirm(
+                "Remove ${machine?.name} and its saved host keys?",
+                "Remove connection",
+                close,
+            ) {
                 save(remove = true)
             }
         "addresses" ->

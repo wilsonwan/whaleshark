@@ -118,7 +118,7 @@ internal fun NotificationScreen(
                     LaunchedEffect(event) { watch.acknowledge(event) }
                 }
             Text(
-                "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those machines connected in the background. A new turn on a disconnected machine cannot wake the app."
+                "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those connections open in the background. A new turn on a connection that is off cannot wake the app."
             )
             Text("1. Notifications", style = MaterialTheme.typography.titleMedium)
             if (state.allowed) Text("Done")

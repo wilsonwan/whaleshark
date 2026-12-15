@@ -68,7 +68,7 @@ internal fun ForgeScreen(
                 project = null
             }
             if (projects.isEmpty())
-                Text("No projects on this machine. Add a project to browse its forge.")
+                Text("No projects on ${machine.name}. Add a project to browse its forge.")
             LazyColumn {
                 items(projects.sortedByDescending { it.id == nav.last }) { choice ->
                     ForgeButton(

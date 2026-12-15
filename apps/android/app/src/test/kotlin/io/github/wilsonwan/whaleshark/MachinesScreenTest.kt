@@ -38,8 +38,8 @@ class MachinesScreenTest {
         compose.waitUntil(10000) {
             (compose.activity.application as WhalesharkApp).shell.machines.value != null
         }
-        compose.onNodeWithText("Machines").assertIsDisplayed()
-        compose.onNodeWithText("No machines yet. Add one to start.").assertIsDisplayed()
+        compose.onNodeWithText("Connections").assertIsDisplayed()
+        compose.onNodeWithText("No connections yet. Add one to start.").assertIsDisplayed()
     }
 
     private fun backgroundLuminance() =

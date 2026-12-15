@@ -315,7 +315,7 @@ class ShellTest : ShellFixture() {
         tap("connect-m")
         tap("open-m")
         tap("menu-office")
-        tap("menu-Machine settings")
+        tap("menu-Connection settings")
         compose.waitUntil(10000) {
             compose
                 .onAllNodes(hasTestTag("save") and isEnabled())
@@ -354,7 +354,7 @@ class ShellTest : ShellFixture() {
         tag("save").assertIsEnabled()
         tag("user").performTextReplacement("sam")
         tag("save").assertIsNotEnabled()
-        compose.onNodeWithText("This machine is already saved as office.").assertExists()
+        compose.onNodeWithText("This connection is already saved as office.").assertExists()
         tag("user").performTextReplacement("joe")
         tag("open-saved").assertDoesNotExist()
         tag("save").assertIsEnabled()
@@ -477,7 +477,7 @@ class ShellTest : ShellFixture() {
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
         tap("menu-studio")
-        tap("menu-Machine settings")
+        tap("menu-Connection settings")
         awaitTag("forget0")
         tap("forget0")
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
@@ -494,7 +494,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun phoneKeyAndReplacement() {
         app.noBackupFilesDir.resolve("phone-key.sealed").writeBytes(byteArrayOf(1))
-        tap("menu-Machines")
+        tap("menu-Connections")
         tap("menu-Phone key")
         awaitTag("replace")
         tap("replace")
@@ -578,7 +578,7 @@ class ShellTest : ShellFixture() {
         assertTrue(current.prompts.pending.value.isEmpty())
         tap("open-m")
         tap("menu-studio")
-        tap("menu-Machine settings")
+        tap("menu-Connection settings")
         awaitTag("forget0")
         tag("remove0").performScrollTo().performClick()
         tag("save").performScrollTo().performClick()
