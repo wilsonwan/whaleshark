@@ -196,6 +196,17 @@ test("one Pi serves messages, all built-ins, failed tools and extension UI", asy
     { text: "cancelled" },
   ]);
   expect(agentPids(server, session)).toHaveLength(1);
+  await client.waitForEvent(
+    (event) =>
+      event.name === "directory.changed" &&
+      event.data.entities.some(
+        (entity) =>
+          entity.kind === "session" &&
+          entity.id === session &&
+          entity.data.title === "Task default",
+      ),
+    10_000,
+  );
   expect(readdirSync(home)).toEqual(["pi-sessions", "title-calls"]);
 });
 
