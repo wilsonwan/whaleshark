@@ -46,7 +46,8 @@ function State({ summary }: { summary: Summary }) {
   return (
     <span className="flex items-center gap-2">
       <StateDot tone={summary.tone} />
-      {summary.text}
+      <span className="sr-only">{summary.text}</span>
+      <span title={summary.text}>Details</span>
     </span>
   );
 }
@@ -104,7 +105,11 @@ function MachineRow({
   const server = serverOf(state);
   const message = messageOf(state);
   return (
-    <div aria-label={row.name} role="group" className="flex flex-col gap-3 px-3.5 py-3">
+    <div
+      aria-label={row.name}
+      role="group"
+      className="action-row flex flex-col gap-1 px-3.5 py-1.5"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 text-ui font-medium [overflow-wrap:anywhere]">
           {row.name}
@@ -127,39 +132,47 @@ function MachineRow({
         ) : null}
         {entry ? (
           <>
-            <Button onClick={onEdit}>Edit…</Button>
-            <Button onClick={onRemove}>Remove…</Button>
+            <Button className="row-action" onClick={onEdit}>
+              Edit…
+            </Button>
+            <Button className="row-action" onClick={onRemove}>
+              Remove…
+            </Button>
           </>
         ) : null}
       </div>
-      <dl className="flex flex-col gap-1.5 text-small">
-        <Detail term="State">
+      <details className="text-small text-muted">
+        <summary className="flex items-center gap-2">
           <State summary={summary} />
-        </Detail>
-        {entry ? <ConnectsAs machine={entry} /> : null}
-        {!entry && row.serverName ? <Detail term="Machine name">{row.serverName}</Detail> : null}
-        {!entry && state.socket ? (
-          <Detail term="Socket">
-            <span className="font-code text-code">{state.socket}</span>
-          </Detail>
-        ) : null}
-        {server ? (
-          <>
-            <Detail term="Server version">{server.version}</Detail>
-            <Detail term="Server protocol">{server.protocol}</Detail>
-          </>
-        ) : null}
-        {!entry && app ? <Detail term="App version">{appVersionLabel(app.version)}</Detail> : null}
-        {!entry && carriedServer ? (
-          <Detail term="Server in this app">{carriedServer.version}</Detail>
-        ) : null}
-        {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
-        {message ? (
-          <Detail term="Message">
-            <span className="whitespace-pre-line">{message}</span>
-          </Detail>
-        ) : null}
-      </dl>
+        </summary>
+        <dl className="mt-1 flex flex-col gap-1 text-small">
+          {entry ? <ConnectsAs machine={entry} /> : null}
+          {!entry && row.serverName ? <Detail term="Machine name">{row.serverName}</Detail> : null}
+          {!entry && state.socket ? (
+            <Detail term="Socket">
+              <span className="font-code text-code">{state.socket}</span>
+            </Detail>
+          ) : null}
+          {server ? (
+            <>
+              <Detail term="Server version">{server.version}</Detail>
+              <Detail term="Server protocol">{server.protocol}</Detail>
+            </>
+          ) : null}
+          {!entry && app ? (
+            <Detail term="App version">{appVersionLabel(app.version)}</Detail>
+          ) : null}
+          {!entry && carriedServer ? (
+            <Detail term="Server in this app">{carriedServer.version}</Detail>
+          ) : null}
+          {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
+          {message ? (
+            <Detail term="Message">
+              <span className="whitespace-pre-line">{message}</span>
+            </Detail>
+          ) : null}
+        </dl>
+      </details>
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
     </div>

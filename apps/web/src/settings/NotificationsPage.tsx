@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { notificationSettings } from "../notifications/settings";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
@@ -35,7 +35,7 @@ export function NotificationsPage() {
     <SettingsPageBody>
       <SettingsGroup title="Desktop notifications">
         {!supported && (
-          <p className="px-3.5 py-2.5 text-small text-muted">
+          <p className="px-3.5 py-1.5 text-small text-muted">
             Desktop notifications are unavailable.
           </p>
         )}

@@ -10,7 +10,7 @@ import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -65,7 +65,6 @@ export function ProjectsPage() {
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
-      {projects.length === 0 && <p className="text-muted">No projects</p>}
       {hidden && added && (
         <div role="status">
           Project added on {added.name}.{" "}
@@ -130,8 +129,8 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
     rename.current?.focus();
   }, [renaming]);
   return (
-    <div data-project-id={project.id} className="flex flex-col">
-      <div className="flex items-center gap-4 px-3.5 py-2.5">
+    <div data-project-id={project.id} className="action-row flex flex-col">
+      <div className="flex items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
           {renaming ? (
             <NameField
@@ -151,7 +150,9 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
             <span className="font-code text-code">{project.path}</span>
           </span>
         </div>
-        <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
+        {sessions > 0 && (
+          <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
+        )}
         {project.trust === null ? null : (
           <TrustSelect
             project={project.id}
@@ -171,7 +172,7 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
             ref={rename}
             aria-describedby={nameId}
             onClick={() => setRenaming(true)}
-            className="shrink-0"
+            className="row-action shrink-0"
           >
             Rename
           </Button>

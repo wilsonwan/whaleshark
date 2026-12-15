@@ -3,7 +3,8 @@ import { useMachines } from "../machines/context";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useConnection, useSource, type Agent, type SessionSource } from "../sessions/data";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
-import { Badge } from "../ui/Badge";
+import { AgentMark } from "../agent-line/AgentMark";
+import { Ellipsis } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { SetupDialog, type Selection } from "./SetupDialog";
@@ -74,11 +75,18 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
       const open = () => select({ agent, action });
       const title = titleFor(agent, action);
       return (
-        <div className="flex flex-col items-start gap-1">
+        <div
+          className={compact ? "flex flex-col items-start gap-1" : "row-action flex items-center"}
+          title={reason ?? undefined}
+        >
           {agent.state === "ready" ? (
             <Menu
               align="end"
-              trigger={<Button aria-label={`Actions for ${agent.name}`}>Actions</Button>}
+              trigger={
+                <Button className="row-action" aria-label={`Actions for ${agent.name}`}>
+                  <Ellipsis className="size-4" />
+                </Button>
+              }
             >
               <MenuItem disabled={!!reason} onClick={open}>
                 Sign in again
@@ -95,7 +103,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
                     : "Install"}
             </Button>
           )}
-          {reason && <span className="text-small text-muted">{reason}</span>}
+          {compact && reason && <span className="text-small text-muted">{reason}</span>}
         </div>
       );
     }
@@ -157,14 +165,21 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
               key={agent.id}
               role="group"
               aria-label={agent.name}
-              className="flex flex-wrap items-center gap-3 px-3.5 py-2.5"
+              className="action-row flex flex-wrap items-center gap-3 px-3.5 py-1.5"
             >
               <div className="min-w-0 flex-1 basis-48 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-ui font-medium">{agent.name}</span>
-                  <Badge variant={agent.state === "ready" ? "accent" : "neutral"}>
-                    {states[agent.state]}
-                  </Badge>
+                  <span
+                    title={states[agent.state]}
+                    className={
+                      "flex items-center gap-2 text-ui font-medium " +
+                      (agent.state === "ready" ? "" : "text-muted grayscale")
+                    }
+                  >
+                    <AgentMark agent={agent.id} />
+                    {agent.name}
+                  </span>
+                  <span className="sr-only">{states[agent.state]}</span>
                   {agent.version && (
                     <span className="font-code text-small text-muted">{agent.version}</span>
                   )}

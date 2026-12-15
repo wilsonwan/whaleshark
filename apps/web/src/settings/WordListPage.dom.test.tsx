@@ -36,7 +36,7 @@ test("choose a project, add, filter, edit and confirm deletion", async () => {
   await user.click(select());
   await user.click(await screen.findByRole("option", { name: "Example" }));
   expect(await screen.findByText("Example (0 of 500)")).toBeTruthy();
-  expect(screen.getByText("No terms yet. Add the names dictation gets wrong.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add term" })).toBeTruthy();
   const add = vi.spyOn(dictation, "addTerm");
   await user.click(button("Add term"));
   await waitFor(() => expect(document.activeElement).toBe(input("Term")));
@@ -268,7 +268,7 @@ test("loading does not claim a list is empty and a failed read retries", async (
   expect(await screen.findByText("Read refused.")).toBeTruthy();
   expect(screen.queryByText(/No terms yet/)).toBeNull();
   await user.click(button("Try again"));
-  expect(await screen.findByText(/No terms yet/)).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Add term" })).toBeTruthy();
 });
 
 test("a late success cannot close a newer edit", async () => {

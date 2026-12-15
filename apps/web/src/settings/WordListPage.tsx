@@ -11,7 +11,7 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Tooltip } from "../ui/Tooltip";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
@@ -123,13 +123,17 @@ function Terms({
             <span className="min-w-0 truncate">
               <Revealed text={name} /> ({result.value.terms.length} of {wordListLimit})
             </span>
-            <Input
-              aria-label="Filter terms"
-              className="flex-1"
-              placeholder="Filter terms"
-              value={filter}
-              onChange={(event) => setFilter(Array.from(event.target.value).slice(0, 64).join(""))}
-            />
+            {result.value.terms.length > 0 && (
+              <Input
+                aria-label="Filter terms"
+                className="flex-1"
+                placeholder="Filter terms"
+                value={filter}
+                onChange={(event) =>
+                  setFilter(Array.from(event.target.value).slice(0, 64).join(""))
+                }
+              />
+            )}
             {result.value.terms.length >= wordListLimit ? (
               <Tooltip content={fullList}>
                 <Button disabled focusableWhenDisabled>
@@ -145,9 +149,7 @@ function Terms({
               </Button>
             )}
           </div>
-          {result.value.terms.length === 0 ? (
-            <p className="p-3">No terms yet. Add the names dictation gets wrong.</p>
-          ) : (
+          {result.value.terms.length === 0 ? null : (
             <TermTable terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
           )}
         </SettingsGroup>
@@ -189,9 +191,9 @@ function TermTable({
             <th className="w-24 p-3">Actions</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-line">
+        <tbody className="">
           {matches.map((entry) => (
-            <tr key={entry.id}>
+            <tr className="action-row" key={entry.id}>
               <td className="p-3">
                 <Revealed text={entry.term} />
               </td>
@@ -206,12 +208,14 @@ function TermTable({
               </td>
               <td className="p-3">
                 <IconButton
+                  className="row-action"
                   label={`Edit ${entry.term}`}
                   tooltip="Edit"
                   icon={<Pencil />}
                   onClick={(event) => show({ kind: "edit", entry, opener: event.currentTarget })}
                 />
                 <IconButton
+                  className="row-action"
                   label={`Delete ${entry.term}`}
                   tooltip="Delete"
                   icon={<Trash2 />}

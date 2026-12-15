@@ -53,11 +53,9 @@ describe("Projects page", () => {
       "/code/beta",
       "/code/zebra",
     ]);
-    expect(rows.map((row) => within(row as HTMLElement).getByText(/session/).textContent)).toEqual([
-      "1 session",
-      "2 sessions",
-      "No sessions",
-    ]);
+    expect(
+      rows.map((row) => within(row as HTMLElement).queryByText(/session/)?.textContent),
+    ).toEqual(["1 session", "2 sessions", undefined]);
     const add = within(dialog).getByRole("button", { name: "Add project" });
     expect(add.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -80,10 +78,10 @@ describe("Projects page", () => {
     expect(within(dialog).getByText("/code/beta")).toBeTruthy();
   });
 
-  test("shows No projects when there are none", async () => {
+  test("keeps Add project available when empty", async () => {
     const { user } = renderApp();
     const dialog = await openProjects(user);
-    expect(within(dialog).getByText("No projects")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Add project" })).toBeTruthy();
     expect(within(dialog).queryByRole("region", { name: "Projects" })).toBeNull();
   });
 });

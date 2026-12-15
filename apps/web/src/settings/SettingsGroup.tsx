@@ -4,12 +4,10 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h3 id={id} className="text-micro text-subtle uppercase">
+      <h3 id={id} className="px-1 text-small font-medium text-muted">
         {title}
       </h3>
-      <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-elevated">
-        {children}
-      </div>
+      <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>
     </section>
   );
 }
@@ -29,7 +27,7 @@ export function SettingsRow({
   const id = useId();
   return (
     <div className="flex flex-col">
-      <div className="flex items-center gap-4 px-3.5 py-2.5">
+      <div className="flex items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
           <span id={id} className="text-ui font-medium">
             {name}
@@ -50,5 +48,5 @@ export function SettingsRow({
 }
 
 export function SettingsPageBody({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-5">{children}</div>;
+  return <div className="flex flex-col gap-3">{children}</div>;
 }

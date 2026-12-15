@@ -32,7 +32,7 @@ import {
   type UiScale,
 } from "../theme/appearance";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { Select, type SelectItem } from "../ui/Select";
+import { Select, type SelectItem } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
@@ -125,7 +125,7 @@ function SecurityDefaults() {
       />
       <ForwardSetting />
       {settings === null ? (
-        <p className="px-3.5 py-2.5 text-small text-muted">
+        <p className="px-3.5 py-1.5 text-small text-muted">
           Connect to the machine to change these.
         </p>
       ) : null}
@@ -202,7 +202,7 @@ export function GeneralPage() {
             control={() => <span>{appVersionLabel(app.version)}</span>}
           />
           {sandboxOff && (
-            <p className="px-3.5 py-2.5 text-small text-muted">
+            <p className="px-3.5 py-1.5 text-small text-muted">
               Chromium’s sandbox is off because this system blocks user namespaces.
             </p>
           )}

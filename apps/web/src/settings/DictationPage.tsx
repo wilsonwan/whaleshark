@@ -17,7 +17,7 @@ import {
   unavailableLines,
 } from "../dictation/display";
 import { loadMicrophone, saveMicrophone } from "../dictation/microphone";
-import { Select, type SelectItem } from "../ui/Select";
+import { Select, type SelectItem } from "../ui/SearchSelect";
 import { useShortcutMode } from "../dictation/shortcut-mode";
 import {
   useDictation,
@@ -201,7 +201,7 @@ function DictationControls({
         >
           <table className="w-full border-collapse text-left text-small">
             <thead className="text-muted">
-              <tr className="border-b border-line">
+              <tr className="">
                 <Heading>Model</Heading>
                 <Heading>Size</Heading>
                 <Heading>Languages</Heading>
@@ -215,7 +215,7 @@ function DictationControls({
                 <Heading>Download</Heading>
               </tr>
             </thead>
-            <tbody className="divide-y divide-line">
+            <tbody className="">
               {state.models.map((model, index) => (
                 <ModelRow
                   key={model.id}
@@ -291,7 +291,7 @@ function DeviceStatus({
 }) {
   const line = deviceLine(state);
   return (
-    <div className="flex flex-col items-start gap-2 px-3.5 py-2.5 text-small">
+    <div className="flex flex-col items-start gap-2 px-3.5 py-1.5 text-small">
       <p
         role={line.error ? "alert" : undefined}
         className={cx("[overflow-wrap:anywhere]", line.error ? "text-error" : "text-muted")}

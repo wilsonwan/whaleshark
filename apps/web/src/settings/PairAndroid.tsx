@@ -35,7 +35,7 @@ export function PairAndroid({ sample = false }: { sample?: boolean }) {
       </p>
     );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-elevated px-3.5 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-elevated px-3.5 py-1.5">
       <p>Android: show a code that adds this computer to your phone.</p>
       <Button onClick={() => setOpen(true)}>Pair Android device…</Button>
       {open ? <PairingDialog pairing={pairing} onOpenChange={setOpen} /> : null}

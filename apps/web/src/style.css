@@ -281,3 +281,18 @@
 .session-options [role="combobox"]:is(:hover, [data-popup-open]) {
   background: var(--color-hover);
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .action-row:not(:hover, :focus-within)
+    .row-action:not([aria-expanded="true"], [data-popup-open]) {
+    opacity: 0;
+  }
+}
+.row-action {
+  transition: opacity 120ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .row-action {
+    transition: none;
+  }
+}

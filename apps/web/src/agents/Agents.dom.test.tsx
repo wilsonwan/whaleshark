@@ -518,7 +518,7 @@ test("an install elsewhere disables another install, and a racing start never re
   const other = { ...run, agent: "other" };
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [other] })));
   expect(button("Install").disabled).toBe(true);
-  expect(screen.getByText(/Wait for the other installation/)).toBeTruthy();
+  expect(screen.getByTitle(/Wait for the other installation/)).toBeTruthy();
   expect(button("Sign in").disabled).toBe(false);
   await user.click(button("Sign in"));
   await user.click(button("Start"));
