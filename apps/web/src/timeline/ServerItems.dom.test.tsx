@@ -6,6 +6,7 @@ import { timelineItem } from "../sessions/server-items";
 import { lockfileLines, addedFile } from "../sessions/sample-tools";
 import { T0 } from "../test/sessions";
 import { toolItem } from "../test/timeline";
+import { EditCards, type EditCall } from "./EditCards";
 import { TimelineEntry } from "./Items";
 import type { Thinking, TimelineItem } from "./model";
 
@@ -27,16 +28,14 @@ function thinking(fields: Partial<Thinking> = {}): Thinking {
 }
 
 describe("thinking", () => {
-  test('while it streams, the line says "Thinking" by a spinner; after, "Thought" by a lightbulb', () => {
+  test('while it streams, the line says "Thinking" by a clock; after, "Reasoning summary" by a lightbulb', () => {
     const { rerender } = draw(thinking({ streaming: true }));
     const button = screen.getByRole("button", { name: "Thinking" });
     expect(button.textContent).toBe("Thinking");
-    expect(button.querySelector('[data-status="running"]')!.getAttribute("class")).toContain(
-      "animate-spin",
-    );
+    expect(button.querySelector('[data-status="running"]')).not.toBeNull();
     rerender(<TimelineEntry item={thinking({ rev: 2 })} header={false} now={T0} />);
-    const done = screen.getByRole("button", { name: "Thought" });
-    expect(done.textContent).toBe("Thought");
+    const done = screen.getByRole("button", { name: "Reasoning summary" });
+    expect(done.textContent).toBe("Reasoning summary");
     expect(done.querySelector('[data-status="running"]')).toBeNull();
     expect(done.querySelector("svg.lucide-lightbulb")).not.toBeNull();
   });
@@ -71,7 +70,9 @@ describe("thinking", () => {
   test("thinking with no text is not a button, and keeps its name", () => {
     draw(thinking({ text: "" }));
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByRole("article").textContent).toContain("Thought");
+    expect(screen.getByRole("article").querySelector(".sr-only")!.textContent).toBe(
+      "Reasoning summary",
+    );
   });
 });
 
@@ -113,20 +114,32 @@ describe("what the server cut to fit", () => {
     const user = userEvent.setup();
     const short = { ...addedFile("a.txt", ["one", "two"]), linesOmitted: 1240 };
     const long = { ...addedFile("pnpm-lock.yaml", lockfileLines(2100)), linesOmitted: 1240 };
-    draw(toolItem(1, { kind: "edit", changes: [short, long] }));
+    render(
+      <EditCards edits={[toolItem(1, { kind: "edit", changes: [short, long] }) as EditCall]} />,
+    );
+    expect(screen.getByText("Partial")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^a.txt/ }));
     expect(screen.getByText("1,240 lines not shown")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^pnpm-lock/ }));
     await user.click(screen.getByRole("button", { name: "Show 1,980 more lines" }));
     expect(screen.getByText("1,340 lines not shown")).toBeTruthy();
   });
 
-  test('an edit whose changes were dropped ends with "N more files not shown"', () => {
-    const change = addedFile("a.txt", ["one"]);
-    const { unmount } = draw(toolItem(1, { kind: "edit", changes: [change], changesOmitted: 3 }));
-    const edit = screen.getByRole("article", { name: "Edited 1 file" });
-    expect(edit.lastElementChild!.textContent).toBe("3 more files not shown");
+  test.each([
+    [3, "3 more changes not shown"],
+    [1, "1 more change not shown"],
+  ])("an edit with %i dropped changes says so on its line and its card", async (missing, note) => {
+    const edit = toolItem(1, {
+      kind: "edit",
+      changes: [addedFile("a.txt", ["one"])],
+      changesOmitted: missing,
+    }) as EditCall;
+    const { unmount } = render(<EditCards edits={[edit]} />);
+    expect(screen.getByRole("article").lastElementChild!.textContent).toBe(note);
     unmount();
-    draw(toolItem(1, { kind: "edit", changes: [change], changesOmitted: 1 }));
-    expect(screen.getByText("1 more file not shown")).toBeTruthy();
+    draw(edit);
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByText(note)).toBeTruthy();
   });
 });
 

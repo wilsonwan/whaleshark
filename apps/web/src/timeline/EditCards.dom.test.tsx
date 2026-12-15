@@ -4,8 +4,8 @@ import { describe, expect, test } from "vite-plus/test";
 import type { FileChange, Hunk } from "../diff/model";
 import { T0 } from "../test/sessions";
 import { toolItem } from "../test/timeline";
+import { EditCards, type EditCall } from "./EditCards";
 import { TimelineEntry } from "./Items";
-import type { ToolStatus } from "./model";
 
 const lines = (added: number, removed: number): Hunk => ({
   oldStart: 1,
@@ -31,31 +31,23 @@ const changes: FileChange[] = [
   { change: "added", path: "fixtures/drop.pcap", binary: true },
 ];
 
-function draw(status: ToolStatus = "done", list = changes) {
+function draw(list = changes) {
   return render(
-    <TimelineEntry
-      item={toolItem(1, { kind: "edit", changes: list }, status)}
-      header={false}
-      now={T0}
-    />,
+    <EditCards edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]} />,
   );
 }
 
-const cards = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("article > div")];
+const paths = () =>
+  [...screen.getByRole("article").querySelectorAll("bdi")].map((path) => path.textContent);
+const file = (name: RegExp) => screen.getByRole("button", { name });
+const shownLines = () => screen.getByRole("article").querySelectorAll("[data-line]").length;
 
 describe("edit cards", () => {
-  test("one card per file change, in order, each on --bg-elevated with a header on --bg-surface", () => {
-    const { container } = draw();
-    expect(screen.getByRole("article", { name: "Edited 6 files" })).toBeTruthy();
-    const all = cards(container);
-    expect(all).toHaveLength(6);
-    for (const card of all) {
-      for (const name of ["bg-elevated", "border-line", "rounded-lg"]) {
-        expect(card.className).toContain(name);
-      }
-      expect(card.firstElementChild!.className).toContain("bg-surface");
-    }
-    expect(all.map((card) => card.querySelector("[data-path]")!.textContent)).toEqual([
+  test("one row per changed file, in order, with what happened to it, after the total", async () => {
+    draw();
+    expect(screen.getAllByRole("button")[0]!.textContent).toBe("6 files changed+50−19");
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 more files" }));
+    expect(paths()).toEqual([
       "packages/ssh/src/tunnel.ts",
       "test/reconnect.test.ts",
       "src/fixed-retry.ts",
@@ -63,84 +55,75 @@ describe("edit cards", () => {
       "docs/a.md → docs/b.md",
       "fixtures/drop.pcap",
     ]);
+    expect(file(/^test\/reconnect/).textContent).toContain("New");
+    expect(file(/^fixtures/).textContent).toContain("New");
+    expect(file(/^src\/fixed-retry/).textContent).toContain("Deleted");
+    expect(file(/^packages/).textContent).toBe("packages/ssh/src/tunnel.ts+48−12");
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer files" }));
+    expect(paths()).toHaveLength(4);
   });
 
-  test.each([
-    ["running", ["Editing", "Creating", "Deleting", "Renaming"]],
-    ["done", ["Edited", "Created", "Deleted", "Renamed"]],
-  ] as const)("when %s, each change has its verb", (status, verbs) => {
-    const { container } = draw(status);
-    const shown = cards(container).map((card) => card.firstElementChild!.textContent);
-    for (const [index, verb] of verbs.entries())
-      expect(shown[index]).toMatch(new RegExp(`^${verb}`));
-  });
-
-  test("the header shows the counts, the path is cut from the start, and the name says it all", () => {
-    const { container } = draw();
-    const header = screen.getByRole("button", {
-      name: "Edited packages/ssh/src/tunnel.ts, 48 lines added, 12 removed, done",
-    });
-    expect(header.getAttribute("aria-expanded")).toBe("true");
-    expect(header.textContent).toContain("+48");
-    expect(header.textContent).toContain("−12");
-    expect(header.querySelector(".text-diff-add-fg")!.textContent).toBe("+48");
-    expect(header.querySelector(".text-diff-del-fg")!.textContent).toBe("−12");
-    const path = header.querySelector("[data-path]")!;
+  test("a row shows its counts, its path is cut from the start, and its tooltip holds all of it", () => {
+    draw();
+    const row = file(/^src\/retry/);
+    expect(row.title).toBe("src/retry.ts → src/backoff.ts");
+    expect(row.querySelector(".text-diff-add-fg")!.textContent).toBe("+1");
+    expect(row.querySelector(".text-diff-del-fg")!.textContent).toBe("−1");
+    const path = row.querySelector("bdi")!.parentElement!;
     expect(path.getAttribute("dir")).toBe("rtl");
     expect(path.className).toContain("truncate");
     expect(path.className).toContain("font-code");
-    expect(cards(container)[3]!.firstElementChild!.getAttribute("aria-label")).toBe(
-      "Renamed src/retry.ts to src/backoff.ts, 1 line added, 1 removed, done",
-    );
   });
 
-  test("diffs start open, except for a deleted file, and the header opens and closes them", async () => {
-    const { container } = draw();
-    const [modified, added, deleted] = cards(container);
-    expect(modified!.querySelectorAll("[data-line]")).toHaveLength(20);
-    expect(added!.querySelectorAll("[data-line]")).toHaveLength(1);
-    expect(deleted!.querySelectorAll("[data-line]")).toHaveLength(0);
-    const deletedHeader = screen.getByRole("button", { name: /^Deleted src\/fixed-retry.ts/ });
-    expect(deletedHeader.getAttribute("aria-expanded")).toBe("false");
-    await userEvent.click(deletedHeader);
-    expect(deletedHeader.getAttribute("aria-expanded")).toBe("true");
-    expect(deleted!.querySelectorAll("[data-line]")).toHaveLength(6);
-    const modifiedHeader = screen.getByRole("button", { name: /^Edited packages/ });
-    await userEvent.click(modifiedHeader);
-    expect(modifiedHeader.getAttribute("aria-expanded")).toBe("false");
-    expect(modified!.querySelectorAll("[data-line]")).toHaveLength(0);
-    expect(document.getElementById(modifiedHeader.getAttribute("aria-controls")!)!.hidden).toBe(
-      true,
-    );
+  test("diffs start closed, and each row opens and closes its own", async () => {
+    draw();
+    expect(shownLines()).toBe(0);
+    const deleted = file(/^src\/fixed-retry/);
+    const modified = file(/^packages/);
+    for (const row of [deleted, modified]) expect(row.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(deleted);
+    expect(deleted.getAttribute("aria-expanded")).toBe("true");
+    expect(shownLines()).toBe(6);
+    await userEvent.click(modified);
+    expect(shownLines()).toBe(26);
+    await userEvent.click(deleted);
+    expect(deleted.getAttribute("aria-expanded")).toBe("false");
+    expect(shownLines()).toBe(20);
   });
 
-  test('a binary change shows "Binary file", and a rename with no hunks has no body', () => {
-    const { container } = draw();
-    const binary = cards(container)[5]!;
-    expect(binary.textContent).toContain("Binary file");
-    expect(screen.getByText("Binary file").className).toContain("text-muted");
+  test('a binary change shows "Binary file", and a rename with no hunks cannot open', async () => {
+    draw(changes.slice(4));
+    expect(screen.queryByText("Binary file")).toBeNull();
+    const binary = file(/^fixtures/);
     expect(binary.textContent).not.toContain("+");
-    expect(
-      screen.getByRole("button", { name: "Created fixtures/drop.pcap, binary file, done" }),
-    ).toBeTruthy();
-    const rename = cards(container)[4]!;
-    expect(rename.children).toHaveLength(1);
-    expect(rename.querySelector("button")).toBeNull();
-    expect(rename.querySelector(".sr-only")!.textContent).toBe(
-      "Renamed docs/a.md to docs/b.md, done",
-    );
-    expect(rename.querySelector("[data-path]")!.closest('[aria-hidden="true"]')).toBeTruthy();
+    await userEvent.click(binary);
+    expect(screen.getByText("Binary file").className).toContain("text-muted");
+    expect(paths()[0]).toBe("docs/a.md → docs/b.md");
+    expect(screen.queryByRole("button", { name: /^docs/ })).toBeNull();
   });
+});
 
+describe("the line of an edit", () => {
   test.each([
-    ["failed", null],
-    ["declined", "Declined"],
-    ["cancelled", "Cancelled"],
-  ] as const)("a %s edit keeps its diff and its header says so", (status, word) => {
-    const { container } = draw(status, [changes[0]!]);
-    const card = cards(container)[0]!;
-    expect(card.querySelectorAll("[data-line]").length).toBeGreaterThan(0);
-    expect(card.querySelector("svg")!.getAttribute("data-status")).toBe(status);
-    if (word) expect(card.firstElementChild!.textContent).toContain(word);
+    ["running", "running"],
+    ["done", null],
+    ["failed", "failed"],
+    ["declined", "declined"],
+    ["cancelled", "cancelled"],
+  ] as const)("when %s, names its file and says so", async (status, word) => {
+    render(
+      <TimelineEntry
+        item={toolItem(1, { kind: "edit", changes: [changes[0]!] }, status)}
+        now={T0}
+      />,
+    );
+    const line = screen.getByRole("button");
+    expect(line.textContent).toBe("Edittunnel.ts" + (word ?? ""));
+    expect(line.querySelector("[data-status]")?.getAttribute("data-status")).toBe(
+      word ? status : undefined,
+    );
+    expect(line.getAttribute("aria-expanded")).toBe(String(status === "failed"));
+    if (status !== "failed") await userEvent.click(line);
+    expect(screen.getByRole("article").textContent).toContain("packages/ssh/src/tunnel.ts+48−12");
   });
 });

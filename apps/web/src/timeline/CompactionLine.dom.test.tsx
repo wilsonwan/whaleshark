@@ -19,13 +19,12 @@ const iconClass = (status: string) =>
   line().querySelector(`[data-status='${status}']`)!.closest("span")!.getAttribute("class");
 
 describe("a compaction line", () => {
-  test("says Compacting the conversation while it runs, with a spinner in the working colour", () => {
+  test("says Compacting the conversation while it runs, with a clock in the muted colour", () => {
     draw(compactionItem(1, { status: "running", tokensBefore: null, tokensAfter: null }));
     expect(words()).toBe("Compacting the conversation");
     expect(tokens()).toBeNull();
     const icon = line().querySelector("[data-status='running']")!;
-    expect(icon.getAttribute("class")).toContain("animate-spin");
-    expect(icon.getAttribute("class")).toContain("text-working");
+    expect(icon.getAttribute("class")).toContain("text-muted");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
