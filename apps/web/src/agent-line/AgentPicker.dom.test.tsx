@@ -12,6 +12,17 @@ import {
   sampleModels,
   startApp,
 } from "../test/agents";
+import {
+  agentButton,
+  chooseAgent,
+  closePicker,
+  effortSlider,
+  modeButton,
+  modelRows,
+  openPicker,
+  picker,
+  pickerName,
+} from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
 
 const first = { ...agentWith("quill", allCapabilities), name: "Quill" };
@@ -22,93 +33,90 @@ const second = {
 };
 const row = (fields: Parameters<typeof session>[1] = {}) =>
   session("a", { agent: first.id, mode: "auto", ...fields });
-const picker = () => screen.getByRole("combobox", { name: "Agent" });
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const command = commandById("session.switchAgent");
 const start = (agents: Agent[] = [first, second]) =>
   startApp({ sessions: [row(), session("b")], agents });
 type User = ReturnType<typeof start>["user"];
 async function choose(user: User) {
-  await user.click(picker());
-  await user.click(await screen.findByRole("option", { name: "Opal" }));
+  await chooseAgent(user, "Opal");
   const dialog = await screen.findByRole("dialog", { name: "Switch to Opal?" });
   await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
   return dialog;
 }
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-test("lists arbitrary agents in order, marks hidden text, clips names and details and distinguishes displayed duplicates", async () => {
+const agentButtons = async (user: User) => {
+  const rail = (await openPicker(user)).getByRole("button", { name: "Favorite models" });
+  return [...rail.parentElement!.querySelectorAll("button")].slice(1);
+};
+
+test("lists arbitrary agents by name and says why one cannot run, and marks hidden text and clips a name before a switch", async () => {
   const long = "a".repeat(79);
   const { user, source } = start([
-    { ...second, name: long + "🐋x" },
+    { ...second, name: long + "🐋\u202ex" },
     first,
-    {
-      ...agentWith("off", {}),
-      name: long + "🐋y",
-      state: "missing",
-      message: "\u202e" + "x".repeat(300),
-    },
-    { ...agentWith("other", {}), name: "Other\u200b", state: "unknown", message: null },
-    { ...agentWith("more", {}), name: "Quill", state: "signed-out", message: "Sign in" },
+    { ...agentWith("off", {}), name: "Missing", state: "missing", message: "Install it" },
+    { ...agentWith("other", {}), name: "Other", state: "unknown", message: null },
   ]);
   source.listAgents.mockClear();
   await openSession();
 
   expect(source.listAgents).toHaveBeenCalledOnce();
-  expect(picker().textContent).toBe("Quill (quill)");
-  expect(screen.getAllByRole("combobox")[0]).toBe(picker());
-  await user.click(picker());
-  const options = await screen.findAllByRole("option");
-  expect(options.map((o) => o.textContent)).toEqual([
-    long + "… (opal)",
-    "Quill (quill)",
-    long + "… (off)\u202e" + "x".repeat(299) + "…",
-    "Other\u200bAgent unavailable",
-    "Quill (more)Sign in",
+  expect(pickerName()).toContain("Quill");
+  const buttons = await agentButtons(user);
+  expect(buttons.map((button) => [button.ariaLabel, button.disabled, button.title])).toEqual([
+    [long + "🐋\u202ex", false, long + "🐋\u202ex"],
+    ["Missing", true, "Missing · Install it"],
+    ["Other", true, "Other"],
+    ["Quill", false, "Quill"],
   ]);
-  for (const option of options.slice(2)) expect(option.getAttribute("aria-disabled")).toBe("true");
-  expect(document.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
-  await user.click(options[1]!);
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(agentButton("Quill"));
+  expect(screen.queryByRole("dialog", { name: /^Switch to/ })).toBeNull();
+  await user.click(buttons[0]!);
+  await screen.findByRole("dialog", { name: `Switch to ${long}…?` });
   expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
-test("keeps one agent selectable, uses its known name while loading and id on failure or removal", async () => {
+test("keeps the session's agent shown while loading, on failure and after its removal", async () => {
   const { source, user } = start([first]);
   await openSession();
-  expect(picker().textContent).toBe("Quill");
-  await user.click(picker());
-  expect(await screen.findAllByRole("option")).toHaveLength(1);
-  await user.keyboard("{Escape}");
+  expect(pickerName()).toContain("Quill");
+  expect(await agentButtons(user)).toHaveLength(1);
+  await closePicker(user);
   const load = deferred<Outcome<Agent[]>>();
   source.listAgents.mockReturnValueOnce(load.promise);
   act(() => listAgents(source));
-  expect(picker().textContent).toBe("Quill");
-  expect(picker().hasAttribute("data-disabled")).toBe(true);
+  expect(pickerName()).toContain("Quill");
   expect(command.available()).toBe(false);
   await act(async () => load.resolve(failed("no list")));
-  expect(picker().textContent).toBe(first.id);
-  expect(description()).toBe("Could not list the agents.");
+  expect(pickerName()).toContain("Quill");
+  expect((await openPicker(user)).getByText("no list")).toBeTruthy();
   expect(command.available()).toBe(false);
   source.listAgents.mockResolvedValueOnce(ok([second]));
-  await act(async () => listAgents(source));
-  expect(picker().textContent).toBe(first.id);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(pickerName()).toBe("Agent and model, Quill");
   await choose(user);
 });
 
-function description() {
-  return document.getElementById(picker().getAttribute("aria-describedby")!)?.textContent;
+async function blockedReason(user: User) {
+  await openPicker(user);
+  const other = agentButton("Opal");
+  return other.disabled ? other.title : null;
 }
 
 test("the picker and command follow directory restrictions even if the queue read fails", async () => {
-  const { source } = start();
+  const { user, source } = start();
   expect(command.available()).toBe(false);
   source.queue.mockResolvedValue(failed("Queue unavailable"));
   await openSession();
   const hold = { reason: "building", until: Date.now() + 60000 };
   const queue = { count: 1, version: 4 };
   for (const [entry, message] of [
-    [needing("a", "approval", T0, { hold, queue }), "Answer the open request before switching"],
+    [
+      needing("a", "approval", T0, { agent: first.id, hold, queue }),
+      "Answer the open request before switching",
+    ],
     [
       row({ state: "working", hold, queue }),
       "An agent holds this session working. Stop it before switching",
@@ -122,8 +130,8 @@ test("the picker and command follow directory restrictions even if the queue rea
     [row({ worktree: { state: "removed", branch: "main" } }), "The worktree was removed."],
   ] as const) {
     await act(async () => source.put({ sessions: [entry] }));
-    expect(description()).toBe(message);
-    expect(picker().hasAttribute("data-disabled")).toBe(true);
+    expect(await blockedReason(user)).toBe(message);
+    expect(agentButton("Quill").disabled).toBe(false);
     expect(command.available()).toBe(false);
   }
   expect(source.queue).toHaveBeenCalledWith("a");
@@ -133,12 +141,13 @@ test("the picker and command follow directory restrictions even if the queue rea
     }),
   );
   expect(command.available()).toBe(true);
-  expect(picker().hasAttribute("data-disabled")).toBe(false);
+  expect(await blockedReason(user)).toBeNull();
   const connection = source.getConnection();
   if (connection.source !== "server") throw Error();
   vi.spyOn(source, "getConnection").mockReturnValue({ ...connection, live: false });
   act(() => source.reconnect());
-  expect(description()).toBe("This server is not connected.");
+  expect(await blockedReason(user)).toBe("test machine is not connected.");
+  expect(picker().disabled).toBe(true);
   expect(command.available()).toBe(false);
 });
 
@@ -149,10 +158,10 @@ test("the palette opens the list for keyboard selection, Escape and Cancel retur
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await user.click(within(palette).getByRole("option", { name: "Switch agent…" }));
-    const option = await screen.findByRole("option", { name: "Opal" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.keyboard("{ArrowDown}");
-    await waitFor(() => expect(option.hasAttribute("data-highlighted")).toBe(true));
+    const list = await screen.findByRole("dialog", { name: "Agent and model" });
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
+    await user.tab();
+    expect(document.activeElement).toBe(agentButton("Opal"));
     if (cancel !== "list") {
       await user.keyboard("{Enter}");
       const dialog = await screen.findByRole("dialog", { name: "Switch to Opal?" });
@@ -165,7 +174,6 @@ test("the palette opens the list for keyboard selection, Escape and Cancel retur
     if (cancel === "cancel") await user.click(button("Cancel"));
     else await user.keyboard("{Escape}");
     await closed();
-    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(picker()));
   }
   expect(source.switchAgent).not.toHaveBeenCalled();
@@ -193,7 +201,7 @@ test("submits once, blocks dismissal while pending, and shows a server refusal d
   expect(submit.disabled).toBe(true);
   await user.click(button("Cancel"));
   await closed();
-  expect(description()).toContain("Wait for the agent");
+  expect(await blockedReason(user)).toContain("Wait for the agent");
   expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
 });
 
@@ -214,10 +222,12 @@ test("changes only through the directory and follows the new capabilities, modes
   expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
   expect(source.send).not.toHaveBeenCalled();
   expect(text.value).toBe("keep me");
-  expect(picker().textContent).toBe("Opal");
-  expect(screen.getByLabelText("Permission mode").textContent).toBe("Accept edits");
-  expect(screen.getByLabelText("Model").textContent).toBe("Default (Pearl)");
-  expect(screen.queryByLabelText("Thinking")).toBeNull();
+  expect(pickerName()).toBe("Agent and model, Opal Pearl");
+  await openPicker(user);
+  expect(modeButton()!.title).toBe("Accept edits");
+  expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);
+  expect(effortSlider()!.getAttribute("aria-valuetext")).toBe("Not set");
+  await closePicker(user);
   expect(button("Context: not known yet")).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Show handover for Opal" })).toBeTruthy();
 });
@@ -268,7 +278,7 @@ test("discards a stale confirmation after an external switch but not a model cha
   expect(button("Switch").disabled).toBe(false);
   act(() => source.put({ sessions: [row({ agent: "opal" })] }));
   await closed();
-  expect(picker().textContent).toBe("Opal");
+  expect(pickerName()).toContain("Opal");
   expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
@@ -293,7 +303,7 @@ test.each(["reconnect", "navigate"])("ignores a late result after %s", async (ac
 test.each([
   [
     failed<void>("Unknown", "unknown_method"),
-    "The server on this server cannot switch agents. Update the server.",
+    "The server on test machine cannot switch agents. Update the server.",
   ],
   [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
   [failed<void>(appFailures.timeout), "may have switched"],
@@ -309,7 +319,7 @@ test.each([
   await user.click(button("Cancel"));
   await closed();
   expect(source.switchAgent).toHaveBeenCalledOnce();
-  expect(picker().textContent).toBe("Quill");
+  expect(pickerName()).toContain("Quill");
 });
 
 test("the picker follows an archived grandparent's mode and blocks a higher minimum", async () => {
@@ -353,7 +363,7 @@ test.each([
     act(() => source.put({ sessions: [row({ agent: second.id })] }));
     await act(async () => pending.resolve(outcome));
     await closed();
-    expect(picker().textContent).toBe("Opal");
+    expect(pickerName()).toContain("Opal");
     expect(screen.getByRole("alert").textContent).toContain(message);
     expect(source.switchAgent).toHaveBeenCalledOnce();
     await openSession("b");
@@ -361,7 +371,7 @@ test.each([
   },
 );
 
-test("agent names stay distinct when a name already contains another agent’s id suffix", async () => {
+test("the agents to switch to stay distinct when a name already contains another agent’s id suffix", async () => {
   const { user } = start([
     first,
     second,
@@ -370,10 +380,15 @@ test("agent names stay distinct when a name already contains another agent’s i
     { ...second, id: "four", name: "Opal (opal) (three)" },
   ]);
   await openSession();
-  await user.click(picker());
-  const labels = (await screen.findAllByRole("option")).map((option) => option.textContent);
-  expect(labels).toEqual([
-    "Quill",
+  const titles = [];
+  for (let at = 0; at < 4; at++) {
+    await user.click((await agentButtons(user))[at]!);
+    const dialog = await screen.findByRole("dialog", { name: /^Switch to/ });
+    titles.push(within(dialog).getByRole("heading").textContent.slice("Switch to ".length, -1));
+    await user.click(button("Cancel"));
+    await closed();
+  }
+  expect(titles).toEqual([
     "Opal (opal)",
     "Opal (two)",
     "Opal (opal) (three)",

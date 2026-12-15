@@ -13,6 +13,16 @@ import { createServerSource } from "../sessions/server-source";
 import { getOverlays } from "../shell/overlays";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, onLocal } from "../test/server";
+import {
+  agentButton,
+  chooseAgent,
+  chooseMode,
+  closePicker,
+  modeButton,
+  openModes,
+  openPicker,
+  pickerName,
+} from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
@@ -54,15 +64,12 @@ type Rendered = ReturnType<typeof start>;
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
 const projectPicker = () => screen.getByRole("combobox", { name: "Project" });
-const agentPicker = () => screen.getByRole("combobox", { name: "Agent" });
-const modePicker = () => screen.getByRole("combobox", { name: "Permission mode" });
-const queryModePicker = () => screen.queryByRole("combobox", { name: "Permission mode" });
 const sessionView = () => document.querySelector('[data-view="session"]');
 const sidebarButton = (name: string) =>
   within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("button", { name });
 
 async function listed() {
-  await waitFor(() => expect(agentPicker().textContent).not.toContain("Loading"));
+  await waitFor(() => expect(pickerName()).not.toContain("Loading"));
 }
 
 async function show(view: Parameters<typeof showView>[0]) {
@@ -206,7 +213,6 @@ describe("the project picker", () => {
     const main = screen.getByRole("main");
     expect(await within(main).findByText("Add a project to start a session")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
     await user.type(field(), "Hello");
     expect(send().disabled).toBe(true);
     await user.click(within(main).getByRole("button", { name: "Add project" }));
@@ -221,40 +227,40 @@ describe("the project picker", () => {
 });
 
 describe("the agent picker", () => {
-  test("is labelled Agent and starts on the first ready agent", async () => {
+  test("starts on the first ready agent", async () => {
     start({ agents: [agent("a", "missing"), agent("b"), agent("c")] });
     await listed();
-    expect(agentPicker().textContent).toContain("Agent b");
+    expect(pickerName()).toContain("Agent b");
   });
 
   test("keeps the agent chosen while it is ready, and falls back when it is not", async () => {
     const { user, source } = start({ sessions: [session("s1")] });
     await listed();
-    await choose(user, agentPicker(), "Agent b");
+    await chooseAgent(user, "Agent b");
     await leaveAndReturn();
-    expect(agentPicker().textContent).toContain("Agent b");
+    expect(pickerName()).toContain("Agent b");
     vi.spyOn(source, "listAgents").mockResolvedValue(ok([agent("a"), agent("b", "signed-out")]));
     await leaveAndReturn();
-    await waitFor(() => expect(agentPicker().textContent).toContain("Agent a"));
+    await waitFor(() => expect(pickerName()).toContain("Agent a"));
   });
 
-  test("lists an agent that is not ready as a disabled option with its message in its name", async () => {
+  test("lists an agent that is not ready as a disabled button described by its message", async () => {
     const { user } = start({
       agents: [agent("a"), agent("b", "signed-out", "Sign in to b, then try again.")],
     });
     await listed();
-    await user.click(agentPicker());
-    const option = await screen.findByRole("option", { name: /Sign in to b, then try again\./ });
-    expect(option.getAttribute("aria-disabled")).toBe("true");
-    expect(option.textContent).toContain("Agent b");
-    await user.click(option);
-    expect(agentPicker().textContent).toContain("Agent a");
+    await openPicker(user);
+    const button = agentButton("Agent b");
+    expect(button.disabled).toBe(true);
+    expect(button.title).toContain("Sign in to b, then try again.");
+    await user.click(button);
+    expect(pickerName()).toContain("Agent a");
   });
 
   test("counts a state the app does not know as not ready", async () => {
     start({ agents: [agent("a", "unknown", "Could not check a.")] });
     await listed();
-    expect(agentPicker().textContent).toContain("No agent can run");
+    expect(pickerName()).toContain("No agent available");
     expect(screen.getByText("Could not check a.")).toBeTruthy();
   });
 
@@ -263,22 +269,21 @@ describe("the agent picker", () => {
       agents: [agent("a", "missing", "Claude Code is not installed."), agent("b", "outdated")],
     });
     await listed();
-    expect(agentPicker().textContent).toContain("No agent can run");
+    expect(pickerName()).toContain("No agent available");
     expect(screen.getByText("Claude Code is not installed.")).toBeTruthy();
     expect(screen.queryByText("b cannot run")).toBeNull();
     await user.type(field(), "Hello");
     expect(send().disabled).toBe(true);
   });
 
-  test("shows that it is loading while the list is on its way", async () => {
+  test("says it is loading while the list is on its way", async () => {
     const source = createMockSource({ projects: [project("p1")], sessions: [] });
     let reply: (outcome: Outcome<readonly Agent[]>) => void = () => {};
     vi.spyOn(source, "listAgents").mockReturnValue(new Promise((resolve) => (reply = resolve)));
     renderApp({ source });
-    expect(agentPicker().textContent).toContain("Loading agents");
-    expect(agentPicker().hasAttribute("data-disabled")).toBe(true);
+    expect(pickerName()).toContain("Loading agents");
     await act(async () => reply(ok([agent("a")])));
-    expect(agentPicker().textContent).toContain("Agent a");
+    expect(pickerName()).toContain("Agent a");
   });
 
   test("shows the failure's message with Try again, which lists again", async () => {
@@ -288,10 +293,11 @@ describe("the agent picker", () => {
       .mockResolvedValueOnce(failed("The server did not answer in time"))
       .mockResolvedValue(ok([agent("a")]));
     const { user } = renderApp({ source });
-    expect(await screen.findByText("The server did not answer in time")).toBeTruthy();
-    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    const dialog = await openPicker(user);
+    expect(await dialog.findByText("The server did not answer in time")).toBeTruthy();
+    expect(pickerName()).toContain("No agent available");
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(agentPicker().textContent).toContain("Agent a"));
+    await waitFor(() => expect(pickerName()).toContain("Agent a"));
     expect(list).toHaveBeenCalledTimes(2);
   });
 
@@ -333,8 +339,7 @@ describe("the agent picker", () => {
         entities: [{ kind: "project", id: "p1", seq: 1, data: { name: "alpha", path: "/a" } }],
       }),
     );
-    expect(await screen.findByRole("combobox", { name: "Agent" })).toBeTruthy();
-    expect(agentPicker().textContent).toContain("Agent new");
+    await waitFor(() => expect(pickerName()).toContain("Agent new"));
   });
 });
 
@@ -349,15 +354,10 @@ describe("the permission mode picker", () => {
     { mode: "full-access", enforcedBy: "app" },
   ] as const;
 
-  test("is labelled Permission mode, after the agent picker, and lists only the agent's modes in ladder order with who enforces them", async () => {
+  test("lists only the agent's modes in ladder order with who enforces them", async () => {
     const { user } = start({ agents: [agent("a", "ready", null, nearlyAll), agent("b")] });
     await listed();
-    expect(
-      agentPicker().compareDocumentPosition(modePicker()) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    await user.click(modePicker());
-    const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual([
+    expect((await openModes(user)).map((mode) => mode.textContent)).toEqual([
       "Ask for everythingWhaleshark enforces this mode.",
       "Accept editsThe agent enforces this mode.",
       "Full accessWhaleshark enforces this mode.",
@@ -365,21 +365,27 @@ describe("the permission mode picker", () => {
   });
 
   test("starts on the default mode when the agent offers it", async () => {
-    start({ settings: withDefault("auto") });
+    const { user } = start({ settings: withDefault("auto") });
     await listed();
-    expect(modePicker().textContent).toContain("Auto");
+    await openPicker(user);
+    expect(modeButton()!.title).toBe("Auto");
   });
 
   test("starts on the nearest mode below the default when the agent does not offer it", async () => {
-    start({ settings: withDefault("auto"), agents: [agent("a", "ready", null, nearlyAll)] });
+    const { user } = start({
+      settings: withDefault("auto"),
+      agents: [agent("a", "ready", null, nearlyAll)],
+    });
     await listed();
-    expect(modePicker().textContent).toContain("Accept edits");
+    await openPicker(user);
+    expect(modeButton()!.title).toBe("Accept edits");
   });
 
   test("starts on full access when the source has no settings", async () => {
-    start({ settings: null, agents: [agent("a", "ready", null, nearlyAll)] });
+    const { user } = start({ settings: null, agents: [agent("a", "ready", null, nearlyAll)] });
     await listed();
-    expect(modePicker().textContent).toContain("Full access");
+    await openPicker(user);
+    expect(modeButton()!.title).toBe("Full access");
   });
 
   test("starts again by the rule when the agent changes, and keeps a choice while it does not", async () => {
@@ -388,12 +394,12 @@ describe("the permission mode picker", () => {
       agents: [agent("a"), agent("b", "ready", null, nearlyAll)],
     });
     await listed();
-    await choose(user, modePicker(), /^Ask for everything/);
-    expect(modePicker().textContent).toContain("Ask for everything");
-    await choose(user, agentPicker(), "Agent b");
-    expect(modePicker().textContent).toContain("Accept edits");
-    await choose(user, agentPicker(), "Agent a");
-    expect(modePicker().textContent).toContain("Auto");
+    await chooseMode(user, "Ask for everything");
+    expect(modeButton()!.title).toBe("Ask for everything");
+    await chooseAgent(user, "Agent b");
+    expect(modeButton()!.title).toBe("Accept edits");
+    await chooseAgent(user, "Agent a");
+    expect(modeButton()!.title).toBe("Auto");
   });
 
   test.each([null, []])(
@@ -402,7 +408,9 @@ describe("the permission mode picker", () => {
       const { user, source } = start({ agents: [agent("a", "ready", null, modes)] });
       const starts = vi.spyOn(source, "startSession");
       await listed();
-      expect(queryModePicker()).toBeNull();
+      await openPicker(user);
+      expect(modeButton()).toBeNull();
+      await closePicker(user);
       await user.type(field(), "Go{Enter}");
       expect(starts).toHaveBeenCalledWith({
         project: "p1",
@@ -419,7 +427,8 @@ describe("the permission mode picker", () => {
     const { user, source } = start();
     const starts = vi.spyOn(source, "startSession");
     await listed();
-    await choose(user, modePicker(), /^Accept edits/);
+    await chooseMode(user, "Accept edits");
+    await closePicker(user);
     await user.type(field(), "Go{Enter}");
     expect(starts).toHaveBeenCalledWith({
       project: "p1",
@@ -436,9 +445,9 @@ describe("sending", () => {
   test("is possible only with text, a project and a ready agent, and no start on its way", async () => {
     const { user } = start();
     await listed();
-    expect(send().disabled).toBe(true);
-    await user.type(field(), "   ");
-    expect(send().disabled).toBe(true);
+    await user.type(field(), "   {Enter}");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(newSessionView()).toBeTruthy();
     await user.type(field(), "Hello");
     expect(send().disabled).toBe(false);
   });
@@ -448,7 +457,8 @@ describe("sending", () => {
     const starts = vi.spyOn(source, "startSession");
     await listed();
     await choose(user, projectPicker(), "beta");
-    await choose(user, agentPicker(), "Agent b");
+    await chooseAgent(user, "Agent b");
+    await closePicker(user);
     await user.type(field(), "  Add a test{Shift>}{Enter}{/Shift}now ");
     expect(field().value).toBe("  Add a test\nnow ");
     await user.keyboard("{Enter}");
@@ -474,9 +484,11 @@ describe("sending", () => {
     await waitFor(() => expect(document.activeElement).toBe(field()));
     expect(field().placeholder).toBe("Send a message");
     expect(
-      within(screen.getByRole("region", { name: "Conversation" })).getByRole("article", {
-        name: "You",
-      }).textContent,
+      within(screen.getByRole("region", { name: "Conversation" }))
+        .getByRole("article", {
+          name: "You",
+        })
+        .querySelector("[data-quote-body]")!.textContent,
     ).toBe("Do it");
     expect(added.project).toBe("p1");
     await user.click(screen.getByRole("button", { name: "Go back" }));
@@ -662,7 +674,7 @@ describe("sending", () => {
     const source = createMockSource({ projects: [project("p1", "alpha")], sessions: [] });
     const { user } = renderApp({ source });
     await listed();
-    expect(agentPicker().textContent).toContain("Sample agent");
+    expect(pickerName()).toContain("Sample agent");
     await user.type(field(), "hello");
     await user.click(send());
     await waitFor(() => expect(sessionView()).toBeTruthy());
