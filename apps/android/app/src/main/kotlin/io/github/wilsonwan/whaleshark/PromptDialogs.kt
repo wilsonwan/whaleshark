@@ -36,7 +36,9 @@ internal fun PromptDialogs(queue: PromptQueue) {
                         )
                     },
                     confirmButton = {
-                        Action("Trust and connect", "trust") { prompt.reply.complete(true) }
+                        Action("Trust and connect", "trust", look = Look.FILLED) {
+                            prompt.reply.complete(true)
+                        }
                     },
                     dismissButton = { Action("Cancel", "cancel", onClick = cancel) },
                 )
@@ -84,7 +86,9 @@ internal fun PromptDialogs(queue: PromptQueue) {
                         }
                     },
                     confirmButton = {
-                        Action("Continue", "continue", !refused) { finish(answer.text.toString()) }
+                        Action("Continue", "continue", !refused, look = Look.FILLED) {
+                            finish(answer.text.toString())
+                        }
                     },
                     dismissButton = { Action("Cancel", "cancel") { finish(null) } },
                 )
@@ -106,7 +110,7 @@ private fun Link(link: String?) {
     if (link == null || findTailscaleLink(link) != link) return
     val context = LocalContext.current
     var unavailable by remember { mutableStateOf(false) }
-    Action("Open in browser", "browser") {
+    Action("Open in browser", "browser", look = Look.FILLED) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
         } catch (_: ActivityNotFoundException) {

@@ -142,7 +142,7 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
             text = { MessageLine("Whaleshark needs the microphone to dictate.") },
             dismissButton = { Action("Dismiss", "dismiss-microphone") { denied = false } },
             confirmButton = {
-                Action("Settings", "microphone-settings") {
+                Action("Settings", "microphone-settings", look = Look.FILLED) {
                     denied = false
                     context.startActivity(
                         Intent(

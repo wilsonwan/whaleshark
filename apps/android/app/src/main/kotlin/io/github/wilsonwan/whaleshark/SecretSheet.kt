@@ -107,7 +107,13 @@ internal fun SecretSheet(
                 if (connection == null) MessageLine("Not connected to $machine.")
                 request.failure?.let { MessageLine(it) }
                 if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Action("Provide", "provide-secret", ready && field.valid, ::provide)
+                Action(
+                    "Provide",
+                    "provide-secret",
+                    ready && field.valid,
+                    Look.FILLED,
+                    onClick = ::provide,
+                )
                 Action("Cancel", "cancel-secret", onClick = ::cancel)
             }
         }

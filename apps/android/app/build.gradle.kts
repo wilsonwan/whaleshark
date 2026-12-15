@@ -275,10 +275,15 @@ androidComponents.onVariants { variant ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
     }
-    for ((name, script, source) in
+    for ((name, script, read) in
         listOf(
-            Triple("ColorTokens", "android-tokens.ts", "apps/web/src/theme/tokens.css"),
-            Triple("LineIcons", "android-icons.ts", "apps/web/package.json"),
+            Triple("ColorTokens", "android-tokens.ts", listOf("apps/web/src/theme/tokens.css")),
+            Triple("LineIcons", "android-icons.ts", listOf("apps/web/package.json")),
+            Triple(
+                "AgentMarks",
+                "android-marks.ts",
+                listOf("apps/web/package.json", "apps/web/src/new-session/pi.svg"),
+            ),
         )) {
         val generate =
             tasks.register<GenerateThemeSource>(
@@ -287,7 +292,7 @@ androidComponents.onVariants { variant ->
                 this.script = repository.file("scripts/$script")
                 fileName = "$name.kt"
                 sources.from(
-                    repository.file(source),
+                    read.map(repository::file),
                     repository.dir("scripts").asFileTree.matching {
                         include("android-*.ts")
                         exclude("*.test.ts")

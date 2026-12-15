@@ -108,7 +108,12 @@ internal fun ForgeScreen(
                     }
                 }
             }
-            Action("Refresh", "forge-refresh", online && Part.ACCOUNT !in view.busy, store::refresh)
+            Action(
+                "Refresh",
+                "forge-refresh",
+                online && Part.ACCOUNT !in view.busy,
+                onClick = store::refresh,
+            )
         }
         ForgeStatus(store, view, Part.ACCOUNT, online)
         ForgeActions(store, view) { active() && nav.store === store }
@@ -295,7 +300,7 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
                                 "Load more",
                                 "forge-more",
                                 enabled && Part.LIST !in view.busy,
-                                store::more,
+                                onClick = store::more,
                             )
                     }
                 }

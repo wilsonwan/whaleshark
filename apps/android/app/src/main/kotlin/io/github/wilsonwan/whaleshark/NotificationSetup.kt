@@ -128,7 +128,7 @@ internal fun NotificationScreen(
                         "Notifications are off. Whaleshark will not tell you when a session needs you while the app is closed."
                     )
                 if (!state.granted && (!asked || state.rationale))
-                    Action("Allow notifications", "request-notifications") {
+                    Action("Allow notifications", "request-notifications", look = Look.FILLED) {
                         watch.explain.value = true
                     }
             }
@@ -141,7 +141,10 @@ internal fun NotificationScreen(
                 "Without this, Android may cut the connection while the phone is idle, and notifications come late or not at all."
             )
             if (state.exempt) Text("Done")
-            else Action("Allow background use", "allow-background") { open(SettingsPage.Battery) }
+            else
+                Action("Allow background use", "allow-background", look = Look.FILLED) {
+                    open(SettingsPage.Battery)
+                }
             if (state.restricted)
                 Text("Android restricts background use. Open Whaleshark to start watching.")
             val samsung = state.manufacturer.equals("samsung", ignoreCase = true)
@@ -160,7 +163,7 @@ internal fun NotificationScreen(
             if (samsung || state.restricted)
                 Action("Open app settings", "app-settings") { open(SettingsPage.App) }
             if (initial) {
-                Action("Finish", "finish-setup", onClick = back)
+                Action("Finish", "finish-setup", look = Look.FILLED, onClick = back)
                 Action("Skip", "skip-setup", onClick = back)
             }
         }

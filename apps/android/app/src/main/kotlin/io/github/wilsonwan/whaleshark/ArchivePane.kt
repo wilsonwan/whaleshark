@@ -50,7 +50,7 @@ internal fun ArchivePane(
                         "Load newer",
                         "newer",
                         connection != null && !archives.loading,
-                        archives::newer,
+                        onClick = archives::newer,
                     )
                 }
             items(rows, key = { it.id }) { row ->

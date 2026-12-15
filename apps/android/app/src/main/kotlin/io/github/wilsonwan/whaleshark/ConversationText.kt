@@ -135,7 +135,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
             )
         },
         confirmButton = {
-            Action("Open", "open-link") {
+            Action("Open", "open-link", look = Look.FILLED) {
                 dismiss()
                 try {
                     context.startActivity(

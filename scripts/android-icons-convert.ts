@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +17,51 @@ export const lucideIcons = {
   check: "check",
   chevronRight: "chevron-right",
   search: "search",
+  arrowDown: "arrow-down",
+  arrowLeft: "arrow-left",
+  arrowUp: "arrow-up",
+  bell: "bell",
+  bot: "bot",
+  camera: "camera",
+  chevronDown: "chevron-down",
+  circle: "circle",
+  circleAlert: "circle-exclamation-point",
+  circleCheck: "circle-check",
+  circlePlay: "circle-play",
+  clock: "clock",
+  copy: "copy",
+  ellipsisVertical: "ellipsis-vertical",
+  file: "file",
+  folder: "folder",
+  funnel: "funnel",
+  gitBranch: "git-branch",
+  gitPullRequest: "git-pull-request",
+  globe: "globe",
+  image: "image",
+  info: "info",
+  keyRound: "key-round",
+  lightbulb: "lightbulb",
+  lockKeyhole: "lock-keyhole",
+  logIn: "log-in",
+  messagesSquare: "messages-square",
+  mic: "mic",
+  moon: "moon",
+  pencil: "pencil",
+  pin: "pin",
+  plus: "plus",
+  refreshCw: "refresh-cw",
+  scanLine: "scan-line",
+  settings: "settings",
+  shield: "shield",
+  shrink: "shrink",
+  square: "square",
+  squarePen: "square-pen",
+  terminal: "terminal",
+  trash: "trash",
+  triangleAlert: "triangle-exclamation-point",
+  wrench: "wrench",
+  x: "x",
+  zap: "zap",
 };
 
 /** The icons `ConnectionIcon.tsx` in the web app draws itself, as Lucide has none like them. */
@@ -40,6 +85,19 @@ export const ownIcons: Record<string, Shape[]> = {
     ["path", { d: "m10.5 9.5 1.5 1.5 1.5-1.5" }],
     ["path", { d: "M9 21c-.5-4 1-6 3-6s3.5 2 3 6" }],
   ],
+};
+
+/** The mark `SessionRow.tsx` in the web app draws for a session that needs the person. */
+const needsYou: Shape[] = [["path", { d: "M12 2 22 12 12 22 2 12zM12 8v5m0 3v.2" }]];
+
+/** The agents' marks of the web app, by the agent's id. The package names the files. */
+export const agentMarks: Record<string, string> = {
+  antigravity: "antigravity-color",
+  claudecode: "claude-color",
+  codex: "openai",
+  copilot: "githubcopilot",
+  grok: "grok",
+  opencode: "opencode",
 };
 
 function numbers(attributes: Record<string, string>, names: string[]) {
@@ -118,5 +176,60 @@ export async function writeIcons(outPath: string) {
   for (const [name, lucide] of Object.entries(lucideIcons))
     icons[name] = await lucideShapes(lucide);
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, iconsKotlin({ ...icons, ...ownIcons }));
+  writeFileSync(outPath, iconsKotlin({ ...icons, ...ownIcons, needsYou }));
+}
+
+export interface Mark {
+  size: number;
+  /** A fill of null is the colour of the text around the mark. */
+  paths: { data: string; fill: string | null }[];
+}
+
+/**
+ * Reads the paths of an SVG and what fills each. A drawing that needs a mask gives only the mask's
+ * outline, because Android's vectors can blur nothing.
+ */
+export function readMark(svg: string): Mark {
+  const box = /viewBox="0 0 (\d+) \1"/.exec(svg);
+  if (!box) throw new Error("a mark has no square view box");
+  const mask = /<mask[^>]*>(.*?)<\/mask>/s.exec(svg);
+  const paths = [...(mask?.[1] ?? svg).matchAll(/<path\s([^>]*)>/g)].map(([, attributes]) => {
+    const data = /\bd="([^"]*)"/.exec(attributes!)?.[1];
+    if (!data || !/^[\w\s.,-]+$/.test(data)) throw new Error("a mark has no path data");
+    const fill = /\bfill="#([0-9A-Fa-f]{6})"/.exec(attributes!)?.[1];
+    return { data, fill: mask || !fill ? null : fill.toUpperCase() };
+  });
+  if (paths.length === 0) throw new Error("a mark has no paths");
+  return { size: Number(box[1]), paths };
+}
+
+export function marksKotlin(marks: Record<string, Mark>): string {
+  const path = ({ data, fill }: Mark["paths"][number]) =>
+    `"${data}" to ${fill ? `Color(0xFF${fill})` : "null"}`;
+  return [
+    "package io.github.wilsonwan.whaleshark.theme",
+    "",
+    "import androidx.compose.ui.graphics.Color",
+    "",
+    "val agentMarks = mapOf(",
+    ...Object.entries(marks).map(
+      ([id, { size, paths }]) =>
+        `  "${id}" to agentMark("${id}", ${size}f, ${paths.map(path).join(", ")}),`,
+    ),
+    ")",
+    "",
+  ].join("\n");
+}
+
+export function writeMarks(outPath: string) {
+  const web = createRequire(new URL("../apps/web/package.json", import.meta.url));
+  const marks: Record<string, Mark> = {};
+  for (const [id, file] of Object.entries(agentMarks)) {
+    const path = web.resolve(`@lobehub/icons-static-svg/icons/${file}.svg`);
+    marks[id] = readMark(readFileSync(path, "utf8"));
+  }
+  const pi = new URL("../apps/web/src/new-session/pi.svg", import.meta.url);
+  marks.pi = readMark(readFileSync(pi, "utf8"));
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, marksKotlin(marks));
 }

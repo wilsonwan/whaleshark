@@ -27,17 +27,7 @@ import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
-
-@Composable
-internal fun Action(text: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag),
-    ) {
-        Text(text)
-    }
-}
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun Header(
@@ -50,7 +40,7 @@ internal fun Header(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (back != null) Action("Back", "back", onClick = back)
+        if (back != null) IconAction(LineIcons.arrowLeft, "Back", "back", onClick = back)
         if (icon != null)
             ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                 ConnectionIcon(icon, Modifier.padding(start = 8.dp))
@@ -65,7 +55,7 @@ internal fun Header(
         if (menu.isNotEmpty()) {
             var open by rememberSaveable { mutableStateOf(false) }
             Box {
-                Action("Menu", "menu-$title") { open = true }
+                IconAction(LineIcons.ellipsisVertical, "Menu", "menu-$title") { open = true }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     CoverConversation()
                     for ((label, action) in menu) DropdownMenuItem(
@@ -88,7 +78,7 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
     AlertDialog(
         onDismissRequest = dismiss,
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { Action(label, "confirm", onClick = confirm) },
+        confirmButton = { Action(label, "confirm", look = Look.FILLED, onClick = confirm) },
         dismissButton = { Action("Cancel", "cancel", onClick = dismiss) },
     )
 }
@@ -477,7 +467,7 @@ internal fun NotificationPermission(activity: MainActivity) {
             )
         },
         confirmButton = {
-            Action("Continue", "allow-notifications") {
+            Action("Continue", "allow-notifications", look = Look.FILLED) {
                 dismiss()
                 watch.requested()
                 request.launch(Manifest.permission.POST_NOTIFICATIONS)

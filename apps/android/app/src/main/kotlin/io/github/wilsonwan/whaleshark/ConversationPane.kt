@@ -188,7 +188,12 @@ private fun ColumnScope.ConversationHistory(
                         archives?.missing == id -> Text("This session is no longer on $machine.")
                         archives?.lookupFailure != null -> {
                             Text(archives.lookupFailure.orEmpty())
-                            Action("Try again", "retry-session", connected, archives::retryLookup)
+                            Action(
+                                "Try again",
+                                "retry-session",
+                                connected,
+                                onClick = archives::retryLookup,
+                            )
                         }
                         connected -> Text("Loading session…")
                     }

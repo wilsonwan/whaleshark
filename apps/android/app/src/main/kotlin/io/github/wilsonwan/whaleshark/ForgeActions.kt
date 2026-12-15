@@ -89,7 +89,9 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             title = { Text("Discard pending review and leave?") },
             text = { Text("Leaving will discard the review and its pending comments.") },
             confirmButton = {
-                Action("Discard and leave", "discard-leave", !busy) { store.answerLeave(true) }
+                Action("Discard and leave", "discard-leave", !busy, look = Look.DANGER) {
+                    store.answerLeave(true)
+                }
             },
             dismissButton = { Action("Stay", "stay") { store.answerLeave(false) } },
         )
@@ -150,7 +152,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 "Load again",
                 "write-refresh",
                 !busy && Part.ACCOUNT !in view.busy,
-                store::refresh,
+                onClick = store::refresh,
             )
     }
     if (view.form == null) {
@@ -230,7 +232,9 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             }
                         }
                         if (problem != null) Announcement(problem)
-                        Action("Discard draft", "write-discard", !busy) { store.cancelForm(true) }
+                        Action("Discard draft", "write-discard", !busy, look = Look.DANGER) {
+                            store.cancelForm(true)
+                        }
                     }
                     Row {
                         Action("Cancel", "write-dismiss") { store.cancelForm() }
@@ -297,7 +301,9 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 }
             },
             confirmButton = {
-                Action(form.action.label, "confirm", enabled) { store.confirm(request) }
+                Action(form.action.label, "confirm", enabled, look = Look.FILLED) {
+                    store.confirm(request)
+                }
             },
             dismissButton = { Action("Cancel", "cancel", onClick = store::dismissQuestion) },
         )

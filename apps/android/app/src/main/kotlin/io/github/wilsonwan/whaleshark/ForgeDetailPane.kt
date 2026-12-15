@@ -215,7 +215,7 @@ internal fun ForgeDetailPane(
                         if (it == ForgeTab.PULLS) "Open pull request" else "Open issue",
                         "forge-kind",
                         enabled,
-                        store::switchKind,
+                        onClick = store::switchKind,
                     )
                 }
                 if (
@@ -364,7 +364,7 @@ internal fun ForgeDetailPane(
                             "Load more",
                             "more-comments",
                             enabled && Part.COMMENTS !in view.busy,
-                            store::comments,
+                            onClick = store::comments,
                         )
                     else if (comments.next != null || view.overflow)
                         Text("Showing the first 200 comments.")

@@ -180,7 +180,7 @@ internal class ServerDialogs {
                 else back()
             }
         }
-        Action(if (running) "Back" else "Done", "server-done", onClick = back)
+        Action(if (running) "Back" else "Done", "server-done", look = Look.FILLED, onClick = back)
     }
 }
 
@@ -224,9 +224,12 @@ private fun InstallConfirmation(
     if (needsIdle) IdleHold(name, offer.idle)
     CancelFirst(back)
     val enabled = !needsIdle || offer.idle == Idle.IDLE
-    if (install) Action("Install", "server-install", enabled) { start(ServerCommand.INSTALL) }
+    if (install)
+        Action("Install", "server-install", enabled, look = Look.FILLED) {
+            start(ServerCommand.INSTALL)
+        }
     else {
-        Action("Update now", "server-update", enabled) {
+        Action("Update now", "server-update", enabled, look = Look.FILLED) {
             if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
         }
         if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }

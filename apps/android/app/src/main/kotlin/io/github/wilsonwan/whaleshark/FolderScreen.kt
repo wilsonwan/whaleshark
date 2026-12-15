@@ -67,6 +67,7 @@ internal fun FolderScreen(
                 "Add this folder",
                 "folder-add",
                 enabled && listing != null && view.canAdd(connection, directory, listing.path),
+                Look.FILLED,
             ) {
                 if (listing != null && connection != null)
                     projects.add(view, connection, listing.path)
@@ -80,7 +81,7 @@ internal fun FolderScreen(
             }
             view.error?.let {
                 MessageLine(it)
-                Action("Try again", "folder-retry", enabled, view::retry)
+                Action("Try again", "folder-retry", enabled, onClick = view::retry)
             }
             val existing =
                 listing?.takeIf { view.alreadyAdded(it, directory) }?.path ?: view.duplicate

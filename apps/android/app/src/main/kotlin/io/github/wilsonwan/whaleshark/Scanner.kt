@@ -81,7 +81,7 @@ internal fun Scanner(onCode: (String) -> Unit) {
             denied = !granted
             active = granted
         }
-    Action("Scan a QR code", "scan") {
+    Action("Scan a QR code", "scan", look = Look.FILLED) {
         unavailable = false
         if (
             context.checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -159,6 +159,6 @@ internal fun Scanner(onCode: (String) -> Unit) {
             factory = { preview },
             modifier = Modifier.fillMaxWidth().height(300.dp).testTag("preview"),
         )
-        Action("Stop scanning", "stop-scan") { active = false }
+        Action("Stop scanning", "stop-scan", look = Look.DANGER) { active = false }
     }
 }

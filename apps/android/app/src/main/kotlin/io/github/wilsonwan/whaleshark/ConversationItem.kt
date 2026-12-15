@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -251,7 +252,12 @@ internal fun Disclosure(label: String, line: ToolLine? = null, detail: @Composab
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(if (expanded) "▾ " else "▸ ", Modifier.clearAndSetSemantics {})
+        Icon(
+            if (expanded) LineIcons.chevronDown else LineIcons.chevronRight,
+            contentDescription = null,
+            Modifier.size(20.dp).padding(end = 4.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (line == null) Revealed(label)
         else {
             Text(

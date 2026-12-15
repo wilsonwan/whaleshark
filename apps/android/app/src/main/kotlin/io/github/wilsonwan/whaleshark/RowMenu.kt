@@ -86,7 +86,12 @@ internal fun RowMenu(
         },
         confirmButton = {
             if (step == RowAction.RENAME)
-                Action("Save", "save-title", enabled && !oversized && sessionTitle(title) != null) {
+                Action(
+                    "Save",
+                    "save-title",
+                    enabled && !oversized && sessionTitle(title) != null,
+                    look = Look.FILLED,
+                ) {
                     submit(RowAction.RENAME)
                 }
         },

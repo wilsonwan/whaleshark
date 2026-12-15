@@ -70,7 +70,12 @@ internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
         if (browser != null) {
             FolderScreen(browser, projects, connection, directory)
         } else {
-            Action("Add a project", "add-project", connection != null && epoch != null) {
+            Action(
+                "Add a project",
+                "add-project",
+                connection != null && epoch != null,
+                look = Look.FILLED,
+            ) {
                 projects?.browse()
             }
             if (epoch != null && projects != null) {
@@ -223,5 +228,5 @@ internal fun ProjectField(
     }
     if (draft.text.any { it.isISOControl() || it in hiddenCharacters }) Text(draft.text.marked())
     if (problem != null) MessageLine(problem)
-    Action(action, "$tag-submit", canSubmit, submit)
+    Action(action, "$tag-submit", canSubmit, Look.FILLED, onClick = submit)
 }

@@ -35,6 +35,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -191,7 +192,7 @@ private fun MachineMenu(
                     contentDescription = "More actions for ${machine.name}"
                 },
         ) {
-            Text("⋮")
+            Icon(LineIcons.ellipsisVertical, contentDescription = null, Modifier.size(20.dp))
         }
         DropdownMenu(open, onDismissRequest = { show(false) }) {
             CoverConversation()
@@ -609,7 +610,7 @@ internal fun SessionItem(
                             contentDescription = "More actions for ${row.isolatedTitle}"
                         },
             ) {
-                Text("⋮")
+                Icon(LineIcons.ellipsisVertical, contentDescription = null, Modifier.size(20.dp))
             }
         }
         if (expanded) {
@@ -640,7 +641,12 @@ internal fun RowFailure(actions: RowActions?) {
                     },
                 color = MaterialTheme.colorScheme.error,
             )
-            Action("Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
+            IconAction(
+                LineIcons.x,
+                "Dismiss",
+                "dismiss-row-failure",
+                onClick = actions::dismissFailure,
+            )
         }
     }
 }

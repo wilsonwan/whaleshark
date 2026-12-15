@@ -194,12 +194,12 @@ internal fun MachineForm(
                             }
                         if (pair != null) {
                             Text("${pair.value.type} ${pair.value.fingerprint}")
-                            Action("Forget host key", "forget$index", !busy) {
+                            Action("Forget host key", "forget$index", !busy, look = Look.DANGER) {
                                 dialog = pair.key.toString()
                             }
                         }
                         if (form.endpoints.size > 1)
-                            Action("Remove address", "remove$index", !busy) {
+                            Action("Remove address", "remove$index", !busy, look = Look.DANGER) {
                                 form =
                                     form.copy(
                                         endpoints =
@@ -221,7 +221,10 @@ internal fun MachineForm(
             ) {
                 Text(if (adding) "Add" else "Save")
             }
-            if (old != null) Action("Remove connection", "remove", !busy) { dialog = "remove" }
+            if (old != null)
+                Action("Remove connection", "remove", !busy, look = Look.DANGER) {
+                    dialog = "remove"
+                }
         }
     }
     val close: () -> Unit = { dialog = null }

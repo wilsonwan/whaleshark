@@ -84,7 +84,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                 if (action == INSTALL) agent.installLabel else "Sign in",
                 tag,
                 reason == null,
-                review,
+                onClick = review,
             )
         if (reason != null) Text(reason)
     }
@@ -188,7 +188,7 @@ internal fun AgentSetupScreen(
                     else -> Text("Setup changed. Review the action again.")
                 }
                 if (!target.starting && run?.running != true)
-                    Action("Done", "setup-done", onClick = setups::back)
+                    Action("Done", "setup-done", look = Look.FILLED, onClick = setups::back)
             }
         }
     }
@@ -247,7 +247,7 @@ private fun RunDetails(
                     onDismissRequest = { target.confirmStop = false },
                     title = { Text("Stop signing in?") },
                     confirmButton = {
-                        Action("Stop", "setup-confirm") {
+                        Action("Stop", "setup-confirm", look = Look.DANGER) {
                             setups.stop(target, run.id)
                         }
                     },
@@ -293,7 +293,7 @@ private fun ReviewCommand(
     review.docs?.let {
         SetupLink(it, "Open documentation", "setup-docs") { setups.view === target && review.valid }
     }
-    Action("Start", "setup-start", review.accepts(provider)) {
+    Action("Start", "setup-start", review.accepts(provider), look = Look.FILLED) {
         setups.start(target, provider) { input.text.toString() == provider }
     }
     Action("Cancel", "setup-cancel", onClick = setups::back)
@@ -331,7 +331,12 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
     var visible by remember { mutableStateOf(false) }
     PrivateField(input, "Type into $agent", "setup-input", visible, ::validSetupInput)
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
-    Action("Send", "setup-send", !setups.sending(id) && validSetupInput(input.text.toString())) {
+    Action(
+        "Send",
+        "setup-send",
+        !setups.sending(id) && validSetupInput(input.text.toString()),
+        look = Look.FILLED,
+    ) {
         val line = input.text.toString()
         input.clearText()
         input = TextFieldState()
@@ -409,7 +414,7 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
                     !machine.setups.unsupported
             ) {
                 val reason = machine.setups.blocked(agent.id, SIGN_IN)
-                Action("Sign in", "setup-again", reason == null) {
+                Action("Sign in", "setup-again", reason == null, look = Look.FILLED) {
                     machine.setups.review(connection, agent, SIGN_IN)
                 }
                 if (reason != null) Text(reason)

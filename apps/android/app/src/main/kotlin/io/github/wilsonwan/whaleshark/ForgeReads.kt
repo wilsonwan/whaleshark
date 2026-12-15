@@ -67,7 +67,7 @@ internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: 
                     "Load more files",
                     "more-files",
                     enabled && Part.FILES !in view.busy,
-                    store::moreFiles,
+                    onClick = store::moreFiles,
                 )
         }
     }
@@ -253,8 +253,18 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
     }
     val ready = enabled && Part.LOG !in view.busy
     Row(Modifier.horizontalScroll(rememberScrollState())) {
-        Action("Load earlier", "log-earlier", ready && lines.first().line > 1, store::earlier)
-        Action("Load later", "log-later", ready && lines.last().line < page.total, store::later)
+        Action(
+            "Load earlier",
+            "log-earlier",
+            ready && lines.first().line > 1,
+            onClick = store::earlier,
+        )
+        Action(
+            "Load later",
+            "log-later",
+            ready && lines.last().line < page.total,
+            onClick = store::later,
+        )
         Action("Copy lines", "log-copy") {
             val text =
                 position.layoutInfo.visibleItemsInfo
@@ -277,7 +287,7 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
             singleLine = true,
             enabled = enabled,
         )
-        Action("Search", "log-search", enabled && log.query.isNotEmpty(), store::find)
+        Action("Search", "log-search", enabled && log.query.isNotEmpty(), onClick = store::find)
     }
     ForgeStatus(store, view, Part.MATCHES, enabled)
     if (hits != null) {

@@ -72,7 +72,9 @@ internal fun ContextControl(
         },
         confirmButton = {
             if (agent.compact)
-                Action("Compact", "compact", enabled) { controls.compact(connection, agent.id) }
+                Action("Compact", "compact", enabled, look = Look.FILLED) {
+                    controls.compact(connection, agent.id)
+                }
         },
         dismissButton = { Action("Close", "close-context", onClick = close) },
     )
