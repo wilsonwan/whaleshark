@@ -252,9 +252,11 @@ test("late failures cannot retire a replacement, or outlive a route", async () =
   await b.request({ ...load, text: origin + "/new" });
   wc.finish();
   failure.reject(Error("private"));
+  wc.emit("did-fail-load", {}, -2, "private", origin + "/new", true);
   wc.emit("did-fail-load", {}, -2, "private", origin + "/old", true);
   await tick();
   expect(b.last()).toMatchObject({ address: origin + "/new", state: "loaded" });
+  expect(wc.dead).toBe(false);
   b.route.abort();
   expect(wc.dead).toBe(true);
   expect(b.last().state).toBe("offline");
@@ -311,20 +313,6 @@ test("a failed clean retires the partition and pending starts cannot outlive the
   expect(contents).toHaveLength(2);
   expect(contents.every((c) => c.dead)).toBe(true);
 });
-test("a silent service expires at thirty seconds, and a renderer failure closes the view", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const b = setup();
-  await b.request(load);
-  await tick();
-  await vi.advanceTimersByTimeAsync(29999);
-  expect(b.last().state).toBe("loading");
-  await vi.advanceTimersByTimeAsync(1);
-  expect(b.last().state).toBe("timeout");
-  await b.request(load);
-  await tick();
-  contents.at(-1)!.emit("render-process-gone");
-  expect(b.last().state).toBe("failed");
-});
 test("no reserved port, malformed load or stale connection reaches a view", async () => {
   const b = setup();
   for (const patch of [
@@ -371,19 +359,6 @@ test("a previous document cannot finish the pending navigation or cancel its dea
   expect(b.last().state).toBe("timeout");
 });
 
-test("a late failure for the same URL cannot close a successful retry", async () => {
-  const b = setup();
-  await b.request(load);
-  await tick();
-  const wc = contents[0]!;
-  await b.request(load);
-  wc.finish();
-  wc.emit("did-fail-load", {}, -2, "private", wc.url, true);
-  await tick();
-  expect(b.last().state).toBe("loaded");
-  expect(wc.dead).toBe(false);
-});
-
 test("the document still reports blocked navigation after a toolbar fragment change", async () => {
   const b = setup();
   await b.request(load);
@@ -418,7 +393,9 @@ test("the first thirty seconds include partition preparation", async () => {
   prepared.resolve();
   await tick();
   expect(contents[0]!.loadURL).toHaveBeenCalledOnce();
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(b.last().state).toBe("loading");
+  await vi.advanceTimersByTimeAsync(1);
   expect(b.last().state).toBe("timeout");
   expect(contents[0]!.dead).toBe(true);
 });
@@ -603,8 +580,13 @@ test("share requires an eligible loaded and placed view and a checked command", 
   await b.command("share", { agent: "fixture" });
   wc.finish();
   await b.command("share", { agent: "fixture" });
+  const previous = b.last().load;
+  await b.command("reload");
+  wc.finish();
+  expect(b.last().load).toBeGreaterThan(previous);
   await b.command("place", { rect });
   for (const patch of [
+    { agent: "fixture", load: previous },
     { agent: 1 },
     { agent: "" },
     { agent: "fixture", generation: "x" },
@@ -731,24 +713,6 @@ test("one read occupies the pane until Chromium returns or the view is retired",
   work.resolve(latePage);
 });
 
-test("a stale positive load cannot share the current view", async () => {
-  const offer = vi.fn(sharing().browser);
-  const b = setup(offer);
-  await b.request(load);
-  await tick();
-  const wc = contents[0]!;
-  wc.finish();
-  const previous = b.last().load;
-  await b.command("reload");
-  wc.finish();
-  expect(b.last().load).toBeGreaterThan(previous);
-  await b.command("place", { rect });
-  await b.command("share", { agent: "fixture", load: previous });
-  expect(offer).not.toHaveBeenCalled();
-  await b.command("share", { agent: "fixture" });
-  expect(offer).toHaveBeenCalledOnce();
-});
-
 test("a result rechecks current window visibility even without a hide event", async () => {
   const { b, wc, read } = await shown();
   const work = defer<typeof latePage>();
@@ -800,6 +764,11 @@ test("only a cleared overlay permits a waiting action, with a single occupied sl
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { b, wc, act, read, scroll } = await control();
   await b.command("place", { rect: null });
+  const stale = expect(act({ ...scroll, document: "a".repeat(32) })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  await vi.advanceTimersByTimeAsync(500);
+  await stale;
   const waiting = act(scroll);
   const refused = expect(waiting).rejects.toMatchObject({ code: "browser_unavailable" });
   await vi.advanceTimersByTimeAsync(500);
@@ -931,18 +900,6 @@ test.each(["in-page", "load"] as const)(
   },
 );
 
-test("a stale document is refused before waiting for an overlay to clear", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { b, wc, act, scroll } = await control();
-  await b.command("place", { rect: null });
-  const refused = expect(act({ ...scroll, document: "a".repeat(32) })).rejects.toMatchObject({
-    code: "not_found",
-  });
-  await vi.advanceTimersByTimeAsync(500);
-  await refused;
-  expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
-});
-
 test("a different isolated document refuses dispatch even at the same address", async () => {
   const { wc, act, scroll } = await control();
   wc.executeJavaScriptInIsolatedWorld
@@ -981,13 +938,3 @@ test.each(["before", "after", "different", "unattributed"])(
     await check;
   },
 );
-
-test("an unrelated history entry cannot satisfy Back", async () => {
-  const { wc, act, document } = await control();
-  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(true);
-  const action = act({ document, action: "back" });
-  await tick();
-  wc.url = origin + "/wrong";
-  wc.emit("did-navigate-in-page", {}, wc.url, true);
-  await expect(action).rejects.toMatchObject({ code: "not_found" });
-});

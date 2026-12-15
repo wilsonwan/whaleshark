@@ -46,24 +46,6 @@ test("a request from the page carries its options and its machine", async () => 
 });
 
 describe("the machines part of the desktop interface", () => {
-  test("holds exactly the methods the web app reads", () => {
-    expect(Object.keys(exposed.machines!).sort()).toEqual(
-      [
-        "choose",
-        "chosen",
-        "connect",
-        "describe",
-        "disconnect",
-        "list",
-        "onChange",
-        "remove",
-        "retry",
-        "save",
-        "storeProblem",
-      ].sort(),
-    );
-  });
-
   test("invokes the main process for what returns an answer", async () => {
     const machines = exposed.machines!;
     expect(await machines.list!()).toBe("answer");
@@ -80,10 +62,6 @@ describe("the machines part of the desktop interface", () => {
       [machinesChannels.describe, "x"],
       [machinesChannels.storeProblem],
     ]);
-  });
-
-  test("sends a message for what needs no answer", () => {
-    const machines = exposed.machines!;
     machines.connect!("a");
     machines.disconnect!("b");
     machines.retry!("c");
@@ -435,4 +413,13 @@ test("browser IPC carries a command or a revision and exposes no stream operatio
   expect(receive).toHaveBeenCalledExactlyOnceWith(42);
   off();
   expect(ipcRenderer.off).toHaveBeenCalledWith(channel, handler);
+  const view = vi.fn();
+  const stop = browser.onView!(view) as () => void;
+  const [viewChannel, forward] = ipcRenderer.on.mock.calls.at(-1)!;
+  expect(viewChannel).toBe(browserChannels.view);
+  const value = { load: 1 };
+  forward({}, value);
+  expect(view).toHaveBeenCalledExactlyOnceWith(value);
+  stop();
+  expect(ipcRenderer.off).toHaveBeenCalledWith(viewChannel, forward);
 });

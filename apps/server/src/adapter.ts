@@ -1,4 +1,6 @@
 import type {
+  ParsedParams,
+  Result,
   AgentCapabilities,
   Limits,
   AgentState,
@@ -16,6 +18,16 @@ export interface AgentAdapter {
   readonly setup?: {
     install?: { command: string | null; docs: string };
     signIn?: {
+      apiKeyArgs?: readonly string[];
+      providers?: {
+        canAdd: boolean;
+        manage(
+          params: ParsedParams<"agents.setupProviders">,
+          program: { command: string; args: readonly string[] },
+          env: AgentEnvironment,
+          dataDir: string,
+        ): Promise<Result<"agents.setupProviders">>;
+      };
       program(env: AgentEnvironment): { command: string; args: readonly string[] } | undefined;
       args: readonly string[];
     };

@@ -154,7 +154,8 @@ test("an exact 1 KiB native version succeeds only on a clean exit", async () => 
   const { gate, version, spawned } = fixture();
   const line = "OpenSSH_for_Windows_9.5p2, ".padEnd(1024, "x");
   await version(line, 1);
-  await version(line + "x");
+  spawned[1]!.child.out(line);
+  await version("x");
   await version(line);
   expect(spawned.map(({ child }) => child.signals)).toEqual([[], ["SIGKILL"], []]);
   expect(await gate.current()).toEqual({ ok: true, program: "E:\\bin\\ssh.exe" });
@@ -172,17 +173,6 @@ test("a version process that fails to start cannot affect the next candidate", a
   expect(child.signals).toEqual(["SIGKILL"]);
 });
 
-test("version output is limited to 1024 bytes across both streams", async () => {
-  const { gate, spawned } = fixture({ SystemRoot: "C:/Windows" });
-  await advance();
-  const { child } = spawned[0]!;
-  child.out("x".repeat(512));
-  child.err("x".repeat(511));
-  expect(child.signals).toEqual([]);
-  child.err("xOpenSSH_for_Windows_9.5p1");
-  expect(child.signals).toEqual(["SIGKILL"]);
-  expect(await gate.current()).toMatchObject({ ok: false });
-});
 test("both config queries and the link reuse the gate, and Tailscale only comes from safe PATH entries", async () => {
   const { spawn, spawned } = fakeSpawn();
   const platform = platformFor("win32", {

@@ -63,6 +63,13 @@ async function settles(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("listing an agent's models", () => {
+  test("setup can invalidate a cached model listing immediately", async () => {
+    const { models, adapter, listings } = setup();
+    await models.list(adapter);
+    models.forget(adapter.id);
+    await models.list(adapter);
+    expect(listings).toHaveLength(2);
+  });
   test("gives the agent's models in its order, after its check", async () => {
     const { models, adapter, listings } = setup();
     expect(await models.list(adapter)).toEqual(testModels);

@@ -227,6 +227,7 @@ class SessionExamplesTest {
                     p.str("agent"),
                     SetupAction.entries.single { it.wire == p.str("action") },
                     p["provider"]?.jsonPrimitive?.content,
+                    p["apiKey"]?.jsonPrimitive?.boolean ?: false,
                 )
             "agents.setupInput" ->
                 if ("key" in p)

@@ -330,6 +330,14 @@ test("machine, connection, page, revision, and load identify a read", async () =
   server.chosen = remote;
   machines.emit("change", [{ id: server.chosen, active: true }]);
   await open({ ...key, machine: server.chosen, load: 2 });
+  expect(request).toHaveBeenNthCalledWith(
+    2,
+    "pages.read",
+    { session: "s", page: "p" },
+    undefined,
+    remote,
+    3,
+  );
   late.resolve(answer());
   await late.promise;
   expect(views).toHaveLength(1);
@@ -352,18 +360,6 @@ test("no page can open without an active machine", () => {
   const { send, request } = setup(true);
   for (const machine of ["local", remote, null, "no-machine"]) send("open", { ...key, machine });
   expect(request).not.toHaveBeenCalled();
-});
-
-test("a connected machine outside the current filter can open a page", () => {
-  const { send, request } = setup();
-  send("open", { ...key, machine: remote });
-  expect(request).toHaveBeenCalledWith(
-    "pages.read",
-    { session: "s", page: "p" },
-    undefined,
-    remote,
-    3,
-  );
 });
 
 test("validates multibyte HTML at the byte limit, matching ids and errors before loading", async () => {
@@ -420,14 +416,13 @@ test.each([
   "shell destroyed",
   "session",
   "disconnect",
-  "switched",
   "gone",
   "close",
   "unresponsive",
   "render-process-gone",
   "navigation",
 ])("ends the view on %s", async (reason) => {
-  const { win, send, open, machines, status, server } = setup();
+  const { win, send, open, machines, status } = setup();
   await open();
   const view = views[0]!;
   const wc = view.webContents;
@@ -445,15 +440,7 @@ test.each([
   else if (reason === "shell destroyed") win.webContents.emit("destroyed");
   else if (reason === "window") win.emit("closed");
   else if (reason === "session") send("open", { ...key, session: "s2", load: 2 });
-  else if (reason === "switched") {
-    server.chosen = remote;
-    machines.emit("change", [
-      { id: "local", active: true },
-      { id: remote, active: true },
-    ]);
-    expect(wc.close).not.toHaveBeenCalled();
-    send("close");
-  } else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
+  else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
   else if (reason === "gone") machines.emit("change", []);
   else if (reason === "close") send("close");
   else if (reason === "navigation") {
@@ -577,17 +564,6 @@ test("a replacement supersedes delayed HTML and a temporary outage preserves a l
   expect(status()).toEqual({ state: "offline", load: 3 });
 });
 
-test("a closed page cannot consume unserved HTML or act on old placement", async () => {
-  const { open, send } = setup();
-  await open();
-  const url = views[0]!.webContents.loadURL.mock.calls[0]![0];
-  send("close");
-  await open({ ...key, load: 2 });
-  expect(partition.protocol.handle.mock.calls[0]![1]({ url }).status).toBe(404);
-  send("place", key, rect);
-  expect(views[1]!.setBounds).not.toHaveBeenCalled();
-});
-
 test("rejects malformed shortcut data before serializing any nested values", () => {
   const item = { key: "a", ctrl: true, alt: false, shift: false };
   for (const bad of [
@@ -606,6 +582,8 @@ test("rejects malformed shortcut data before serializing any nested values", () 
 test("only newer loads can replace a view or switch its session", async () => {
   const { open, send, request } = setup();
   await open({ ...key, session: "new", load: 3 });
+  send("place", { ...key, session: "new", load: 2 }, rect);
+  expect(views[0]!.setBounds).not.toHaveBeenCalled();
   for (const load of [3, 2]) {
     send("open", { ...key, session: "new", load });
     expect(request).toHaveBeenCalledOnce();
@@ -655,7 +633,7 @@ test.each(["closed", "reconnected", "different machine"])(
   },
 );
 
-test.each(["closed", "reconnected", "connecting", "switched"])(
+test.each(["closed", "reconnected", "connecting"])(
   "check the load after session setup when %s",
   async (reason) => {
     const { send, server, status } = setup();
@@ -666,14 +644,9 @@ test.each(["closed", "reconnected", "connecting", "switched"])(
     if (reason === "closed") send("close");
     if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
     if (reason === "connecting") server.state.state = "connecting";
-    if (reason === "switched") server.chosen = remote;
     proxy.resolve();
     await setImmediate();
     expect(partition.protocol.handle).toHaveBeenCalledOnce();
-    if (reason === "switched") {
-      expect(views).toHaveLength(1);
-      return;
-    }
     expect(views).toHaveLength(0);
     expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
   },

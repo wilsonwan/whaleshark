@@ -177,6 +177,15 @@ test("broken, excessive, linked or unwritable preferences prevent automatic chec
     "{}",
     '{"automatic":"true"}',
     '{"automatic":true,"started":-1}',
+    '{"automatic":true,"unknown":0}',
+    '{"automatic":true,"started":1.5}',
+    '{"automatic":true,"started":9007199254740992}',
+    '{"automatic":true,"started":"0"}',
+    Buffer.concat([
+      Buffer.from('{"automatic":true,"installed":"1.2.'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]),
     '{"automatic":true,"attempt":{}}',
     valid.padEnd(16385),
     "link",
@@ -187,6 +196,7 @@ test("broken, excessive, linked or unwritable preferences prevent automatic chec
     else if (bad === "hard") linkSync(other, store.path);
     else if (bad === "readonly") writeFileSync(store.path, valid, { mode: 0o400 });
     else writeFileSync(store.path, bad);
+    if (Buffer.isBuffer(bad)) expect(() => store.read()).toThrow(TypeError);
     const { updates } = await launch();
     await updates.check(true);
     expect(updates.snapshot().problem).toBe("storage");
@@ -215,7 +225,14 @@ test("failed checks withdraw the old offer and expose only the fixed failure", a
     await updates.check();
     const id = updates.snapshot().offerId;
     feed.check.mockRejectedValueOnce(error);
-    await updates.check();
+    const checking = updates.check();
+    expect(updates.snapshot()).toMatchObject({
+      kind: "checking",
+      version: undefined,
+      offerId: undefined,
+      result: undefined,
+    });
+    await Promise.all([checking, updates.download(version, id)]);
     expect(updates.snapshot()).toMatchObject({
       kind: "failed",
       result: "failed",
@@ -563,21 +580,6 @@ test("the daily gate reopens exactly 24 hours after a clock correction", async (
   vi.setSystemTime(corrected + 86400000);
   await updates.check(true);
   expect(feed.check).toHaveBeenCalledTimes(2);
-});
-
-test("a pending check withdraws the previous offer before its reply", async () => {
-  const { updates } = await start();
-  const checking = updates.check();
-  expect(updates.snapshot()).toMatchObject({
-    kind: "checking",
-    version: undefined,
-    offerId: undefined,
-    result: undefined,
-  });
-  const stale = updates.download(version, 1);
-  await Promise.all([checking, stale]);
-  expect(feed.image).not.toHaveBeenCalled();
-  expect(updates.snapshot().offerId).toBe(2);
 });
 
 test("only one action can wait and a retry requires its new offer id", async () => {

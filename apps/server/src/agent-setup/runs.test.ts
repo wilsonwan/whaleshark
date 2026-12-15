@@ -1,3 +1,4 @@
+import { piAdapter } from "../pi.ts";
 import { MessageReader } from "@whaleshark/protocol";
 import * as pty from "node-pty";
 import { Sessions } from "../sessions.ts";
@@ -5,6 +6,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  mkdirSync,
   renameSync,
   unlinkSync,
   mkdtempSync,
@@ -455,3 +457,133 @@ exit ${code}`);
     }
   },
 );
+
+test("handlers add a provider, accept a private key and list models despite a signed-out default", async () => {
+  const folder = join(home, "custom");
+  mkdirSync(folder);
+  mkdirSync(join(home, "data"));
+  writeFileSync(join(folder, "settings.json"), JSON.stringify({ defaultProvider: "example" }));
+  const script = join(home, "stand-in.mjs");
+  writeFileSync(
+    script,
+    `import {readFileSync,writeFileSync,existsSync} from "node:fs";
+ import {createInterface} from "node:readline";
+ const args=process.argv.slice(2);
+ const folder=process.env.PI_CODING_AGENT_DIR;
+ if(args[0]==="--version")console.log("1.10.0");
+ else if(args.join(" ")==="auth check --provider example")process.exit(1);
+ else if(args.includes("--extension"))console.log("[]");
+ else if(args.join(" ")==="auth login studio --api-key"){
+ console.log("Enter key");
+ process.stdin.once("data",chunk=>{
+ process.stdout.write(chunk);
+ writeFileSync(folder+"/signed-in","yes");
+ process.exit(0);
+ });
+ }else if(args.includes("rpc")){
+ for await(const line of createInterface({input:process.stdin})){
+ const {id,type:command}=JSON.parse(line);
+ const models=existsSync(folder+"/signed-in")?JSON.parse(readFileSync(folder+"/models.json")).providers.studio.models.map(model=>({...model,provider:"studio",reasoning:false})):[];
+ const data=command==="get_state"?{sessionId:"test"}:{models};
+ console.log(JSON.stringify({type:"response",id,command,success:true,data}));
+ }
+ }else process.exit(2);`,
+  );
+  const adapter = piAdapter(() => ({ command: process.execPath, args: [script] }), clock);
+  const peer = connect(
+    setupHandlers({
+      adapters: [adapter],
+      home,
+      dataDir: join(home, "data"),
+      sessionClock: clock,
+      environment: async () => ({ HOME: home, PATH: home, PI_CODING_AGENT_DIR: folder }),
+    }),
+  );
+  async function request(method: string, params: Record<string, unknown>) {
+    const number = ++id;
+    peer.request(number, method, params);
+    return vi.waitFor(
+      () => {
+        const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
+        if (!reply) throw new Error("Waiting for " + method);
+        expect(reply.error).toBeUndefined();
+        return reply.result!;
+      },
+      { timeout: 5000 },
+    );
+  }
+  const agent = adapter.id;
+  expect(
+    await request("agents.setupProviders", {
+      agent,
+      action: "add",
+      provider: {
+        id: "studio",
+        baseUrl: "https://example.org",
+        api: "openai-completions",
+        models: ["one", "two"],
+      },
+    }),
+  ).toMatchObject({ providers: [{ id: "studio", removable: true }] });
+  expect(await request("agents.list", {})).toMatchObject({
+    agents: [{ state: "signed-out", setup: { signIn: { providerMethods: { canAdd: true } } } }],
+  });
+  const start = await request("agents.setupStart", {
+    agent,
+    action: "signIn",
+    provider: "studio",
+    apiKey: true,
+  });
+  const run = (start.run as SetupRun).id;
+  await vi.waitFor(() => expect(output(peer)).toContain("Enter key"));
+  const key = crypto.randomUUID();
+  await request("agents.setupInput", { run, text: key });
+  expect(await done(peer, run)).toMatchObject({ state: "succeeded", check: "ready" });
+  expect(await request("agents.models", { agent })).toMatchObject({
+    models: [{ id: "studio/one" }, { id: "studio/two" }],
+  });
+  expect(JSON.stringify(peer.sent).includes(key)).toBe(false);
+});
+test("a failed key command reports a safe next step without echoing terminal output", async () => {
+  program('printf "ready\\n\\033]unfinished"; read -r line; echo "$line"; echo sensitive; exit 1');
+  const peer = connect();
+  const run = await begin(peer, { ...signIn, apiKey: true });
+  await vi.waitFor(() => expect(output(peer)).toContain("ready"));
+  const key = crypto.randomUUID();
+  await call(peer, "Input", { run, text: key });
+  expect(await done(peer, run)).toMatchObject({ state: "failed", apiKeyFailed: true });
+  expect(output(peer).includes(key)).toBe(false);
+  expect(output(peer)).not.toContain("sensitive");
+  expect(output(peer)).not.toContain("API key sign-in failed");
+});
+
+test("provider setup follows the declaration and excludes mutations on list-only adapters", async () => {
+  const manage = vi.fn(async () => ({ providers: [] }));
+  const adapter = adapters[0]!;
+  adapters[0] = {
+    ...adapter,
+    setup: { signIn: { ...adapter.setup!.signIn!, providers: { canAdd: false, manage } } },
+  };
+  const peer = connect();
+  async function providers(agent: string, action: "list" | "remove") {
+    const number = ++id;
+    peer.request(number, "agents.setupProviders", {
+      agent,
+      action,
+      ...(action === "remove" && { id: "one" }),
+    });
+    return vi.waitFor(() => {
+      const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
+      if (!reply) throw new Error("Waiting for provider reply");
+      return reply;
+    });
+  }
+  expect((await providers("a", "list")).result).toEqual({ providers: [] });
+  expect((await providers("a", "remove")).error?.code).toBe("unsupported");
+  expect((await providers("b", "list")).error?.code).toBe("unsupported");
+  const run = await begin(peer);
+  expect((await providers("a", "list")).error?.code).toBe("setup_busy");
+  await call(peer, "Input", { run, text: "done" });
+  await done(peer, run);
+  expect(manage).toHaveBeenCalledTimes(1);
+});

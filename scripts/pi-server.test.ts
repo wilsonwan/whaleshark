@@ -93,8 +93,21 @@ test.each([
       ).toBe(false);
   }
   expect(readFileSync(settings, "utf8")).toBe(original);
+  if (state === "signed-out") {
+    const trace = JSON.parse(readFileSync(join(home, "pi-listings"), "utf8")) as {
+      folder: string;
+      pid: number;
+    };
+    expect(trace).toMatchObject({
+      mode: 0o700,
+      args: ["--mode", "rpc", "--no-session", "--no-approve", "--no-mcp", "--no-context-files"],
+    });
+    expect(existsSync(trace.folder)).toBe(false);
+    await waitUntilGone(trace.pid);
+  }
   expect(readdirSync(home, { recursive: true })).toEqual([
     ".pi",
+    ...(state === "signed-out" ? ["pi-listings"] : []),
     ".pi/agent",
     ".pi/agent/settings.json",
   ]);

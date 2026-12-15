@@ -78,6 +78,11 @@ describe("an SSH machine's connection", () => {
       socket: "ssh://box",
       machine: "0123456789ab",
     });
+    expect(await connection.request("ping", {})).toEqual({
+      outcome: "failure",
+      machine: "0123456789ab",
+      reason: "not_connected",
+    });
     last().hello();
     await settle();
     expect(states.at(-1)).toMatchObject({ state: "connected", machine: "0123456789ab" });
@@ -112,20 +117,16 @@ describe("an SSH machine's connection", () => {
     });
   });
 
-  test("this computer's connection is machine local", () => {
-    const { connection } = setup();
-    expect(connection.machine).toBe("local");
-    expect(connection.state.machine).toBe("local");
-  });
-
   test("logs the machine id, and for an SSH machine never the message", () => {
     const { connection, last, fail, log } = setup({ machine: "0123456789ab" });
     connection.start();
     fail(unavailable("alice@box: Permission denied (token hunter2)"));
+    connection.retry();
     fail({ state: "needs-person", reason: "auth", message: "secret text" }, last());
     expect(log).toEqual([
       "Server connection 0123456789ab: connecting to ssh://box",
       "Server connection 0123456789ab: unavailable",
+      "Server connection 0123456789ab: needs the person (auth)",
     ]);
     const local = setup({ socket: "~/s" });
     local.connection.start();
@@ -242,23 +243,18 @@ describe("a failure only a person can fix", () => {
     expect(states.map((state) => state.state)).toEqual(["needs-person"]);
   });
 
-  test("a retry while an attempt runs starts no second attempt", () => {
-    const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
+  test("a retry while an attempt runs starts no second attempt", async () => {
+    const { connection, sockets, fail, last } = setup({ machine: "m", backoff: sshBackoff });
     connection.start();
     fail(needsPerson);
     connection.retry();
     connection.retry();
     connection.retry();
     expect(sockets).toHaveLength(2);
-  });
-
-  test("a retry while connected starts no attempt either", async () => {
-    const { connection, sockets, last } = setup({ machine: "m" });
-    connection.start();
     last().hello();
     await settle();
     connection.retry();
-    expect(sockets).toHaveLength(1);
+    expect(sockets).toHaveLength(2);
   });
 
   test("a retry during a wait attempts now and the waits start again", async () => {
@@ -276,15 +272,6 @@ describe("a failure only a person can fix", () => {
     expect(sockets).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(4);
-  });
-
-  test("an attempt never starts while one runs, even when the wait ends", async () => {
-    const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
-    connection.start();
-    fail(unavailable());
-    connection.retry();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(sockets).toHaveLength(2);
   });
 });
 
@@ -347,6 +334,9 @@ describe("stopping and starting again", () => {
     connection.start();
     expect(connection.state.state).toBe("connecting");
     expect(sockets).toHaveLength(2);
+    last().hello();
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 2 });
   });
 
   test("a start after a stop is a first connection: nothing is remembered of the one before", async () => {
@@ -365,23 +355,6 @@ describe("stopping and starting again", () => {
     expect(sockets).toHaveLength(3);
   });
 
-  test("failures before a stop do not lengthen the waits after the next start", async () => {
-    const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
-    connection.start();
-    for (const wait of [1000, 2000, 4000]) {
-      fail(unavailable());
-      await vi.advanceTimersByTimeAsync(wait);
-    }
-    expect(sockets).toHaveLength(4);
-    connection.stop();
-    connection.start();
-    fail(unavailable());
-    await vi.advanceTimersByTimeAsync(999);
-    expect(sockets).toHaveLength(5);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(sockets).toHaveLength(6);
-  });
-
   test("stop during a wait cancels it, and a request after it is not_connected", async () => {
     const { connection, sockets, fail } = setup({ machine: "m" });
     connection.start();
@@ -390,22 +363,6 @@ describe("stopping and starting again", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets).toHaveLength(1);
     expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
-  });
-
-  test("a connection numbered before the stop keeps counting after it", async () => {
-    const { connection, last, states } = setup({ machine: "m" });
-    connection.start();
-    last().hello();
-    await settle();
-    connection.stop();
-    connection.start();
-    last().hello();
-    await settle();
-    expect(
-      states
-        .filter((state) => state.state === "connected")
-        .map((state) => (state as { connection: number }).connection),
-    ).toEqual([1, 2]);
   });
 
   test("restart ends the attempt and starts one now at the new address", async () => {

@@ -57,7 +57,14 @@ const docs = httpsAddress(300);
 export const agentSetupSchema = z.object({
   install: z.object({ command: setupCommandSchema.nullable(), docs }).nullable(),
   signIn: z
-    .object({ command: setupCommandSchema, docs: docs.nullable(), provider: z.boolean() })
+    .object({
+      command: setupCommandSchema,
+      docs: docs.nullable(),
+      provider: z.boolean(),
+      providerMethods: z
+        .object({ canAdd: z.boolean(), apiKeyCommand: setupCommandSchema })
+        .optional(),
+    })
     .nullable(),
 });
 

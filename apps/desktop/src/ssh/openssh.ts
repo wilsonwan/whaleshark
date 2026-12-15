@@ -3,9 +3,9 @@ import { sshEnvironment } from "./command";
 import { runLimited, type Spawn } from "./run-limited";
 import { plainText } from "./text";
 
-export const opensshTimeoutMs = 5_000;
-export const opensshMaxBytes = 1024;
-export const maxVersionLineCharacters = 120;
+const opensshTimeoutMs = 5_000;
+const opensshMaxBytes = 1024;
+const maxVersionLineCharacters = 120;
 
 export const opensshMissingMessage = "The ssh program was not found. Install OpenSSH 8.4 or newer.";
 

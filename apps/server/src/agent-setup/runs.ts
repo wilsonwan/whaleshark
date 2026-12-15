@@ -33,12 +33,16 @@ interface Options {
   environments: Pick<AgentEnvironments, "get">;
   log: (line: string) => void;
   home: string;
+  dataDir: string;
+  models: { forget(id: string): void };
   clock: SessionClock;
 }
 
 interface Active {
   run: SetupRun;
   adapter: AgentAdapter;
+  privateInput?: boolean;
+  muted?: boolean;
   owner?: Transfers;
   output?: SetupOutput;
   input?: PtyInput;
@@ -76,6 +80,33 @@ export class AgentSetups {
     };
   }
 
+  #managing = new Set<string>();
+  async providers(params: ParsedParams<"agents.setupProviders">) {
+    const { sessions, environments, home, dataDir, checks, models } = this.#options;
+    const { agent, action } = params;
+    const signIn = sessions.adapter(agent).setup?.signIn;
+    const providers = signIn?.providers;
+    if (!providers || (!providers.canAdd && action !== "list")) throw unsupported("signIn");
+    const env = setupEnvironment(await environments.get(), home);
+    const program = signIn.program(env);
+    if (!program) throw unsupported("signIn");
+    if (
+      this.#managing.has(agent) ||
+      [...this.#active.values()].some((item) => item.run.agent === agent)
+    )
+      throw busy("This agent is being set up.");
+    this.#managing.add(agent);
+    try {
+      return await providers.manage(params, program, env, dataDir);
+    } finally {
+      this.#managing.delete(agent);
+      if (action !== "list") {
+        checks.forget(agent);
+        models.forget(agent);
+      }
+    }
+  }
+
   async start(params: Start, call: Call) {
     const { checks, sessions, environments, home, clock } = this.#options;
     const { agent, action } = params;
@@ -99,6 +130,7 @@ export class AgentSetups {
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
+    if (this.#managing.has(agent)) throw busy("This agent is being set up.");
     if (others.some(({ run }) => run.agent === agent))
       throw busy(setupMessage(adapter.name, "", " is already being set up."));
     if (install && others.some(({ run }) => run.action === "install"))
@@ -120,7 +152,7 @@ export class AgentSetups {
       exitCode: null,
       check: null,
     };
-    const active: Active = { run, adapter, owner: call.transfers };
+    const active: Active = { run, adapter, privateInput: params.apiKey, owner: call.transfers };
     this.#active.set(run.id, active);
     call.afterReply(() => this.#launch(active, program, env));
     return { run };
@@ -165,7 +197,9 @@ export class AgentSetups {
       active.outcome = "timed-out";
       group.kill();
     }, 15 * 60_000);
-    pty.onData((text) => output.push(text));
+    pty.onData((text) => {
+      if (!active.muted) output.push(text);
+    });
     pty.onExit(({ exitCode, signal: killed }) => {
       const code = killed ? null : exitCode;
       active.input?.close();
@@ -208,8 +242,10 @@ export class AgentSetups {
   }
 
   input(params: ParsedParams<"agents.setupInput">, call: Call) {
-    const input = this.#owned(params.run, call).input!;
+    const active = this.#owned(params.run, call);
+    const input = active.input!;
     if (input.waiting) throw busy("Wait for the previous line to be written.");
+    if (active.privateInput && params.text !== undefined) active.muted = true;
     const keys = { enter: "\r", up: "\x1b[A", down: "\x1b[B" };
     input.push(Buffer.from(params.key === undefined ? params.text + "\r" : keys[params.key]));
     return {};
@@ -238,10 +274,12 @@ export class AgentSetups {
     active.group = undefined;
     active.output?.end();
     checks.forget(adapter.id);
+    if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
     const check = await checks.get(adapter);
     if (this.#closed) return;
     const summary: SetupRun = {
       ...run,
+      ...(active.muted && !active.outcome && exitCode !== 0 && { apiKeyFailed: true as const }),
       ended: clock.now(),
       exitCode,
       check: check.state,

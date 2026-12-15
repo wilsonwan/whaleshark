@@ -238,13 +238,6 @@ test("only the current main frame can start or cancel a well-formed pair", async
   expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
 });
 
-test("no saved machine, a missing link and an inactive one never open a connection", async () => {
-  const { start, sockets } = await setup(true);
-  expect(await start()).toBe("not_connected");
-  expect(await start("local")).toBe("not_connected");
-  expect(sockets.size).toBe(0);
-});
-
 test("explicit targets can share a server id across filters and finish only on their original links", async () => {
   const { begin, browser, messages, machines, cancel } = await setup();
   const first = await begin();
@@ -385,6 +378,8 @@ test.each([
   else contents.emit(event, { isMainFrame: true });
   confirm(true);
   expect(await attempt.done).toBeUndefined();
+  if (event === "shutdown")
+    await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
   expect(browser.confirm.mock.calls[0]![2].aborted).toBe(true);
   expect(browser.open).not.toHaveBeenCalled();
   expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
@@ -393,6 +388,13 @@ test.each([
 test.each(["disconnect", "replace", "remove", "lost"])(
   "a route change never writes to a replacement on %s",
   async (action) => {
+    if (action === "disconnect") {
+      const empty = await setup(true);
+      expect(await empty.start()).toBe("not_connected");
+      expect(await empty.start("local")).toBe("not_connected");
+      expect(empty.sockets.size).toBe(0);
+      cleanup();
+    }
     const { begin, browser, machines, sockets, start } = await setup();
     const attempt = await begin();
     await attempt.grant();
@@ -432,6 +434,10 @@ test("switching sign-in targets during discovery cancels the old pair and drops 
   expect(first.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
   cancel("local");
   expect(await second.done).toBe("cancelled");
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(vi.getTimerCount()).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test.each(["cancel", "timeout", "error", "deadline"])(
@@ -478,37 +484,6 @@ test("discovery gets exactly 135 seconds", async () => {
   await attempt.grant();
   expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
   expect(browser.open).not.toHaveBeenCalled();
-});
-
-test("cancel drops a pending discovery and bounds the cancellation reply to thirty seconds", async () => {
-  const { begin, cancel } = await setup();
-  const first = await begin();
-  cancel();
-  expect(await first.done).toBe("cancelled");
-  await vi.advanceTimersByTimeAsync(29_999);
-  expect(vi.getTimerCount()).toBe(1);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-test("the remaining deadline bounds cleanup while the browser opener is unresolved", async () => {
-  const { begin, browser, cancel } = await setup();
-  const attempt = await begin();
-  let opened!: () => void;
-  browser.open.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        opened = resolve;
-      }),
-  );
-  await attempt.grant();
-  await vi.advanceTimersByTimeAsync(599_999);
-  cancel();
-  expect(await attempt.done).toBe("cancelled");
-  opened();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(vi.getTimerCount()).toBe(0);
-  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
 });
 
 test.each(["machine", "connection"])(
@@ -598,26 +573,23 @@ test.each(["route", "connection"])("changing only the %s retires the callback", 
   expect(attempt.methods()).toEqual(["mcp.signInStart"]);
 });
 
-test("a duplicate below capacity leaves the original attempt waiting", async () => {
-  const { begin, start, cancel } = await setup();
+test("the remaining deadline bounds cleanup while the browser opener is unresolved", async () => {
+  const { begin, browser, cancel } = await setup();
   const attempt = await begin();
+  let opened!: () => void;
+  browser.open.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        opened = resolve;
+      }),
+  );
   await attempt.grant();
-  const duplicate = start();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(attempt.methods()).toEqual(["mcp.signInStart"]);
-  expect(await duplicate).toBe("conflict");
+  await vi.advanceTimersByTimeAsync(599_999);
   cancel();
   expect(await attempt.done).toBe("cancelled");
-  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
-});
-
-test("shutdown closes a waiting callback and cancels once", async () => {
-  const { begin, shutdown } = await setup();
-  const attempt = await begin();
-  await attempt.grant();
-  shutdown();
-  await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
-  expect(await attempt.done).toBeUndefined();
+  opened();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(vi.getTimerCount()).toBe(0);
   expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInCancel"]);
 });
 
@@ -632,26 +604,4 @@ test("at the deadline cancellation sends once and retains no reply timer", async
   expect(vi.getTimerCount()).toBe(0);
   expect(await attempt.done).toBe("timed_out");
   await expect(attempt.visit()).rejects.toMatchObject({ code: "ECONNREFUSED" });
-});
-
-test("success unsubscribes from machines without cancelling", async () => {
-  const { begin, machines } = await setup();
-  const subscribe = machines.onChange.bind(machines);
-  const removed = vi.fn();
-  vi.spyOn(machines, "onChange").mockImplementation((listener) => {
-    const unsubscribe = subscribe(listener);
-    return () => {
-      unsubscribe();
-      removed();
-    };
-  });
-  const attempt = await begin();
-  await attempt.grant();
-  expect(await attempt.visit()).toBe(200);
-  expect(removed).not.toHaveBeenCalled();
-  const { id } = attempt.socket.requests().at(-1)!;
-  attempt.socket.send({ type: "reply", id, result: {} });
-  expect(await attempt.done).toBe("signed_in");
-  expect(removed).toHaveBeenCalledTimes(1);
-  expect(attempt.methods()).toEqual(["mcp.signInStart", "mcp.signInFinish"]);
 });

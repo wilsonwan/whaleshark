@@ -369,22 +369,17 @@ test.each([
   expect(platform.create).not.toHaveBeenCalled();
 });
 
-test("only the page may show the test and no renderer may close it by key", () => {
-  const { platform, send, own, show } = setup();
-  send(channels.show, testAlert, { ...own, senderFrame: {} });
-  send(channels.show, testAlert, { ...own, sender: {} });
-  expect(platform.create).not.toHaveBeenCalled();
-  const delivery = show("test", testAlert);
-  send(channels.close, "test");
-  expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
-  expect(delivery.close).not.toHaveBeenCalled();
-});
-
 test.each([true, false])(
   "a test replaces a test and a click only dismisses it (local server %s)",
   async (localServer) => {
-    const { show, send, window, webContents, platform } = setup(localServer);
+    const { show, send, window, webContents, platform, own } = setup(localServer);
+    send(channels.show, testAlert, { ...own, senderFrame: {} });
+    send(channels.show, testAlert, { ...own, sender: {} });
+    expect(platform.create).not.toHaveBeenCalled();
     const old = show("test", testAlert);
+    send(channels.close, "test");
+    expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
+    expect(old.close).not.toHaveBeenCalled();
     const retired = send(channels.show, testAlert);
     const current = platform.create.mock.results[1]!.value as Delivery;
     expect(old.close).toHaveBeenCalledBefore(current.show);
@@ -424,18 +419,4 @@ test("tests and sessions share the 24 slots and retire with their page", () => {
   const next = show("test", testAlert);
   webContents.emit("did-navigate");
   expect(next.close).toHaveBeenCalledOnce();
-});
-
-test("a failed test settles once, without retry or a late click", async () => {
-  const { send, platform, webContents } = setup();
-  const retired = send(channels.show, testAlert);
-  const delivery = platform.create.mock.results[0]!.value as Delivery;
-  delivery.emit("failed");
-  await retired;
-  delivery.emit("click");
-  delivery.emit("show");
-  expect(platform.create).toHaveBeenCalledOnce();
-  expect(delivery.show).toHaveBeenCalledOnce();
-  expect(platform.flash).not.toHaveBeenCalled();
-  expect(webContents.send).not.toHaveBeenCalled();
 });

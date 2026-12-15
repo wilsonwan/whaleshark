@@ -86,6 +86,10 @@ export class AgentModels {
     }
   }
 
+  forget(id: string) {
+    this.#held.delete(id);
+  }
+
   #listing(adapter: AgentAdapter): Promise<AgentModel[]> {
     const { clock } = this.#options;
     const held = this.#held.get(adapter.id);

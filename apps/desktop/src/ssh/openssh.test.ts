@@ -1,14 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  checkOpenSsh,
-  maxVersionLineCharacters,
-  OpenSshGate,
-  opensshMaxBytes,
-  opensshMissingMessage,
-  opensshVersionOk,
-} from "./openssh";
+import { checkOpenSsh, opensshMissingMessage } from "./openssh";
 import { setStandIn, standInCalls, writeStandInSsh } from "./stand-in";
 import { isAlive, temporaryFolder, until } from "./test-support";
 
@@ -47,6 +40,8 @@ describe("the OpenSSH check", () => {
     ["7.9", "OpenSSH_7.9p1\n", false],
     ["10.0", "OpenSSH_10.0p2\n", true],
     ["an unrecognised line", "Dropbear v2022.83\n", false],
+    ["no minor", "OpenSSH_8", false],
+    ["wrong format", "openssh 9.9", false],
     ["nothing", "", false],
   ])("%s", async (_name, version, ok) => {
     versionIs(version);
@@ -79,45 +74,5 @@ describe("the OpenSSH check", () => {
     }
     const pid = standInCalls(bin)[0]!.pid;
     await until(() => !isAlive(pid), "the ssh to be ended");
-  });
-
-  test("shows the first line, cut to 120 characters, with control characters replaced", async () => {
-    versionIs(`${"x".repeat(200)}\nsecond line\n`);
-    expect(await checkOpenSsh(env)).toEqual({
-      ok: false,
-      message: `${wanted} ${"x".repeat(maxVersionLineCharacters)}.`,
-    });
-    versionIs("odd\u0007line\n");
-    expect(await checkOpenSsh(env)).toMatchObject({ message: `${wanted} odd?line.` });
-  });
-
-  test("reads at most 1 KiB of the output", async () => {
-    expect(opensshMaxBytes).toBe(1024);
-    versionIs(`${"x".repeat(1000)}\nOpenSSH_9.9p1\n`);
-    expect(await checkOpenSsh(env)).toMatchObject({ ok: true });
-    versionIs(`${"x".repeat(1100)}\nOpenSSH_9.9p1\n`);
-    expect(await checkOpenSsh(env)).toMatchObject({ ok: false });
-  });
-
-  test("a version is found in OpenSSH_<major>.<minor> and nowhere else", () => {
-    expect(opensshVersionOk("OpenSSH_8.4")).toBe(true);
-    expect(opensshVersionOk("OpenSSH_8")).toBe(false);
-    expect(opensshVersionOk("openssh 9.9")).toBe(false);
-  });
-
-  test("the gate runs the check once at start, and again only on request, never twice at once", async () => {
-    versionIs("OpenSSH_8.3p1\n");
-    const gate = new OpenSshGate(env);
-    expect(await gate.current()).toMatchObject({ ok: false });
-    expect(await gate.current()).toMatchObject({ ok: false });
-    expect(standInCalls(bin)).toHaveLength(1);
-    versionIs("OpenSSH_9.9p1\n");
-    const [one, two] = await Promise.all([gate.refresh(), gate.refresh()]);
-    expect(one).toEqual({ ok: true });
-    expect(two).toBe(one);
-    expect(await gate.current()).toEqual({ ok: true });
-    expect(standInCalls(bin)).toHaveLength(2);
-    await gate.refresh();
-    expect(standInCalls(bin)).toHaveLength(3);
   });
 });

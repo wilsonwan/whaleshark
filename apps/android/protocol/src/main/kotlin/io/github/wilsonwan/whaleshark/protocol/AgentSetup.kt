@@ -267,13 +267,17 @@ fun readSetupOutput(data: JsonObject): SetupOutputEvent {
 
 fun setupRuns() = SessionCall(SessionMethods.setupRuns, buildJsonObject {})
 
-fun setupStart(agent: String, action: SetupAction, provider: String?) =
+fun setupStart(agent: String, action: SetupAction, provider: String?, apiKey: Boolean = false) =
     SessionCall(
         SessionMethods.setupStart,
         buildJsonObject {
             require(agent.length in 1..Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("agent", agent)
             put("action", action.wire)
+            if (apiKey) {
+                require(provider != null && action == SetupAction.SIGN_IN)
+                put("apiKey", true)
+            }
             if (provider != null) {
                 require(action == SetupAction.SIGN_IN && validProvider(provider))
                 put("provider", provider)

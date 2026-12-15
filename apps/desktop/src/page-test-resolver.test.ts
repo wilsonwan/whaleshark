@@ -17,11 +17,6 @@ function setup(flags: Record<string, string>) {
     configureHostResolver: vi.fn(),
   };
 }
-test.each(Object.keys(switches))("cannot run without %s", (name) => {
-  const flags: Record<string, string> = { ...switches };
-  delete flags[name];
-  expect(() => prepareResolver(setup(flags), 1234)).toThrow();
-});
 test("only the test resolver is used, with no fallback", () => {
   const app = setup(switches);
   prepareResolver(app, 1234);

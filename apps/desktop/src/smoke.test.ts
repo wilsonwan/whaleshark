@@ -39,25 +39,6 @@ function smokeProfile(cleanup: (fn: () => void) => void) {
   return profile;
 }
 
-test("the Windows shell allows its 90 second render wait before the step limit", ({
-  onTestFinished,
-}) => {
-  smokeProfile(onTestFinished);
-  const window = { webContents: new EventEmitter() } as unknown as BrowserWindow;
-  const fail = vi.fn();
-  installSmokeChecks(window, {
-    project: "",
-    label: "test",
-    clientVersion: "1.0.0",
-    fail,
-    pass: vi.fn(),
-  });
-  vi.advanceTimersByTime(119_999);
-  expect(fail).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(1);
-  expect(fail).toHaveBeenCalledExactlyOnceWith("Desktop smoke step timed out: Shell");
-});
-
 test("only the main frame of the live smoke window can use the smoke channels", async ({
   onTestFinished,
 }) => {

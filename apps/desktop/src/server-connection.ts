@@ -39,7 +39,7 @@ export const maxRequestTimeoutMs = 600_000;
   The time limit the page asked for in a request's options as `timeoutMs`: a whole number of
   milliseconds from `requestTimeoutMs` to `maxRequestTimeoutMs`. Anything else gives the default.
 */
-export function requestTimeout(options: unknown): number {
+function requestTimeout(options: unknown): number {
   const asked =
     typeof options === "object" && options !== null
       ? (options as { timeoutMs?: unknown }).timeoutMs
@@ -55,7 +55,7 @@ export function requestTimeout(options: unknown): number {
 export const firstWaitMs = 250;
 export const longestWaitMs = 5_000;
 /** The most a wait is shortened by, at random, as a fraction of it. */
-export const waitSpread = 0.2;
+const waitSpread = 0.2;
 /** A connection open this long resets the wait to the first. */
 export const stableMs = 10_000;
 /**
@@ -66,7 +66,7 @@ export const stableMs = 10_000;
 */
 export const maxTimedOutRequests = 100;
 export const notInstalledRecheckMs = 300_000;
-export const notConnectedMessage = "Not connected.";
+const notConnectedMessage = "Not connected.";
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
 export const maxUnackedBytes = 8 * 1024 * 1024;
@@ -166,11 +166,7 @@ interface Attempt {
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
-export function backoffWait(
-  failures: number,
-  random: number,
-  backoff: Backoff = localBackoff,
-): number {
+function backoffWait(failures: number, random: number, backoff: Backoff = localBackoff): number {
   const full = Math.min(
     backoff.firstWaitMs * 2 ** Math.max(0, failures - 1),
     backoff.longestWaitMs,

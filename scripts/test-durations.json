@@ -13,7 +13,6 @@
   "apps/desktop/src/mcp/sign-in.test.ts": 216,
   "apps/desktop/src/notifications.test.ts": 35,
   "apps/desktop/src/page-log.test.ts": 15,
-  "apps/desktop/src/page-smoke-checks.dom.test.ts": 12,
   "apps/desktop/src/page-smoke.test.ts": 41,
   "apps/desktop/src/page-test-resolver.test.ts": 32,
   "apps/desktop/src/pages.test.ts": 725,
