@@ -36,6 +36,9 @@
   align-items: flex-start;
   gap: 6px;
 }
+.usage-credit .usage-action {
+  align-self: flex-end;
+}
 .usage-body h3 {
   font-weight: 550;
 }
