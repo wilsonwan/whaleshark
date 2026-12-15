@@ -75,6 +75,42 @@ internal fun lineChunks(text: String): List<String> = buildList {
     } while (start < text.length)
 }
 
+internal fun wrappedChunks(text: String): List<String> = buildList {
+    var start = 0
+    do {
+        var end = text.chunkEnd(start, PROSE_CHUNK_SIZE)
+        var next = end
+        val line = if (end < text.length) text.lastIndexOf('\n', end - 1) else -1
+        if (line > start) {
+            end = line
+            next = line + 1
+        }
+        add(text.substring(start, end))
+        start = next
+    } while (start < text.length)
+}
+
+/**
+ * Monospace text that breaks at the edge, so that all of it can be read without scrolling aside.
+ */
+@Composable
+internal fun Wrapped(text: String) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        MaterialTheme.shapes.small,
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            for (piece in remember(text) { wrappedChunks(text) }) Text(
+                remember(piece) { revealHidden(piece) },
+                fontFamily = FontFamily.Monospace,
+                inlineContent = marks,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun Monospace(text: String, reveal: Boolean = true) {
     val lines = remember(text) { if (text.length > 1024) text.lines() else emptyList() }

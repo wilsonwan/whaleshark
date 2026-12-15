@@ -28,7 +28,7 @@ class SecretSheetTest : ConversationFixture() {
 
     private fun tag(name: String) = compose.onNodeWithTag(name)
 
-    private fun tap(name: String) = tag(name).performScrollTo().performClick()
+    private fun tap(name: String) = tag(name).reach().performClick()
 
     private val dialog
         get() = ShadowDialog.getLatestDialog().window!!

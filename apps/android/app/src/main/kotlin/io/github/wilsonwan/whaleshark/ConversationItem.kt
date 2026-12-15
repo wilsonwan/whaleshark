@@ -448,11 +448,11 @@ private fun Output(output: ToolOutput, onParsed: () -> Unit) {
 @Composable
 internal fun RequestSubject(subject: ApprovalSubject) {
     when (subject) {
-        is ApprovalSubject.Command -> Monospace(subject.command)
+        is ApprovalSubject.Command -> Wrapped(subject.command)
         is Tool.Edit -> ConversationDiff(subject)
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
-            subject.input?.let { Monospace(it) }
+            subject.input?.let { Wrapped(it) }
         }
     }
 }

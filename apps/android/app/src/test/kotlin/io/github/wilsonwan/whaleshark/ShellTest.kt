@@ -148,6 +148,13 @@ class ScriptedApp : WhalesharkApp() {
     }
 }
 
+internal fun SemanticsNodeInteraction.reach(): SemanticsNodeInteraction {
+    val scrolls =
+        generateSequence(fetchSemanticsNode().parent) { it.parent }
+            .any { SemanticsActions.ScrollBy in it.config }
+    return if (scrolls) performScrollTo() else this
+}
+
 internal fun SemanticsNodeInteractionsProvider.openDetails() {
     onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
         .performClick()

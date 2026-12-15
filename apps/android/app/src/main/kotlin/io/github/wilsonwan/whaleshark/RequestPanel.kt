@@ -7,119 +7,197 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+private const val MOST_FIXED_BUTTONS = 4
+private val roomForFixedButtons = 300.dp
+
+private val RequestDetails.buttons
+    get() = if (this is RequestDetails.Approval) choices.size else 2
 
 @Composable
-internal fun RequestPanel(request: PendingRequest?, connection: Connected?, modifier: Modifier) {
-    val announcement =
+internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room: Dp) {
+    val (announcement, icon) =
         when (request?.summary?.kind) {
-            "secret" -> "Secret requested"
-            "approval" -> "Approval needed"
-            "question" -> "Question from the agent"
-            "trust" -> "Trust needed"
-            else -> "The agent needs you"
+            "secret" -> "Secret requested" to LineIcons.keyRound
+            "approval" -> "Approval needed" to LineIcons.shieldQuestion
+            "question" -> "Question from the agent" to LineIcons.messagesSquare
+            "trust" -> "Trust needed" to LineIcons.folder
+            else -> "The agent needs you" to LineIcons.circleAlert
         }
     val announce = remember(request) { request?.announced != true }
     SideEffect { request?.announced = true }
-    Column(
-        modifier
-            .fillMaxWidth()
+    val live = connection?.takeIf { request?.closed == false }
+    val read = if (live == null) null else request?.details(live)
+    val details = (read as? SessionResult.Success)?.value
+    val dispatch = remember(request) { SecretDispatch() }
+    DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
+    val fixed =
+        details != null &&
+            details.buttons <= MOST_FIXED_BUTTONS &&
+            room >= roomForFixedButtons * LocalDensity.current.fontScale
+    @Composable
+    fun Buttons() {
+        if (request != null && live != null && details != null)
+            Column(Modifier.fillMaxWidth()) { RequestButtons(details, request, live, dispatch) }
+    }
+    Surface(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .heightIn(max = room)
             .testTag("request")
             .semantics {
                 contentDescription = "Request from the agent"
                 isTraversalGroup = true
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            announcement,
-            Modifier.focusable().semantics {
-                heading()
-                if (announce) liveRegion = LiveRegionMode.Polite
             },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (request == null) Text(NEWER_REQUEST)
-        else {
-            if (connection != null && !request.closed) {
-                when (val read = request.details(connection)) {
-                    null -> if (request.failure == null) Text("Loading the request…")
-                    is SessionResult.Failure -> {
+        MaterialTheme.shapes.large,
+        MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+    ) {
+        Column {
+            val scroll = rememberScrollState()
+            Column(
+                Modifier.weight(1f, fill = false)
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
+                    Text(
+                        announcement,
+                        Modifier.focusable().semantics {
+                            heading()
+                            if (announce) liveRegion = LiveRegionMode.Polite
+                        },
+                        color = color,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                if (request == null) Text(NEWER_REQUEST)
+                else if (live != null) {
+                    if (read == null && request.failure == null) Text("Loading the request…")
+                    if (read is SessionResult.Failure) {
                         MessageLine(read.message)
                         if (read.message != NEWER_REQUEST)
-                            Action("Try again", "retry-request") { request.retry(connection) }
+                            Action("Try again", "retry-request") { request.retry(live) }
                     }
-                    is SessionResult.Success -> {
-                        RequestForm(read.value, request, connection)
-                        if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
+                    if (details != null) RequestBody(details, request)
                 }
+                if (!fixed) Buttons()
+                if (request?.sheet == null) request?.failure?.let { MessageLine(it) }
             }
-            if (request.sheet == null) request.failure?.let { MessageLine(it) }
+            if (request?.busy == true && details != null)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (fixed) {
+                if (scroll.canScrollForward) HorizontalDivider()
+                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) { Buttons() }
+            }
         }
     }
 }
 
 @Composable
-private fun RequestForm(details: RequestDetails, request: PendingRequest, connection: Connected) {
+private fun Asked(text: String) =
+    ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(text) }
+
+@Composable
+private fun Explained(text: String) =
+    Text(
+        remember(text) { revealHidden(text) },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        inlineContent = marks,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun RequestBody(details: RequestDetails, request: PendingRequest) {
+    when (details) {
+        is RequestDetails.Secret -> {
+            Asked(details.label)
+            details.reason?.let { Explained(it) }
+            Explained("The agent gets the value. This app does not keep it.")
+        }
+        is RequestDetails.Approval -> {
+            Asked(details.heading())
+            details.reason?.let { Explained(it) }
+            RequestSubject(details.subject)
+        }
+        is RequestDetails.Trust -> {
+            Asked("Trust this folder?")
+            Wrapped(details.folder)
+            details.why?.let { Explained(it) }
+        }
+        is RequestDetails.Questions ->
+            details.questions.forEachIndexed { index, question ->
+                QuestionGroup(question, index, request.responses[index], !request.busy) {
+                    request.update(index, it)
+                }
+            }
+    }
+}
+
+@Composable
+private fun RequestButtons(
+    details: RequestDetails,
+    request: PendingRequest,
+    connection: Connected,
+    dispatch: SecretDispatch,
+) {
     val enabled = !request.busy
+    val wide = Modifier.fillMaxWidth()
     fun submit(answer: Answer) = request.answer(connection, answer)
     when (details) {
         is RequestDetails.Secret -> {
-            val dispatch = remember(request) { SecretDispatch() }
-            DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
-            Revealed(details.label)
-            details.reason?.let { Revealed(it) }
-            Text("The agent gets the value. This app does not keep it.")
-            Action("Give the secret", "give-secret", enabled) { request.show(connection, details) }
-            Action("Decline", "decline-secret", enabled) {
+            Action("Give the secret", "give-secret", enabled, Look.FILLED, modifier = wide) {
+                request.show(connection, details)
+            }
+            Action("Decline", "decline-secret", enabled, modifier = wide) {
                 request.secret(connection, details, dispatch, null)
             }
         }
         is RequestDetails.Approval -> {
-            Revealed(details.heading())
-            details.reason?.let {
-                Text(
-                    remember(it) { revealHidden(it) },
-                    inlineContent = marks,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            RequestSubject(details.subject)
+            val first = details.choices.indexOfFirst { it.allows }
             for ((index, choice) in details.choices.withIndex()) {
                 val text = remember(choice) { revealHidden(choice.label) }
                 val ambiguous =
                     details.choices.any {
                         it.label == choice.label && it.allows != choice.allows
                     }
-                TextButton(
-                    onClick = { submit(Answer.Approval(choice.id)) },
-                    enabled = enabled,
-                    modifier =
-                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("choice-$index")
-                            .semantics {
-                                contentDescription =
-                                    when {
-                                        !ambiguous -> text.text
-                                        choice.allows -> "${text.text}, allows"
-                                        else -> "${text.text}, denies"
-                                    }
-                                if (!choice.allows) traversalIndex = 1f
-                            },
-                    colors =
-                        ButtonDefaults.textButtonColors(
-                            contentColor =
-                                if (choice.allows) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.error
-                        ),
+                Action(
+                    "choice-$index",
+                    enabled,
+                    when {
+                        index == first -> Look.FILLED
+                        choice.allows -> Look.OUTLINED
+                        else -> Look.DANGER
+                    },
+                    wide.semantics {
+                        contentDescription =
+                            when {
+                                !ambiguous -> text.text
+                                choice.allows -> "${text.text}, allows"
+                                else -> "${text.text}, denies"
+                            }
+                        if (!choice.allows) traversalIndex = 1f
+                    },
+                    { submit(Answer.Approval(choice.id)) },
                 ) {
                     Text(
                         text,
@@ -130,19 +208,15 @@ private fun RequestForm(details: RequestDetails, request: PendingRequest, connec
             }
         }
         is RequestDetails.Trust -> {
-            Text("Trust this folder?")
-            Revealed(details.folder)
-            details.why?.let { Revealed(it) }
-            Action("Trust", "trust-folder", enabled) { submit(Answer.Trust(true)) }
-            Action("Don't trust", "refuse-folder", enabled) { submit(Answer.Trust(false)) }
+            Action("Trust", "trust-folder", enabled, Look.FILLED, modifier = wide) {
+                submit(Answer.Trust(true))
+            }
+            Action("Don't trust", "refuse-folder", enabled, Look.DANGER, modifier = wide) {
+                submit(Answer.Trust(false))
+            }
         }
         is RequestDetails.Questions -> {
             val responses = request.responses
-            details.questions.forEachIndexed { index, question ->
-                QuestionGroup(question, index, responses[index], enabled) {
-                    request.update(index, it)
-                }
-            }
             val answer = Answer.Questions(responses.map { it.answer() })
             val disabled =
                 when {
@@ -152,17 +226,23 @@ private fun RequestForm(details: RequestDetails, request: PendingRequest, connec
                     !answer.matches(details) -> "Answer every question."
                     else -> null
                 }
-            Button(
-                onClick = { submit(answer) },
-                enabled = disabled == null,
-                modifier =
-                    Modifier.heightIn(min = 48.dp).testTag("send-answer").semantics {
-                        if (disabled != null) stateDescription = disabled
-                    },
-            ) {
-                Text("Send answer")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("Dismiss", "dismiss-request", enabled, modifier = Modifier.weight(1f)) {
+                    submit(Answer.Dismiss)
+                }
+                Action(
+                    "Send answer",
+                    "send-answer",
+                    disabled == null,
+                    Look.FILLED,
+                    modifier =
+                        Modifier.weight(1f).semantics {
+                            if (disabled != null) stateDescription = disabled
+                        },
+                ) {
+                    submit(answer)
+                }
             }
-            Action("Dismiss", "dismiss-request", enabled) { submit(Answer.Dismiss) }
         }
     }
 }
@@ -185,8 +265,13 @@ private fun QuestionGroup(
             }
             .then(if (question.multiple) Modifier else Modifier.selectableGroup())
     ) {
-        question.header?.let { Revealed(it) }
-        Text(title, inlineContent = marks)
+        question.header?.let { Explained(it) }
+        Text(
+            title,
+            Modifier.padding(bottom = 4.dp),
+            inlineContent = marks,
+            style = MaterialTheme.typography.titleMedium,
+        )
         for ((i, option) in question.options.withIndex()) {
             val selected = option.label in response.selected
             val label = remember(option) { revealHidden(option.label) }
@@ -199,6 +284,7 @@ private fun QuestionGroup(
             Row(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
                     .testTag("option-$index-$i")
                     .then(action)
                     .semantics {
@@ -209,14 +295,20 @@ private fun QuestionGroup(
             ) {
                 if (question.multiple) Checkbox(selected, null, enabled = enabled)
                 else RadioButton(selected, null, enabled = enabled)
-                Column(Modifier.padding(start = 8.dp)) {
+                Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
                     Text(
                         label,
                         Modifier.clearAndSetSemantics { text = label },
                         inlineContent = marks,
                     )
                     description?.let {
-                        Text(it, Modifier.clearAndSetSemantics { text = it }, inlineContent = marks)
+                        Text(
+                            it,
+                            Modifier.clearAndSetSemantics { text = it },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            inlineContent = marks,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                 }
             }

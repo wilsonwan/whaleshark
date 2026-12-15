@@ -44,6 +44,23 @@ internal fun Action(
     icon: ImageVector? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+) =
+    Action(tag, enabled, look, modifier, onClick) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, Modifier.size(buttonIconSize))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text)
+    }
+
+@Composable
+internal fun Action(
+    tag: String,
+    enabled: Boolean,
+    look: Look,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val color =
@@ -52,13 +69,7 @@ internal fun Action(
             Look.FILLED -> colors.onPrimary
             Look.DANGER -> colors.error
         }
-    val content: @Composable RowScope.() -> Unit = {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, Modifier.size(buttonIconSize))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(text)
-    }
+    val edge = if (look == Look.DANGER) colors.error else colors.outline
     val sized = modifier.padding(vertical = 2.dp).sizeIn(touchTarget, touchTarget).testTag(tag)
     if (look == Look.FILLED)
         Button(onClick, sized, enabled, contentPadding = buttonPadding, content = content)
@@ -68,7 +79,7 @@ internal fun Action(
             sized,
             enabled,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
-            border = BorderStroke(1.dp, if (enabled) colors.outline else colors.outlineVariant),
+            border = BorderStroke(1.dp, if (enabled) edge else colors.outlineVariant),
             contentPadding = buttonPadding,
             content = content,
         )

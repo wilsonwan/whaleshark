@@ -165,7 +165,7 @@ private fun ConversationBody(
                                     RequestPanel(
                                         request,
                                         connection,
-                                        Modifier.heightIn(max = paneHeight * 0.45f),
+                                        room = paneHeight / 2,
                                     )
                                 }
                         }
