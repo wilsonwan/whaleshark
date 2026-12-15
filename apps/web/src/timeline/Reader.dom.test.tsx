@@ -69,7 +69,7 @@ test("one row per file, with four visible and all diffs closed", () => {
   expect(screen.getByText("Edit 2 of 2")).toBeTruthy();
 });
 
-test("copy is the only message action and copies the original text", async () => {
+test("copy preserves the original message text outside a session", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

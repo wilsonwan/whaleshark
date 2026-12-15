@@ -1,3 +1,4 @@
+import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
@@ -6,8 +7,17 @@ import { Revealed } from "../ui/Revealed";
 import { PageCard } from "../pages/PageCard";
 import { AttachmentChips } from "../composer/AttachmentChips";
 import { uploaded } from "../composer/drafts";
-import { CircleAlert, CirclePause, CircleStop, Info, Clock, Check, Copy } from "lucide-react";
-import { memo, useState, useEffect, type ReactNode } from "react";
+import {
+  CircleAlert,
+  CirclePause,
+  CircleStop,
+  Info,
+  Clock,
+  Check,
+  Copy,
+  Reply,
+} from "lucide-react";
+import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
 import { cx } from "../ui/classes";
 import {
@@ -58,13 +68,15 @@ function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
           <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
         )}
         {sender && <OriginLine label="From" origin={sender} />}
-        {sender ? (
-          <p className="whitespace-pre-wrap wrap-anywhere">
-            <Revealed text={item.text} controls />
-          </p>
-        ) : (
-          item.text && <Markdown text={item.text} breaks />
-        )}
+        <div data-quote-body>
+          {sender ? (
+            <p className="whitespace-pre-wrap wrap-anywhere">
+              <Revealed text={item.text} controls />
+            </p>
+          ) : (
+            item.text && <Markdown text={item.text} breaks />
+          )}
+        </div>
         <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
       <MessageMeta item={item} now={now} />
@@ -73,6 +85,7 @@ function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
 }
 
 function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: number }) {
+  const quote = useContext(QuoteContext);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
     if (!status) return;
@@ -103,6 +116,22 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
       )}
+      {quote && item.text && (
+        <button
+          type="button"
+          title="Quote reply"
+          aria-label="Quote reply"
+          className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            const article = event.currentTarget.closest("article");
+            const selected = article && selectedMessage(article);
+            quote(selected?.text ?? item.text, true);
+          }}
+        >
+          <Reply className="size-3.5" />
+        </button>
+      )}
       {status === "failed" && <span role="alert">Could not copy</span>}
     </div>
   );
@@ -111,7 +140,7 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
 function AgentMessageView({ item, now }: { item: AgentMessage; now: number }) {
   return (
     <article aria-label={item.author} className="group flex min-w-0 flex-col gap-1">
-      <div data-body>
+      <div data-body data-quote-body>
         <Markdown text={item.text} streaming={item.streaming} />
       </div>
       <MessageMeta item={item} now={now} />

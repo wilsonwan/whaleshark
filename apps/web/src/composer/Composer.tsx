@@ -1,5 +1,6 @@
 import { LimitStop } from "../usage/LimitStop";
-import type { Attachment } from "@whaleshark/protocol";
+import { quotedReply } from "./quote";
+import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Mic, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
@@ -142,17 +143,19 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     delivery: Delivery,
     files: readonly Attachment[],
     spans?: readonly Span[],
+    quote?: string,
   ) => {
+    const outgoing = quotedReply(quote, text);
     onSent();
     const sentAt = Date.now();
     const sent = files.length
       ? source.send(
           id,
-          text,
+          outgoing,
           delivery,
           files.map((file) => file.id),
         )
-      : source.send(id, text, delivery);
+      : source.send(id, outgoing, delivery);
     void sent.then((outcome) => {
       if (!spans) draft.update({ taking: null });
       if (outcome.ok) {
@@ -174,6 +177,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       draft.update({
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
         ...(restore && {
+          quote,
           insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
           text: [text, current.text].filter(Boolean).join("\n"),
           spans: [
@@ -191,11 +195,17 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const send = (delivery: Delivery) => {
-    const { text, chips, spans } = draft.read();
+    const { text, chips, spans, quote } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
-    draft.update({ text: "", chips: [], failure: null });
+    if (quote && Array.from(quotedReply(quote, current)).length > maxMessageLength) {
+      draft.update({
+        failure: "The quote and reply are too long. Shorten the reply or remove the quote.",
+      });
+      return;
+    }
+    draft.update({ text: "", quote: undefined, chips: [], failure: null });
     field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
@@ -209,6 +219,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
+      quote,
     );
   };
 

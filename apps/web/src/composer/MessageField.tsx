@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { ArrowUp, LoaderCircle, Paperclip } from "lucide-react";
+import { ArrowUp, Clock, Paperclip, Quote, X } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -58,11 +58,7 @@ export function SendButton({
         focusableWhenDisabled={!!reason}
         className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
-        {finishing ? (
-          <LoaderCircle className="animate-spin" aria-hidden />
-        ) : (
-          <ArrowUp aria-hidden />
-        )}
+        {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
       </BaseButton>
     </Tooltip>
   );
@@ -104,7 +100,7 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, insertion } = draft.read();
+  const { chips, taking, failure, insertion, quote } = draft.read();
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -201,6 +197,26 @@ export function MessageField({
         }}
       >
         {dragging && <span className="text-small text-accent">Drop to attach</span>}
+        {quote && (
+          <div
+            className="flex min-w-0 items-start gap-2 rounded-xl bg-surface px-2 py-1 text-small text-muted"
+            role="group"
+            aria-label="Quoted message"
+          >
+            <Quote aria-hidden className="mt-1.5 size-3.5 shrink-0" />
+            <blockquote className="max-h-24 min-w-0 flex-1 overflow-auto py-1 wrap-anywhere whitespace-pre-wrap select-text">
+              <Revealed text={quote} controls />
+            </blockquote>
+            <IconButton
+              label="Remove quote"
+              icon={<X />}
+              onClick={() => {
+                draft.update({ quote: undefined, failure: null });
+                field.current?.focus();
+              }}
+            />
+          </div>
+        )}
         <AttachmentChips
           chips={chips}
           disabled={readOnly}

@@ -48,6 +48,7 @@ export interface Insertion {
 }
 
 interface DraftState {
+  quote?: string;
   issue?: { project: string; number: number };
   spans: readonly Span[];
   copied?: Copied;
@@ -72,6 +73,7 @@ export class Draft {
       kind === "listening" ||
       kind === "transcribing" ||
       !!this.#state.text ||
+      !!this.#state.quote ||
       this.#state.chips.length > 0 ||
       this.#state.taking !== null
     );

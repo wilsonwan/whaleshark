@@ -1,3 +1,6 @@
+import { QuoteContext, selectedMessage } from "../composer/quote";
+import { composerOf } from "../composer/focus";
+import { sessionDraft } from "../composer/drafts";
 import { readerRows } from "./reader";
 import { ReaderControls, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
@@ -124,6 +127,29 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const { items, loaded } = view.timeline;
   const now = useToday();
   const reader = useReader(session.id);
+  const source = useSource();
+  const connection = useConnection();
+  const canQuote =
+    session.archivedAt === null &&
+    (!source.forMachine || connection.source !== "server" || connection.live);
+  const quote = useCallback(
+    (text: string, focus: boolean) => {
+      const field = composerOf(session.id);
+      if (!field || field.readOnly || field.disabled) return;
+      const draft = sessionDraft(source, session.id);
+      if (draft.read().taking || !canQuote) return;
+      draft.update({ quote: text, failure: null });
+      if (focus) {
+        document.getSelection()?.removeAllRanges();
+        field.focus();
+      }
+    },
+    [session.id, source, canQuote],
+  );
+  function quoteSelection(root: HTMLElement) {
+    const selected = selectedMessage(root);
+    if (selected && canQuote) quote(selected.text, false);
+  }
   const active = session.state === "working" || session.state === "needs-you";
   const rows = useMemo(() => readerRows(items, reader.mode, active), [items, reader.mode, active]);
   const working = session.state === "working" || session.hold !== null;
@@ -135,6 +161,15 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     scroller.current = element;
     setScrollRoot(element);
   }, []);
+  useEffect(() => {
+    if (!canQuote || !scrollRoot || !globalThis.matchMedia?.("(pointer: coarse)").matches) return;
+    const change = () => {
+      const part = selectedMessage(scrollRoot);
+      if (part) quote(part.text, false);
+    };
+    document.addEventListener("selectionchange", change);
+    return () => document.removeEventListener("selectionchange", change);
+  }, [canQuote, quote, scrollRoot]);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
@@ -368,6 +403,12 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       <section
         ref={scrollerRef}
         aria-label="Conversation"
+        onPointerUp={(event) => {
+          if (event.button === 0) quoteSelection(event.currentTarget);
+        }}
+        onKeyUp={(event) => {
+          if (event.shiftKey || event.key === "Shift") quoteSelection(event.currentTarget);
+        }}
         tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
@@ -394,54 +435,56 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             ) : null}
             <KeepInPlaceContext.Provider value={keepInPlace}>
               <ScrollRootContext.Provider value={scrollRoot}>
-                <SubagentStopContext.Provider value={stop}>
-                  {rows.map((row) => {
-                    if (row.kind === "changes")
-                      return <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />;
-                    if (row.kind === "files") {
-                      const first = row.calls[0]!;
-                      return (
-                        <div
-                          key={"files:" + first.id}
-                          data-seq={first.seq}
-                          className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
-                        >
-                          <FileActivity
-                            key={reader.mode}
-                            calls={row.calls}
-                            full={reader.mode === "Full"}
-                          />
-                        </div>
-                      );
-                    }
-                    const { item, tight, divider } = row;
-                    return (
-                      <Fragment key={"entry:" + item.id}>
-                        {divider && (
-                          <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-                            <span className="max-w-[80%] truncate">
-                              <Revealed text={divider} />
-                            </span>
+                <QuoteContext.Provider value={canQuote ? quote : null}>
+                  <SubagentStopContext.Provider value={stop}>
+                    {rows.map((row) => {
+                      if (row.kind === "changes")
+                        return <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />;
+                      if (row.kind === "files") {
+                        const first = row.calls[0]!;
+                        return (
+                          <div
+                            key={"files:" + first.id}
+                            data-seq={first.seq}
+                            className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
+                          >
+                            <FileActivity
+                              key={reader.mode}
+                              calls={row.calls}
+                              full={reader.mode === "Full"}
+                            />
                           </div>
-                        )}
-                        <TimelineEntry
-                          key={
-                            item.kind === "thinking"
-                              ? String(reader.reasoning)
-                              : item.kind === "tool"
-                                ? reader.mode
-                                : item.id
-                          }
-                          item={item}
-                          tight={tight}
-                          now={now}
-                          full={reader.mode === "Full"}
-                          reasoning={reader.reasoning}
-                        />
-                      </Fragment>
-                    );
-                  })}
-                </SubagentStopContext.Provider>
+                        );
+                      }
+                      const { item, tight, divider } = row;
+                      return (
+                        <Fragment key={"entry:" + item.id}>
+                          {divider && (
+                            <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                              <span className="max-w-[80%] truncate">
+                                <Revealed text={divider} />
+                              </span>
+                            </div>
+                          )}
+                          <TimelineEntry
+                            key={
+                              item.kind === "thinking"
+                                ? String(reader.reasoning)
+                                : item.kind === "tool"
+                                  ? reader.mode
+                                  : item.id
+                            }
+                            item={item}
+                            tight={tight}
+                            now={now}
+                            full={reader.mode === "Full"}
+                            reasoning={reader.reasoning}
+                          />
+                        </Fragment>
+                      );
+                    })}
+                  </SubagentStopContext.Provider>
+                </QuoteContext.Provider>
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
             {indicator}
