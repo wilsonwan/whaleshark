@@ -402,6 +402,8 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
 
   const selected = cloud.providers.find((item) => item.id === cloud.provider);
   const editing = setup ? cloud.providers.find((item) => item.id === "custom") : selected;
+  const asked = prompt?.kind === "consent" ? prompt.provider : cloud.provider;
+  const shown = setup ? "custom" : asked;
   const showing = cloud.providers.find((item) => item.id === prompt?.provider);
 
   useLayoutEffect(() => {
@@ -477,7 +479,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
               items={(["local", ...cloud.providers.map((item) => item.id)] as const).map(
                 (provider) => ({ value: provider, label: providerLabel(provider) }),
               )}
-              value={cloud.provider}
+              value={shown}
               disabled={pending}
               onValueChange={(provider) => {
                 if (!setup || provider !== "custom") choose(provider);
@@ -489,6 +491,12 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
       {setup && (
         <SettingsRow
           name="Set up Custom"
+          description={
+            <span className="block whitespace-normal">
+              {cloud.provider === "local" ? "The local model" : providerLabel(cloud.provider)} stays
+              in use until setup finishes.
+            </span>
+          }
           control={() => <Button onClick={() => setSetup(false)}>Cancel setup</Button>}
         />
       )}

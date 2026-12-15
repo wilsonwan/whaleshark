@@ -21,7 +21,7 @@ export function SettingsGroup({
       aria-describedby={caption ? captionId : undefined}
       className="flex flex-col gap-2"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pr-3.5 pl-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-muted">
           <h3 id={id} className="font-medium">
             {title}

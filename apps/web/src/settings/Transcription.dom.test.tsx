@@ -589,6 +589,9 @@ test("cancelling Custom setup leaves the local choice and saves only completed f
   const user = await open(source);
   await pick(user, custom);
   await act(async () => edit("Address", "x"));
+  checked(custom);
+  expect(screen.getByText("The local model stays in use until setup finishes.")).toBeTruthy();
+  expect(source.state()).toMatchObject({ state: { cloud: { provider: "local" } } });
   await user.click(button("Cancel setup"));
   checked(local);
   expect(screen.queryByLabelText("Address")).toBeNull();
