@@ -280,6 +280,24 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.models.observe()
     }
 
+    /** Chooses a starred model, which may belong to another agent whose models are not read yet. */
+    fun chooseFavorite(agent: String, model: String) {
+        if (
+            pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
+        )
+            return
+        if (agentId != agent) chosenMode = null
+        agentId = agent
+        lastAgent = agent
+        chosen = ModelChoice(model)
+        unavailable = false
+        machine.connection?.let { connection ->
+            machine.models.offered(connection, agent)?.let { checkModels(agent, it) }
+        }
+        input.validate()
+        machine.models.observe()
+    }
+
     fun chooseMode(agent: Agent, mode: PermissionMode) {
         if (
             pending == null &&
@@ -373,6 +391,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         thinkingLevel = sent.choice.level,
                         fast = sent.choice.fast,
                         worktree = sent.base,
+                        ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
                         onCreated = start::created,
                         projectCurrent = {
                             proposal == null || it == project && matches(directory)

@@ -132,6 +132,9 @@ object SessionMethods {
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
+    val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val addFavorite = SessionMethod("favorites.add") { Unit }
+    val removeFavorite = SessionMethod("favorites.remove") { Unit }
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -255,6 +258,9 @@ object SessionMethods {
                 markUnread,
                 stop,
                 setMode,
+                switchAgent,
+                addFavorite,
+                removeFavorite,
                 answer,
                 fetch,
                 subscribe,
@@ -303,6 +309,7 @@ fun setModel(
     model: String?,
     thinkingLevel: String?,
     fast: Boolean? = null,
+    ultracode: Boolean? = null,
 ) =
     SessionCall(
         SessionMethods.setModel,
@@ -315,6 +322,7 @@ fun setModel(
                 require(!fast || model != null)
                 put("fast", fast)
             }
+            if (ultracode != null) put("ultracode", ultracode)
         },
     )
 
@@ -329,6 +337,7 @@ fun startSession(
     thinkingLevel: String? = null,
     fast: Boolean = false,
     worktree: Base? = null,
+    ultracode: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -344,6 +353,7 @@ fun startSession(
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)
+            if (ultracode) put("ultracode", true)
             if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
         },
     )
@@ -477,3 +487,45 @@ fun readPage(session: String, page: String) =
             put("page", page)
         },
     )
+
+fun switchAgent(session: String, agent: String) =
+    SessionCall(
+        SessionMethods.switchAgent,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("session", entityId(session))
+            put("agent", agent)
+        },
+    )
+
+fun addFavorite(favorite: FavoriteModel) =
+    SessionCall(
+        SessionMethods.addFavorite,
+        buildJsonObject {
+            require(validFavorite(favorite))
+            put("agent", favorite.agent)
+            put("model", favorite.model)
+            put("name", favorite.name)
+            favorite.provider?.let { put("provider", it) }
+        },
+    )
+
+fun removeFavorite(agent: String, model: String) =
+    SessionCall(
+        SessionMethods.removeFavorite,
+        buildJsonObject {
+            require(agentId.matches(agent) && validChoice(model, null))
+            put("agent", agent)
+            put("model", model)
+        },
+    )
+
+/** Whether the server takes the entry, apart from the size of its whole list. */
+fun validFavorite(favorite: FavoriteModel) =
+    favorite.agent.length <= Limits.MAX_AGENT_ID_LENGTH &&
+        agentId.matches(favorite.agent) &&
+        validChoice(favorite.model, null) &&
+        favorite.name.codePointCount(0, favorite.name.length) in 1..Limits.MAX_MODEL_NAME_LENGTH &&
+        favorite.provider.let {
+            it == null || it.codePointCount(0, it.length) in 1..Limits.MAX_MODEL_NAME_LENGTH
+        }

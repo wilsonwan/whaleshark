@@ -48,6 +48,7 @@ internal enum class Operation {
     STOP,
     MODE,
     MODEL,
+    AGENT,
     COMPACT,
 }
 
@@ -164,6 +165,7 @@ internal class ComposerState(
     }
 
     fun changeModel(connection: Connected, shown: EntityData.Session, choice: ModelChoice) {
+        if (choice == shown.choice) return
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
             val models = machine.models.offered(connection, session.agent) ?: return false
@@ -171,7 +173,27 @@ internal class ComposerState(
         }
         write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
             val kept = shown.fast && choice.model == shown.model
-            setModel(id, choice.model, choice.level, choice.fast.takeIf { it != kept })
+            setModel(
+                id,
+                choice.model,
+                choice.level,
+                choice.fast.takeIf { it != kept },
+                choice.ultracode.takeIf { it != shown.ultracode },
+            )
+        }
+    }
+
+    /** Gives the session to another agent, which reads a record of the conversation so far. */
+    fun switchAgent(connection: Connected, from: String, to: String) {
+        fun allowed(session: EntityData.Session) =
+            session.agent == from && session.agent != to && session.switchBlock() == null
+        write(
+            connection,
+            Operation.AGENT,
+            ::allowed,
+            explain = { it.switchFailure(machine.name) },
+        ) {
+            switchAgent(id, to)
         }
     }
 
@@ -224,6 +246,7 @@ internal class ComposerState(
         sent: Draft? = null,
         agent: String? = null,
         action: SendAction? = null,
+        explain: (SessionResult.Failure) -> String = { it.displayMessage() },
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
@@ -254,8 +277,7 @@ internal class ComposerState(
                     }
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
-                        failure =
-                            if (sent != null) result.sendFailure(sent) else result.displayMessage()
+                        failure = if (sent != null) result.sendFailure(sent) else explain(result)
                     if (
                         result.code == ErrorCodes.MODE_UNAVAILABLE ||
                             (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)
@@ -269,3 +291,44 @@ internal class ComposerState(
         }
     }
 }
+
+/** Why the session cannot go to another agent now, or null. */
+internal fun EntityData.Session.switchBlock() =
+    when {
+        state == SessionState.NEEDS_YOU -> "Answer the open request before switching."
+        hold != null -> "An agent holds this session working. Stop it before switching."
+        state == SessionState.WORKING ->
+            "Wait for the agent to finish, or stop it, before switching."
+        (queue?.count ?: 0) > 0 -> "Send or remove the queued messages before switching."
+        worktree == WorktreeState.MISSING -> "The worktree is missing."
+        worktree == WorktreeState.REMOVED -> "The worktree was removed."
+        else -> null
+    }
+
+/**
+ * The mode the session would run in after a switch to an agent offering [offers]: the highest that
+ * is no higher than its own. [Switched.Refused] when the agent offers none of those, and
+ * [Switched.Unknown] when the session's mode is not known, which leaves it to the server.
+ */
+internal fun EntityData.Session.switchMode(offers: List<OfferedMode>): Switched {
+    val own = PermissionMode.entries.find { it.wire == mode } ?: return Switched.Unknown
+    val mode = offers.map { it.mode }.filter { it <= own }.maxOrNull()
+    return if (mode == null) Switched.Refused else Switched.To(mode)
+}
+
+internal sealed interface Switched {
+    data object Unknown : Switched
+
+    data object Refused : Switched
+
+    data class To(val mode: PermissionMode) : Switched
+}
+
+private fun SessionResult.Failure.switchFailure(machine: String) =
+    when {
+        code == ErrorCodes.UNKNOWN_METHOD ->
+            "The server on ${machine.oneLine()} cannot switch agents. Update the server."
+        replyLost ->
+            "The server did not reply. The agent may have switched. Check the session before trying again."
+        else -> displayMessage()
+    }

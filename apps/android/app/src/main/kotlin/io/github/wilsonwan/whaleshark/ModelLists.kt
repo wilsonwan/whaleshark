@@ -10,6 +10,7 @@ internal data class ModelChoice(
     val model: String? = null,
     val level: String? = null,
     val fast: Boolean = false,
+    val ultracode: Boolean = false,
 ) {
     fun offeredBy(models: List<AgentModel>?): Boolean {
         if (model == null) return level == null && !fast
@@ -28,6 +29,7 @@ internal data class ModelChoice(
             model?.id,
             level?.takeIf { id -> model?.thinkingLevels?.any { it.id == id } == true },
             fast && model?.fast == true,
+            ultracode,
         )
 }
 
@@ -40,6 +42,7 @@ internal val EntityData.Session.choice
             model.takeUnless { agent == "claudecode" && it == CLAUDE_CODE_DEFAULT },
             thinkingLevel,
             fast,
+            ultracode,
         )
 
 internal fun SessionResult.Failure.displayMessage() =
@@ -87,6 +90,7 @@ internal class ModelLists(private val machine: MachineSessions) {
                 owner.live(connection)?.let { add(Target(it.agent, session = owner)) }
             }
             machine.newSession.modelAgent?.let { add(Target(it, visit = machine.newSession.visit)) }
+            shelf.mapTo(this) { Target(it, visit = SHELF) }
         }
             .filterTo(mutableSetOf()) { target ->
                 if (agents == null) target in targets
@@ -101,6 +105,15 @@ internal class ModelLists(private val machine: MachineSessions) {
         targets = next
         results.keys.retainAll(next.map { it.agent }.toSet())
         for (target in added) read(connection, target.agent)
+    }
+
+    private var shelf = emptySet<String>()
+
+    /** Also reads the models of these agents, such as for the starred models they hold. */
+    fun readAlso(agents: Set<String>) {
+        if (agents == shelf) return
+        shelf = agents
+        observe()
     }
 
     fun retry(connection: Connected, agent: String) {
@@ -123,3 +136,5 @@ internal class ModelLists(private val machine: MachineSessions) {
         }
     }
 }
+
+private const val SHELF = -1

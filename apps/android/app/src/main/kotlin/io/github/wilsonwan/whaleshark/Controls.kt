@@ -384,7 +384,7 @@ internal fun Segments(
 internal fun ToggleChip(
     text: String,
     tag: String,
-    icon: ImageVector,
+    icon: ImageVector?,
     checked: Boolean,
     enabled: Boolean = true,
     toggle: (Boolean) -> Unit,
@@ -397,7 +397,7 @@ internal fun ToggleChip(
         contentAlignment = Alignment.Center,
     ) {
         Pill(checked, enabled) {
-            Icon(icon, contentDescription = null, Modifier.size(16.dp))
+            icon?.let { Icon(it, contentDescription = null, Modifier.size(16.dp)) }
             PillText(text)
         }
     }

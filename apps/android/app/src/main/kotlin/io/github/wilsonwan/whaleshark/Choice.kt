@@ -27,6 +27,7 @@ internal fun Option(
     detail: String? = null,
     inset: Dp = 0.dp,
     icon: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     choose: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -61,6 +62,7 @@ internal fun Option(
                     }
             }
             if (selected) Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
+            trailing?.invoke()
         }
     }
 }

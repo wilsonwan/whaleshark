@@ -22,7 +22,12 @@ class AgentPickerTest : ConversationFixture() {
     private val polite =
         SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
-    private fun dismiss(title: String = "Model") {
+    private fun level(index: Int) =
+        tag("thinking").performSemanticsAction(SemanticsActions.SetProgress) {
+            check(it(index.toFloat()))
+        }
+
+    private fun dismiss(title: String = "Agent and model") {
         compose.dismissSheet(title)
         compose.waitForIdle()
     }
@@ -70,12 +75,12 @@ class AgentPickerTest : ConversationFixture() {
             .performClick()
         settle()
         assertEquals(setModel("s", "b", null).params, fake.params("sessions.setModel").single())
-        tag("thinking-id-low").assertIsNotSelected()
+        tag("thinking-only").assertDoesNotExist()
         fake.change(conversation().sessionData { put("model", "b") })
         settle()
-        tag("thinking-id-high").assertDoesNotExist()
-        tag("thinking-gone").assertTextEquals("high").assertIsSelected().assertIsNotEnabled()
-        tap("thinking-id-low")
+        tag("thinking").assertDoesNotExist()
+        tag("thinking-gone").assertTextEquals("Thinking high")
+        tap("thinking-only")
         settle()
         assertEquals(setModel("s", "b", "low").params, fake.params("sessions.setModel").last())
         fake.models["fake"] = listing()
@@ -103,7 +108,7 @@ class AgentPickerTest : ConversationFixture() {
         tap("message")
         tag("model").assert(state("Agent fake, Name a, Think high")).performClick()
         tag("model-default").assertDoesNotExist()
-        tag("agents").assertDoesNotExist()
+        tag("agent-fake").assertIsSelected()
         tag("model-id-a").assertTextEquals("Name a", "Default").assertIsSelected()
         tag("model-id-b").assertTextEquals("Name b").assertIsNotSelected()
         val held = fake.hold("sessions.setModel")
@@ -116,10 +121,10 @@ class AgentPickerTest : ConversationFixture() {
         settle()
         assertEquals(setModel("s", "b", "high").params, fake.params("sessions.setModel").single())
         fake.failNext("sessions.setModel", "model_unavailable", "not\tavailable")
-        tap("thinking-id-high")
+        tap("model-id-a")
         settle()
         compose.onAllNodesWithText("not?available").onFirst().assert(polite)
-        tag("thinking-id-high").assertIsSelected()
+        tag("model-id-b").assertIsSelected()
         tap("model-id-c")
         settle()
         tag("thinking").assertDoesNotExist()
@@ -257,14 +262,14 @@ class AgentPickerTest : ConversationFixture() {
         }
     }
 
-    private suspend fun TestScope.openNewSession(): FakeMachine {
+    private suspend fun TestScope.openNewSession(
+        agents: JsonObject = catalogue(capable("fake", "models", "compact"), agentEntry("none")),
+        setup: FakeMachine.() -> Unit = {},
+    ): FakeMachine {
         val app = compose.activity.application as ScriptedApp
-        val fake =
-            FakeMachine(
-                backgroundScope,
-                agents = catalogue(capable("fake", "models", "compact"), agentEntry("none")),
-            )
+        val fake = FakeMachine(backgroundScope, agents = agents)
         fake.models["fake"] = fullList
+        fake.setup()
         fake.connect()
         val scope = backgroundScope
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -312,9 +317,11 @@ class AgentPickerTest : ConversationFixture() {
         val fake = openNewSession()
         tag("model").assert(state("Agent fake, Name a")).performClick()
         tap("model-id-a")
-        tap("thinking-id-high")
+        level(1)
+        tag("thinking").assert(state("Think high"))
         tap("model-id-b")
-        tag("thinking-id-high").assertIsNotSelected()
+        tag("thinking").assertDoesNotExist()
+        tag("thinking-only").assertDoesNotExist()
         tap("agent-none")
         text("Agent none uses its own default model.").assertExists()
         tag("thinking").assertDoesNotExist()
@@ -323,7 +330,9 @@ class AgentPickerTest : ConversationFixture() {
         settle()
         tag("model").assert(state("Agent fake, Name a"))
         tap("model-id-a")
-        tap("thinking-id-low")
+        tag("thinking").assert(state("Agent's default"))
+        level(1)
+        level(0)
         dismiss("Agent and model")
         tag("message").performTextReplacement("first")
         fake.drop()
@@ -340,7 +349,9 @@ class AgentPickerTest : ConversationFixture() {
         settle()
         tag("start").assertIsNotEnabled()
         tap("model")
-        tap("thinking-id-low")
+        tap("model-id-a")
+        level(1)
+        level(0)
         dismiss("Agent and model")
         tag("start").assertIsEnabled()
         val starting = fake.hold("sessions.start")
@@ -357,7 +368,7 @@ class AgentPickerTest : ConversationFixture() {
         assertEquals(1, fake.params("sessions.send").size)
         val switching = fake.hold("sessions.setModel")
         tap("model")
-        tap("thinking-id-high")
+        level(1)
         settle()
         compose.activityRule.scenario.recreate()
         await(hasTestTag("thinking"))
@@ -396,12 +407,12 @@ class AgentPickerTest : ConversationFixture() {
         fake.connect()
         settle()
         tag("model").assert(state("Agent fake, Name a, Think low")).performClick()
-        tag("thinking-id-low").assertTextEquals("Think low", "Default").assertIsSelected()
-        tag("thinking-id-high").assertTextEquals("Think high").assertIsNotSelected()
+        tag("thinking").assert(state("Think low"))
         compose.activityRule.scenario.recreate()
-        await(hasTestTag("thinking-id-low"))
+        await(hasTestTag("thinking"))
+        tag("thinking").assert(state("Think low"))
         dismiss("Agent and model")
-        tag("thinking-id-low").assertDoesNotExist()
+        tag("thinking").assertDoesNotExist()
         tag("message").performTextReplacement("first")
         tap("start")
         settle()
@@ -414,7 +425,7 @@ class AgentPickerTest : ConversationFixture() {
     fun aLevelIsChosenTogetherWithTheModelThatRuns() = runTest {
         val fake = openNewSession()
         tap("model")
-        tap("thinking-id-high")
+        level(1)
         dismiss("Agent and model")
         tag("message").performTextReplacement("first")
         tap("start")
@@ -529,7 +540,8 @@ class AgentPickerTest : ConversationFixture() {
             }
         tap("message")
         tap("model")
-        tag("thinking").assertExists()
+        text("Thinking Think high").assertExists()
+        tag("thinking").assertDoesNotExist()
         tag("fast").assertDoesNotExist()
         dismiss()
         fake.change(conversation("claudecode"))
@@ -550,5 +562,63 @@ class AgentPickerTest : ConversationFixture() {
             ),
             fake.params("sessions.setModel"),
         )
+    }
+
+    @Test
+    fun aNewSessionStartsWithUltracodeAndAStarredModelOfAnotherAgent() = runTest {
+        val fake =
+            openNewSession(catalogue(capable("claudecode", "models"), capable("fake", "models"))) {
+                models["claudecode"] = listing(model("k", default = true))
+                favorites(
+                    buildJsonObject {
+                        put("agent", "fake")
+                        put("model", "b")
+                        put("name", "Name b")
+                    }
+                )
+            }
+        tap("model")
+        tap("agent-claudecode")
+        settle()
+        tag("ultracode").assertIsOff().performClick()
+        tag("model").assert(state("Agent claudecode, Name k, Ultracode"))
+        dismiss()
+        tag("message").performTextReplacement("first")
+        tap("start")
+        settle()
+        assertEquals(JsonPrimitive(true), fake.params("sessions.start").single()["ultracode"])
+    }
+
+    @Test
+    fun aStarredModelOfAnotherAgentChoosesBoth() = runTest {
+        val fake =
+            openNewSession(catalogue(capable("claudecode", "models"), capable("fake", "models"))) {
+                models["claudecode"] = listing(model("k", default = true))
+                favorites(
+                    buildJsonObject {
+                        put("agent", "fake")
+                        put("model", "b")
+                        put("name", "Name b")
+                    }
+                )
+            }
+        tap("model")
+        tap("agent-claudecode")
+        settle()
+        tap("ultracode")
+        tap("agent-starred")
+        settle()
+        tap("starred-fake-b")
+        settle()
+        tag("model").assert(state("Agent fake, Name b"))
+        tag("ultracode").assertDoesNotExist()
+        dismiss()
+        tag("message").performTextReplacement("first")
+        tap("start")
+        settle()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("fake"), sent["agent"])
+        assertEquals(JsonPrimitive("b"), sent["model"])
+        assertFalse("ultracode" in sent)
     }
 }

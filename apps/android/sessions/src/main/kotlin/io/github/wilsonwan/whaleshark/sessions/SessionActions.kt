@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
@@ -17,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
@@ -39,6 +41,7 @@ import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -48,6 +51,7 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
+import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
@@ -269,6 +273,7 @@ class SessionActions(
         thinkingLevel: String? = null,
         fast: Boolean = false,
         worktree: Base? = null,
+        ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
@@ -299,6 +304,7 @@ class SessionActions(
                                 thinkingLevel,
                                 fast,
                                 worktree,
+                                ultracode,
                             ),
                             writeOn = connection,
                         )
@@ -426,7 +432,21 @@ class SessionActions(
             model: String?,
             thinkingLevel: String?,
             fast: Boolean? = null,
-        ) = client.call(modelChange(session, model, thinkingLevel, fast), writeOn = connection)
+            ultracode: Boolean? = null,
+        ) =
+            client.call(
+                modelChange(session, model, thinkingLevel, fast, ultracode),
+                writeOn = connection,
+            )
+
+        suspend fun switchAgent(session: String, agent: String) =
+            client.call(agentSwitch(session, agent), writeOn = connection)
+
+        suspend fun addFavorite(favorite: FavoriteModel) =
+            client.call(favoriteAdd(favorite), writeOn = connection)
+
+        suspend fun removeFavorite(agent: String, model: String) =
+            client.call(favoriteRemove(agent, model), writeOn = connection)
 
         suspend fun compact(session: String) =
             client.call(compactSession(session), writeOn = connection)

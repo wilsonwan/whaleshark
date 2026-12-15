@@ -182,6 +182,20 @@ class FakeMachine(
     }
     val files = ScriptedFiles()
     val forge by lazy { ScriptedForge() }
+    /** How many favourite models the server keeps. */
+    var favoriteLimit = 50
+
+    /** Gives the server the `favorites` feature with these starred models. */
+    fun favorites(vararg models: JsonObject) {
+        features = features + "favorites"
+        entries[EntityKey("favorites", "machine")] = buildJsonObject {
+            put("id", "machine")
+            put("seq", 1)
+            put("kind", "favorites")
+            put("data", buildJsonObject { put("models", JsonArray(models.toList())) })
+        }
+    }
+
     /** What each project offers to start a worktree from. Others are not in a repository. */
     val bases = ConcurrentHashMap<String, JsonObject>()
 
@@ -651,6 +665,29 @@ class FakeMachine(
                     return refused("not_found")
                 return ok(foundFiles)
             }
+            "favorites.add",
+            "favorites.remove" -> {
+                val key = EntityKey("favorites", "machine")
+                val listed =
+                    entries[key]?.getValue("data")?.jsonObject?.get("models")?.jsonArray
+                        ?: return refused("unknown_method")
+                val same = { row: JsonElement ->
+                    row.jsonObject["agent"] == params["agent"] &&
+                        row.jsonObject["model"] == params["model"]
+                }
+                val next =
+                    if (call.method == "favorites.remove") listed.filterNot(same)
+                    else if (listed.any(same)) listed
+                    else if (listed.size >= favoriteLimit) return refused("limit_reached")
+                    else listed + params
+                if (next != listed)
+                    change(
+                        entries.getValue(key).updated {
+                            put("data", buildJsonObject { put("models", JsonArray(next)) })
+                        }
+                    )
+                return ok()
+            }
             "worktrees.bases" -> {
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
@@ -766,7 +803,16 @@ class FakeMachine(
                     put("model", params.getValue("model"))
                     put("thinkingLevel", params.getValue("thinkingLevel"))
                     params["fast"]?.let { put("fast", it) }
+                    params["ultracode"]?.let { put("ultracode", it) }
                 }
+            "sessions.switchAgent" -> {
+                if (id in running) return refused("session_busy")
+                update(id) {
+                    put("agent", params.string("agent"))
+                    put("model", JsonNull)
+                    put("thinkingLevel", JsonNull)
+                }
+            }
             "sessions.compact" -> {
                 if (!running.add(id)) return refused("session_busy")
                 state(id, "working")

@@ -42,7 +42,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("subagent", "agent-switch")
+    private val deferred = setOf("subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -66,6 +66,7 @@ class SessionExamplesTest {
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
             is ItemContent.Compaction -> compareFields(raw, c)
+            is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
@@ -145,6 +146,10 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "ultracode" ->
+                                    fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "worktree" ->
+                                    fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
                             }
                         compareFields(source, field)
@@ -286,6 +291,7 @@ class SessionExamplesTest {
                         p["model"]?.jsonPrimitive?.content,
                         p["thinkingLevel"]?.jsonPrimitive?.content,
                         p["fast"]?.jsonPrimitive?.boolean == true,
+                        ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
             "agents.models" -> listModels(p.str("agent"))
             "sessions.compact" -> compactSession(session())
@@ -295,6 +301,7 @@ class SessionExamplesTest {
                     p["model"]?.jsonPrimitive?.contentOrNull,
                     p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
                     p["fast"]?.jsonPrimitive?.boolean,
+                    p["ultracode"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
@@ -311,6 +318,17 @@ class SessionExamplesTest {
             "sessions.markUnread" -> markUnread(session())
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
+            "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "favorites.add" ->
+                addFavorite(
+                    FavoriteModel(
+                        p.str("agent"),
+                        p.str("model"),
+                        p.str("name"),
+                        p["provider"]?.jsonPrimitive?.content,
+                    )
+                )
+            "favorites.remove" -> removeFavorite(p.str("agent"), p.str("model"))
             "sessions.send" ->
                 sendMessage(
                     session(),
@@ -468,6 +486,9 @@ class SessionExamplesTest {
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.setMode",
+                "sessions.switchAgent",
+                "favorites.add",
+                "favorites.remove",
                 "timeline.subscribe",
                 "timeline.unsubscribe",
                 "timeline.fetch",

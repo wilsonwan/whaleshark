@@ -125,6 +125,28 @@ internal fun Composer(
                         chooseMode = {
                             if (connection != null) controls.switch(connection, it)
                         },
+                        agents = controls.machine.agents.cached,
+                        stars = controls.machine.stars.on(connection),
+                        switching =
+                            AgentSwitching(
+                                when {
+                                    connection == null ->
+                                        "${controls.machine.name.oneLine()} is not connected."
+                                    else ->
+                                        session.switchBlock()
+                                            ?: when (controls.machine.agents.current(connection)) {
+                                                null -> "Loading agents…"
+                                                is SessionResult.Failure ->
+                                                    "Could not list the agents."
+                                                else -> null
+                                            }
+                                },
+                                { session.switchMode(it.offers()) },
+                                controls.busy(Operation.AGENT),
+                            ) {
+                                if (connection != null)
+                                    controls.switchAgent(connection, session.agent, it.id)
+                            },
                     ),
                     Modifier.weight(1f, fill = false),
                     choosing,

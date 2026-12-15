@@ -160,6 +160,7 @@ internal fun ConversationItem(
                 )
             }
             is ItemContent.Request -> RequestRecord(content)
+            is ItemContent.AgentSwitch -> Mark(LineIcons.refreshCw, content.words())
             ItemContent.Unknown -> {
                 Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
             }
@@ -517,4 +518,11 @@ private fun RequestRecord(record: ItemContent.Request) {
         }
     } else if (details is RequestDetails.Questions) Mark(icon, words, hidden = false)
     else Mark(icon, words)
+}
+
+internal fun ItemContent.AgentSwitch.words(): String {
+    val same = from.name.oneLine() == to.name.oneLine()
+    fun name(agent: SwitchedAgent) = agent.name.oneLine() + if (same) " (${agent.id})" else ""
+    val left = if (leftOut > 0) ", $leftOut earlier entries left out of the handover" else ""
+    return "Switched from ${name(from)} to ${name(to)}$left"
 }

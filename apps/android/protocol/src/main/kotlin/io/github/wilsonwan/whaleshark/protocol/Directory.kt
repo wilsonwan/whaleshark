@@ -63,9 +63,17 @@ sealed interface EntityData {
         val archivedAt: Long? = null,
         val pullRequest: SessionPull? = null,
         val fast: Boolean = false,
+        val ultracode: Boolean = false,
+        val worktree: WorktreeState? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
+    }
+
+    /** The starred models, in the order they were starred. */
+    data class Favorites(val models: List<FavoriteModel>) : EntityData {
+        override val kind: String
+            get() = "favorites"
     }
 
     /**
@@ -152,6 +160,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                 )
             },
         "project" to ::readProject,
+        "favorites" to { data -> EntityData.Favorites(data.list("models", read = ::readFavorite)) },
         "session" to ::readSession,
         "settings" to
             { data ->
@@ -191,6 +200,12 @@ internal fun readSession(data: Fields): EntityData.Session {
     return EntityData.Session(
         unread = "unread" in data.json && data.boolean("unread"),
         fast = "fast" in data.json && data.boolean("fast"),
+        ultracode = "ultracode" in data.json && data.boolean("ultracode"),
+        worktree =
+            data.nullable("worktree") { value, path ->
+                val state = Fields(readObject(value, path), path).string("state")
+                WorktreeState.entries.find { it.wire == state } ?: WorktreeState.MISSING
+            },
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
@@ -295,3 +310,31 @@ internal fun directorySubscribeParams(cursor: Cursor?): JsonObject = buildJsonOb
         )
     }
 }
+
+/** A state this version does not know is read as [MISSING]. */
+enum class WorktreeState(val wire: String) {
+    READY("ready"),
+    MISSING("missing"),
+    REMOVED("removed"),
+}
+
+/** [name] and [provider] are what to show while the agent's list of models is not loaded. */
+data class FavoriteModel(
+    val agent: String,
+    val model: String,
+    val name: String,
+    val provider: String? = null,
+)
+
+private fun readFavorite(f: Fields) =
+    FavoriteModel(
+        f.string("agent").also {
+            if (!agentId.matches(it) || it.length > ProtocolLimits.MAX_AGENT_ID_LENGTH)
+                invalid(f.at("agent"), "invalid agent id")
+        },
+        readModelId(f.required("model"), f.at("model")),
+        f.text("name", ProtocolLimits.MAX_MODEL_NAME_LENGTH),
+        f.optional("provider") { value, path ->
+            readText(value, path, ProtocolLimits.MAX_MODEL_NAME_LENGTH)
+        },
+    )
