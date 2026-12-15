@@ -2,12 +2,27 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+export interface CheckDisplay {
+  virtual: boolean;
+  args: string[];
+}
+
+/** Picks X11 wherever it is offered, since Electron can hang at launch on a Wayland session. */
+export function checkDisplay(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): CheckDisplay {
+  const virtual = platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+  const x11 = platform === "linux" && (virtual || !!env.DISPLAY);
+  return { virtual, args: x11 ? ["--ozone-platform=x11"] : [] };
+}
+
 export async function runElectron(
   args: string[],
   options: {
     executable?: string;
     entry?: string;
-    headless?: boolean;
+    display?: CheckDisplay;
     timeoutMs?: number;
     env?: NodeJS.ProcessEnv;
   } = {},
@@ -16,15 +31,17 @@ export async function runElectron(
   const electron: unknown =
     options.executable ?? createRequire(new URL("package.json", desktop))("electron");
   if (typeof electron !== "string") throw new Error("Missing Electron executable");
-  const electronArgs = options.executable
-    ? args
-    : [options.entry ?? fileURLToPath(desktop), ...args];
+  const electronArgs = [
+    ...(options.display?.args ?? []),
+    ...(options.executable ? [] : [options.entry ?? fileURLToPath(desktop)]),
+    ...args,
+  ];
   const group = options.timeoutMs !== undefined && process.platform !== "win32";
   const env = { ...(options.env ?? process.env) };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(
-    options.headless ? "xvfb-run" : electron,
-    options.headless ? ["-a", electron, "--ozone-platform=x11", ...electronArgs] : electronArgs,
+    options.display?.virtual ? "xvfb-run" : electron,
+    options.display?.virtual ? ["-a", electron, ...electronArgs] : electronArgs,
     { stdio: "inherit", detached: group, env },
   );
   function stop() {
