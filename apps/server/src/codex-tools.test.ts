@@ -817,3 +817,31 @@ test.each([false, true])(
     expect(events[2]).toMatchObject({ content: { text: matches ? "[secret]." : "next." } });
   },
 );
+
+test.each([true, false])(
+  "a large completion holds only the undecided bytes across items (matching %s)",
+  (matching) => {
+    const marker = "y-fixture-marker-012345678901234567890123456789";
+    const output = new CodexOutput(marker);
+    const events: AdapterEvent[] = [];
+    const report = (key: string, text: string) =>
+      output.report(
+        { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
+        (event) => events.push(event),
+      );
+    const size = 8 * 1024 * 1024;
+    report("a", "y".repeat(size));
+    const first = events.shift();
+    const sent = first?.type === "item-added" ? first.content.text : "";
+    expect(size - Buffer.byteLength(String(sent))).toBe(1);
+    expect(first).toMatchObject({ content: { streaming: true } });
+    report("b", matching ? marker.slice(1) + "." : "y".repeat(size) + ".");
+    expect(events[0]).toMatchObject({
+      type: "item-changed",
+      key: "a",
+      appendText: true,
+      content: { streaming: false, text: matching ? "[secret]" : "y" },
+    });
+    if (matching) expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
+  },
+);
