@@ -788,6 +788,8 @@ async function piDialog(agent = piAgent) {
 }
 test("Pi defaults to account login when available", async () => {
   const { user, fake } = await piDialog();
+  expect(screen.queryByText(/Pi's own sign-in/)).toBeNull();
+  expect(document.querySelector("pre")).toBeNull();
   const picker = screen.getByRole("combobox", { name: "Provider" });
   await user.click(picker);
   await user.click(await screen.findByRole("option", { name: "first" }));
@@ -802,7 +804,7 @@ test("Pi locks the input for a key-only provider", async () => {
   await user.click(await screen.findByRole("option", { name: "studio" }));
   expect(screen.queryByLabelText("Account")).toBeNull();
   expect(screen.getByLabelText<HTMLInputElement>("API key").checked).toBe(true);
-  expect(document.querySelector("pre")?.textContent).toBe("pi auth login studio --api-key");
+  expect(document.querySelector("pre")).toBeNull();
   await user.click(button("Start"));
   expect(fake.requests[0]?.params).toEqual({
     agent: "pi",
@@ -874,7 +876,7 @@ test("an adapter can offer a provider picker without provider management", async
   await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [studio] })));
   await user.click(screen.getByRole("combobox", { name: "Provider" }));
   await user.click(await screen.findByRole("option", { name: "studio" }));
-  expect(document.querySelector("pre")?.textContent).toBe("example key studio");
+  expect(document.querySelector("pre")).toBeNull();
   expect(screen.queryByText("Add a provider")).toBeNull();
   expect(screen.queryByText("Remove provider")).toBeNull();
 });

@@ -331,20 +331,18 @@ export function SetupDialog(props: Props) {
         <Progress run={run} setups={setups} agent={agent} machine={machine} />
       ) : before ? (
         <>
-          <p>
-            {action === "install"
-              ? `Whaleshark will run this command on ${machine}, as you:`
-              : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
-          </p>
-          <pre className="rounded-lg bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
-            <Revealed
-              text={
-                apiKey && provider
-                  ? (methods?.apiKeyCommand.replace("<provider>", () => provider) ?? before.command)
-                  : before.command
-              }
-            />
-          </pre>
+          {!(before.required && methods) && (
+            <>
+              <p>
+                {action === "install"
+                  ? `Whaleshark will run this command on ${machine}, as you:`
+                  : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
+              </p>
+              <pre className="rounded-lg bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
+                <Revealed text={before.command} />
+              </pre>
+            </>
+          )}
           {before.docs && (
             <a
               className="wrap-anywhere underline select-text"
