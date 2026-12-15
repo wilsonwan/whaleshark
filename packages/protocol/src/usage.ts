@@ -34,6 +34,11 @@ const figures = z.object({
   reportedCostMicros: amount,
   estimatedCostMicros: amount,
   unpricedTokens: amount,
+  /**
+   * What the cache reads of priced models would have cost at the input price, less what they cost
+   * at the cache read price, in millionths of a US dollar. Missing from older servers.
+   */
+  cacheSavingsMicros: amount.optional(),
   cacheHitRate: z.number().min(0).max(1).nullable(),
   priced: z.enum(["reported", "estimated", "mixed", "unpriced"]),
 });

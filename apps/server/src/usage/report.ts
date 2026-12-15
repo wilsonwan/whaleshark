@@ -38,6 +38,7 @@ class Figures extends Tokens {
   turns = 0;
   reported = 0n;
   unpriced = 0n;
+  savedPerMillion = 0n;
   estimates?: Map<string, { tokens: Tokens; rates: Rates }>;
   priced?: Priced;
 
@@ -51,6 +52,8 @@ class Figures extends Tokens {
     rates: Rates | undefined,
   ) {
     this.add(input, output, read, write);
+    if (rates && rates.input > rates.cacheRead)
+      this.savedPerMillion += read * (rates.input - rates.cacheRead);
     const kind = cost !== null ? "reported" : rates ? "estimated" : "unpriced";
     this.priced = this.priced && this.priced !== kind ? "mixed" : kind;
     if (cost !== null) this.reported += cost;
@@ -85,6 +88,7 @@ class Figures extends Tokens {
       reportedCostMicros: exact(this.reported),
       estimatedCostMicros: exact(estimated),
       unpricedTokens: exact(this.unpriced),
+      cacheSavingsMicros: exact((this.savedPerMillion + 500_000n) / 1_000_000n),
       cacheHitRate: requests ? Number(this.cacheRead) / Number(requests) : null,
       priced: this.priced ?? "unpriced",
     };
@@ -186,7 +190,7 @@ export async function usageReport(
       totals.turns++;
     }
     if (first || by === "model") group.figures.turns++;
-    const rates = cost === null && model !== null ? price(agentId, model) : undefined;
+    const rates = model !== null ? price(agentId, model) : undefined;
     const targets = [totals, group.figures];
     if (buckets) {
       while (bucket + 1 < buckets.length && at >= BigInt(buckets[bucket + 1]!)) bucket++;

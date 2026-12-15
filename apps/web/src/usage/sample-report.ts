@@ -13,6 +13,7 @@ function empty(): Figures {
     reportedCostMicros: 0,
     estimatedCostMicros: 0,
     unpricedTokens: 0,
+    cacheSavingsMicros: 0,
     cacheHitRate: null,
     priced: "unpriced",
   };
@@ -83,6 +84,10 @@ export function sampleReport(
       for (const target of [totals, row]) {
         for (const field of counts) target[field] = Number(target[field]) + usage[field];
         target.cacheHitRate = 1 / 3;
+        if (price && price.input > price.cacheRead)
+          target.cacheSavingsMicros =
+            Number(target.cacheSavingsMicros) +
+            Math.round(usage.cacheRead * (price.input - price.cacheRead));
         if (kind === 0) target.reportedCostMicros = Number(target.reportedCostMicros) + 570000;
         else if (price) {
           const products = estimates.get(target) ?? new Map<string, bigint>();

@@ -69,6 +69,7 @@ test("archived sessions keep reported costs and past estimates follow the curren
     reportedCostMicros: 75,
     estimatedCostMicros: 0,
     unpricedTokens: 17,
+    cacheSavingsMicros: 0,
     cacheHitRate: 1 / 6,
     priced: "mixed",
   });

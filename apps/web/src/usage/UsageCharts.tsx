@@ -222,6 +222,29 @@ function TokenMix({ total }: { total: Figures }) {
     </article>
   );
 }
+function Totals({ total }: { total: Figures }) {
+  const savings = total.cacheSavingsMicros;
+  const figures = [
+    { label: "Output", count: BigInt(total.output) },
+    { label: "Uncached input", count: BigInt(total.input) + BigInt(total.cacheWrite) },
+    { label: "Cached input", count: BigInt(total.cacheRead) },
+    { label: "Total tokens processed", count: tokens(total) },
+  ];
+  return (
+    <article className="usage-totals" aria-label="Totals">
+      <div title="What cache reads would have cost at the input price, less what they cost. Counts models with a known price.">
+        <small>Cache savings</small>
+        <strong>{savings === undefined ? "Not reported" : dollars(BigInt(savings))}</strong>
+      </div>
+      {figures.map(({ label, count }) => (
+        <div key={label} title={count.toLocaleString()}>
+          <small>{label}</small>
+          <strong>{compact.format(count)}</strong>
+        </div>
+      ))}
+    </article>
+  );
+}
 export function UsageCharts({
   reports,
   dates,
@@ -265,6 +288,7 @@ export function UsageCharts({
           <small>Some machines did not report history.</small>
         )}
       </article>
+      <Totals total={total} />
       <div className="usage-lower">
         <TokenMix total={total} />
         <article>

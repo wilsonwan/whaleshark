@@ -311,3 +311,30 @@ test("with several machines the price dialog saves to the machine chosen in it",
   await waitFor(() => expect(remote).toHaveBeenCalledTimes(1));
   expect(local).not.toHaveBeenCalled();
 });
+
+test("Cost shows the totals under the graph and the token mix in its own colours", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await user.click(await screen.findByRole("button", { name: "Cost" }));
+  const totals = await screen.findByRole("article", { name: "Totals" });
+  expect([...totals.children].map((item) => item.firstElementChild?.textContent)).toEqual([
+    "Cache savings",
+    "Output",
+    "Uncached input",
+    "Cached input",
+    "Total tokens processed",
+  ]);
+  expect(totals.previousElementSibling?.querySelector("svg[role=img]")).toBeTruthy();
+  const mix = screen.getByText("Token mix").parentElement!;
+  expect(
+    ["Input", "Output", "Cache read", "Cache write"].map(
+      (label) => within(mix).getByText(label).querySelector("span")?.style.background,
+    ),
+  ).toEqual([
+    "var(--usage-input)",
+    "var(--usage-output)",
+    "var(--usage-cache-read)",
+    "var(--usage-cache-write)",
+  ]);
+});

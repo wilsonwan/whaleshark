@@ -268,3 +268,29 @@ test("trend buckets follow the supplied local boundaries and restart with the re
   ]);
   db.close();
 });
+
+test("cache savings price cache reads at the input rate less the cache rate, for priced models only, reported costs included", async () => {
+  const { db, clock, history } = setup();
+  history.start();
+  const at = clock.now();
+  const read = { ...event, input: 0, cacheRead: 2_000_000 };
+  history.record(session, { seq: 1, at }, read);
+  history.record(session, { seq: 2, at }, { ...read, model: "reported", cost: 5 });
+  history.record(session, { seq: 3, at }, { ...read, model: "dearer-cache" });
+  history.record(session, { seq: 4, at }, { ...read, model: "unpriced" });
+  const cheap = { ...rate, input: 3, cacheRead: 0.3 };
+  const report = await usageReport(history, { ...params, since: at, until: at + 1 }, [
+    cheap,
+    { ...cheap, model: "reported" },
+    { ...rate, model: "dearer-cache" },
+  ]);
+  expect(report.totals.cacheSavingsMicros).toBe(10_800_000);
+  expect(
+    Object.fromEntries(
+      report.rows.map((row) => ["model" in row && row.model, row.cacheSavingsMicros]),
+    ),
+  ).toEqual({ m: 5_400_000, reported: 5_400_000, "dearer-cache": 0, unpriced: 0 });
+  expect(usageReportResultSchema.safeParse(report).success).toBe(true);
+  history.stop();
+  db.close();
+});

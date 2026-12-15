@@ -154,6 +154,22 @@
   background: var(--bg-surface);
   font-weight: 550;
 }
+.usage-totals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+.usage-totals > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.usage-totals strong {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
 .usage-graph {
   margin: 22px 6px 26px 62px;
   height: clamp(170px, 23cqw, 275px);
@@ -202,6 +218,9 @@
 @container (max-width:760px) {
   .usage-lower {
     grid-template-columns: 1fr;
+  }
+  .usage-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .usage-body article,
   .usage-plan {
