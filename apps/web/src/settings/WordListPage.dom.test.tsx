@@ -367,18 +367,18 @@ test("a stale route cannot select a project on its replacement", async () => {
   expect(read).toHaveBeenCalledWith("p");
 });
 
-test("the current machine filter supplies the default Personal list and limits project options", async () => {
+test("the connection Settings apply to supplies the default Personal list and limits project options", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await machinesConnected(workspace.source, 2);
   const remote = "000000000001";
-  act(() => workspace.store.desktop.choose(remote));
-  await waitFor(() => expect(workspace.source.getState()?.filter).toBe(remote));
   const projects = workspace.source.getState()!.projects;
   const names = projects.filter((p) => p.machine === remote).map((p) => p.name);
   expect(projects.length).toBeGreaterThan(names.length);
   const read = vi.spyOn(workspace.tools.get(remote)!.dictation, "wordList");
   act(() => openSettings("word-list"));
+  await user.click(await screen.findByRole("combobox", { name: "Applies to" }));
+  await user.click(await screen.findByRole("option", { name: "build-linux" }));
   expect(await screen.findByText(/every dictation on build-linux/)).toBeTruthy();
   expect(read).toHaveBeenCalledExactlyOnceWith(null);
   await user.click(select());
