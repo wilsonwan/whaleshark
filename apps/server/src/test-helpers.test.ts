@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes, encodeMessage, preamble, protocolMajor } from "@whaleshark/protocol";
 import { maxItemBytes as limitMaxItemBytes } from "@whaleshark/protocol/timeline-limits";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -33,6 +33,8 @@ import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
 import {
+  connectProtocolClient,
+  concatBytes,
   isolatedEnvironment,
   isStopping,
   killStartedServers,
@@ -880,3 +882,45 @@ test("a ping records the combined payload before later writes", () => {
   expect(replyProgress(home)).toBe(81920);
   expect(payloadBytes(home)).toBe(98304);
 });
+
+test.each(["exit", "signal"])(
+  "a connection lost to server %s includes the last stderr",
+  async (how) => {
+    const dir = tempFolder("ws-crash-");
+    const path = join(dir, "server.sock");
+    const hello = concatBytes(
+      preamble,
+      encodeMessage({
+        type: "hello",
+        protocol: protocolMajor,
+        features: [],
+        app: { name: "test", version: "1.0.0" },
+      }),
+    );
+    const server = startProcess([
+      "-e",
+      `
+    require("node:net").createServer(socket=>{
+      socket.once("data",()=>{
+        socket.write(Buffer.from(${JSON.stringify(hello.toString("base64"))},"base64"));
+        socket.once("data",()=>{
+          require("node:fs").writeSync(2,"last diagnostic\\n");
+          ${how === "exit" ? "process.exit(23)" : "process.kill(process.pid,'SIGKILL')"}
+        });
+      });
+    }).listen(${JSON.stringify(path)},()=>console.error("ready"));
+  `,
+      "--",
+      "run",
+      "--data-dir",
+      dir,
+    ]);
+    await server.waitForLog(/ready/);
+    const client = await connectProtocolClient(path);
+    await expect(client.client.call("ping")).rejects.toThrow(
+      how === "exit"
+        ? /exit code 23[\s\S]*last diagnostic/
+        : /signal SIGKILL[\s\S]*last diagnostic/,
+    );
+  },
+);

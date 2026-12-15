@@ -11,8 +11,9 @@ import {
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CallError,
@@ -21,13 +22,16 @@ import {
   MessageReader,
   preamble,
   protocolMajor,
+  type CallOptions,
+  type MethodName,
+  type Params,
   type ClientOptions,
   type Hello,
   type KnownEvent,
   type Message,
 } from "@whaleshark/protocol";
 import { killProcessGroup } from "./agent-process.ts";
-import { serverArgs } from "./paths.ts";
+import { serverArgs, socketPathFor } from "./paths.ts";
 
 const refusingProgram = `#!/bin/sh
 echo "$(basename "$0") is a test fake and does not reach the service manager" >&2
@@ -130,6 +134,7 @@ export interface ServerProcess {
   waitForLog(pattern: RegExp, timeoutMs?: number): Promise<void>;
 }
 
+const servers = new Map<string, ServerProcess>();
 const started = new Set<ChildProcess>();
 const stopping = new Map<ChildProcess, Promise<void>>();
 const shutdownGraceMs = 4000;
@@ -200,7 +205,7 @@ export function startProcess(
       for (const listener of listeners) listener();
     });
   });
-  return {
+  const server: ServerProcess = {
     child,
     stdout: () => stdout,
     stderr: () => stderr,
@@ -228,6 +233,16 @@ export function startProcess(
       });
     },
   };
+  const index = nodeArgs.indexOf("--data-dir");
+  const dataDir = index < 0 ? undefined : nodeArgs[index + 1];
+  if (dataDir && nodeArgs.includes("run")) {
+    const path = socketPathFor(resolve(options.cwd ?? process.cwd(), dataDir));
+    servers.set(path, server);
+    void exited.then(() => {
+      if (servers.get(path) === server) servers.delete(path);
+    });
+  }
+  return server;
 }
 
 /** Starts `run` on a data folder and waits until it listens. */
@@ -456,12 +471,38 @@ export interface ProtocolClient {
   close(): void;
 }
 
+async function describeClosure(server: ServerProcess | undefined, error: unknown): Promise<never> {
+  if (!server || !(error instanceof Error)) throw error;
+  if (
+    error instanceof CallError &&
+    (error.failure.kind !== "ended" || error.failure.end.kind !== "closed")
+  )
+    throw error;
+  await nextTurn();
+  const { child } = server;
+  let status = "still running";
+  if (
+    child.exitCode !== null ||
+    child.signalCode !== null ||
+    child.stderr?.readableEnded ||
+    server.stderr().includes("FATAL ERROR:")
+  ) {
+    const { code, signal } = await server.exited;
+    status = signal ? "signal " + signal : "exit code " + code;
+  }
+  if (!error.message.includes("\nServer process "))
+    error.message +=
+      "\nServer process " + child.pid + " (" + status + ")\n" + server.stderr().slice(-4096);
+  throw error;
+}
+
 /** Connects the package's client connection to a socket and waits for the server's hello. */
 export async function connectProtocolClient(
   path: string,
   browserRead?: ClientOptions["browserRead"],
   browserAct?: ClientOptions["browserAct"],
 ): Promise<ProtocolClient> {
+  const server = servers.get(path);
   const socket = await connectClient(path);
   socket.on("error", () => {});
   const events: KnownEvent[] = [];
@@ -487,13 +528,18 @@ export async function connectProtocolClient(
   socket.once("close", () => client.streamClosed());
   socket.on("drain", () => client.drained());
   client.open();
-  await client.ready;
+  await client.ready.catch((error: unknown) => describeClosure(server, error));
+  if (server) {
+    const call = client.call.bind(client);
+    client.call = <M extends MethodName>(method: M, params?: Params<M>, options?: CallOptions) =>
+      call(method, params, options).catch((error: unknown) => describeClosure(server, error));
+  }
   const waitForChange = <T>(
     check: () => T | undefined,
     timeoutMs = 5000,
     describe?: () => string,
   ): Promise<T> =>
-    new Promise((resolve, reject) => {
+    new Promise<T>((resolve, reject) => {
       const run = () => {
         const value = check();
         if (value !== undefined) finish(value);
@@ -512,6 +558,9 @@ export async function connectProtocolClient(
       );
       listeners.add(run);
       run();
+    }).catch((error: unknown) => {
+      if (client.end?.kind === "closed") return describeClosure(server, error);
+      throw error;
     });
   return {
     client,
