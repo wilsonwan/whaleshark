@@ -111,7 +111,13 @@ describe("output", () => {
     const joins = vi.spyOn(Array.prototype, "join");
     const slices = vi.spyOn(String.prototype, "slice");
     const segments = vi.spyOn(Intl.Segmenter.prototype, "segment");
-    const arrays = vi.spyOn(Array.prototype, "slice");
+    const arrays = [
+      vi.spyOn(Array.prototype, "slice"),
+      vi.spyOn(Array.prototype, "concat"),
+      vi.spyOn(Array.prototype, "filter"),
+      vi.spyOn(Array.prototype, "map"),
+    ];
+    const push = Array.prototype.push;
     const iterate = Array.prototype[Symbol.iterator];
     let result;
     try {
@@ -119,10 +125,17 @@ describe("output", () => {
         if (typeof this[0] === "string") work += this.length;
         return iterate.call(this);
       };
+      Array.prototype.push = function (...items) {
+        if (typeof items[0] === "string") work += items.length;
+        return push.apply(this, items);
+      };
       result = cleanOutput(input);
+      Array.prototype.push = push;
       Array.prototype[Symbol.iterator] = iterate;
-      for (const call of arrays.mock.results) {
-        if (call.type === "return") work += call.value.length;
+      for (const array of arrays) {
+        for (const call of array.mock.results) {
+          if (call.type === "return") work += call.value.length;
+        }
       }
       for (const call of [...joins.mock.results, ...slices.mock.results]) {
         if (call.type === "return") work += call.value.length;
@@ -130,7 +143,8 @@ describe("output", () => {
       for (const [value] of segments.mock.calls) work += value.length;
     } finally {
       Array.prototype[Symbol.iterator] = iterate;
-      arrays.mockRestore();
+      Array.prototype.push = push;
+      for (const array of arrays) array.mockRestore();
       segments.mockRestore();
       slices.mockRestore();
       joins.mockRestore();
