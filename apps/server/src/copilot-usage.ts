@@ -1,3 +1,4 @@
+import { planAccount } from "./usage/identity.ts";
 import { z } from "zod";
 import type { AcpCommand, AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
@@ -61,7 +62,11 @@ function reset(value: unknown) {
   return Number.isSafeInteger(time) && time >= 0 ? time : null;
 }
 
-export async function copilotQuery(run: AcpCommand, method: "account.getQuota" | "models.list") {
+export async function copilotQuery(
+  run: AcpCommand,
+  method: "account.getQuota" | "models.list",
+  identity?: (login: string) => void,
+) {
   const raw = await run(["--headless", "--stdio"], {
     start: { method: "connect", params: { supportedTaskKinds: ["agent", "client", "shell"] } },
     query: { method, params: {} },
@@ -77,6 +82,8 @@ export async function copilotQuery(run: AcpCommand, method: "account.getQuota" |
         typeof result.version !== "string"
       )
         return false;
+      if (isObject(result.authInfo) && typeof result.authInfo.login === "string")
+        identity?.(result.authInfo.login);
       const version = parseVersion(result.version);
       return (
         !!version &&
@@ -90,7 +97,12 @@ export async function copilotQuery(run: AcpCommand, method: "account.getQuota" |
 }
 
 export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) => {
-  const quotas = (await copilotQuery(run, "account.getQuota"))?.quotaSnapshots;
+  let login: string | undefined;
+  const quotas = (
+    await copilotQuery(run, "account.getQuota", (name) => {
+      login = name;
+    })
+  )?.quotaSnapshots;
   const windows = [];
   if (isObject(quotas))
     for (const [id, label] of Object.entries(names)) {
@@ -105,5 +117,5 @@ export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) =>
         resetsAt: isObject(value) ? reset(value.resetDate) : null,
       });
     }
-  return { plan: null, banked: null, windows };
+  return { ...planAccount(login), plan: null, banked: null, windows };
 };

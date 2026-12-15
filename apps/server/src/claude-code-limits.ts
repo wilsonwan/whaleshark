@@ -1,3 +1,4 @@
+import { planAccount } from "./usage/identity.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
@@ -28,11 +29,12 @@ const iso = z.iso.datetime({ offset: true });
 export async function readClaudeLimits(
   options: ListingOptions,
 ): Promise<Limits & { observed: number }> {
-  const { reply, observed } = await isolatedQuery(options, "limits", async (listing) => ({
+  const { reply, observed, account } = await isolatedQuery(options, "limits", async (listing) => ({
     reply: await listing.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
       skipBehaviors: true,
     }),
     observed: nextLimitObservation(),
+    account: await listing.accountInfo().catch(() => undefined),
   })).catch(() => {
     throw new Error("Claude Code could not read the plan limits");
   });
@@ -82,6 +84,7 @@ export async function readClaudeLimits(
     }
   return {
     observed,
+    ...planAccount(account?.email, undefined, account?.organization),
     plan: typeof reply.subscription_type === "string" ? reply.subscription_type : null,
     windows: result,
     banked: null,

@@ -118,7 +118,7 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
     expect(call.params).toEqual(
       spend
         ? { idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/u) }
-        : { excludeResetCreditDetails: true },
+        : { excludeResetCreditDetails: false },
     );
   }
   cleaned();

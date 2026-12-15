@@ -42,6 +42,7 @@ function checked(value: Limits): Limits {
   if (dropped) log(`Dropped ${dropped} invalid or excess ACP plan windows`);
   if (!windows.size) throw new Error(failed);
   return {
+    ...(value.account && { account: value.account }),
     plan: value.plan ? display(value.plan) : null,
     banked: null,
     windows: [...windows.values()],

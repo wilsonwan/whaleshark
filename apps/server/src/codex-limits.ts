@@ -1,3 +1,4 @@
+import { planAccount } from "./usage/identity.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { maxLimitText, maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, CheckOptions } from "./adapter.ts";
@@ -81,7 +82,20 @@ export function codexLimits(reply: unknown): Limits {
   const available = isFields(reply.rateLimitResetCredits)
     ? reply.rateLimitResetCredits.availableCount
     : null;
+  const details = isFields(reply.rateLimitResetCredits)
+    ? reply.rateLimitResetCredits.credits
+    : null;
+  const credits = Array.isArray(details)
+    ? details
+        .filter((c: unknown) => isFields(c) && c.status === "available")
+        .map((c: Fields) => ({
+          kind: "full" as const,
+          count: 1,
+          expiresAt: count(c.expiresAt) && count(c.expiresAt * 1000) ? c.expiresAt * 1000 : null,
+        }))
+    : [];
   return {
+    ...(credits.length && credits.length === available ? { credits } : {}),
     plan,
     windows: [...windows.values()],
     banked: count(available) && available <= 1000 ? available : null,
@@ -97,17 +111,26 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
       const reply = await rpc.request(method, params, requestTimeoutMs, () => {
         observed = nextLimitObservation();
       });
-      return { reply, observed };
+      const info =
+        method === "account/rateLimits/read"
+          ? await rpc.request("account/read", { refreshToken: false }, 2500).catch(() => null)
+          : null;
+      const profile = isFields(info) && isFields(info.account) ? info.account : null;
+      return {
+        reply,
+        observed,
+        ...planAccount(profile?.email, isFields(reply) ? reply.accountId : undefined),
+      };
     });
   }
   return {
     async readLimits(check: CheckOptions) {
-      const { reply, observed } = await request(check, "account/rateLimits/read", {
-        excludeResetCreditDetails: true,
+      const { reply, observed, account } = await request(check, "account/rateLimits/read", {
+        excludeResetCreditDetails: false,
       }).catch(() => {
         throw new Error("Codex could not read the plan limits");
       });
-      return { ...codexLimits(reply), observed };
+      return { ...codexLimits(reply), observed, ...(account && { account }) };
     },
     async spendReset(check: CheckOptions) {
       const { reply } = await request(check, "account/rateLimitResetCredit/consume", {

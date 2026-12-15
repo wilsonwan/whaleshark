@@ -58,7 +58,11 @@ export function normaliseLimits(
     else windows.set(parsed.data.id, parsed.data);
   }
   if (dropped) log(`Dropped ${dropped} invalid plan windows`);
+  const account = limitsSchema.shape.account.safeParse(value.account).data;
+  const credits = limitsSchema.shape.credits.safeParse(value.credits).data;
   return {
+    ...(account && { account }),
+    ...(credits && { credits }),
     plan:
       typeof value.plan === "string" && value.plan
         ? display(scrub(value.plan), maxLimitText)
@@ -144,6 +148,7 @@ export class PlanLimits {
     }
     if (!changed && incoming.plan === null && incoming.banked === null) return;
     this.#accept(reading, {
+      ...old,
       plan: incoming.plan ?? old?.plan ?? null,
       banked: incoming.banked ?? old?.banked ?? null,
       windows: [...windows.values()],

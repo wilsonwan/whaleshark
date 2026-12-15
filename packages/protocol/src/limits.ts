@@ -27,6 +27,19 @@ export const limitWindowSchema = z.object({
 export type LimitWindow = z.output<typeof limitWindowSchema>;
 
 export const limitsSchema = z.object({
+  account: z
+    .object({ key: z.string().regex(/^[a-f0-9]{64}$/u), label: boundedText(254).optional() })
+    .optional(),
+  credits: z
+    .array(
+      z.object({
+        kind: z.enum(["full", "session", "weekly"]),
+        expiresAt: safeCount().nullable(),
+        count: safeCount().min(1).max(1000),
+      }),
+    )
+    .max(64)
+    .optional(),
   plan: boundedText(maxLimitText).nullable(),
   windows: z.array(limitWindowSchema).max(maxLimitWindows),
   banked: safeCount().max(1000).nullable(),
