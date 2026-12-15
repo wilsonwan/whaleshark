@@ -1,15 +1,8 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import {
-  fakeDesktopWindow,
-  newSessionView,
-  renderApp,
-  setWindowSize,
-  stubSystemScheme,
-} from "../test/app";
-import { getAppearance, setAppearance, storageKey } from "../theme/appearance";
+import { fakeDesktopWindow, newSessionView, renderApp, setWindowSize } from "../test/app";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -106,7 +99,7 @@ describe("sidebar", () => {
       const toggle = button("Sidebar", container);
       expect(menu.nextElementSibling).toBe(toggle);
       await user.click(menu);
-      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
         "File",
         "Edit",
         "View",
@@ -303,40 +296,6 @@ describe("window controls", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(document.querySelectorAll("[data-drag-region]")).toHaveLength(0);
-  });
-});
-
-describe("light and dark toggle", () => {
-  test.each([
-    ["light", false, "Switch to dark mode", "dark"],
-    ["dark", false, "Switch to light mode", "light"],
-    ["system", false, "Switch to dark mode", "dark"],
-    ["system", true, "Switch to light mode", "light"],
-  ] as const)(
-    "in %s mode on a dark system (%s) it says %j and sets %s mode",
-    async (mode, systemDark, label, next) => {
-      stubSystemScheme(systemDark);
-      localStorage.setItem(storageKey, JSON.stringify({ mode }));
-      const { user } = renderApp();
-      await user.click(button(label));
-      expect(getAppearance().mode).toBe(next);
-      expect(document.documentElement.dataset.mode).toBe(next);
-    },
-  );
-
-  test("its label follows a change of the system scheme at once", () => {
-    const setSystemDark = stubSystemScheme(false);
-    renderApp();
-    expect(button("Switch to dark mode")).toBeTruthy();
-    act(() => setSystemDark(true));
-    expect(button("Switch to light mode")).toBeTruthy();
-  });
-
-  test("its label follows a mode set elsewhere", async () => {
-    stubSystemScheme(false);
-    renderApp();
-    act(() => setAppearance({ mode: "dark" }));
-    await waitFor(() => expect(button("Switch to light mode")).toBeTruthy());
   });
 });
 

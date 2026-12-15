@@ -84,7 +84,9 @@ test("recorded limits, the server notice, automatic messages and another session
   const label = "Sent by Whaleshark after the limit reset";
   const automatic = screen.getByRole("article", { name: label });
   expect(automatic.textContent).toContain(label);
-  expect(screen.getByRole("article", { name: "You" }).textContent).toBe("My message");
+  expect(
+    screen.getByRole("article", { name: "You" }).querySelector("[data-quote-body]")!.textContent,
+  ).toBe("My message");
   expect(screen.getByRole("article", { name: /Message from Session parent/ })).toBeTruthy();
   const note = screen.getByRole("note", { name: "Session notice" });
   expect(note.textContent).toBe("Continuing after the reset.");

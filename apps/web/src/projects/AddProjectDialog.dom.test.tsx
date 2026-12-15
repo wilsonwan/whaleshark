@@ -141,7 +141,7 @@ describe("opening", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add project" })).toBeNull());
   });
 
-  test("the Projects page's button sits below No projects when there are none", async () => {
+  test("the Projects page's button sits above No projects when there are none", async () => {
     const { user } = renderApp({
       source: createMockSource({ projects: [], sessions: [], folders: testTree() }),
     });
@@ -151,7 +151,7 @@ describe("opening", () => {
     const projects = await screen.findByRole("dialog", { name: "Projects" });
     const none = within(projects).getByText("No projects");
     const button = within(projects).getByRole("button", { name: "Add project…" });
-    expect(none.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(none.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     await user.click(button);
     await screen.findByRole("dialog", { name: "Add project" });
   });

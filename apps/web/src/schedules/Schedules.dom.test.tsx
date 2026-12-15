@@ -1,7 +1,7 @@
 import { agentWith } from "../test/agents";
 import { createWorkspace } from "../machines/workspace";
 import { createMachinesStore } from "../machines/store";
-import { mergedSource } from "../sessions/merged-source";
+import { mergedSource, ready } from "../sessions/merged-source";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { commandById, runCommand } from "../commands/registry";
@@ -408,7 +408,11 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await waitFor(() =>
+    expect(workspace.source.getState()?.machines.filter((m) => ready(m.connection))).toHaveLength(
+      2,
+    ),
+  );
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Unsent draft" },
   });

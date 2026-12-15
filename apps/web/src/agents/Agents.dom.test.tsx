@@ -6,6 +6,7 @@ import { SourceProvider, noCapabilities, type Agent } from "../sessions/data";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
+import { agentButton, closePicker, openPicker, pickerName } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { listAgents } from "../new-session/agents";
 import { getHistory } from "../history/history";
@@ -115,13 +116,10 @@ test.each([true, false])(
     const { user } = renderApp({ source });
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     await user.type(field, "Keep this");
-    const picker = screen.getByRole("combobox", { name: "Agent" });
-    expect(picker.textContent).toContain(ready ? "Chosen" : "No agent can run");
-    await user.click(picker);
-    expect(
-      (await screen.findByRole("option", { name: /Future/ })).getAttribute("aria-disabled"),
-    ).toBe("true");
-    await user.keyboard("{Escape}");
+    expect(pickerName()).toContain(ready ? "Chosen" : "No agent available");
+    await openPicker(user);
+    expect(agentButton("Future").disabled).toBe(true);
+    await closePicker(user);
     await user.click(button("Sign in to Future"));
     expect(screen.queryByRole("link")).toBeNull();
     await user.click(button("Start"));
@@ -133,11 +131,9 @@ test.each([true, false])(
     await user.type(line, "abc{Enter}");
     expect(await screen.findByText("Future: Ready")).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(picker.textContent).toContain(ready ? "Chosen" : "Future"));
-    await user.click(picker);
-    expect(
-      (await screen.findByRole("option", { name: "Future" })).getAttribute("aria-disabled"),
-    ).not.toBe("true");
+    await waitFor(() => expect(pickerName()).toContain(ready ? "Chosen" : "Future"));
+    await openPicker(user);
+    expect(agentButton("Future").disabled).toBe(false);
     expect(field.value).toBe("Keep this");
   },
 );
