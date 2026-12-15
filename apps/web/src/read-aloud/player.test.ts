@@ -51,7 +51,7 @@ function fakeSource(options: { fail?: string } = {}) {
     next: vi.fn((params: Params<"readAloud.next">): Promise<Outcome<Result<"readAloud.next">>> => {
       asked.push(params);
       if (options.fail) return Promise.resolve(failed(options.fail, "failed"));
-      const piece = asked.length - 1;
+      const piece = asked.filter((earlier) => earlier.reading === params.reading).length - 1;
       return Promise.resolve(ok({ piece, audio: "AAABAA==", last: false }));
     }),
     stop: (reading) => stopped.push(reading),
@@ -103,6 +103,39 @@ test("pieces play in order, a few made ahead, and the block heard is marked", as
   expect(asked).toHaveLength(units.length);
   expect(player.state()).toMatchObject({ status: "idle", target: null, failure: null });
   expect(output.close).toHaveBeenCalled();
+});
+
+test("after a long pause, a reading the server ended goes on from the next sentence", async () => {
+  const { source, asked, start } = fakeSource();
+  let expired = false;
+  const next = source.next.bind(source);
+  source.next = (params) =>
+    expired && params.reading === "r1"
+      ? Promise.resolve(failed("The reading has ended", "not_found"))
+      : next(params);
+  start.mockImplementationOnce(({ text }) => {
+    const pieces = text.split("\n").map((line, index, lines) => {
+      const at = lines.slice(0, index).join("\n").length + (index ? 1 : 0);
+      return { start: at, end: at + line.length };
+    });
+    return Promise.resolve(ok({ reading: "r1", pieces }));
+  });
+  start.mockImplementation(({ text }) =>
+    Promise.resolve(ok({ reading: "r2", pieces: [{ start: 0, end: text.length }] })),
+  );
+  const { player, output } = setup(source);
+  player.play({ target, units, from: "local", voice: null, speed: 1 });
+  await flush();
+  output.queued[0]!.onStart();
+  player.pause();
+  expired = true;
+  player.resume();
+  output.queued[0]!.onEnd();
+  await flush();
+  expect(start).toHaveBeenLastCalledWith({ text: "Four.\nFive.", voice: "first", speed: 1 });
+  expect(asked.at(-1)).toEqual({ reading: "r2" });
+  output.queued.at(-1)!.onStart();
+  expect(player.state()).toMatchObject({ status: "playing", unit: 3, failure: null });
 });
 
 test("pause, resume and stop reach the output and end the reading", async () => {
