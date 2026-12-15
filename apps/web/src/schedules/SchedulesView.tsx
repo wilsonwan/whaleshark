@@ -5,15 +5,17 @@ import { showView } from "../history/history";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import { useConnection, useSource } from "../sessions/data";
+import { useMinuteClock } from "../sessions/SessionLists";
 import { states } from "../sessions/SessionRow";
+import { agoText, aheadText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Actions, type Action } from "./Actions";
-import type { Time } from "./form";
 import { Target, useDetail } from "./Links";
 import { Runs, when, outcomes } from "./Runs";
+import { repeatText } from "./timing";
 import { ScheduleError, updateAdvice, type Row, type Schedules } from "./source";
 
 const outcomeStates = {
@@ -30,35 +32,28 @@ const outcomeStates = {
 const [NeedsYouIcon, needsYou, needsYouColor] = states["needs-you"];
 const approvalNeeded = needsYou + ": script approval";
 
-function LastRun({ outcome, at }: NonNullable<Row["data"]["lastRun"]>) {
+function When({ at, children }: { at: number; children: string }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={when(at)}>
+      {children}
+    </time>
+  );
+}
+
+function LastRun({ outcome, at, now }: NonNullable<Row["data"]["lastRun"]> & { now: number }) {
   const state = outcomeStates[outcome];
   const [Icon, , color] = states[state];
   return (
     <>
       <Icon aria-hidden data-icon={state} className={"size-3.5 shrink-0 " + color} />
       <span>
-        <span className={"font-medium " + color}>{outcomes[outcome]}</span> · Last run {when(at)}
+        <span className={"font-medium " + color}>{outcomes[outcome]}</span> · Last run{" "}
+        <When at={at}>{agoText(at, now)}</When>
       </span>
     </>
   );
 }
 
-function timing(time: Time) {
-  switch (time.kind) {
-    case "every":
-      return "Every " + time.minutes + " minutes";
-    case "once":
-      return "Once, " + when(time.at);
-    case "daily":
-      return (
-        (time.days.length === 7 ? "Every day" : time.days.join(", ")) +
-        " at " +
-        time.times.join(", ") +
-        ", " +
-        time.zone
-      );
-  }
-}
 function ScheduleRow({
   store,
   row,
@@ -83,6 +78,7 @@ function ScheduleRow({
   const menu = useRef<HTMLButtonElement>(null);
   const { value, error, retry } = useDetail(store, row);
   const { enabled, nextDueAt, lastRun } = row.data;
+  const now = useMinuteClock();
   if (!value)
     return error ? (
       <p role="alert" className="px-2.5 py-2">
@@ -92,6 +88,7 @@ function ScheduleRow({
       <Clock aria-label="Loading automation" className="mx-2.5 my-2 size-3.5 text-muted" />
     );
   const { name } = value;
+  const { time } = value.trigger;
   const edit = () => open({ kind: "edit", row, name });
   const review = () => open({ kind: "review", row, name });
   const remove = () => open({ kind: "delete", row, name });
@@ -173,9 +170,20 @@ function ScheduleRow({
         </Menu>
       </div>
       <p className="text-meta text-muted">
-        <span>{timing(value.trigger.time)}</span>
-        {nextDueAt !== null && value.trigger.time.kind !== "once" && (
-          <span> · Next {when(nextDueAt)}</span>
+        {time.kind === "once" ? (
+          <>
+            Once, <When at={time.at}>{aheadText(time.at, now)}</When>
+          </>
+        ) : (
+          <>
+            <span>{repeatText(time)}</span>
+            {nextDueAt !== null && (
+              <>
+                {" · Next "}
+                <When at={nextDueAt}>{aheadText(nextDueAt, now)}</When>
+              </>
+            )}
+          </>
         )}
       </p>
       {value.disabledReason && (
@@ -185,7 +193,7 @@ function ScheduleRow({
       )}
       <details className="group/details text-meta text-muted">
         <summary className="flex w-fit cursor-pointer items-center gap-1">
-          {lastRun ? <LastRun {...lastRun} /> : "Details"}
+          {lastRun ? <LastRun {...lastRun} now={now} /> : "Details"}
           <ChevronRight aria-hidden className="size-3 shrink-0 group-open/details:rotate-90" />
         </summary>
         <Target {...value} />

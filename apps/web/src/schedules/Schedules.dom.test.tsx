@@ -19,7 +19,8 @@ import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush } from "../test/server";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
-import { outcomes } from "./Runs";
+import { aheadText } from "../sessions/time";
+import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -127,7 +128,7 @@ test("review keeps exact characters and sends only the displayed hash once, then
 });
 test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and explains server failures", async () => {
   const { user, fake, reply, requests } = await start();
-  expect(screen.getByText("Every day at 07:00, Europe/London")).toBeTruthy();
+  expect(screen.getByText(/^Every day at 07:00/)).toBeTruthy();
   expect(screen.getByText("Timed out")).toBeTruthy();
   button(sample.name).focus();
   await user.keyboard("{Enter}");
@@ -802,12 +803,7 @@ test("a row reads name, time, last result and what needs the person, in the side
   const last = screen.getByText("Failed");
   expect(last.className).toContain("text-error");
   expect(icon(last.closest("summary")!, "error")).toBeTruthy();
-  const order = [
-    button(sample.name),
-    screen.getByText("Every day at 07:00, Europe/London"),
-    last,
-    review,
-  ];
+  const order = [button(sample.name), screen.getByText(/^Every day at 07:00/), last, review];
   for (const [n, element] of order.slice(1).entries())
     expect(
       order[n]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -838,4 +834,21 @@ test("the editor names the choice of time for a screen reader", async () => {
   const { user } = await start();
   await user.click(button("New automation"));
   expect(screen.getByLabelText("When it runs")).toBeTruthy();
+});
+test("rows say near dates in words and keep the full date and time on hover", async () => {
+  const now = Date.now();
+  const row = summary(1);
+  row.data.lastRun = { outcome: "sent", at: now - 2 * 3_600_000 };
+  row.data.nextDueAt = now + 40 * 86_400_000;
+  const { source, fake } = await setup([row]);
+  renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("schedules.get", result({ schedule: sample }));
+    await flush();
+  });
+  expect(screen.getByText("2h ago").title).toBe(when(now - 2 * 3_600_000));
+  expect(screen.getByTitle(when(row.data.nextDueAt)).textContent).toBe(
+    aheadText(row.data.nextDueAt, now),
+  );
 });
