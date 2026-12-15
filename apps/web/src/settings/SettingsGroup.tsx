@@ -2,21 +2,39 @@ import { useId, type ReactNode } from "react";
 
 export function SettingsGroup({
   title,
+  caption,
   actions,
   children,
 }: {
   title: string;
+  /** Follows the title on its line, and describes the section. */
+  caption?: ReactNode;
   /** Controls at the end of the header line. */
   actions?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
+  const captionId = useId();
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
+    <section
+      aria-labelledby={id}
+      aria-describedby={caption ? captionId : undefined}
+      className="flex flex-col gap-2"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <h3 id={id} className="text-small font-medium text-muted">
-          {title}
-        </h3>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-muted">
+          <h3 id={id} className="font-medium">
+            {title}
+          </h3>
+          {caption ? (
+            <>
+              <span aria-hidden>·</span>
+              <p id={captionId} className="min-w-0 wrap-anywhere">
+                {caption}
+              </p>
+            </>
+          ) : null}
+        </div>
         {actions ? <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div> : null}
       </div>
       <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>

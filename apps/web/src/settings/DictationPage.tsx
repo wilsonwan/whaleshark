@@ -25,7 +25,7 @@ import {
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
-import { useMachineInSentence } from "../machines/sentence";
+import { useMachineInSentence } from "../machines/useMachineInSentence";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -37,7 +37,7 @@ import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { Transcription } from "./Transcription";
-import { AppCaption, MachineCaption } from "./MachineCaption";
+import { appScope, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -129,8 +129,7 @@ function DictationControls({
       <div aria-live="polite" className="sr-only">
         <p key={news.count}>{news.text}</p>
       </div>
-      <SettingsGroup title="Engine">
-        <MachineCaption inset />
+      <SettingsGroup title="Engine" caption={<MachineScope />}>
         <SettingsRow
           name="Compute device"
           control={(id) => (
@@ -178,8 +177,7 @@ function DictationControls({
       </SettingsGroup>
       <ShortcutGroup />
       {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}
-      <SettingsGroup title="Models">
-        <MachineCaption inset />
+      <SettingsGroup title="Models" caption={<MachineScope />}>
         <RadioGroup
           aria-label="Model"
           value={state.model}
@@ -342,8 +340,7 @@ function MicrophoneRow() {
 function ShortcutGroup() {
   const [mode, setMode] = useShortcutMode();
   return (
-    <SettingsGroup title="Input">
-      <AppCaption />
+    <SettingsGroup title="Input" caption={appScope}>
       <MicrophoneRow />
       <SettingsRow
         name="Shortcut mode"
@@ -457,10 +454,12 @@ function ModelRow({
           >
             <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
           </Radio.Root>
-          <span id={nameId} className="font-medium">
-            {model.name}
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            <span id={nameId} className="font-medium">
+              {model.name}
+            </span>
+            {isDefault ? <Badge>Default</Badge> : null}
           </span>
-          {isDefault ? <Badge className="shrink-0">Default</Badge> : null}
         </span>
       </td>
       <td className="px-3.5 py-2 whitespace-nowrap">{formatSize(model.bytes)}</td>

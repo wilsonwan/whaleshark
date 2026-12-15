@@ -14,7 +14,7 @@ import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
-import { MachineCaption } from "./MachineCaption";
+import { MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -79,8 +79,7 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
 
 function Access() {
   return (
-    <SettingsGroup title="Access">
-      <MachineCaption inset />
+    <SettingsGroup title="Access" caption={<MachineScope />}>
       <ForwardSetting />
     </SettingsGroup>
   );
@@ -126,6 +125,16 @@ function MachineRow({
           {row.name}
         </span>
         {entry ? (
+          <>
+            <Button className="row-action" onClick={onEdit}>
+              Edit…
+            </Button>
+            <Button className="row-action" onClick={onRemove}>
+              Remove…
+            </Button>
+          </>
+        ) : null}
+        {entry ? (
           row.active ? (
             <Button onClick={onDisconnect}>Disconnect</Button>
           ) : (
@@ -140,16 +149,6 @@ function MachineRow({
           ) : (
             <Button onClick={onTryAgain}>Try again</Button>
           )
-        ) : null}
-        {entry ? (
-          <>
-            <Button className="row-action" onClick={onEdit}>
-              Edit…
-            </Button>
-            <Button className="row-action" onClick={onRemove}>
-              Remove…
-            </Button>
-          </>
         ) : null}
       </div>
       <details className="text-small text-muted">

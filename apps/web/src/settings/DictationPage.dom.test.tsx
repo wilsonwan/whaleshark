@@ -483,12 +483,14 @@ describe("the heading", () => {
 
   test("the sections say whether the machine or the app keeps them", async () => {
     const { page } = await openPage();
-    const section = (name: string) => within(page).getByRole("region", { name });
-    for (const name of ["Engine", "Models"])
-      expect(within(section(name)).getByText("Applies to this computer.")).toBeTruthy();
-    expect(
-      within(section("Input")).getByText("Applies to this app, on every machine."),
-    ).toBeTruthy();
+    const caption = (name: string) =>
+      document.getElementById(
+        within(page).getByRole("region", { name }).getAttribute("aria-describedby")!,
+      )?.textContent;
+    for (const name of ["Engine", "Transcription", "Models"])
+      expect(caption(name)).toBe("Applies to this computer");
+    expect(caption("Input")).toBe("Applies to this app, on every machine");
+    expect(within(page).getByRole("heading", { name: "Engine" }).textContent).toBe("Engine");
   });
 
   test("a server without dictation shows the update line", async () => {

@@ -114,6 +114,20 @@ describe("a project's menu", () => {
   });
 });
 
+test("a project says that MCP preview is unavailable only when its file is opened", async () => {
+  const source = createMockSource({ projects: [project("a", "Alpha")], sessions: [] });
+  vi.spyOn(source, "getState").mockReturnValue({ ...source.getState()!, mcp: undefined });
+  const { user } = renderApp({ source });
+  const dialog = await openProjects(user);
+  const note = () => within(dialog).queryByText("MCP preview unavailable on this machine.");
+  expect(note()).toBeNull();
+  for (const shown of [true, false]) {
+    await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: /^MCP file/ }));
+    expect(!!note()).toBe(shown);
+  }
+});
+
 describe("the machine on a project row", () => {
   test("shows only with several machines", async () => {
     const one = renderApp({
@@ -124,7 +138,8 @@ describe("the machine on a project row", () => {
     one.unmount();
     const several = renderApp({ workspace: createWorkspace({}) });
     const dialog = await openProjects(several.user);
-    expect(within(dialog).getAllByText(/On this computer, Connected/).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/On this computer$/).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText(/, Connected/)).toBeNull();
     expect(
       within(dialog).getByRole("button", { name: "Add project on this computer" }),
     ).toBeTruthy();
@@ -141,11 +156,17 @@ describe("renaming a project", () => {
     return { source, rename };
   }
 
+  async function chooseRename(user: ReturnType<typeof renderApp>["user"], row: HTMLElement) {
+    await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+
   async function startRename(source: MockSource, name: string) {
     const result = renderApp({ source });
     const dialog = await openProjects(result.user);
     const row = within(dialog).getByText(name).closest<HTMLElement>("[data-project-id]")!;
-    await result.user.click(within(row).getByRole("button", { name: "Rename" }));
+    await chooseRename(result.user, row);
     const field = within(row).getByRole<HTMLInputElement>("textbox", { name: "Project name" });
     return { ...result, dialog, row, field };
   }
@@ -161,19 +182,6 @@ describe("renaming a project", () => {
     expect(await within(dialog).findByText("Gamma")).toBeTruthy();
     expect(within(dialog).queryByRole("textbox", { name: "Project name" })).toBeNull();
     expect(source.getState()!.projects.find((entry) => entry.id === "a")?.name).toBe("Gamma");
-  });
-
-  test("the row's menu starts a rename and leaves focus in the field", async () => {
-    const { source, rename } = setUp();
-    const { user } = renderApp({ source });
-    const dialog = await openProjects(user);
-    await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    const field = within(dialog).getByRole("textbox", { name: "Project name" });
-    expect(document.activeElement).toBe(field);
-    await user.keyboard("Gamma{Enter}");
-    expect(rename).toHaveBeenCalledWith("a", "Gamma");
   });
 
   test("moving focus away saves", async () => {
@@ -203,7 +211,7 @@ describe("renaming a project", () => {
     await first.user.clear(first.field);
     await first.user.keyboard("   {Enter}");
     expect(within(first.dialog).getByText("Alpha")).toBeTruthy();
-    await first.user.click(within(first.row).getByRole("button", { name: "Rename" }));
+    await chooseRename(first.user, first.row);
     const field = within(first.row).getByRole<HTMLInputElement>("textbox", {
       name: "Project name",
     });
@@ -230,17 +238,17 @@ describe("renaming a project", () => {
     expect(within(row).getByText("/code/a")).toBeTruthy();
   });
 
-  test("after Enter, Escape or an unchanged save, focus goes back to the row's Rename button", async () => {
+  test("after Enter, Escape or an unchanged save, focus goes back to the row's menu button", async () => {
     const { source } = setUp();
     const { user, row, field } = await startRename(source, "Alpha");
     await user.clear(field);
     await user.keyboard("Gamma{Enter}");
-    const button = () => within(row).getByRole("button", { name: "Rename" });
+    const button = () => within(row).getByRole("button", { name: /^Actions for / });
     await waitFor(() => expect(document.activeElement).toBe(button()));
-    await user.click(button());
+    await chooseRename(user, row);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(button()));
-    await user.click(button());
+    await chooseRename(user, row);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(document.activeElement).toBe(button()));
   });
@@ -309,12 +317,13 @@ describe("Project trust", () => {
     expect(within(rowOf(dialog, "Delta")).queryByRole("combobox")).toBeNull();
   });
 
-  test("says below the list what trust means", async () => {
+  test("says under the list, inside its section, what trust means", async () => {
     const { source } = setUp();
     const { user } = renderApp({ source });
     const dialog = await openProjects(user);
+    const group = within(dialog).getByRole("region", { name: "Projects" });
     expect(
-      within(dialog).getByText(
+      within(group).getByText(
         "A trusted project's own agent settings, hooks and MCP servers run when an agent starts there.",
       ),
     ).toBeTruthy();

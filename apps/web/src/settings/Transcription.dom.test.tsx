@@ -14,11 +14,15 @@ import { connectedState, fakeServer } from "../test/server";
 const local = "On this machine (local model)";
 const custom = "Custom (OpenAI-compatible)";
 const address = "https://example.test/v1";
-const radio = (name: string) => screen.getByRole("radio", { name });
+const where = () => screen.getByRole("combobox", { name: "Where speech is transcribed" });
+async function pick(user: ReturnType<typeof renderApp>["user"], name: string) {
+  await user.click(where());
+  await user.click(await screen.findByRole("option", { name }));
+}
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const input = (name: string) =>
   screen.getByLabelText<HTMLInputElement>(name, { selector: "input" });
-const checked = (name: string) => expect(radio(name).getAttribute("aria-checked")).toBe("true");
+const checked = (name: string) => expect(where().textContent).toBe(name);
 const dialog = (name: string) => screen.findByRole("dialog", { name });
 const edit = (name: string, value: string) => {
   const field = input(name);
@@ -54,7 +58,7 @@ test.each([
     const consent = vi.spyOn(source, "consent");
     const user = await open(source);
     const title = `Send dictation to ${name}?`;
-    await user.click(radio(name));
+    await pick(user, name);
     const popup = await dialog(title);
     expect(popup.textContent).toContain("recorded audio and the terms of your word list");
     expect(popup.textContent).toContain("Silence is removed first.");
@@ -68,8 +72,8 @@ test.each([
     checked(local);
     expect(consent).not.toHaveBeenCalled();
     expect(configure).not.toHaveBeenCalled();
-    await waitFor(() => expect(document.activeElement).toBe(radio(name)));
-    await user.click(radio(name));
+    await waitFor(() => expect(document.activeElement).toBe(where()));
+    await pick(user, name);
     await dialog(title);
     const gate = deferred<Outcome<void>>();
 
@@ -83,11 +87,11 @@ test.each([
     await act(async () => gate.resolve(done()));
     expect(configure).toHaveBeenCalledExactlyOnceWith({ provider });
     checked(name);
-    await waitFor(() => expect(document.activeElement).toBe(radio(name)));
+    await waitFor(() => expect(document.activeElement).toBe(where()));
     expect(screen.getByText("Allowed")).toBeTruthy();
-    await user.click(radio(local));
+    await pick(user, local);
     checked(local);
-    await user.click(radio(name));
+    await pick(user, name);
     checked(name);
     expect(consent).toHaveBeenCalledOnce();
     expect(configure.mock.calls).toEqual([[{ provider }], [{ provider: "local" }], [{ provider }]]);
@@ -104,14 +108,16 @@ test.each([
   },
 );
 
-test("keyboard selection and Escape return to the radio without granting consent", async () => {
+test("keyboard selection and Escape return to the select without granting consent", async () => {
   const source = mock();
   const user = await open(source);
-  act(() => radio(local).focus());
-  await user.keyboard("{ArrowDown}");
+  act(() => where().focus());
+  await user.keyboard("{Enter}");
+  await screen.findByRole("option", { name: "OpenAI" });
+  await user.keyboard("OpenAI{ArrowDown}{Enter}");
   await dialog("Send dictation to OpenAI?");
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(radio("OpenAI")));
+  await waitFor(() => expect(document.activeElement).toBe(where()));
   checked(local);
 });
 
@@ -120,7 +126,7 @@ test("the cloud group is absent on an older machine", async () => {
   source.update({ cloud: undefined });
   await open(source);
   expect(screen.queryByText("Transcription")).toBeNull();
-  expect(radio("Cohere Transcribe 2 Nano")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Cohere Transcribe 2 Nano" })).toBeTruthy();
 });
 
 test("the detector reports automatic download progress and failure", async () => {
@@ -179,8 +185,8 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   await user.click(button("Save"));
   expect(next.value).toBe("");
   expect(screen.getByText("Key set")).toBeTruthy();
-  await user.click(radio(local));
-  await user.click(radio("OpenAI"));
+  await pick(user, local);
+  await pick(user, "OpenAI");
   expect(screen.getByText("Key set")).toBeTruthy();
   await user.click(button("Remove key"));
   await dialog("Remove the OpenAI key from this computer?");
@@ -256,7 +262,7 @@ test("Custom waits for both successful replies and matching values before consen
   const configure = vi.spyOn(source, "configure");
   const consent = vi.spyOn(source, "consent");
   const user = await open(source);
-  await user.click(radio(custom));
+  await pick(user, custom);
   expect(input("Model").value).toBe("");
   expect(input("Address").value).toBe("");
   expect(screen.getByText(/audio\/transcriptions/)).toBeTruthy();
@@ -287,7 +293,7 @@ test("Custom waits for both successful replies and matching values before consen
   await user.click(button("Cancel"));
   checked(local);
   expect(consent).not.toHaveBeenCalled();
-  await user.click(radio(custom));
+  await pick(user, custom);
   await dialog("Send dictation to Custom?");
   await user.click(button("Allow"));
   expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "custom", given: true, address });
@@ -333,14 +339,14 @@ test.each(["consent", "choice"])(
     const user = await open(source);
     const consent = vi.spyOn(source, "consent");
     const configure = vi.spyOn(source, "configure");
-    await user.click(radio("xAI"));
+    await pick(user, "xAI");
     if (step === "choice") configure.mockResolvedValueOnce(failed("Refused."));
     else source.failNext("Refused.");
     await user.click(button("Allow"));
     expect(screen.getByText("Refused.")).toBeTruthy();
     checked(local);
     expect(configure).toHaveBeenCalledTimes(step === "choice" ? 1 : 0);
-    await user.click(radio("xAI"));
+    await pick(user, "xAI");
     if (step === "choice") checked("xAI");
     else await dialog("Send dictation to xAI?");
     expect(consent).toHaveBeenCalledOnce();
@@ -383,7 +389,7 @@ test.each(["disconnect", "change"])(
     await act(async () =>
       fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: initial }),
     );
-    await user.click(radio("OpenAI"));
+    await pick(user, "OpenAI");
     await user.click(button("Allow"));
     expect(fake.waiting()).toEqual(["dictation.consent"]);
     if (action === "disconnect") {
@@ -456,7 +462,7 @@ test("a late Custom Allow cannot change the provider after an address change", a
   const gate = deferred<Outcome<void>>();
   const consent = vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
   const user = await open(source);
-  await user.click(radio(custom));
+  await pick(user, custom);
   const allow = button("Allow");
   await user.click(allow);
   fireEvent.click(allow);
@@ -468,7 +474,7 @@ test("a late Custom Allow cannot change the provider after an address change", a
   expect(configure).toHaveBeenCalledExactlyOnceWith({ customAddress: next });
   expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "custom", address, given: true });
   checked(local);
-  await user.click(radio(custom));
+  await pick(user, custom);
   expect(within(await dialog("Send dictation to Custom?")).getByText(next)).toBeTruthy();
 });
 
@@ -486,7 +492,7 @@ test("Custom cannot allow an old address during a save or after refusal", async 
   await act(async () => gate.resolve(failed("Refused.")));
   expect(button("Allow…").disabled).toBe(true);
   expect(screen.getByText("Refused.")).toBeTruthy();
-  await user.click(radio(local));
+  await pick(user, local);
   checked(local);
 });
 
@@ -523,7 +529,7 @@ test("a matching Custom state does not replace a successful save reply", async (
   const save = source.configure;
   const gate = deferred<Outcome<void>>();
   const user = await open(source);
-  await user.click(radio(custom));
+  await pick(user, custom);
   await act(async () => edit("Model", "user-model"));
   vi.spyOn(source, "configure").mockReturnValueOnce(gate.promise);
   edit("Address", address);
@@ -565,26 +571,28 @@ test("the page follows withdrawal during recording and the saved fallback state 
 
 test("another client can change the choice and the visible provider list", async () => {
   const { source, user } = await selected();
-  await user.click(radio("xAI"));
+  await pick(user, "xAI");
   await dialog("Send dictation to xAI?");
   const cloud = sampleDictation().cloud!;
   const providers = cloud.providers.filter((entry) => entry.id === "groq");
   act(() => source.update({ cloud: { ...cloud, providers, provider: "groq" } }));
   expect(screen.queryByText("Allow")).toBeNull();
   checked("Groq");
-  expect(screen.queryByRole("radio", { name: "OpenAI" })).toBeNull();
   expect(input("Model").value).toBe("whisper-large-v3-turbo");
+  await user.click(where());
+  expect(await screen.findByRole("option", { name: "Groq" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "OpenAI" })).toBeNull();
 });
 
 test("cancelling Custom setup leaves the local choice and saves only completed fields", async () => {
   const source = mock();
   const user = await open(source);
-  await user.click(radio(custom));
+  await pick(user, custom);
   await act(async () => edit("Address", "x"));
   await user.click(button("Cancel setup"));
   checked(local);
   expect(screen.queryByLabelText("Address")).toBeNull();
-  await user.click(radio(custom));
+  await pick(user, custom);
   expect(input("Address").value).toBe("x");
   edit("Address", "");
   expect(screen.getByText(/1 to 2,048/)).toBeTruthy();
@@ -622,7 +630,7 @@ test.each(["before", "after"])(
     const { fake, source, user, changed, reply } = await desktopPage(customState());
     const next = address + "/new";
     edit("Address", next);
-    await user.click(radio("OpenAI"));
+    await pick(user, "OpenAI");
     await dialog("Send dictation to OpenAI?");
     await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
     await user.tab();
@@ -663,7 +671,7 @@ test("remote prompts identify the target while the directory is pending", async 
   );
   act(() => openSettings("dictation"));
   await dialog("Dictation");
-  await user.click(radio("OpenAI"));
+  await pick(user, "OpenAI");
   expect((await dialog("Send dictation to OpenAI?")).textContent).toContain(
     "When you dictate on machine-beta,",
   );
@@ -684,7 +692,7 @@ test.each([true, false])(
       state.cloud!.providers.find((entry) => entry.id === "openai")!.consented = true;
     }
     const { fake, user, reply, source } = await desktopPage(state);
-    if (given) await user.click(radio("OpenAI"));
+    if (given) await pick(user, "OpenAI");
     await user.click(button(given ? "Allow" : "Withdraw"));
     expect(fake.requests[0]?.params).toStrictEqual({ provider: "openai", given });
     await user.click(button("General"));
@@ -703,12 +711,11 @@ test("reopening Dictation while Allow is pending still prevents duplicates and s
   const gate = deferred<Outcome<void>>();
   const consent = vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
   const configure = vi.spyOn(source, "configure").mockResolvedValueOnce(failed("Choice refused."));
-  await user.click(radio("Groq"));
+  await pick(user, "Groq");
   await user.click(button("Allow"));
   await user.click(button("General"));
   await user.click(button("Dictation"));
-  await user.click(radio("Groq"));
-  expect(screen.queryByText("Allow")).toBeNull();
+  expect(where().hasAttribute("data-disabled")).toBe(true);
   await act(async () => gate.resolve(done()));
   expect(configure).toHaveBeenCalledExactlyOnceWith({ provider: "groq" });
   expect(consent).toHaveBeenCalledOnce();
@@ -804,7 +811,7 @@ test("Enter on Cancel never gives consent", async () => {
   const source = mock();
   const consent = vi.spyOn(source, "consent");
   const user = await open(source);
-  await user.click(radio("Groq"));
+  await pick(user, "Groq");
   await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
   await user.keyboard("{Enter}");
   expect(consent).not.toHaveBeenCalled();
@@ -813,7 +820,7 @@ test("Enter on Cancel never gives consent", async () => {
 
 test("two Allows in one turn give consent only once", async () => {
   const { user, fake, source, reply } = await desktopPage();
-  await user.click(radio("Groq"));
+  await pick(user, "Groq");
   const allow = button("Allow");
   act(() => {
     allow.click();
@@ -831,7 +838,7 @@ test("a provider change while away cancels the pending choice even when the prov
   const gate = deferred<Outcome<void>>();
   vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
   const configure = vi.spyOn(source, "configure");
-  await user.click(radio("OpenAI"));
+  await pick(user, "OpenAI");
   await user.click(button("Allow"));
   await user.click(button("General"));
   const cloud = sampleDictation().cloud!;
@@ -843,6 +850,6 @@ test("a provider change while away cancels the pending choice even when the prov
   expect(configure).not.toHaveBeenCalled();
   await user.click(button("Dictation"));
   checked(local);
-  await user.click(radio("Groq"));
+  await pick(user, "Groq");
   expect(await dialog("Send dictation to Groq?")).toBeTruthy();
 });

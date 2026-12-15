@@ -12,7 +12,11 @@ import { repositoryFiles, refusal, type RepositoryFile } from "./preview";
 import { Review, Text } from "./Review";
 import { stale, uncertain, type Target } from "./source";
 
-type Reading = { kind: "reading" } | { kind: "error" } | { kind: "files"; files: RepositoryFile[] };
+type Reading =
+  | { kind: "unavailable" }
+  | { kind: "reading" }
+  | { kind: "error" }
+  | { kind: "files"; files: RepositoryFile[] };
 type Add = { initial: Draft; from: string; opener: HTMLElement; target: Target };
 
 /** Reads a project's own MCP files on request. The panel goes below the project's row. */
@@ -46,8 +50,9 @@ export function useRepository(
     show(undefined);
     report("");
   }
+  const shown = !!view && !(view.kind === "unavailable" && available);
   async function read() {
-    if (!available || !source.repoMcp || !directory) return;
+    if (!available || !source.repoMcp || !directory) return show({ kind: "unavailable" });
     const target = (active.current = { connection, directory });
     show({ kind: "reading" });
     try {
@@ -72,10 +77,10 @@ export function useRepository(
     edit({ initial, from: project.name + " · " + file, opener, target: { connection, directory } });
     report("");
   }
-  const panel = (view || add || !available) && (
+  const panel = (shown || add) && (
     <div className="flex flex-col items-start gap-2 px-3.5 pb-2.5 text-small">
-      {!available && <p>MCP preview unavailable on this machine.</p>}
-      {view && (
+      {shown && !available && <p>MCP preview unavailable on this machine.</p>}
+      {view && view.kind !== "unavailable" && (
         <>
           <p>
             Whaleshark never starts servers from this file. Add creates an independent definition.
@@ -179,9 +184,8 @@ export function useRepository(
   );
   return {
     label: "MCP file in this repository for " + project.name + " on " + inSentence,
-    available: !!available,
-    shown: !!view,
-    toggle: () => (view ? hide() : void read()),
+    shown,
+    toggle: () => (shown ? hide() : void read()),
     panel,
   };
 }

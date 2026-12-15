@@ -190,7 +190,7 @@ test("Worktrees and the palette use the chosen machine, and disconnect disables 
   expect(command.available()).toBe(true);
   expect(cleanup().disabled).toBe(false);
   expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain(
-    "Applies to this computer.",
+    "Applies to this computer",
   );
   await user.click(sweep());
   expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({

@@ -17,7 +17,7 @@ import { Switch } from "../ui/Switch";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
-import { AppCaption, MachineCaption } from "./MachineCaption";
+import { appScope, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 export function WorktreesPage() {
@@ -169,8 +169,7 @@ function MachineFields({ fetchRow, cleanupRows }: { fetchRow: ReactNode; cleanup
       : "This setting is unavailable on this server.";
   return (
     <>
-      <SettingsGroup title="New worktrees">
-        <MachineCaption inset />
+      <SettingsGroup title="New worktrees" caption={<MachineScope />}>
         <SettingsRow
           name="Worktree folder"
           failure={folderError}
@@ -228,12 +227,10 @@ function MachineFields({ fetchRow, cleanupRows }: { fetchRow: ReactNode; cleanup
           )}
         />
       </SettingsGroup>
-      <SettingsGroup title="Fetching">
-        <AppCaption />
+      <SettingsGroup title="Fetching" caption={appScope}>
         {fetchRow}
       </SettingsGroup>
-      <SettingsGroup title="Cleanup">
-        <MachineCaption inset />
+      <SettingsGroup title="Cleanup" caption={<MachineScope />}>
         {cleanupRows}
         <SettingsRow
           name="Propose worktrees not used for"

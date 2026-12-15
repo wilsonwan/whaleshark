@@ -25,7 +25,7 @@ const mode = (group: HTMLElement) =>
   within(group).getByRole("combobox", { name: "Default permission mode" });
 const trust = (group: HTMLElement) =>
   within(group).getByRole("combobox", { name: "Default project trust" });
-const caption = "Applies to this computer.";
+const caption = "Applies to this computer";
 
 describe("the default permission mode, under Sessions", () => {
   test("is the first section, with its description and the machine caption", async () => {

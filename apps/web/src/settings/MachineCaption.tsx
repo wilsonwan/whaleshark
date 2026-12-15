@@ -1,27 +1,24 @@
-import type { ReactNode } from "react";
-import { useMachineInSentence } from "../machines/sentence";
-import { cx } from "../ui/classes";
+import { useMachineInSentence } from "../machines/useMachineInSentence";
 import { Revealed } from "../ui/Revealed";
 
-function Caption({ inset, children }: { inset?: boolean; children: ReactNode }) {
-  return (
-    <p className={cx("text-small text-muted wrap-anywhere", inset ? "px-3.5 py-1.5" : "px-1")}>
-      {children}
-    </p>
-  );
-}
-
-/** Names the machine whose settings are beside it. `inset` fits it inside a settings group. */
-export function MachineCaption({ inset }: { inset?: boolean }) {
+/** A section's caption: the machine whose settings the section holds. */
+export function MachineScope() {
   const machine = useMachineInSentence();
   return (
-    <Caption inset={inset}>
-      Applies to <Revealed text={machine ?? "the machine you connect to"} />.
-    </Caption>
+    <>
+      Applies to <Revealed text={machine ?? "the machine you connect to"} />
+    </>
   );
 }
 
-/** Marks settings that the app keeps itself. It goes inside a settings group. */
-export function AppCaption() {
-  return <Caption inset>Applies to this app, on every machine.</Caption>;
+/** A section's caption for settings that the app keeps itself. */
+export const appScope = "Applies to this app, on every machine";
+
+/** The caption of a page whose settings are all one machine's. */
+export function MachineCaption() {
+  return (
+    <p className="px-1 text-small text-muted wrap-anywhere">
+      <MachineScope />.
+    </p>
+  );
 }

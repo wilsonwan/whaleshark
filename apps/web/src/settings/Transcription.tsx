@@ -1,5 +1,3 @@
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
 import {
   cloudKeySchema,
   cloudModelSchema,
@@ -15,8 +13,10 @@ import type { Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
-import { MachineCaption } from "./MachineCaption";
+import { useSelectAction } from "../ui/useSelectAction";
+import { MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 type Provider = CloudSettings["provider"];
@@ -42,6 +42,11 @@ function VoiceDetection({ download }: { download: ModelDownload }) {
         </span>
       );
   }
+}
+
+function providerLabel(provider: Provider) {
+  if (provider === "local") return "On this machine (local model)";
+  return provider === "custom" ? "Custom (OpenAI-compatible)" : providerNames[provider];
 }
 
 interface Edit {
@@ -393,7 +398,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
   const [setup, setSetup] = useState(false);
   const [prompt, setPrompt] = useState<Prompt & { opener: HTMLElement | null }>();
   const { pending, run, error, clearFailure } = useCloudActions();
-  const radios = useRef(new Map<Provider, HTMLElement>());
+  const { wrapper, run: keepFocus } = useSelectAction();
 
   const selected = cloud.providers.find((item) => item.id === cloud.provider);
   const editing = setup ? cloud.providers.find((item) => item.id === "custom") : selected;
@@ -430,7 +435,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
     setSetup(false);
     if (provider === "local" || target?.consented) {
       if (provider !== cloud.provider)
-        void run("choice", provider, () => source.configure({ provider }));
+        void keepFocus(() => run("choice", provider, () => source.configure({ provider })));
       return;
     }
     show(
@@ -439,7 +444,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
         provider,
         ...(provider === "custom" && { address: cloud.customAddress! }),
       },
-      from ?? radios.current.get(provider) ?? null,
+      from ?? wrapper.current?.querySelector<HTMLElement>("[role=combobox]") ?? null,
     );
   }
 
@@ -453,51 +458,32 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
       void run("remove", provider, () => source.removeKey({ provider }));
     if (prompt.kind === "consent") {
       const { address } = prompt;
-      void run(
-        provider === cloud.provider ? "consent" : "choice",
-        provider,
-        () => source.consent({ provider, given: true, ...(address && { address }) }),
-        provider === cloud.provider ? undefined : provider,
-      );
+      const consent = () => source.consent({ provider, given: true, ...(address && { address }) });
+      if (provider === cloud.provider) void run("consent", provider, consent);
+      else void keepFocus(() => run("choice", provider, consent, provider));
     }
   }
 
   return (
-    <SettingsGroup title="Transcription">
-      <MachineCaption inset />
+    <SettingsGroup title="Transcription" caption={<MachineScope />}>
       <SettingsRow
         name="Where speech is transcribed"
         failure={error("choice")}
         control={(id) => (
-          <RadioGroup<Provider>
-            aria-labelledby={id}
-            value={cloud.provider}
-            onValueChange={(provider) => {
-              if (!setup || provider !== "custom") choose(provider);
-            }}
-            disabled={pending}
-            className="flex flex-col gap-2 text-small"
-          >
-            {(["local", ...cloud.providers.map((item) => item.id)] as const).map((provider) => (
-              <label key={provider} className="flex items-center gap-2">
-                <Radio.Root
-                  value={provider}
-                  ref={(node) => {
-                    if (node) radios.current.set(provider, node);
-                    else radios.current.delete(provider);
-                  }}
-                  className="flex size-3.5 items-center justify-center rounded-full border border-line-strong data-checked:border-accent"
-                >
-                  <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
-                </Radio.Root>
-                {provider === "local"
-                  ? "On this machine (local model)"
-                  : provider === "custom"
-                    ? "Custom (OpenAI-compatible)"
-                    : providerNames[provider]}
-              </label>
-            ))}
-          </RadioGroup>
+          <div ref={wrapper}>
+            <Select<Provider>
+              aria-labelledby={id}
+              className="max-w-60"
+              items={(["local", ...cloud.providers.map((item) => item.id)] as const).map(
+                (provider) => ({ value: provider, label: providerLabel(provider) }),
+              )}
+              value={cloud.provider}
+              disabled={pending}
+              onValueChange={(provider) => {
+                if (!setup || provider !== "custom") choose(provider);
+              }}
+            />
+          </div>
         )}
       />
       {setup && (

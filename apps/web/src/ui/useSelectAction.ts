@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Outcome } from "../sessions/project-actions";
 
 /**
   Runs the action a Select starts, which disables the Select while it runs. `wrapper` goes on
@@ -21,7 +20,7 @@ export function useSelectAction() {
     });
     return () => clearTimeout(timer);
   }, [busy]);
-  const run = useCallback(async (action: () => Promise<Outcome<void>>) => {
+  const run = useCallback(async <Result>(action: () => Promise<Result>) => {
     refocus.current = true;
     setBusy(true);
     try {

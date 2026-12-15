@@ -54,7 +54,7 @@ test("filter changes never move or repeat a lost write", async () => {
     .mockReturnValueOnce(pending.promise);
   await act(async () => workspace.store.desktop.choose(id));
   expect(screen.getByText("Access").closest("section")?.textContent).toContain(
-    "Applies to build-linux.",
+    "Applies to build-linux",
   );
   await user.click(toggle());
   expect(remote).toHaveBeenCalledExactlyOnceWith({ allowPortForwardStreams: false });

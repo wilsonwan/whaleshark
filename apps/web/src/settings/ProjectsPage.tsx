@@ -14,7 +14,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
-import { MachineCaption } from "./MachineCaption";
+import { MachineScope } from "./MachineCaption";
 import { DefaultProjectTrust, MachineSettingsUnavailable } from "./MachineSetting";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -102,8 +102,7 @@ export function ProjectsPage() {
       ) : (
         <Clones />
       )}
-      <SettingsGroup title="New projects">
-        <MachineCaption inset />
+      <SettingsGroup title="New projects" caption={<MachineScope />}>
         <DefaultProjectTrust />
         <MachineSettingsUnavailable />
       </SettingsGroup>
@@ -135,14 +134,14 @@ export function ProjectsPage() {
               />
             </SourceProvider>
           ))}
+          {projects.length > 0 && (
+            <p className="px-3.5 py-1.5 text-small text-muted">
+              A trusted project's own agent settings, hooks and MCP servers run when an agent starts
+              there.
+            </p>
+          )}
         </SettingsGroup>
       </div>
-      {projects.length > 0 && (
-        <p className="text-small text-muted">
-          A trusted project's own agent settings, hooks and MCP servers run when an agent starts
-          there.
-        </p>
-      )}
     </SettingsPageBody>
   );
 }
@@ -164,22 +163,21 @@ function ProjectRow({
     id: project.machine,
     name: machine?.name ?? project.machine,
   });
-  const shownMachine =
-    machine && (several || directorySummary(machine).tone !== "connected") ? machine : null;
+  const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameChosen = useRef(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
-  const rename = useRef<HTMLButtonElement>(null);
+  const actions = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   useLayoutEffect(() => {
     if (renaming || !refocus.current) return;
     refocus.current = false;
-    rename.current?.focus();
+    actions.current?.focus();
   }, [renaming]);
   return (
-    <div data-project-id={project.id} className="action-row flex flex-col">
+    <div data-project-id={project.id} className="flex flex-col">
       <div className="flex items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
           {renaming ? (
@@ -193,10 +191,12 @@ function ProjectRow({
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
               <span className="truncate">{project.name}</span>
-              {shownMachine && (
+              {machine && (several || offline) && (
                 <span className="text-muted">
                   {" · "}
-                  {machineDescription({ ...shownMachine, name: nameInSentence(shownMachine) })}
+                  {offline
+                    ? machineDescription({ ...machine, name: nameInSentence(machine) })
+                    : "On " + nameInSentence(machine)}
                 </span>
               )}
             </span>
@@ -205,16 +205,6 @@ function ProjectRow({
             <span className="font-code text-code">{project.path}</span>
           </span>
         </div>
-        {renaming ? null : (
-          <Button
-            ref={rename}
-            aria-describedby={nameId}
-            onClick={() => setRenaming(true)}
-            className="row-action shrink-0"
-          >
-            Rename
-          </Button>
-        )}
         {sessions > 0 && (
           <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
         )}
@@ -233,7 +223,7 @@ function ProjectRow({
           }}
           finalFocus={() => !renameChosen.current}
           trigger={
-            <Button className="shrink-0" aria-label={`Actions for ${project.name}`}>
+            <Button ref={actions} className="shrink-0" aria-label={`Actions for ${project.name}`}>
               <Ellipsis className="size-4" />
             </Button>
           }
@@ -257,7 +247,6 @@ function ProjectRow({
             closeOnClick
             aria-label={repository.label}
             checked={repository.shown}
-            disabled={!repository.available}
             onCheckedChange={repository.toggle}
           >
             MCP file in this repository
