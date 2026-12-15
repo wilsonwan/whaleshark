@@ -25,8 +25,7 @@ import {
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
-import { useNoticeMachine } from "../machines/context";
-import { useConnection, useSource } from "../sessions/data";
+import { useMachineInSentence } from "../machines/sentence";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -38,7 +37,7 @@ import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { Transcription } from "./Transcription";
-import { MachineCaption } from "./MachineCaption";
+import { AppCaption, MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -51,19 +50,10 @@ const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutM
 export function DictationPage() {
   const dictation = useDictation();
   const source = useDictationSource();
-  const connection = useConnection();
-  const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const merged = useSource().forMachine;
-  const machine =
-    connection.source === "server"
-      ? merged
-        ? fallback.name
-        : (connection.machine ?? fallback.name)
-      : null;
+  const machine = useMachineInSentence();
   return (
     <SettingsPageBody>
-      <div className="flex flex-col gap-1 text-ui">
-        <MachineCaption name={machine} />
+      <div className="contents">
         {source.sample ? (
           <p className="text-muted">
             This page shows sample data. It is not connected to a machine.
@@ -140,6 +130,7 @@ function DictationControls({
         <p key={news.count}>{news.text}</p>
       </div>
       <SettingsGroup title="Engine">
+        <MachineCaption inset />
         <SettingsRow
           name="Compute device"
           control={(id) => (
@@ -188,6 +179,7 @@ function DictationControls({
       <ShortcutGroup />
       {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}
       <SettingsGroup title="Models">
+        <MachineCaption inset />
         <RadioGroup
           aria-label="Model"
           value={state.model}
@@ -351,6 +343,7 @@ function ShortcutGroup() {
   const [mode, setMode] = useShortcutMode();
   return (
     <SettingsGroup title="Input">
+      <AppCaption />
       <MicrophoneRow />
       <SettingsRow
         name="Shortcut mode"
@@ -467,7 +460,7 @@ function ModelRow({
           <span id={nameId} className="font-medium">
             {model.name}
           </span>
-          {isDefault ? <Badge>Default</Badge> : null}
+          {isDefault ? <Badge className="shrink-0">Default</Badge> : null}
         </span>
       </td>
       <td className="px-3.5 py-2 whitespace-nowrap">{formatSize(model.bytes)}</td>

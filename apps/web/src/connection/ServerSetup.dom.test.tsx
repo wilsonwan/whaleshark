@@ -40,7 +40,7 @@ function setupApi() {
 
 async function confirmInstall(user: ReturnType<typeof setup>["user"]) {
   const confirm = within(
-    await screen.findByRole("dialog", { name: "Install the server on This computer" }),
+    await screen.findByRole("dialog", { name: "Install the server on this computer" }),
   );
   await user.click(confirm.getByRole("button", { name: "Install the server" }));
 }
@@ -136,7 +136,7 @@ test("a working session holds the update until it finishes", async () => {
   const button = await openUpdate(user, dialog);
   expect(button.hasAttribute("disabled")).toBe(true);
   expect(
-    screen.getByText("A session is working on This computer. Update when it finishes."),
+    screen.getByText("A session is working on this computer. Update when it finishes."),
   ).toBeTruthy();
   act(() => machines.set(setActivity("idle")));
   act(() => fake.changed(1, "e1", 1, 2, [sessionEntity("s", 2, { state: "done" })]));
@@ -241,7 +241,7 @@ test("a gap holds the update throughout a failed subscription and its retry", as
     );
     act(() => machines.set(setActivity("busy")));
     expect(
-      screen.getByText("A session is working on This computer. Update when it finishes."),
+      screen.getByText("A session is working on this computer. Update when it finishes."),
     ).toBeTruthy();
     expect(button.hasAttribute("disabled")).toBe(true);
     act(() => machines.set(setActivity("idle")));

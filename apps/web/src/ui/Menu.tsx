@@ -11,9 +11,18 @@ export interface MenuProps {
   align?: "start" | "center" | "end";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Where focus goes when the menu closes. False leaves it alone. The trigger by default. */
+  finalFocus?: () => HTMLElement | boolean;
 }
 
-export function Menu({ trigger, children, align = "start", open, onOpenChange }: MenuProps) {
+export function Menu({
+  trigger,
+  children,
+  align = "start",
+  open,
+  onOpenChange,
+  finalFocus,
+}: MenuProps) {
   return (
     <BaseMenu.Root
       open={open}
@@ -22,7 +31,10 @@ export function Menu({ trigger, children, align = "start", open, onOpenChange }:
       <BaseMenu.Trigger render={trigger} />
       <BaseMenu.Portal>
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
-          <BaseMenu.Popup className="floating-layer max-w-80 min-w-48 rounded-md p-1">
+          <BaseMenu.Popup
+            finalFocus={finalFocus}
+            className="floating-layer max-w-80 min-w-48 rounded-md p-1"
+          >
             {children}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>

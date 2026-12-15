@@ -1,5 +1,6 @@
 import { maxMcpServers, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
+import { nameInSentence } from "../machines/sentence";
 import { useSource, useSourceState, useConnection } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Project } from "../sessions/model";
@@ -14,7 +15,12 @@ import { stale, uncertain, type Target } from "./source";
 type Reading = { kind: "reading" } | { kind: "error" } | { kind: "files"; files: RepositoryFile[] };
 type Add = { initial: Draft; from: string; opener: HTMLElement; target: Target };
 
-export function Repository({ project, machine }: { project: Project; machine: string }) {
+/** Reads a project's own MCP files on request. The panel goes below the project's row. */
+export function useRepository(
+  project: Project,
+  { id, name: machine }: { id: string; name: string },
+) {
+  const inSentence = nameInSentence({ id, name: machine });
   const source = useSource();
   const connection = useConnection();
   const directory = useSourceState()?.mcp;
@@ -66,16 +72,8 @@ export function Repository({ project, machine }: { project: Project; machine: st
     edit({ initial, from: project.name + " · " + file, opener, target: { connection, directory } });
     report("");
   }
-  return (
+  const panel = (view || add || !available) && (
     <div className="flex flex-col items-start gap-2 px-3.5 pb-2.5 text-small">
-      <Button
-        aria-label={"MCP file in this repository for " + project.name + " on " + machine}
-        aria-expanded={!!view}
-        disabled={!available}
-        onClick={() => (view ? hide() : void read())}
-      >
-        MCP file in this repository
-      </Button>
       {!available && <p>MCP preview unavailable on this machine.</p>}
       {view && (
         <>
@@ -118,7 +116,7 @@ export function Repository({ project, machine }: { project: Project; machine: st
                             " in " +
                             project.name +
                             " on " +
-                            machine
+                            inSentence
                           }
                           disabled={blocked}
                           onClick={(e) => open(row, file.file, e.currentTarget)}
@@ -179,4 +177,11 @@ export function Repository({ project, machine }: { project: Project; machine: st
       )}
     </div>
   );
+  return {
+    label: "MCP file in this repository for " + project.name + " on " + inSentence,
+    available: !!available,
+    shown: !!view,
+    toggle: () => (view ? hide() : void read()),
+    panel,
+  };
 }

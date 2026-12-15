@@ -232,7 +232,7 @@ test("equal clone ids keep independent snapshots, stops, failures, retries and d
     for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [running()] }));
     openSettings("projects");
   });
-  expect(button("Add project on This computer")).toBeTruthy();
+  expect(button("Add project on this computer")).toBeTruthy();
   expect(button("Add project on Forge")).toBeTruthy();
   fireEvent.click(clone("Forge").getByRole("button", { name: "Stop clone" }));
   expect(b.requests.find((r) => r.method === "clones.cancel")?.params).toEqual({

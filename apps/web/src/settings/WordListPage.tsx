@@ -3,6 +3,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { dictationMessage, unavailableLines } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
+import { nameInSentence } from "../machines/sentence";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
 import { openWordList, useOverlays } from "../shell/overlays";
@@ -24,10 +25,13 @@ export function WordListPage() {
   const connection = useConnection();
   const { wordList } = useOverlays();
   const machine = wordList?.machine ?? state?.filter ?? "local";
-  const name =
-    state?.machines.find((row) => row.id === machine)?.name ??
-    (connection.source === "server" ? connection.machine : null) ??
-    "this machine";
+  const name = nameInSentence({
+    id: machine,
+    name:
+      state?.machines.find((row) => row.id === machine)?.name ??
+      (connection.source === "server" ? connection.machine : null) ??
+      "this machine",
+  });
   const chosen = wordList?.route === directory.routeKey ? wordList?.project : null;
   const projects = state?.projects.filter((project) => project.machine === machine) ?? [];
   const selected = projects.find((project) => project.id === chosen);

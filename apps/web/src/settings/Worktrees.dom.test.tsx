@@ -17,6 +17,10 @@ const button = (name: string) => {
   if (found.length !== 1) throw new Error(`${found.length} buttons named ${name}`);
   return found[0]!;
 };
+const toggleWorktrees = async (user: ReturnType<typeof renderApp>["user"]) => {
+  await user.click(button("Actions for p1"));
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Worktrees" }));
+};
 const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const path = (index: number) => input("Ignored path " + index);
 const base = () => screen.getByRole("combobox", { name: "Default base" });
@@ -37,7 +41,7 @@ test("a project loads its saved base on demand, offers automatic and reflects sa
   await open("projects");
   const list = vi.spyOn(source, "listBases").mockResolvedValueOnce(failed("Try later"));
   expect(list).not.toHaveBeenCalled();
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   expect(await screen.findByText("Try later")).toBeTruthy();
   await user.click(button("Try again"));
   expect(base().textContent).toBe("gone");
@@ -52,8 +56,8 @@ test("a project loads its saved base on demand, offers automatic and reflects sa
   expect(save).toHaveBeenCalledWith("p1", { defaultBase: { kind: "local", branch: "release" } });
   await user.click(screen.getByRole("switch", { name: "Start new sessions in a worktree" }));
   expect(save).toHaveBeenCalledWith("p1", { worktreeByDefault: true });
-  await user.click(button("Worktrees"));
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
+  await toggleWorktrees(user);
   expect(base().textContent).toContain("release");
   await user.keyboard("{Escape}");
   expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toContain("release");
@@ -63,7 +67,7 @@ test("a copy entry waits for blur, keeps refused text and can be corrected and r
   const save = vi.spyOn(source, "setWorktreeSettings");
   const { user } = renderApp({ source });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   expect(path(1).value).toBe(".env");
   expect(path(2).value).toBe(".env.*");
   await user.click(button("Add"));
@@ -82,8 +86,8 @@ test("a copy entry waits for blur, keeps refused text and can be corrected and r
   });
   await user.click(button("Remove ignored path 1"));
   expect(save).toHaveBeenLastCalledWith("p1", { copyIgnored: [".env.*", "config/*.local"] });
-  await user.click(button("Worktrees"));
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
+  await toggleWorktrees(user);
   expect(path(1).value).toBe(".env.*");
   expect(path(2).value).toBe("config/*.local");
 });
@@ -97,7 +101,7 @@ test("adding stops at thirty entries and removing re-enables it", async () => {
   });
   const { user } = renderApp({ source });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   await user.click(button("Add"));
   await user.type(path(30), "last");
   await user.tab();
@@ -110,7 +114,7 @@ test("a non-repository has no worktree settings", async () => {
     source: createMockSource({ projects: [project("p1")], sessions: [], bases: { p1: null } }),
   });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   expect(
     await within(screen.getByRole("dialog")).findByText(
       "This project's folder is not in a Git repository",
@@ -175,7 +179,7 @@ test("a blank entry stays local while finished entries and removals are saved", 
   const save = vi.spyOn(source, "setWorktreeSettings");
   const { user } = renderApp({ source });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   await user.click(button("Add"));
   await user.click(button("Remove ignored path 1"));
   expect(save).toHaveBeenCalledExactlyOnceWith("p1", { copyIgnored: [".env.*"] });
@@ -184,8 +188,8 @@ test("a blank entry stays local while finished entries and removals are saved", 
   await user.tab();
   expect(save).toHaveBeenLastCalledWith("p1", { copyIgnored: [".env.*.local"] });
   expect(path(2).value).toBe("");
-  await user.click(button("Worktrees"));
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
+  await toggleWorktrees(user);
   expect(path(1).value).toBe(".env.*.local");
   expect(screen.queryByRole("textbox", { name: "Ignored path 2" })).toBeNull();
 });
@@ -200,10 +204,10 @@ test("a delayed switch save reaches a reopened group without losing an edit", as
   const { user } = renderApp({ source });
   const toggle = () => screen.getByRole("switch", { name: "Start new sessions in a worktree" });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   await user.click(toggle());
-  await user.click(button("Worktrees"));
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
+  await toggleWorktrees(user);
   expect(toggle().getAttribute("aria-checked")).toBe("false");
   await user.click(button("Add"));
   await user.type(path(3), "draft");
@@ -224,7 +228,7 @@ test("saved ignored paths reveal hidden characters and keep the original on edit
   const save = vi.spyOn(source, "setWorktreeSettings");
   const { user } = renderApp({ source });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   expect(path(1).getAttribute("aria-description")).toBe("file[U+202E]name");
   expect(document.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
   await user.type(path(1), "x");
@@ -270,13 +274,13 @@ test("a save during reopening supersedes an older list and refreshes the project
   const { user } = renderApp({ source });
   await screen.findByRole("combobox", { name: "Base" });
   await open("projects");
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   const toggle = () => screen.getByRole("switch", { name: "Start new sessions in a worktree" });
   await user.click(toggle());
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   const stale = deferred<Outcome<Bases>>();
   vi.spyOn(source, "listBases").mockReturnValueOnce(stale.promise);
-  await user.click(button("Worktrees"));
+  await toggleWorktrees(user);
   expect(screen.getByText("Loading worktree bases…")).toBeTruthy();
   await act(async () => saving.resolve());
   expect(toggle().getAttribute("aria-checked")).toBe("false");

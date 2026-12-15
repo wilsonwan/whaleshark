@@ -476,13 +476,22 @@ describe("the heading", () => {
 
   test("sample data is labelled as such", async () => {
     await openPage();
-    expect(screen.getByText("These settings are kept on this machine.")).toBeTruthy();
     expect(
       screen.getByText("This page shows sample data. It is not connected to a machine."),
     ).toBeTruthy();
   });
 
-  test("on the server, names the machine, and a server without dictation shows the update line", async () => {
+  test("the sections say whether the machine or the app keeps them", async () => {
+    const { page } = await openPage();
+    const section = (name: string) => within(page).getByRole("region", { name });
+    for (const name of ["Engine", "Models"])
+      expect(within(section(name)).getByText("Applies to this computer.")).toBeTruthy();
+    expect(
+      within(section("Input")).getByText("Applies to this app, on every machine."),
+    ).toBeTruthy();
+  });
+
+  test("a server without dictation shows the update line", async () => {
     const fake = fakeServer(connectedState(1));
     const source = createServerSource(fake.server);
     const dictation = createDictationServerSource(fake.server);
@@ -492,10 +501,9 @@ describe("the heading", () => {
     act(() => openSettings("dictation"));
     const page = await screen.findByRole("dialog", { name: "Dictation" });
     await waitFor(() =>
-      expect(page.textContent).toContain("forge: these settings are kept on this machine."),
+      expect(within(page).getByRole("status").textContent).toBe(lines["no-dictation"]),
     );
     expect(within(page).queryByText(/sample data/)).toBeNull();
-    expect(within(page).getByRole("status").textContent).toBe(lines["no-dictation"]);
     expect(within(page).queryByRole("radiogroup")).toBeNull();
     expect(fake.waiting()).not.toContain("dictation.subscribe");
     dictation.close();

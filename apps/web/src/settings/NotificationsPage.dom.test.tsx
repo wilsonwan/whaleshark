@@ -74,10 +74,8 @@ test("Tab reaches every control and Enter sends one test with focus and all kind
     "An agent asks a question and waits for the answer.",
     "A turn ended.",
     "A turn ended with an error.",
-    "Whether a sound plays depends on your system's notification settings.",
-    "Do not disturb is your system's: Whaleshark's notifications follow it.",
     "If no notification appears, check that your system allows notifications for Whaleshark.",
-    "The Android app has its own notification settings, in the system's settings for the app.",
+    "Whether a sound plays depends on your system's notification settings. Do not disturb is your system's: Whaleshark's notifications follow it. The Android app has its own notification settings, in the system's settings for the app.",
   ])
     expect(within(dialog).getByText(text)).toBeTruthy();
   within(dialog).getByRole("button", { name: "Close" }).focus();

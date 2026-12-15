@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { useNoticeMachine } from "../machines/context";
+import { nameInSentence } from "../machines/sentence";
 import type { Clone } from "../sessions/clones";
 import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
@@ -167,7 +168,8 @@ export function CloneRow({
 export function Clones() {
   const { clones, dismissed, current } = useClones();
   const source = useSource();
-  const machine = useMachineName();
+  const name = useMachineName();
+  const machine = source.machineId ? nameInSentence({ id: source.machineId, name }) : name;
   const visible = clones.filter((job) => !dismissed.has(job.id));
   if (current && !visible.length) return null;
   return (

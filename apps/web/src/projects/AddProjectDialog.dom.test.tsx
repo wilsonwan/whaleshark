@@ -132,7 +132,7 @@ describe("opening", () => {
     await screen.findByRole("dialog", { name: "Command palette" });
     await user.keyboard("open projects{Enter}");
     const projects = await screen.findByRole("dialog", { name: "Projects" });
-    await user.click(within(projects).getByRole("button", { name: "Add project" }));
+    await user.click(within(projects).getByRole("button", { name: "Add project…" }));
     await screen.findByRole("dialog", { name: "Add project" });
     await browsed("/home/u");
     await waitFor(() => expect(document.activeElement).toBe(list()));
@@ -150,7 +150,7 @@ describe("opening", () => {
     await user.keyboard("open projects{Enter}");
     const projects = await screen.findByRole("dialog", { name: "Projects" });
     const none = within(projects).getByText("No projects");
-    const button = within(projects).getByRole("button", { name: "Add project" });
+    const button = within(projects).getByRole("button", { name: "Add project…" });
     expect(none.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(button);
     await screen.findByRole("dialog", { name: "Add project" });
@@ -537,14 +537,14 @@ describe("closing", () => {
     await screen.findByRole("dialog", { name: "Command palette" });
     await user.keyboard("open projects{Enter}");
     const before = await screen.findByRole("dialog", { name: "Projects" });
-    await user.click(within(before).getByRole("button", { name: "Add project" }));
+    await user.click(within(before).getByRole("button", { name: "Add project…" }));
     await screen.findByRole("dialog", { name: "Add project" });
     await browsed("/home/u");
     await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     const projects = await screen.findByRole("dialog", { name: "Projects" });
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(projects).getByRole("button", { name: "Add project" }),
+        within(projects).getByRole("button", { name: "Add project…" }),
       ),
     );
   });

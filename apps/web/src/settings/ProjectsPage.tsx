@@ -1,15 +1,17 @@
-import { Repository } from "../mcp/Repository";
-import { machineDescription } from "../connection/status";
-import { useMachinesStore } from "../machines/context";
+import { useRepository } from "../mcp/Repository";
+import { directorySummary, machineDescription } from "../connection/status";
+import { useMachines, useMachinesStore } from "../machines/context";
+import { nameInSentence } from "../machines/sentence";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
-import { FolderPlus } from "lucide-react";
+import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
 import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
+import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { MachineCaption } from "./MachineCaption";
@@ -23,18 +25,28 @@ function sessionCount(count: number) {
 
 export const addProjectButtonMark = "data-add-project";
 
-function AddProjectButton({ machine }: { machine?: { id: string; name: string } }) {
+function AddProjectButton({
+  machine,
+  named = false,
+}: {
+  machine?: { id: string; name: string };
+  named?: boolean;
+}) {
   return (
-    <div>
-      <Button
-        {...{ [addProjectButtonMark]: machine?.id ?? "" }}
-        icon={<FolderPlus />}
-        onClick={() => openAddProject("projects", machine?.id)}
-      >
-        {machine ? "Add project on " + machine.name : "Add project"}
-      </Button>
-    </div>
+    <Button
+      {...{ [addProjectButtonMark]: machine?.id ?? "" }}
+      icon={<FolderPlus />}
+      onClick={() => openAddProject("projects", machine?.id)}
+    >
+      {machine && named ? "Add project on " + nameInSentence(machine) : "Add project…"}
+    </Button>
   );
+}
+
+function useSeveralMachines() {
+  const configured = useMachines().machines.length;
+  const known = useSourceState()?.machines.length ?? 0;
+  return Math.max(configured, known) > 1;
 }
 
 export function ProjectsPage() {
@@ -42,6 +54,7 @@ export function ProjectsPage() {
   const source = useSource();
   const { reveal, revealSource } = useOverlays();
   const store = useMachinesStore();
+  const several = useSeveralMachines();
   const added = state?.machines.find((row) => row.id === revealSource?.machineId);
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
@@ -69,52 +82,66 @@ export function ProjectsPage() {
     <SettingsPageBody>
       {hidden && added && (
         <div role="status">
-          Project added on {added.name}.{" "}
+          Project added on {nameInSentence(added)}.{" "}
           <Button onClick={() => store?.desktop.choose(added.id)}>
-            Show projects on {added.name}
+            Show projects on {nameInSentence(added)}
           </Button>
         </div>
       )}
       {source.forMachine ? (
-        machines?.map((machine) => {
-          const target = source.forMachine!(machine.id);
-          return (
-            <SourceProvider key={target.routeKey} source={target}>
-              <AddProjectButton machine={machine} />
-              {machine.active && <Clones />}
-            </SourceProvider>
-          );
-        })
+        machines
+          ?.filter((machine) => machine.active)
+          .map((machine) => {
+            const target = source.forMachine!(machine.id);
+            return (
+              <SourceProvider key={target.routeKey} source={target}>
+                <Clones />
+              </SourceProvider>
+            );
+          })
       ) : (
-        <>
-          <AddProjectButton />
-          <Clones />
-        </>
+        <Clones />
       )}
       <SettingsGroup title="New projects">
         <MachineCaption inset />
         <DefaultProjectTrust />
         <MachineSettingsUnavailable />
       </SettingsGroup>
+      <div ref={group}>
+        <SettingsGroup
+          title="Projects"
+          actions={
+            source.forMachine ? (
+              machines?.map((machine) => (
+                <AddProjectButton key={machine.id} machine={machine} named={several} />
+              ))
+            ) : (
+              <AddProjectButton />
+            )
+          }
+        >
+          {projects.length === 0 && (
+            <p className="px-3.5 py-1.5 text-small text-muted">No projects</p>
+          )}
+          {projects.map((project) => (
+            <SourceProvider
+              key={project.id}
+              source={source.forMachine?.(project.machine) ?? source}
+            >
+              <ProjectRow
+                project={project}
+                sessions={counts.get(project.id) ?? 0}
+                several={several}
+              />
+            </SourceProvider>
+          ))}
+        </SettingsGroup>
+      </div>
       {projects.length > 0 && (
-        <>
-          <div ref={group}>
-            <SettingsGroup title="Projects">
-              {projects.map((project) => (
-                <SourceProvider
-                  key={project.id}
-                  source={source.forMachine?.(project.machine) ?? source}
-                >
-                  <ProjectRow project={project} sessions={counts.get(project.id) ?? 0} />
-                </SourceProvider>
-              ))}
-            </SettingsGroup>
-          </div>
-          <p className="text-small text-muted">
-            A trusted project's own agent settings, hooks and MCP servers run when an agent starts
-            there.
-          </p>
-        </>
+        <p className="text-small text-muted">
+          A trusted project's own agent settings, hooks and MCP servers run when an agent starts
+          there.
+        </p>
       )}
     </SettingsPageBody>
   );
@@ -122,10 +149,26 @@ export function ProjectsPage() {
 
 const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
 
-function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
+function ProjectRow({
+  project,
+  sessions,
+  several,
+}: {
+  project: Project;
+  sessions: number;
+  several: boolean;
+}) {
   const source = useSource();
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
+  const repository = useRepository(project, {
+    id: project.machine,
+    name: machine?.name ?? project.machine,
+  });
+  const shownMachine =
+    machine && (several || directorySummary(machine).tone !== "connected") ? machine : null;
+  const [worktrees, showWorktrees] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const renameChosen = useRef(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
   const rename = useRef<HTMLButtonElement>(null);
@@ -150,13 +193,28 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
               <span className="truncate">{project.name}</span>
-              {machine && <span className="text-muted"> · {machineDescription(machine)}</span>}
+              {shownMachine && (
+                <span className="text-muted">
+                  {" · "}
+                  {machineDescription({ ...shownMachine, name: nameInSentence(shownMachine) })}
+                </span>
+              )}
             </span>
           )}
           <span className="min-w-0 truncate text-small text-muted">
             <span className="font-code text-code">{project.path}</span>
           </span>
         </div>
+        {renaming ? null : (
+          <Button
+            ref={rename}
+            aria-describedby={nameId}
+            onClick={() => setRenaming(true)}
+            className="row-action shrink-0"
+          >
+            Rename
+          </Button>
+        )}
         {sessions > 0 && (
           <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
         )}
@@ -168,25 +226,46 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
             onFailure={setTrustFailure}
           />
         )}
-        <Button
-          aria-describedby={renaming ? undefined : nameId}
-          onClick={() => openWordList(project.machine, project.id, source.routeKey)}
+        <Menu
+          align="end"
+          onOpenChange={(open) => {
+            if (open) renameChosen.current = false;
+          }}
+          finalFocus={() => !renameChosen.current}
+          trigger={
+            <Button className="shrink-0" aria-label={`Actions for ${project.name}`}>
+              <Ellipsis className="size-4" />
+            </Button>
+          }
         >
-          Word list
-        </Button>
-        {renaming ? null : (
-          <Button
-            ref={rename}
-            aria-describedby={nameId}
-            onClick={() => setRenaming(true)}
-            className="row-action shrink-0"
+          <MenuItem
+            disabled={renaming}
+            onClick={() => {
+              renameChosen.current = true;
+              setRenaming(true);
+            }}
           >
             Rename
-          </Button>
-        )}
+          </MenuItem>
+          <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
+            Word list
+          </MenuItem>
+          <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
+            Worktrees
+          </MenuCheckboxItem>
+          <MenuCheckboxItem
+            closeOnClick
+            aria-label={repository.label}
+            checked={repository.shown}
+            disabled={!repository.available}
+            onCheckedChange={repository.toggle}
+          >
+            MCP file in this repository
+          </MenuCheckboxItem>
+        </Menu>
       </div>
-      <ProjectWorktrees project={project.id} nameId={nameId} />
-      <Repository project={project} machine={machine?.name ?? project.machine} />
+      {worktrees && <ProjectWorktrees project={project.id} />}
+      {repository.panel}
       {trustFailure ? (
         <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">
           {trustFailure}

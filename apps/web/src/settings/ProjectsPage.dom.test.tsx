@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
+import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 
@@ -56,8 +57,7 @@ describe("Projects page", () => {
     expect(
       rows.map((row) => within(row as HTMLElement).queryByText(/session/)?.textContent),
     ).toEqual(["1 session", "2 sessions", undefined]);
-    const add = within(dialog).getByRole("button", { name: "Add project" });
-    expect(add.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(group).getByRole("button", { name: "Add project…" })).toBeTruthy();
   });
 
   test("a long name is cut with an ellipsis", async () => {
@@ -81,8 +81,53 @@ describe("Projects page", () => {
   test("keeps Add project available when empty", async () => {
     const { user } = renderApp();
     const dialog = await openProjects(user);
-    expect(within(dialog).getByRole("button", { name: "Add project" })).toBeTruthy();
-    expect(within(dialog).queryByRole("region", { name: "Projects" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Add project…" })).toBeTruthy();
+    const group = within(dialog).getByRole("region", { name: "Projects" });
+    expect(within(group).getByText("No projects")).toBeTruthy();
+  });
+});
+
+describe("a project's menu", () => {
+  test("offers its actions and shows which panels are open", async () => {
+    const { user } = renderApp({
+      source: createMockSource({ projects: [project("a", "Alpha")], sessions: [] }),
+    });
+    const dialog = await openProjects(user);
+    const open = () =>
+      user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+    await open();
+    const worktrees = await screen.findByRole("menuitemcheckbox", { name: "Worktrees" });
+    expect(worktrees.getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: /^MCP file in this repository for Alpha on / }),
+    ).toBeTruthy();
+    await user.click(worktrees);
+    expect(await within(dialog).findByRole("group", { name: "Worktrees" })).toBeTruthy();
+    await open();
+    const shown = await screen.findByRole("menuitemcheckbox", { name: "Worktrees" });
+    expect(shown.getAttribute("aria-checked")).toBe("true");
+    await user.click(shown);
+    expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
+    await open();
+    await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
+    expect(await screen.findByRole("dialog", { name: "Word list" })).toBeTruthy();
+  });
+});
+
+describe("the machine on a project row", () => {
+  test("shows only with several machines", async () => {
+    const one = renderApp({
+      source: createMockSource({ projects: [project("a", "Alpha")], sessions: [] }),
+    });
+    const alone = await openProjects(one.user);
+    expect(alone.querySelector("[data-project-id]")?.textContent).not.toContain("this computer");
+    one.unmount();
+    const several = renderApp({ workspace: createWorkspace({}) });
+    const dialog = await openProjects(several.user);
+    expect(within(dialog).getAllByText(/On this computer, Connected/).length).toBeGreaterThan(0);
+    expect(
+      within(dialog).getByRole("button", { name: "Add project on this computer" }),
+    ).toBeTruthy();
   });
 });
 
@@ -118,12 +163,25 @@ describe("renaming a project", () => {
     expect(source.getState()!.projects.find((entry) => entry.id === "a")?.name).toBe("Gamma");
   });
 
+  test("the row's menu starts a rename and leaves focus in the field", async () => {
+    const { source, rename } = setUp();
+    const { user } = renderApp({ source });
+    const dialog = await openProjects(user);
+    await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    const field = within(dialog).getByRole("textbox", { name: "Project name" });
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("Gamma{Enter}");
+    expect(rename).toHaveBeenCalledWith("a", "Gamma");
+  });
+
   test("moving focus away saves", async () => {
     const { source, rename } = setUp();
     const { user, dialog, field } = await startRename(source, "Beta");
     await user.clear(field);
     await user.type(field, "Delta");
-    await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add project…" }));
     await waitFor(() => expect(rename).toHaveBeenCalledWith("b", "Delta"));
     expect(await within(dialog).findByText("Delta")).toBeTruthy();
   });

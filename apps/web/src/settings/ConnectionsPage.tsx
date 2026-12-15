@@ -214,7 +214,9 @@ export function ConnectionsPage() {
           This window shows sample data. It is not connected to a server.
         </p>
         <Access />
-        <PairAndroid sample />
+        <SettingsGroup title="Phone">
+          <PairAndroid sample />
+        </SettingsGroup>
       </SettingsPageBody>
     );
   }
@@ -252,19 +254,19 @@ export function ConnectionsPage() {
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
   return (
     <SettingsPageBody>
-      {store ? (
-        <div className="flex flex-col gap-3">
-          {storeProblem ? (
-            <p role="status" className="text-small text-error">
-              {storeProblem}
-            </p>
-          ) : null}
-          <div>
-            <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
-          </div>
-        </div>
+      {store && storeProblem ? (
+        <p role="status" className="text-small text-error">
+          {storeProblem}
+        </p>
       ) : null}
-      <SettingsGroup title="Machines">
+      <SettingsGroup
+        title="Machines"
+        actions={
+          store ? (
+            <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
+          ) : null
+        }
+      >
         {rows.map((row) => (
           <MachineRow
             key={row.id}
@@ -278,7 +280,11 @@ export function ConnectionsPage() {
         ))}
       </SettingsGroup>
       <Access />
-      {localServer !== false && <PairAndroid />}
+      {localServer !== false && (
+        <SettingsGroup title="Phone">
+          <PairAndroid />
+        </SettingsGroup>
+      )}
       {dialog?.kind === "add" ? (
         <ConnectionDialog
           otherNames={entries.map((machine) => machine.name)}

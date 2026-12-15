@@ -1,5 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
+import { localMachine } from "../desktop/server";
 import { useMachines } from "../machines/context";
+import { nameInSentence } from "../machines/sentence";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useConnection, useSource, type Agent, type SessionSource } from "../sessions/data";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
@@ -34,21 +36,32 @@ export function Agents({ compact = false }: { compact?: boolean }) {
     setups = new Setups(source, machine);
     stores.set(source, setups);
   }
+  const name =
+    machines.find((item) => item.id === machine)?.name ??
+    server?.machine ??
+    (machine && machine !== localMachine ? machine : "This computer");
   return (
     <AgentList
       key={machine}
       setups={setups}
       compact={compact}
-      name={
-        machines.find((item) => item.id === machine)?.name ??
-        server?.machine ??
-        (machine && machine !== "local" ? machine : "This computer")
-      }
+      name={name}
+      inSentence={nameInSentence({ id: machine || localMachine, name })}
     />
   );
 }
 
-function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean; name: string }) {
+function AgentList({
+  setups,
+  compact,
+  name,
+  inSentence,
+}: {
+  setups: Setups;
+  compact: boolean;
+  name: string;
+  inSentence: string;
+}) {
   useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
   const { list, reload } = useAgentList(setups.source);
   const [selection, select] = useState<Selection | null>(null);
@@ -138,7 +151,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
         </div>
       )}
       {offline ? (
-        !compact && <p>Connect to {name} to see its agents.</p>
+        !compact && <p>Connect to {inSentence} to see its agents.</p>
       ) : compact ? (
         <div className="flex max-h-36 flex-wrap items-start gap-2 overflow-y-auto empty:hidden">
           {agents
@@ -196,7 +209,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
           key={selection.run?.summary.id ?? selection.action}
           setups={setups}
           selection={selection}
-          machine={name}
+          machine={inSentence}
           select={select}
           list={list}
           reload={reload}

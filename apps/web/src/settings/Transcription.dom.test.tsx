@@ -183,7 +183,7 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   await user.click(radio("OpenAI"));
   expect(screen.getByText("Key set")).toBeTruthy();
   await user.click(button("Remove key"));
-  await dialog("Remove the OpenAI key from this machine?");
+  await dialog("Remove the OpenAI key from this computer?");
   await user.keyboard("{Escape}");
   expect(removeKey).not.toHaveBeenCalled();
   await user.click(button("Remove key"));

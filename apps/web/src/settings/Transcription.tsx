@@ -16,6 +16,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 type Provider = CloudSettings["provider"];
@@ -463,6 +464,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
 
   return (
     <SettingsGroup title="Transcription">
+      <MachineCaption inset />
       <SettingsRow
         name="Where speech is transcribed"
         failure={error("choice")}

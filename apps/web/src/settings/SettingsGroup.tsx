@@ -1,12 +1,24 @@
 import { useId, type ReactNode } from "react";
 
-export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+export function SettingsGroup({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  /** Controls at the end of the header line. */
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h3 id={id} className="px-1 text-small font-medium text-muted">
-        {title}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <h3 id={id} className="text-small font-medium text-muted">
+          {title}
+        </h3>
+        {actions ? <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div> : null}
+      </div>
       <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>
     </section>
   );

@@ -14,10 +14,10 @@ import {
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
-import { connected, useCleanupMachine, type CleanupTarget } from "../worktrees/cleanup";
+import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
-import { MachineCaption } from "./MachineCaption";
+import { AppCaption, MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 export function WorktreesPage() {
@@ -28,13 +28,12 @@ export function WorktreesPage() {
     setTarget({ source, connection, key: target.key + 1 });
   const [cleanup, setCleanup] = useState<CleanupTarget>();
   const opener = useRef<HTMLButtonElement>(null);
-  const machine = useCleanupMachine(connection);
   const live = connected(connection);
   const fetchBeforeWorktree = useFetchBeforeWorktree();
   const fetchRow = (
     <SettingsRow
       name="Fetch before creating a worktree"
-      description="Kept in this app, for every machine. Update the remote branch before starting a new session. Turn this off to use the last fetched commit."
+      description="Update the remote branch before starting a new session. Turn this off to use the last fetched commit."
       control={(id) => (
         <Switch
           aria-labelledby={id}
@@ -49,9 +48,9 @@ export function WorktreesPage() {
       <SettingsRow
         name="Worktree cleanup"
         description={
-          <span className="whitespace-normal wrap-anywhere">
-            <PathText text={machine} />
-            {!live && " · Not connected"}
+          <span className="whitespace-normal">
+            Review worktrees and remove the ones you no longer need.
+            {!live && " Not connected."}
           </span>
         }
         control={() => (
@@ -77,7 +76,6 @@ export function WorktreesPage() {
   );
   return (
     <SettingsPageBody>
-      <MachineCaption />
       <MachineFields key={target.key} fetchRow={fetchRow} cleanupRows={cleanupRows} />
     </SettingsPageBody>
   );
@@ -172,7 +170,7 @@ function MachineFields({ fetchRow, cleanupRows }: { fetchRow: ReactNode; cleanup
   return (
     <>
       <SettingsGroup title="New worktrees">
-        {fetchRow}
+        <MachineCaption inset />
         <SettingsRow
           name="Worktree folder"
           failure={folderError}
@@ -230,7 +228,12 @@ function MachineFields({ fetchRow, cleanupRows }: { fetchRow: ReactNode; cleanup
           )}
         />
       </SettingsGroup>
+      <SettingsGroup title="Fetching">
+        <AppCaption />
+        {fetchRow}
+      </SettingsGroup>
       <SettingsGroup title="Cleanup">
+        <MachineCaption inset />
         {cleanupRows}
         <SettingsRow
           name="Propose worktrees not used for"

@@ -158,7 +158,7 @@ test("a Windows client without a machine cannot start cleanup or edit worktree s
   expect(runCommand(command)).toBe(false);
   act(() => openSettings("worktrees"));
   const general = await screen.findByRole("dialog", { name: "Worktrees" });
-  expect(general.textContent).toContain("No machine");
+  expect(general.textContent).toContain("Not connected.");
   expect(general.textContent).toContain("Connect to a machine to change this setting.");
   expect(cleanup().disabled).toBe(true);
   await user.click(cleanup());
@@ -189,7 +189,9 @@ test("Worktrees and the palette use the chosen machine, and disconnect disables 
   await open();
   expect(command.available()).toBe(true);
   expect(cleanup().disabled).toBe(false);
-  expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain("forge");
+  expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain(
+    "Applies to this computer.",
+  );
   await user.click(sweep());
   expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
     worktreeSweep: true,

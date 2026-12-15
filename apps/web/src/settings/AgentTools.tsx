@@ -204,11 +204,11 @@ export function AgentTools() {
             value={settings?.[limit.field]}
           />
         ))}
+        <p className="px-3.5 py-1.5 text-small text-muted">
+          Starts over a limit are refused without queuing. Lowering a limit does not stop existing
+          work.
+        </p>
       </SettingsGroup>
-      <p className="text-small text-muted">
-        Starts over a limit are refused without queuing. Lowering a limit does not stop existing
-        work.
-      </p>
       {limits.some((limit) => settings?.[limit.field] === undefined) && (
         <p>This machine’s server is too old for these settings</p>
       )}
@@ -216,13 +216,13 @@ export function AgentTools() {
         {access.map((item) => (
           <Access key={target.key + item.field} item={item} />
         ))}
+        <p className="px-3.5 py-1.5 text-small text-muted">
+          Even with both switches on, agent tools cannot read or change either switch, grant
+          themselves authority, manage MCP servers or their switches (including their own), import
+          servers, sign in or retrieve credentials. These rules apply to agent tools. A program
+          running as your user may still access your files.
+        </p>
       </SettingsGroup>
-      <p className="text-small text-muted">
-        Even with both switches on, agent tools cannot read or change either switch, grant
-        themselves authority, manage MCP servers or their switches (including their own), import
-        servers, sign in or retrieve credentials. These rules apply to agent tools. A program
-        running as your user may still access your files.
-      </p>
     </SettingsPageBody>
   );
 }

@@ -18,8 +18,10 @@ import {
 } from "../desktop/desktop";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines } from "../machines/context";
+import { nameInSentence } from "../machines/sentence";
 import type { MachineSummary } from "../machines/interface";
 import { SetupDialog, type Change, type Choice } from "../machines/SetupDialog";
+import { formatSize } from "../dictation/display";
 import { useConnection, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { sideToUpdate } from "./status";
@@ -290,7 +292,7 @@ export function ServerSetup({
   const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
   const local = id === localMachine;
   const machine = useMachines().machines.find((m) => m.id === id);
-  const name = machine?.name ?? (local ? "This computer" : state.socket);
+  const name = nameInSentence({ id, name: machine?.name ?? state.socket });
   const { setup, carriedServer } = desktop;
   const { progress, result, info: checked } = rows[id] ?? {};
   const [dialog, setDialog] = useState<Change>();
@@ -343,7 +345,7 @@ export function ServerSetup({
       {info?.system && row ? (
         <p className="text-muted">
           {info.system.os} · {info.system.arch} · {info.system.libc} ·{" "}
-          {info.system.free.toLocaleString()} KiB free
+          {formatSize(info.system.free * 1024)} free
         </p>
       ) : null}
       {info?.current ? <p>Installed server {info.current}</p> : null}

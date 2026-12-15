@@ -7,7 +7,7 @@ import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
 import { liveSource, onLocal, restart, result } from "../test/server";
-import { Repository } from "./Repository";
+import { useRepository } from "./Repository";
 import { project } from "../test/sessions";
 import { createWorkspace } from "../machines/workspace";
 import { ProjectsPage } from "../settings/ProjectsPage";
@@ -19,6 +19,20 @@ import { problems, refusal } from "./preview";
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
 const sample = () => createMockSource({ projects: [project("p1")], sessions: [] });
+function toggleFile() {
+  click("Actions for p1");
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /MCP file in this repository/ }));
+}
+const p1 = project("p1");
+function RepositoryFile({ machine }: { machine: string }) {
+  const { label, toggle, panel } = useRepository(p1, { id: machine, name: machine });
+  return (
+    <>
+      <button onClick={toggle}>{label}</button>
+      {panel}
+    </>
+  );
+}
 function mount(source: SessionSource, projects = false) {
   return render(
     <SourceProvider source={source}>{projects ? <ProjectsPage /> : <McpPage />}</SourceProvider>,
@@ -139,7 +153,7 @@ test("repository files are read on demand and Add uses an independent off defini
   const imports = vi.spyOn(source, "importMcp");
   mount(source, true);
   expect(read).not.toHaveBeenCalled();
-  click(/MCP file in this repository/);
+  toggleFile();
   await screen.findByText("Cannot parse");
   expect(screen.getByText(/Whaleshark never starts/)).toBeTruthy();
   expect(document.body.innerHTML).not.toContain("hidden-text");
@@ -286,7 +300,7 @@ test("repository reading handles errors, empty files, removal and late replies w
     .mockResolvedValueOnce(ok({ files: [] }))
     .mockReturnValueOnce(late.promise);
   mount(source, true);
-  const toggle = () => click(/MCP file in this repository/);
+  const toggle = toggleFile;
   toggle();
   await screen.findByText(refusal);
   toggle();
@@ -347,7 +361,7 @@ test("a new project machine discards an outstanding preview and does not read au
   vi.spyOn(first, "repoMcp").mockReturnValueOnce(late.promise);
   const read = vi.spyOn(next, "repoMcp");
   const view = mount(first, true);
-  click(/MCP file in this repository/);
+  toggleFile();
   view.rerender(
     <SourceProvider source={next}>
       <ProjectsPage />
@@ -406,7 +420,7 @@ test("repository Add distinguishes namesakes by machine", async () => {
   render(
     <SourceProvider source={source}>
       {["East", "West"].map((machine) => (
-        <Repository key={machine} machine={machine} project={project("p1")} />
+        <RepositoryFile key={machine} machine={machine} />
       ))}
     </SourceProvider>,
   );

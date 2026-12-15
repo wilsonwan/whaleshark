@@ -35,9 +35,7 @@ async function connections(pairing?: DesktopPairing) {
 
 async function open(pairing: DesktopPairing) {
   const page = await connections(pairing);
-  expect(
-    page.getByText("Android: show a code that adds this computer to your phone."),
-  ).toBeTruthy();
+  expect(page.getByText("Show a code that adds this computer to your phone.")).toBeTruthy();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   await act(async () => {
     fireEvent.click(page.getByRole("button", { name: button }));
