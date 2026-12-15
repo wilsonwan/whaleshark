@@ -53,20 +53,23 @@ class ModelControlsTest : ConversationFixture() {
         assertEquals(count, fake.params("agents.list").size)
         tag("model").assertIsEnabled().assert(state("a · high")).performClick()
         tag("model-id-a").assertDoesNotExist()
-        tag("model-default").assertTextEquals("Default")
+        tag("model-gone").assertTextEquals("a").assertIsSelected().assertIsNotEnabled()
+        tag("model-default").assertTextEquals("Agent's default").assertIsNotSelected()
         tag("model-id-b")
             .assertTextContains("Bhidden character U+202E")
             .assertTextContains("hellohidden character U+200B")
             .performClick()
         settle()
         assertEquals(setModel("s", "b", null).params, fake.params("sessions.setModel").single())
-        tag("thinking").assert(state("Default"))
+        tag("thinking").assert(state("Not set"))
         fake.change(conversation().sessionData { put("model", "b") })
         settle()
         tag("thinking").assert(state("high")).performClick()
         tag("thinking-id-high").assertDoesNotExist()
-        tap("thinking-default")
+        tag("thinking-gone").assertTextEquals("high").assertIsSelected().assertIsNotEnabled()
+        tap("thinking-id-low")
         settle()
+        assertEquals(setModel("s", "b", "low").params, fake.params("sessions.setModel").last())
         fake.models["fake"] = listing()
         fake.drop()
         settle()
@@ -89,7 +92,9 @@ class ModelControlsTest : ConversationFixture() {
                 change(conversation(state = "working"))
             }
         tag("model").assert(state("Name a")).performClick()
-        tag("model-default").assertTextEquals("Default (Name a)")
+        tag("model-default").assertDoesNotExist()
+        tag("model-id-a").assertTextEquals("Name a", "Default").assertIsSelected()
+        tag("model-id-b").assertTextEquals("Name b").assertIsNotSelected()
         val held = fake.hold("sessions.setModel")
         tap("model-id-b")
         settle()
@@ -104,7 +109,7 @@ class ModelControlsTest : ConversationFixture() {
         assertEquals(setModel("s", "b", "high").params, fake.params("sessions.setModel").single())
         fake.failNext("sessions.setModel", "model_unavailable", "not\tavailable")
         tap("thinking")
-        tap("thinking-default")
+        tap("thinking-id-high")
         settle()
         text("not?available").assert(polite)
         tag("thinking").assert(state("Think high"))
@@ -292,27 +297,27 @@ class ModelControlsTest : ConversationFixture() {
         await(hasTestTag("new-session-pane"))
         settle()
         assertEquals(2, fake.params("agents.models").size)
-        tag("model").assertIsEnabled().assert(state("Default (Name restored)"))
+        tag("model").assertIsEnabled().assert(state("Name restored"))
         assertTrue(fake.params("sessions.start").isEmpty())
     }
 
     @Test
     fun newChoicesResetAndRotationNeverRepeatsAWrite() = runTest {
         val fake = openNewSession()
-        tag("model").assert(state("Default (Name a)")).performClick()
+        tag("model").assert(state("Name a")).performClick()
         tap("model-id-a")
         tap("thinking")
         tap("thinking-id-high")
         tap("model")
         tap("model-id-b")
-        tag("thinking").assert(state("Default"))
+        tag("thinking").assert(state("Not set"))
         tap("new-agent")
         tap("agent-none")
         tag("model").assertDoesNotExist()
         tap("new-agent")
         tap("agent-fake")
         settle()
-        tag("model").assert(state("Default (Name a)")).performClick()
+        tag("model").assert(state("Name a")).performClick()
         tap("model-id-a")
         tap("thinking")
         tap("thinking-id-low")
@@ -322,9 +327,7 @@ class ModelControlsTest : ConversationFixture() {
         fake.connect()
         settle()
         tag("start").assertIsNotEnabled()
-        text(
-                "The chosen model or thinking level is no longer offered. Choose again or use Default."
-            )
+        text("The chosen model or thinking level is no longer offered. Choose another.")
             .assert(polite)
         tag("thinking").assert(state("low"))
         fake.drop()
@@ -374,5 +377,63 @@ class ModelControlsTest : ConversationFixture() {
         settle()
         tag("compact").assertDoesNotExist()
         assertEquals(1, fake.params("sessions.compact").size)
+    }
+
+    private fun withDefaultLevel(id: String) =
+        model(id, "low", "high", default = true).changed { put("defaultThinkingLevel", "low") }
+
+    @Test
+    fun whatRunsWithoutAChoiceIsShownAndMarkedAndNothingIsSent() = runTest {
+        val fake = openNewSession()
+        fake.drop()
+        fake.models["fake"] = listing(withDefaultLevel("a"), model("b", "high"))
+        fake.connect()
+        settle()
+        tag("model").assert(state("Name a"))
+        tag("thinking").assert(state("Think low")).performClick()
+        tag("thinking-id-low").assertTextEquals("Think low", "Default").assertIsSelected()
+        tag("thinking-id-high").assertTextEquals("Think high").assertIsNotSelected()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("thinking-id-low"))
+        compose
+            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Thinking"))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        settle()
+        tag("thinking-id-low").assertDoesNotExist()
+        tag("message").performTextReplacement("first")
+        tap("start")
+        settle()
+        val sent = fake.params("sessions.start").single()
+        assertFalse("model" in sent)
+        assertFalse("thinkingLevel" in sent)
+    }
+
+    @Test
+    fun aLevelIsChosenTogetherWithTheModelThatRuns() = runTest {
+        val fake = openNewSession()
+        tap("thinking")
+        tap("thinking-id-high")
+        tag("message").performTextReplacement("first")
+        tap("start")
+        settle()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("a"), sent["model"])
+        assertEquals(JsonPrimitive("high"), sent["thinkingLevel"])
+    }
+
+    @Test
+    fun claudeCodesOldIdForItsDefaultCountsAsNoChoice() = runTest {
+        open(0) {
+            agents = catalogue(capable("claudecode", "models"))
+            models["claudecode"] = listing(withDefaultLevel("a"))
+            change(
+                conversation("claudecode").sessionData {
+                    put("model", "default")
+                    put("thinkingLevel", JsonNull)
+                }
+            )
+        }
+        tag("model").assert(state("Name a"))
+        tag("thinking").assert(state("Think low"))
     }
 }

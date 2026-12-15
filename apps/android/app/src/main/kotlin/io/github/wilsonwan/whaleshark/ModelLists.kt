@@ -13,6 +13,11 @@ internal data class ModelChoice(val model: String? = null, val level: String? = 
         return level == null || selected.thinkingLevels.any { it.id == level }
     }
 
+    /** The chosen model, or the one that runs when none is chosen. */
+    fun running(models: List<AgentModel>) = models.find {
+        if (model == null) it.default else it.id == model
+    }
+
     fun switchTo(model: AgentModel?) =
         ModelChoice(
             model?.id,
@@ -20,8 +25,15 @@ internal data class ModelChoice(val model: String? = null, val level: String? = 
         )
 }
 
+/** Claude Code once listed its own default under this id, so a saved choice can hold it. */
+private const val CLAUDE_CODE_DEFAULT = "default"
+
 internal val EntityData.Session.choice
-    get() = ModelChoice(model, thinkingLevel)
+    get() =
+        ModelChoice(
+            model.takeUnless { agent == "claudecode" && it == CLAUDE_CODE_DEFAULT },
+            thinkingLevel,
+        )
 
 internal fun SessionResult.Failure.displayMessage() =
     when {

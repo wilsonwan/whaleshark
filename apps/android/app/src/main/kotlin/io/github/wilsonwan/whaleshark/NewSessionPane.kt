@@ -1,8 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,7 +10,6 @@ import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -45,7 +42,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
             read == null -> "Loading agents."
             read is SessionResult.Failure -> read.message
             choices.agent == null -> "No agent can run"
-            form.unavailable -> "Choose an available model and thinking level or use Default."
+            form.unavailable -> "Choose a model and thinking level that the agent offers."
             !choices.choice.offeredBy(
                 connection?.let { sessions.models.offered(it, choices.agent.id) }
             ) -> "Waiting for the model list."
@@ -72,7 +69,11 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
             ) { close ->
                 items(list.projects.filter { it.id != null }, key = { checkNotNull(it.id) }) {
                     project ->
-                    Action(project.name, "new-project-${project.id}") {
+                    Option(
+                        project.name,
+                        "new-project-${project.id}",
+                        selected = project.id == choices.project?.id,
+                    ) {
                         form.chooseProject(checkNotNull(project.id))
                         close()
                     }
@@ -87,26 +88,15 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                     val ready = item.state == AgentState.READY
                     val reason =
                         item.message?.oneLine()?.takeIf { it.isNotBlank() } ?: item.state.name
-                    TextButton(
+                    Option(
+                        item.displayName,
+                        "agent-${item.id}",
+                        selected = item.id == agent?.id,
                         enabled = ready,
-                        onClick = {
-                            form.chooseAgent(item.id)
-                            close()
-                        },
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("agent-${item.id}")
-                                .semantics {
-                                    contentDescription =
-                                        if (ready) item.displayName
-                                        else "${item.displayName}, $reason"
-                                },
+                        detail = reason.takeIf { !ready },
                     ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(item.displayName)
-                            if (!ready) Text(reason, style = MaterialTheme.typography.bodySmall)
-                        }
+                        form.chooseAgent(item.id)
+                        close()
                     }
                 }
             }
@@ -144,14 +134,14 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                 }
                 if (!busy && form.unavailable)
                     MessageLine(
-                        "The chosen model or thinking level is no longer offered. Choose again or use Default."
+                        "The chosen model or thinking level is no longer offered. Choose another."
                     )
                 if (
                     !busy &&
                         choices.choice.model != null &&
                         sessions.models.offered(connection, agent.id) == null
                 )
-                    Action("Use Default", "reset-model") {
+                    Action("Use the agent's default", "reset-model") {
                         form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
                     }
             }
@@ -178,45 +168,5 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                 Text("Start")
             }
         }
-    }
-}
-
-@Composable
-internal fun Choice(
-    label: String,
-    tag: String,
-    value: String?,
-    enabled: Boolean,
-    busy: Boolean = false,
-    options: LazyListScope.(() -> Unit) -> Unit,
-) {
-    var open by remember(enabled) { mutableStateOf(false) }
-    TextButton(
-        onClick = { open = true },
-        enabled = enabled,
-        modifier =
-            Modifier.heightIn(min = 48.dp).testTag(tag).semantics {
-                contentDescription = label
-                if (value != null)
-                    stateDescription = revealHidden(value).text + if (busy) ", busy" else ""
-            },
-    ) {
-        Text(
-            revealHidden(if (value == null) label else "$label · $value"),
-            inlineContent = marks,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp))
-    }
-    if (open) {
-        val close = { open = false }
-        CoverConversation()
-        AlertDialog(
-            onDismissRequest = close,
-            title = { Text(label) },
-            text = { LazyColumn { options(close) } },
-            confirmButton = { Action("Cancel", "cancel", onClick = close) },
-        )
     }
 }

@@ -308,7 +308,7 @@ class NewSessionPaneTest : ShellFixture() {
         compose.onNodeWithText("Install it").assertExists()
         tag("start").assertIsNotEnabled()
         tap("new-agent")
-        tag("agent-a").assertIsNotEnabled().assertContentDescriptionEquals("Agent a, Install it")
+        tag("agent-a").assertIsNotEnabled().assertTextEquals("Agent a", "Install it")
     }
 
     @Test
@@ -351,10 +351,7 @@ class NewSessionPaneTest : ShellFixture() {
             )
         var top = 0.dp
         for ((id, reason) in reasons) {
-            val node =
-                tag("agent-$id")
-                    .assertIsNotEnabled()
-                    .assertContentDescriptionEquals("Agent $id, $reason")
+            val node = tag("agent-$id").assertIsNotEnabled().assertTextEquals("Agent $id", reason)
             node.assertHeightIsAtLeast(48.dp)
             val next = node.getUnclippedBoundsInRoot().top
             assertTrue(next > top)

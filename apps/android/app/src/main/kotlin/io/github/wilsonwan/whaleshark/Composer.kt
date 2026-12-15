@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -108,7 +109,7 @@ internal fun PermissionControl(
     choose: (PermissionMode) -> Unit,
 ) {
     if (offers.isEmpty()) return
-    var open by remember(offers, busy) { mutableStateOf(false) }
+    var open by rememberSaveable(offers, busy) { mutableStateOf(false) }
     Box {
         TextButton(
             onClick = { open = true },

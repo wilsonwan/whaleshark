@@ -6,11 +6,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+
+private const val AGENT_DEFAULT = "Agent's default"
+private const val DEFAULT_MARK = "Default"
+private const val UNSET_LEVEL = "Not set"
 
 @Composable
 internal fun ModelControls(
@@ -25,41 +27,51 @@ internal fun ModelControls(
     if (!agent.models) return
     val result = lists.current(connection, agent.id)
     val models = (result as? SessionResult.Success)?.value.orEmpty()
-    val default = models.find { it.default }?.let { "Default (${it.name.oneLine()})" } ?: "Default"
-    val model = models.find { it.id == choice.model }
+    val model = choice.running(models)
     val levels = model?.thinkingLevels.orEmpty()
-    val name = model?.name?.oneLine() ?: choice.model ?: default
+    val name = model?.name?.oneLine() ?: choice.model ?: if (result == null) null else AGENT_DEFAULT
     val value = if (levels.isEmpty() && choice.level != null) "$name · ${choice.level}" else name
     val enabled = !busy && result is SessionResult.Success
     key(connection, agent.id, choice, result) {
         Choice("Model", "model", value, enabled, busy || result == null) { close ->
-            item {
-                ModelOption(default, "model-default", null) {
-                    close()
-                    choose(ModelChoice())
+            if (models.none { it.default })
+                item {
+                    Option(AGENT_DEFAULT, "model-default", selected = choice.model == null) {
+                        close()
+                        choose(ModelChoice())
+                    }
                 }
-            }
-            items(models) { item ->
-                ModelOption(item.name, "model-id-${item.id}", item.description) {
+            if (choice.model != null && model == null)
+                item { Option(choice.model, "model-gone", selected = true, enabled = false) }
+            items(models, key = { it.id }) { item ->
+                Option(
+                    item.name.oneLine(),
+                    "model-id-${item.id}",
+                    selected = item.id == model?.id,
+                    mark = DEFAULT_MARK.takeIf { item.default },
+                    detail = item.description?.oneLine(),
+                ) {
                     close()
                     choose(if (starting) ModelChoice(item.id) else choice.switchTo(item))
                 }
             }
         }
-        if (levels.isNotEmpty()) {
-            val level =
-                levels.find { it.id == choice.level }?.name?.oneLine() ?: choice.level ?: "Default"
+        if (model != null && levels.isNotEmpty()) {
+            val running = choice.level ?: model.defaultThinkingLevel
+            val listed = levels.find { it.id == running }
+            val level = listed?.name?.oneLine() ?: running ?: UNSET_LEVEL
             Choice("Thinking", "thinking", level, enabled, busy) { close ->
-                item {
-                    Action("Default", "thinking-default") {
+                if (running != null && listed == null)
+                    item { Option(running, "thinking-gone", selected = true, enabled = false) }
+                items(levels, key = { it.id }) { item ->
+                    Option(
+                        item.name.oneLine(),
+                        "thinking-id-${item.id}",
+                        selected = item.id == running,
+                        mark = DEFAULT_MARK.takeIf { item.id == model.defaultThinkingLevel },
+                    ) {
                         close()
-                        choose(choice.copy(level = null))
-                    }
-                }
-                items(levels) { item ->
-                    ModelOption(item.name, "thinking-id-${item.id}", null) {
-                        close()
-                        choose(choice.copy(level = item.id))
+                        choose(ModelChoice(model.id, item.id))
                     }
                 }
             }
@@ -69,16 +81,6 @@ internal fun ModelControls(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { MessageLine(result.displayMessage()) }
             Action("Try again", "retry-models", !busy) { lists.retry(connection, agent.id) }
-        }
-    }
-}
-
-@Composable
-private fun ModelOption(name: String, tag: String, description: String?, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) {
-        Column(Modifier.fillMaxWidth()) {
-            Revealed(name.oneLine())
-            description?.let { Revealed(it.oneLine()) }
         }
     }
 }

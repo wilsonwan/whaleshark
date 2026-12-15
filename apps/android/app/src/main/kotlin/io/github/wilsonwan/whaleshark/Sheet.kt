@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +55,13 @@ internal fun Sheet(
                     .padding(top = 16.dp)
                     .offset { IntOffset(0, offset.roundToInt()) }
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .semantics { paneTitle = title },
+                    .semantics {
+                        paneTitle = title
+                        dismiss {
+                            close()
+                            true
+                        }
+                    },
                 shape =
                     MaterialTheme.shapes.extraLarge.copy(
                         bottomStart = CornerSize(0.dp),
