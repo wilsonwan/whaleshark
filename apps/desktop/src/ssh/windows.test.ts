@@ -34,6 +34,10 @@ const env = {
   Wayland_Display: "old",
 };
 const localDrives = () => new Set(["C", "D", "E"]);
+const timedOut = {
+  ok: false,
+  message: "Checking the ssh program took too long. Press Try again.",
+};
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
   vi.useFakeTimers();
@@ -143,12 +147,12 @@ test("the first hung child cannot consume another five seconds per candidate", a
   await advance(2499);
   expect(spawned[1]!.child.signals).toEqual([]);
   await advance(1);
-  expect(await gate.current()).toMatchObject({
-    ok: false,
-    message: expect.stringContaining("Try again"),
-  });
+  expect(await gate.current()).toEqual(timedOut);
   expect(spawned[1]!.child.signals).toEqual(["SIGKILL"]);
   expect(spawned).toHaveLength(2);
+  const retry = gate.refresh();
+  await version("OpenSSH_for_Windows_9.5");
+  expect(await retry).toEqual({ ok: true, program: system });
 });
 test("an exact 1 KiB native version succeeds only on a clean exit", async () => {
   const { gate, version, spawned } = fixture();
@@ -297,15 +301,20 @@ test("a stalled file probe times out before a child starts", async () => {
   const { spawn, spawned } = fakeSpawn();
   const platform = platformFor("win32", {
     localDrives,
-    file: () => new Promise<boolean>(() => {}),
+    file: vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(true),
   });
   const gate = new OpenSshGate(env, spawn, platform);
   await advance(5000);
-  expect(await gate.current()).toMatchObject({
-    ok: false,
-    message: expect.stringContaining("Try again"),
-  });
+  expect(await gate.current()).toEqual(timedOut);
   expect(spawned).toHaveLength(0);
+  const retry = gate.refresh();
+  await advance();
+  spawned[0]!.child.err("OpenSSH_for_Windows_9.5");
+  spawned[0]!.child.end(0);
+  expect(await retry).toEqual({ ok: true, program: system });
 });
 test.each(["version", "description"] as const)(
   "quit ends an outstanding %s query by handle",
@@ -327,7 +336,9 @@ test.each(["version", "description"] as const)(
       await advance();
     }
     links.close();
-    expect(await pending).toHaveProperty("error");
+    const result = await pending;
+    expect(result).toHaveProperty("error");
+    expect(result).not.toEqual({ error: timedOut.message });
     expect(spawned).toHaveLength(stage === "version" ? 1 : 2);
     expect(spawned.at(-1)!.child.signals).toEqual(["SIGKILL"]);
   },
@@ -544,6 +555,7 @@ test.each(["types", "timeout", "missing", "unreadable", "overflow", "error"])(
       child.end(mode === "error" ? 1 : 0);
     }
     expect(await gate.current()).toMatchObject({ ok: false });
+    if (mode === "timeout") expect(await gate.current()).toEqual(timedOut);
     expect(file.mock.calls.flat()).toEqual(mode === "types" ? ["E:\\bin\\ssh.exe"] : []);
     if (mode === "timeout" || mode === "overflow") expect(child.signals).toEqual(["SIGKILL"]);
     expect(spawned).toHaveLength(1);

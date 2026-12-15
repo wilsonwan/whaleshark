@@ -7,7 +7,7 @@ export type Spawn = typeof nodeSpawn;
 export type LimitedRun =
   | { kind: "done"; output: string; exitCode: number | null }
   | { kind: "missing" }
-  | { kind: "failed" };
+  | { kind: "failed"; timedOut?: true };
 
 export interface LimitedRunOptions {
   timeoutMs: number;
@@ -74,7 +74,10 @@ export function runLimited(
       finish({ kind: "failed" });
       stop();
     };
-    const timer = setTimeout(abort, options.timeoutMs);
+    const timer = setTimeout(() => {
+      finish({ kind: "failed", timedOut: true });
+      stop();
+    }, options.timeoutMs);
     options.signal?.addEventListener("abort", abort);
     child.stdout?.on("data", take);
     if (!options.stdout) child.stderr?.on("data", take);
