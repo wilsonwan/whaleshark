@@ -82,6 +82,30 @@ export async function readClaudeLimits(
       const id = "weekly-model-" + createHash("sha256").update(scope).digest("base64url");
       add(weekly(id, scope), row);
     }
+  const shares = z
+    .object({
+      limits: z.array(z.unknown()),
+      weekly_scoped_shares: z.array(
+        z.object({
+          limit_index: z.int().nonnegative(),
+          used_percent_of_weekly: z.number().min(0).max(100),
+        }),
+      ),
+    })
+    .safeParse(rates);
+  if (shares.success) {
+    for (const share of shares.data.weekly_scoped_shares) {
+      const limit = z
+        .object({
+          kind: z.literal("weekly_scoped"),
+          scope: z.object({ model: z.object({ display_name: z.string() }) }),
+        })
+        .safeParse(shares.data.limits[share.limit_index]);
+      if (!limit.success) continue;
+      const window = result.find((w) => w.scope === limit.data.scope.model.display_name);
+      if (window) window.weeklyShare = share.used_percent_of_weekly;
+    }
+  }
   return {
     observed,
     ...planAccount(account?.email, undefined, account?.organization),

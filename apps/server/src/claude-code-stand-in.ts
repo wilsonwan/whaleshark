@@ -703,6 +703,11 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
             seven_day_sonnet: { utilization: 105, resets_at: "bad" },
             seven_day_oauth_apps: window,
             model_scoped: [{ ...window, display_name: "Fable" }],
+            limits: [
+              { kind: "weekly_all" },
+              { kind: "weekly_scoped", scope: { model: { display_name: "Fable" } } },
+            ],
+            weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: 15 }],
           }
         : null,
     });

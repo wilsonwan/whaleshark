@@ -23,6 +23,62 @@ function credits({ limits }: Plan, now: number) {
     (limits.banked ? [{ kind: "full" as const, count: limits.banked, expiresAt: null }] : [])
   );
 }
+function ClaudeResets({ plan }: { plan: Plan }) {
+  const [selected, select] = useState<string>();
+  const windows = plan.limits.windows.filter((w) => w.percentUsed !== null);
+  const session = windows.find((w) => w.lengthMs === 18000000);
+  const weekly = windows.find((w) => w.lengthMs === 604800000 && !w.scope);
+  const fable = windows.find((w) => w.lengthMs === 604800000 && w.scope === "Fable");
+  const options = [session, weekly, fable].filter((w) => w !== undefined);
+  if (!options.length) return null;
+  return (
+    <>
+      <h3>Reset previews</h3>
+      {options.map((w) => {
+        const open = selected === w.id;
+        const changes = [{ window: w, restored: w.percentUsed! }];
+        if (w === fable) {
+          if (session) changes.push({ window: session, restored: session.percentUsed! });
+          if (weekly && w.weeklyShare !== undefined)
+            changes.push({ window: weekly, restored: w.weeklyShare });
+        }
+        return (
+          <div key={w.id}>
+            <div className="usage-entry">
+              <span>{w === session ? "5h" : w === weekly ? "Weekly" : "Fable"} reset</span>
+              <button
+                className="usage-action"
+                disabled={!plan.current}
+                aria-expanded={open}
+                onClick={() => select(open ? undefined : w.id)}
+              >
+                {open ? "Close" : "Dry run"}
+              </button>
+            </div>
+            {open && (
+              <div role="status" className="mt-2 rounded-lg bg-hover p-3">
+                {changes.map(({ window, restored }) => {
+                  const left = 100 - window.percentUsed!;
+                  return (
+                    <div key={window.id}>
+                      {windowName(plan.agent, window)} · {Math.round(left * 10) / 10}% →{" "}
+                      {Math.round(Math.min(100, left + restored) * 10) / 10}% left
+                    </div>
+                  );
+                })}
+                {w === fable && weekly && w.weeklyShare === undefined && (
+                  <div>Weekly usage also drops by Fable’s share.</div>
+                )}
+                <small className="block">Preview only. Reset availability is unknown.</small>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
   const [visible, setVisible] = useState(false);
   const [simulation, setSimulation] = useState<string>();
@@ -74,6 +130,7 @@ function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
             ))}
         </>
       )}
+      {agent === "claudecode" && !available.length && <ClaudeResets plan={plan} />}
       {available.length > 0 && <h3>Reset credits</h3>}
       {available.map(({ kind, count, expiresAt }, i) => {
         const id = JSON.stringify([kind, expiresAt, i]);

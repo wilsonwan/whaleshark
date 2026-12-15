@@ -11,6 +11,7 @@ export const limitWindowSchema = z.object({
   id: z.string().regex(/^[ -~]{1,64}$/u),
   label: boundedText(maxLimitText),
   scope: boundedText(maxLimitText).nullable(),
+  weeklyShare: z.number().min(0).max(100).optional(),
   percentUsed: z
     .number()
     .min(0)

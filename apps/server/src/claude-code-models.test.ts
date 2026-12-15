@@ -161,7 +161,7 @@ describe("listClaudeCodeModels", () => {
         { id: "weekly", percentUsed: null, resetsAt: null, lengthMs: 604800000 },
         { id: "weekly-sonnet", percentUsed: 100, resetsAt: null, scope: "Sonnet" },
         { id: "weekly-oauth-apps", scope: "OAuth apps" },
-        { scope: "Fable", percentUsed: 29.4 },
+        { scope: "Fable", percentUsed: 29.4, weeklyShare: 15 },
       ],
     });
     await expect(read("no-limits")).rejects.toThrow(

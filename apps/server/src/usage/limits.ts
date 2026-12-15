@@ -41,6 +41,7 @@ export function normaliseLimits(
     const percent = window?.percentUsed;
     const parsed = limitWindowSchema.safeParse({
       lengthMs: window?.lengthMs,
+      ...(window?.weeklyShare !== undefined && { weeklyShare: window.weeklyShare }),
       resetsAt: window?.resetsAt,
       id: typeof window?.id === "string" ? scrub(window.id) : undefined,
       label:

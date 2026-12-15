@@ -88,3 +88,48 @@ test("the same signed-in plan on two connected machines renders one card and one
   ).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Dry run" })).toHaveLength(1);
 });
+
+test("Claude previews only reported windows and returns Fable's share without spending a reset", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const spend = vi.spyOn(source, "spendReset");
+  const weekly = {
+    id: "weekly",
+    label: "Weekly",
+    scope: null,
+    lengthMs: 604800000,
+    percentUsed: 72,
+    resetsAt: null,
+  };
+  vi.spyOn(source, "usageLimits").mockResolvedValue(
+    ok({
+      agents: [
+        {
+          agent: "claudecode",
+          state: "ok",
+          message: null,
+          spendReset: false,
+          readAt: Date.now(),
+          limits: {
+            plan: "Max",
+            banked: null,
+            windows: [
+              weekly,
+              { ...weekly, id: "fable", scope: "Fable", percentUsed: 45, weeklyShare: 23 },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  const { user } = renderApp({ source });
+  await user.click(screen.getByRole("button", { name: "Usage" }));
+  const buttons = await screen.findAllByRole("button", { name: "Dry run" });
+  expect(buttons).toHaveLength(2);
+  expect(screen.queryByText("5h reset")).toBeNull();
+  await user.click(buttons[0]!);
+  expect(screen.getByText("Weekly · All models · 28% → 100% left")).toBeTruthy();
+  await user.click(buttons[1]!);
+  expect(screen.getByText("Weekly · Fable · 55% → 100% left")).toBeTruthy();
+  expect(screen.getByText("Weekly · All models · 28% → 51% left")).toBeTruthy();
+  expect(spend).not.toHaveBeenCalled();
+});
