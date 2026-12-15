@@ -221,7 +221,7 @@ describe("the Connections page", () => {
     await flush();
     const page = await openPage(user);
     const row = within(page.getByRole("group", { name: "forge" }));
-    expect(row.getByText("Connected to forge")).toBeTruthy();
+    expect(row.getByText("Connected")).toBeTruthy();
     expect(row.getByText("Host name").nextSibling?.textContent).toBe("forge");
     expect(row.getByText(socket)).toBeTruthy();
     expect(row.getByText("0.4.0")).toBeTruthy();
