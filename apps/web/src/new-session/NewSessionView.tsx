@@ -1,4 +1,5 @@
-import { Fish, Folder, Mic } from "lucide-react";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { Fish, Mic } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
@@ -175,6 +176,7 @@ export function NewSessionView() {
   const available = startingProject(projects, rememberedProject);
   const project =
     source.forMachine && inputs.occupied && available !== rememberedProject ? null : available;
+  const chosenProject = projects.find((row) => row.id === project);
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
@@ -351,10 +353,15 @@ export function NewSessionView() {
                   <Select
                     aria-label="Project"
                     placeholder="Choose a project"
-                    icon={<Folder aria-hidden />}
+                    icon={
+                      chosenProject && (
+                        <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                      )
+                    }
                     items={projects.map((entry) => ({
                       value: entry.id,
                       label: entry.name,
+                      icon: <ProjectIcon project={entry.id} name={entry.name} />,
                     }))}
                     disabled={starting}
                     value={project}

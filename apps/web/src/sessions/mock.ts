@@ -173,6 +173,8 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  /** A `data:` URL for each project that has an icon. */
+  projectIcons?: Readonly<Record<string, string>>;
   filePaths?: readonly string[];
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
@@ -1606,6 +1608,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
     },
+    projectIcon: (project) => options.projectIcons?.[project] ?? null,
+    watchProjectIcon: () => () => {},
     renameProject(id, name) {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

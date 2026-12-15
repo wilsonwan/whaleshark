@@ -3,6 +3,7 @@ import {
   useSidebarGrouping,
   setSidebarGrouping,
 } from "../sessions/sidebar-grouping";
+import { rowIconItems, setRowIcon, useRowIcon } from "../sessions/row-icon";
 import { Monitor, Moon, Sun } from "lucide-react";
 import {
   fontPresetLabels,
@@ -37,6 +38,7 @@ const scaleItems = uiScales.map((scale) => ({
 export function GeneralPage() {
   const appearance = useAppearance();
   const grouping = useSidebarGrouping();
+  const rowIcon = useRowIcon();
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -90,6 +92,18 @@ export function GeneralPage() {
               items={groupingItems}
               value={grouping}
               onValueChange={setSidebarGrouping}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Icon in session lists"
+          description="The icon in front of each session: its project's or its agent's."
+          control={(id) => (
+            <SegmentedControl
+              aria-labelledby={id}
+              options={rowIconItems}
+              value={rowIcon}
+              onValueChange={setRowIcon}
             />
           )}
         />

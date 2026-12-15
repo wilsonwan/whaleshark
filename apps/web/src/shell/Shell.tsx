@@ -1,3 +1,4 @@
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { openSettings } from "./overlays";
 import { Forge } from "../forge/Forge";
@@ -369,9 +370,18 @@ function useShownSession() {
   return session ? { session, project: projectName(state, session.project) } : null;
 }
 
-function SessionTitle({ project, title }: { project: string; title: string }) {
+function SessionTitle({
+  project,
+  projectId,
+  title,
+}: {
+  project: string;
+  projectId: string;
+  title: string;
+}) {
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-1.5">
+      <ProjectIcon project={projectId} name={project} />
       <span className="max-w-[40%] shrink-0 truncate text-muted">{project}</span>
       <span aria-hidden className="text-subtle">
         /
@@ -479,7 +489,11 @@ export function Shell({
                 )}
                 {client ? null : shown ? (
                   <>
-                    <SessionTitle project={shown.project} title={shown.session.title} />
+                    <SessionTitle
+                      project={shown.project}
+                      projectId={shown.session.project}
+                      title={shown.session.title}
+                    />
                     <BranchMenu session={shown.session} />
                   </>
                 ) : (

@@ -2,6 +2,7 @@ import { useRepository } from "../mcp/Repository";
 import { directorySummary, machineDescription } from "../connection/status";
 import { useMachines } from "../machines/context";
 import { inSentence } from "../machines/name";
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
@@ -156,6 +157,7 @@ function ProjectRow({
   return (
     <div data-project-id={project.id} className="flex flex-col">
       <div className="flex items-center gap-4 px-3.5 py-1.5">
+        <ProjectIcon project={project.id} name={project.name} size="-mr-1 size-6" />
         <div className="flex min-w-0 flex-1 flex-col">
           {renaming ? (
             <NameField

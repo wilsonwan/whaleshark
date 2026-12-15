@@ -1,3 +1,4 @@
+import { setRowIcon } from "./row-icon";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
@@ -93,6 +94,7 @@ describe("rows", () => {
   });
 
   test("the agent shows as its icon, with its name in the tooltip and the row's name", () => {
+    setRowIcon("agent");
     start([session("a", { title: "Row", state: "done" })]);
     const agent = row("Row").querySelector<HTMLElement>("[data-agent]")!;
     expect(agent.title).toBe("Sample agent");

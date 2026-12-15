@@ -1,4 +1,5 @@
 import { createForgeServerSource } from "../forge/server-source";
+import { createProjectIcons } from "../projects/icon-store";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -352,6 +353,7 @@ export function createServerSource(
   }
 
   const schedules = createSchedules(ask);
+  const icons = createProjectIcons((params) => ask("projects.icon", params));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
     (id) => sessions.has(id),
@@ -378,6 +380,7 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    icons.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const listener of connectionListeners) listener();
@@ -663,6 +666,7 @@ export function createServerSource(
   function startOver() {
     clones.disconnect(true);
     notifications.reset();
+    icons.clear();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -1393,6 +1397,7 @@ export function createServerSource(
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      icons.close();
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();
@@ -1407,6 +1412,8 @@ export function createServerSource(
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
+    projectIcon: icons.read,
+    watchProjectIcon: icons.watch,
     ...clones.actions,
     subscribe: (listener) => {
       dataListeners.add(listener);

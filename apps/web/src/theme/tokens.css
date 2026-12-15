@@ -25,6 +25,19 @@
 
   --qr-light: light-dark(#ffffff, #ffffff);
   --qr-dark: light-dark(#000000, #000000);
+  --project-1: light-dark(#cb3530, #cb3530);
+  --project-2: light-dark(#b25119, #b25119);
+  --project-3: light-dark(#8e670b, #8e670b);
+  --project-4: light-dark(#5c771d, #5c771d);
+  --project-5: light-dark(#1f7d41, #1f7d41);
+  --project-6: light-dark(#117b71, #117b71);
+  --project-7: light-dark(#1472b4, #1472b4);
+  --project-8: light-dark(#5163d6, #5163d6);
+  --project-9: light-dark(#8653c7, #8653c7);
+  --project-10: light-dark(#ab41ab, #ab41ab);
+  --project-11: light-dark(#c82f6e, #c82f6e);
+  --project-12: light-dark(#5d6f87, #5d6f87);
+  --project-fg: light-dark(#ffffff, #ffffff);
 
   --bg-canvas: light-dark(#ffffff, #101216);
   --bg-surface: light-dark(#f5f6f8, #16191f);

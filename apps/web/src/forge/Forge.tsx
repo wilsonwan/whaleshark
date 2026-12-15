@@ -1,3 +1,4 @@
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { commandById, runCommand } from "../commands/registry";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
@@ -72,7 +73,12 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
   }, [view, first]);
 
   const items = (project && !options.includes(project) ? [project, ...options] : options).map(
-    (p) => ({ value: p.id, label: p.name, detail: p.machine }),
+    (p) => ({
+      value: p.id,
+      label: p.name,
+      detail: p.machine,
+      icon: <ProjectIcon project={p.id} name={p.name} />,
+    }),
   );
   const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
   const remember = useMemo(
@@ -114,6 +120,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
         {items.length > 0 && (
           <Select
             aria-label="Project"
+            icon={project && <ProjectIcon project={project.id} name={project.name} />}
             items={items}
             value={project?.id ?? null}
             placeholder="Choose a project"
