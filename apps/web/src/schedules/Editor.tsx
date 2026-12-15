@@ -17,7 +17,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
 import { hiddenRanges, Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { localZone, preserve, validate, type Definition, type Time } from "./form";
@@ -261,7 +261,7 @@ export function Editor({
       <label>
         Prompt ({Array.from(prompt).length}/8000)
         <textarea
-          className="w-full rounded border border-line p-2"
+          className="w-full rounded-lg bg-surface p-2 focus:outline-line-strong"
           rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
@@ -419,7 +419,7 @@ export function Editor({
           </p>
           <textarea
             aria-label="Script"
-            className="w-full rounded border border-line p-2 font-code"
+            className="w-full rounded-lg bg-surface p-2 focus:outline-line-strong font-code"
             rows={5}
             value={script}
             onChange={(e) => setScript(e.target.value)}

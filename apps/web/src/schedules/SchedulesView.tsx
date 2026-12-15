@@ -1,3 +1,4 @@
+import { Ellipsis, Clock } from "lucide-react";
 import type { ScheduleRun } from "@whaleshark/protocol";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { showView } from "../history/history";
@@ -60,19 +61,25 @@ function ScheduleRow({
         <Revealed text={error.message} controls /> <Button onClick={retry}>Retry</Button>
       </p>
     ) : (
-      <p>Loading schedule…</p>
+      <Clock aria-label="Loading schedule" className="m-2 size-3.5 text-muted" />
     );
   const { name } = value;
   const edit = () => open({ kind: "edit", row, name });
   const review = () => open({ kind: "review", row, name });
   const remove = () => open({ kind: "delete", row, name });
   return (
-    <div className={"border-b border-line p-3 wrap-anywhere " + (selected ? "bg-surface-2" : "")}>
+    <div
+      className={
+        "action-row mx-1 rounded-lg px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
+        (selected ? "bg-surface-2 " : "") +
+        (enabled ? "" : "text-muted")
+      }
+    >
       <div className="flex items-center gap-2">
         <Button
           aria-pressed={selected}
           data-schedule-row=""
-          className="flex-1"
+          className="min-w-0 flex-1 justify-start! border-transparent! bg-transparent!"
           onClick={select}
           onKeyDown={(event) => {
             if (
@@ -113,8 +120,13 @@ function ScheduleRow({
         />
         <Menu
           trigger={
-            <Button ref={menu} disabled={disabled} aria-label={"Actions for " + name}>
-              Actions
+            <Button
+              className="row-action"
+              ref={menu}
+              disabled={disabled}
+              aria-label={"Actions for " + name}
+            >
+              <Ellipsis className="size-4" />
             </Button>
           }
         >
@@ -146,10 +158,18 @@ function ScheduleRow({
           <Badge variant="approval">Script needs approval</Badge>
         </Button>
       )}
-      <p>{timing(value.trigger.time)}</p>
-      <Target {...value} />
-      <p>Next run · {nextDueAt === null ? "None" : when(nextDueAt)}</p>
-      <p>Last run · {lastRun ? outcomes[lastRun.outcome] + " · " + when(lastRun.at) : "None"}</p>
+      <div className="flex flex-wrap items-baseline gap-x-3 px-2 text-meta text-muted">
+        <p>{timing(value.trigger.time)}</p>
+        {nextDueAt !== null && <p>Next {when(nextDueAt)}</p>}
+      </div>
+      <details className="px-2 text-meta text-muted">
+        <summary className="cursor-pointer">
+          {lastRun
+            ? "Last run · " + outcomes[lastRun.outcome] + " · " + when(lastRun.at)
+            : "Details"}
+        </summary>
+        <Target {...value} />
+      </details>
     </div>
   );
 }
@@ -249,7 +269,6 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
               aria-label="Schedules"
               className="min-w-0 flex-1 overflow-y-auto"
             >
-              {!rows.size && <p>No schedules on this machine yet.</p>}
               {[...rows.values()].map((row) => (
                 <ScheduleRow
                   key={generation + row.id}
@@ -301,7 +320,7 @@ export function SchedulesView({ machine, linked }: { machine: string; linked?: s
   const state = useSourceState();
   const name = state?.machines.find((m) => m.id === machine)?.name ?? "This computer";
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-1 p-3">
       <MachineChoice onChoose={(machine) => showView({ kind: "schedules", machine })} />
       {source.schedules ? (
         <List key={linked} store={source.schedules} machine={name} linked={linked} />

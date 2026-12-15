@@ -3,7 +3,7 @@ import { directorySummary, machineSummary, type Summary } from "../connection/st
 import { useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { useMachines, useMachinesStore } from "./context";
 
 export function MachineChoice({
@@ -24,7 +24,7 @@ export function MachineChoice({
   const option = (id: string, name: string, summary: Summary) =>
     compact
       ? { value: id, label: name, disabled: summary.tone !== "connected" }
-      : { value: id, label: name + " · " + summary.text };
+      : { value: id, label: name, detail: summary.text };
   const options = saved.loaded
     ? saved.machines.map((row) => {
         const current = machines.find((machine) => machine.id === row.id);
@@ -49,7 +49,7 @@ export function MachineChoice({
       />
       {!compact && chosen && (!chosen.active || !ready(chosen.connection)) && (
         <>
-          <p role="status" className="text-small text-muted">
+          <p role="status" className="sr-only">
             {chosen.name} · {directorySummary(chosen).text}. Results may be out of date.
           </p>
           {!chosen.active ? (

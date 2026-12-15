@@ -122,19 +122,17 @@ export function Dialog({
         size === "large" ? "w-160" : "w-130",
       )}
     >
-      <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
+      <div className="flex items-center gap-3 py-2.5 pr-2.5 pl-5">
         <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
         {showClose && <DialogCloseButton />}
       </div>
-      <div ref={body} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 text-ui">
+      <div ref={body} className="flex min-h-0 flex-col gap-2 overflow-y-auto px-5 py-3 text-ui">
         {description ? (
           <BaseDialog.Description className="text-muted">{description}</BaseDialog.Description>
         ) : null}
         {children}
       </div>
-      {footer ? (
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>
-      ) : null}
+      {footer ? <div className="flex justify-end gap-2 px-5 py-3">{footer}</div> : null}
     </DialogFrame>
   );
 }

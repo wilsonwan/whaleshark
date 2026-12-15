@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { cx, disabledLook } from "./classes";
@@ -19,6 +20,7 @@ export function Select<Value extends string>({
   className,
   ...props
 }: SelectProps<Value>) {
+  const [shown, setShown] = useState(false);
   const byValue = new Map(items.map((item) => [item.value, item]));
   const label = (key: Value) => byValue.get(key)?.label ?? key;
   return (
@@ -30,8 +32,11 @@ export function Select<Value extends string>({
       onValueChange={(key) => {
         if (key !== null && byValue.has(key)) onValueChange?.(key);
       }}
-      open={open}
-      onOpenChange={onOpenChange}
+      open={open ?? shown}
+      onOpenChange={(next) => {
+        setShown(next);
+        onOpenChange?.(next);
+      }}
       disabled={disabled}
     >
       <Combobox.Trigger
@@ -52,7 +57,16 @@ export function Select<Value extends string>({
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner align="start" sideOffset={4} className="z-50">
-          <Combobox.Popup className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-lg p-1 text-small">
+          <Combobox.Popup
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                event.stopPropagation();
+                setShown(false);
+                onOpenChange?.(false);
+              }
+            }}
+            className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-lg p-1 text-small"
+          >
             <label className="flex h-8 shrink-0 items-center gap-2 px-2 text-muted">
               <Search className="size-3.5" />
               <Combobox.Input

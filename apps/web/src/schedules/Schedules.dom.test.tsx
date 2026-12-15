@@ -60,7 +60,10 @@ test("the browser sample supports navigation, keyboard editing, approval, manual
   await user.keyboard("{Delete}");
   expect(screen.getByText(/and its run history/)).toBeTruthy();
   await user.click(button("Delete"));
-  expect(await screen.findByText("No schedules on this machine yet.")).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Daily project check" })).toBeNull(),
+  );
+  expect(button("New schedule")).toBeTruthy();
   act(goBack);
   expect(view().kind).toBe("new");
   act(goForward);
@@ -395,7 +398,7 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
   await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
   await user.click(button("Retry"));
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
-  expect(screen.getByText("No runs yet.")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Run history" }).textContent).toBe("");
 });
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});

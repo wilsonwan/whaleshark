@@ -50,13 +50,15 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
   }, [store, row, request, before, manual]);
   const runs = mergeRuns(manual ? [manual] : [], page.runs);
   return (
-    <section aria-label="Run history" className="min-w-0 flex-1 overflow-y-auto p-3">
-      <h2 className="font-semibold">Run history</h2>
+    <section
+      aria-label="Run history"
+      className="min-w-0 flex-1 overflow-y-auto rounded-lg bg-surface p-2"
+    >
       {runs.map((run) => (
         <div
           key={run.id}
           className={
-            "border-b border-line py-2 wrap-anywhere " +
+            " rounded-md px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
             (run.outcome === "no-work" ? "text-subtle" : "")
           }
         >
@@ -88,9 +90,7 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
           <Revealed text={error} controls />{" "}
           <Button onClick={() => load({ ...request })}>Retry</Button>
         </p>
-      ) : !runs.length ? (
-        <p>No runs yet.</p>
-      ) : (
+      ) : !runs.length ? null : (
         page.cursor &&
         runs.length < 200 && (
           <Button onClick={() => load({ row, before: page.cursor })}>Show more</Button>
