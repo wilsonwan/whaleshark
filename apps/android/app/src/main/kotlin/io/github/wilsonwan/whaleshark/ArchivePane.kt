@@ -15,14 +15,13 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 internal fun ArchivePane(
     machine: MachineSessions,
     directory: DirectorySnapshot,
-    savedName: String,
+    name: String,
     selected: String?,
     open: (String) -> Unit,
 ) {
     val archives = machine.archives
     val state = archives.list
     val connection = machine.link.state.collectAsState().value as? Connected
-    val name = directory.machineName(savedName, connection != null)
     val rows = archives.rows(directory)
     val now = System.currentTimeMillis()
     LaunchedEffect(state, rows, archives.more, archives.paused, archives.failure) {

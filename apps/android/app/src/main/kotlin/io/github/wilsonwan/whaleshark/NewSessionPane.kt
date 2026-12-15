@@ -36,7 +36,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
     val draft = choices.draft
     val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
-    val offline = if (connection == null) "Not connected to ${machine.entry.name}." else null
+    val offline = if (connection == null) "Not connected to ${machine.name}." else null
     val disabled =
         when {
             busy -> "Starting the session."
@@ -79,7 +79,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                 }
             }
             if (choices.project == null)
-                Text("Add a project on ${machine.entry.name} to start a session.")
+                Text("Add a project on ${machine.name} to start a session.")
             val agent = choices.agent
             Choice("Agent", "new-agent", agent?.displayName, !busy && agents.cached.isNotEmpty()) {
                 close ->

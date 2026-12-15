@@ -47,6 +47,7 @@ import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
+import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
@@ -75,7 +76,7 @@ sealed interface StartResult {
 /** One instance per machine. Cancelling [scope] stops its subscriptions and pending reads. */
 class SessionActions(
     link: MachineLink,
-    machine: String,
+    machine: () -> String,
     scope: CoroutineScope,
     worker: CoroutineDispatcher = Dispatchers.Default,
     random: () -> Double = Math::random,
@@ -381,6 +382,9 @@ class SessionActions(
 
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
+
+        suspend fun identify(name: String?, icon: String?) =
+            client.call(updateIdentity(name, icon), writeOn = connection)
 
         suspend fun rename(session: String, title: String) =
             client.call(renameSession(session, title), writeOn = connection)

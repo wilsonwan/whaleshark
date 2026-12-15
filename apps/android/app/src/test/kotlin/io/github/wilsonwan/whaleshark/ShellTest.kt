@@ -242,7 +242,6 @@ class ShellTest : ShellFixture() {
     private fun addManual() {
         tap("add")
         tag("save").assertIsNotEnabled()
-        tag("name").performTextInput("studio")
         tag("user").performTextInput("sam")
         tag("host0").performTextInput("work.example")
         tag("save").assertIsEnabled().performScrollTo().performClick()
@@ -467,17 +466,17 @@ class ShellTest : ShellFixture() {
     fun pasteAndEditSurviveRecreation() {
         tap("add")
         tag("paste").performTextReplacement(EXAMPLE.replace("192.168.1.20", "work.example"))
-        tag("name").performTextReplacement("Office")
+        tag("user").performTextReplacement("joe")
         compose.activityRule.scenario.recreate()
         awaitTag("save")
-        tag("name").assertTextContains("Office")
+        tag("user").assertTextContains("joe")
         assertFalse(app.noBackupFilesDir.resolve("known-hosts.json").exists())
         tag("save").performScrollTo().performClick()
         awaitTag("answer")
         tap("cancel")
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
-        tap("menu-Office")
+        tap("menu-studio")
         tap("menu-Machine settings")
         awaitTag("forget0")
         tap("forget0")
@@ -545,7 +544,7 @@ class ShellTest : ShellFixture() {
         tap("scan")
         refuse(Manifest.permission.CAMERA)
         tag("app-settings").assertExists()
-        tag("name").performTextInput("studio")
+        tag("user").performTextInput("sam")
         tag("paste").performTextReplacement(EXAMPLE)
         tag("save").assertIsEnabled()
     }
@@ -620,7 +619,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionPaneTracksDirectoryTimeAndState() {
         val state = mutableStateOf<MachineState>(connected)
-        val directory = mutableStateOf(snapshot("server" to EntityData.Machine("Workbench")))
+        val directory = mutableStateOf(snapshot())
         var now = 60000L
         val activity = compose.activity
         compose.runOnUiThread {
@@ -644,11 +643,10 @@ class ShellTest : ShellFixture() {
                 }
             }
         }
-        compose.onNodeWithText("Add a project on Workbench to start a session.").assertIsDisplayed()
+        compose.onNodeWithText("Add a project on saved to start a session.").assertIsDisplayed()
         compose.runOnIdle {
             directory.value =
                 snapshot(
-                    "server" to EntityData.Machine("Workbench"),
                     "s" to session(SessionState.DONE, title = "Test"),
                     "project" to EntityData.Project("app", "path", null),
                 )
@@ -663,7 +661,6 @@ class ShellTest : ShellFixture() {
         compose.runOnIdle {
             directory.value =
                 snapshot(
-                    "server" to EntityData.Machine("Workbench"),
                     "s" to
                         session(SessionState.DONE, title = "Test").copy(snoozedUntil = now + 1000),
                     "project" to EntityData.Project("app", "path", null),

@@ -67,14 +67,14 @@ sealed interface SessionResult<out T> {
     ) : SessionResult<Nothing>
 }
 
-internal class SessionClient(val link: MachineLink, private val machine: String) {
+internal class SessionClient(val link: MachineLink, private val machine: () -> String) {
     val online
         get() = link.state.value as? MachineState.Connected
 
-    fun disconnected() = SessionResult.Failure(cutMessage("Not connected to $machine."))
+    fun disconnected() = SessionResult.Failure(cutMessage("Not connected to ${machine()}."))
 
     private fun lost() =
-        SessionResult.Failure(cutMessage("Lost the connection to $machine."), replyLost = true)
+        SessionResult.Failure(cutMessage("Lost the connection to ${machine()}."), replyLost = true)
 
     suspend fun <T> call(
         call: SessionCall<T>,

@@ -232,6 +232,7 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val dialogs = retain { ServerDialogs() }
+    var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
     Surface(Modifier.fillMaxSize()) {
         if (all != null)
@@ -284,6 +285,11 @@ internal fun ShellScreen(shell: Shell) {
                         selected,
                         open,
                         connect,
+                        { identified = it.id },
+                        {
+                            open(it)
+                            over = "settings"
+                        },
                         { over = "add" },
                         { over = "key" },
                         dialogs,
@@ -350,11 +356,11 @@ internal fun ShellScreen(shell: Shell) {
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
                                 "settings" -> {
-                                    val old = if (route == "settings") current?.entry else null
+                                    val old = if (route == "settings") current else null
                                     if (route == "add" || old != null)
                                         MachineForm(
                                             shell,
-                                            machines.orEmpty().map { it.entry },
+                                            machines.orEmpty(),
                                             old,
                                             back,
                                             open,
@@ -387,6 +393,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     current,
                                                     if (id == null && !creating) back else null,
                                                     { connect(current.entry) },
+                                                    { identified = current.entry.id },
                                                     { over = "settings" },
                                                     listState,
                                                     id,
@@ -429,6 +436,7 @@ internal fun ShellScreen(shell: Shell) {
                 }
             }
         if (all != null) dialogs.Show(shell, all)
+        all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
         PromptDialogs(shell.prompts)
     }
 }

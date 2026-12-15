@@ -160,7 +160,7 @@ internal class WatchOwner(
         val feed =
             NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
                 val directory = stream.directory.snapshot.value
-                notices.show(id, machine.entry.name, directory, n, mode, onScreen)
+                notices.show(id, connection.name, directory, n, mode, onScreen)
             }
 
         fun observe() {
@@ -220,7 +220,7 @@ internal class WatchOwner(
                 is MachineState.Incompatible,
                 is MachineState.NotInstalled -> {
                     if (watch.active && running && allowed)
-                        notices.stopped(id, machine.entry.name, state.status(wall()).words)
+                        notices.stopped(id, connection.name, state.status(wall()).words)
                     watch.clear()
                 }
                 MachineState.Idle -> if (!watch.pending) watch.clear() else unreachable(now)
@@ -230,7 +230,7 @@ internal class WatchOwner(
 
         private fun unreachable(now: Long) {
             if (watch.disconnected(now) && running && allowed)
-                notices.stopped(id, machine.entry.name, null)
+                notices.stopped(id, connection.name, null)
         }
     }
 
@@ -287,8 +287,8 @@ internal class WatchOwner(
     private fun describe(held: List<Link>) =
         Ongoing(
             held.sumOf { it.watch.sessions.size },
-            held.map { it.machine.entry.name },
-            held.firstOrNull { it.watch.outage != null }?.machine?.entry?.name,
+            held.map { it.connection.name },
+            held.firstOrNull { it.watch.outage != null }?.connection?.name,
         )
 
     private var checking = false
@@ -403,7 +403,7 @@ internal class WatchOwner(
                     if (link.stream.state.value != MachineState.Idle) continue
                     link.watch.restore(since ?: now)
                     if (link.watch.disconnected(now))
-                        notices.stopped(id, link.machine.entry.name, null)
+                        notices.stopped(id, link.connection.name, null)
                     else link.connection.start()
                 }
             }

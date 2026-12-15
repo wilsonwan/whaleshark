@@ -54,12 +54,13 @@ private fun warning(address: Address) =
 @Composable
 internal fun MachineForm(
     shell: Shell,
-    all: List<MachineEntry>,
-    old: MachineEntry?,
+    all: List<Machine>,
+    machine: Machine?,
     back: () -> Unit,
     open: (MachineEntry) -> Unit,
     onEdited: (removed: Boolean) -> Unit,
 ) {
+    val old = machine?.entry
     val adding = old == null
     val addState by shell.addState.collectAsState()
     val full = adding && all.size >= MAX_MACHINES
@@ -82,8 +83,8 @@ internal fun MachineForm(
     }
     val parsed = remember(text) { if (text.isEmpty()) null else runCatching { parsePairing(text) } }
     val code = parsed?.getOrNull()
-    val duplicate = if (code != null) form.duplicate(all) else null
-    val invalid = form.error(all.filterNot { it.id == old?.id })
+    val duplicate = if (code != null) form.duplicate(all.map { it.entry }) else null
+    val invalid = form.error()
     val canSave =
         !full &&
             !busy &&
@@ -160,11 +161,12 @@ internal fun MachineForm(
                 if (text.isNotEmpty() || oversized != null)
                     Action("Enter by hand", "manual") { paste("") }
                 if (duplicate != null) {
-                    Text("This machine is already saved as ${duplicate.name}.")
+                    Text(
+                        "This machine is already saved as ${all.first { it.entry == duplicate }.name}."
+                    )
                     Action("Open machine", "open-saved") { open(duplicate) }
                 }
             }
-            Field("Name", "name", form.name, invalid) { form = form.copy(name = it) }
             Field("User", "user", form.user, invalid) { form = form.copy(user = it) }
             if (code != null) {
                 for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
@@ -226,7 +228,7 @@ internal fun MachineForm(
     when (dialog) {
         null -> Unit
         "remove" ->
-            Confirm("Remove ${old?.name} and its saved host keys?", "Remove machine", close) {
+            Confirm("Remove ${machine?.name} and its saved host keys?", "Remove machine", close) {
                 save(remove = true)
             }
         "addresses" ->

@@ -53,7 +53,9 @@ internal constructor(
 
     private val scope =
         CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext[Job]))
-    private val name = machine.entry.name
+    private val name
+        get() = machine.name
+
     private val carried = release?.let { ServerVersion.parse(it.version) }
     private val idle = IdleChecks(machine)
     private val lock = Any()

@@ -66,11 +66,16 @@ fun validClientPath(path: String) =
         '\u0000' !in path &&
         path.codePointCount(0, path.length) <= Limits.MAX_PATH_LENGTH
 
+/** Removes the white space that the server's own trim removes. */
+internal fun String.trimmed() = trim {
+    it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it)
+}
+
 const val MAX_RENAME_INPUT = 1000
 
 fun projectName(input: String): String? {
     if (input.codePointCount(0, input.length) > MAX_RENAME_INPUT) return null
-    val name = input.trim { it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it) }
+    val name = input.trimmed()
     return name.takeIf {
         it.codePointCount(0, it.length) in 1..Limits.MAX_PROJECT_NAME_LENGTH &&
             it.none(Char::isISOControl)

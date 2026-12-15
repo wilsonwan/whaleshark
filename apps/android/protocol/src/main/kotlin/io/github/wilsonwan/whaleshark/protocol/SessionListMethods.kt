@@ -10,7 +10,7 @@ fun fitsTitleInput(input: String) =
 
 fun sessionTitle(input: String): String? {
     if (!fitsTitleInput(input)) return null
-    val title = input.trim { it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it) }
+    val title = input.trimmed()
     if (title.codePointCount(0, title.length) !in 1..Limits.MAX_TITLE_LENGTH) return null
     return title.takeUnless {
         it.codePoints().anyMatch { code -> code < 32 || code == 127 || code in 0xd800..0xdfff }

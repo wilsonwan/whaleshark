@@ -18,7 +18,18 @@ data class Entity(val id: String, val seq: Long, val data: EntityData) {
 sealed interface EntityData {
     val kind: String
 
-    data class Machine(val name: String, val archivedSessions: Long? = null) : EntityData {
+    /**
+     * [name] is the display name when one is set, and otherwise the host name. [hostName] and
+     * [icon] are null when an older server sends none; [icon] is empty while none is chosen. Icons
+     * are open strings.
+     */
+    data class Machine(
+        val name: String,
+        val archivedSessions: Long? = null,
+        val hostName: String? = null,
+        val icon: String? = null,
+        val detectedIcon: String? = null,
+    ) : EntityData {
         override val kind: String
             get() = "machine"
     }
@@ -56,9 +67,15 @@ sealed interface EntityData {
             get() = "session"
     }
 
-    /** [defaultPermissionMode] is an open string. */
-    data class Settings(val defaultPermissionMode: String, val defaultProjectTrust: ProjectTrust) :
-        EntityData {
+    /**
+     * [defaultPermissionMode] is an open string. [displayName] is null or empty while the machine
+     * goes by its host name.
+     */
+    data class Settings(
+        val defaultPermissionMode: String,
+        val defaultProjectTrust: ProjectTrust,
+        val displayName: String? = null,
+    ) : EntityData {
         override val kind: String
             get() = "settings"
     }
@@ -109,6 +126,12 @@ data class DirectoryChange(
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 
+private fun readBounded(value: JsonElement, path: String, max: Int): String {
+    val text = readString(value, path)
+    if (text.length > max) invalid(path, "expected at most $max characters")
+    return text
+}
+
 private val entityDataReaders: Map<String, (Fields) -> EntityData> =
     mapOf(
         "machine" to
@@ -116,6 +139,15 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                 EntityData.Machine(
                     data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH),
                     data.optional("archivedSessions", ::readCount),
+                    data.optional("hostName") { value, path ->
+                        readText(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
+                    },
+                    data.optional("icon") { value, path ->
+                        readBounded(value, path, ProtocolLimits.MAX_MACHINE_ICON_LENGTH)
+                    },
+                    data.optional("detectedIcon") { value, path ->
+                        readText(value, path, ProtocolLimits.MAX_MACHINE_ICON_LENGTH)
+                    },
                 )
             },
         "project" to ::readProject,
@@ -130,6 +162,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             data.required("defaultProjectTrust"),
                             data.at("defaultProjectTrust"),
                         ),
+                    displayName =
+                        data.optional("displayName") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
+                        },
                 )
             },
     )

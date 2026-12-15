@@ -79,7 +79,7 @@ internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
                 val index = rows.indexOfFirst { it.id == highlighted }
                 LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
                 if (rows.isEmpty() && connection != null) {
-                    Text("No projects on ${directory.machineName(machine.entry.name,true)} yet.")
+                    Text("No projects on ${machine.name} yet.")
                 }
                 LazyColumn(Modifier.testTag("project-list"), state = list) {
                     items(rows, key = { it.id }) { project ->

@@ -220,6 +220,13 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "settings.update" ->
+                if (p.keys.any { it != "displayName" && it != "displayIcon" }) null
+                else
+                    updateIdentity(
+                        p["displayName"]?.jsonPrimitive?.content,
+                        p["displayIcon"]?.jsonPrimitive?.content,
+                    )
             "notifications.subscribe" -> subscribeNotifications()
             "agents.list" -> listAgents()
             "agents.setupStart" ->
@@ -437,6 +444,7 @@ class SessionExamplesTest {
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
+                "settings.update",
                 "sessions.setModel",
                 "sessions.compact",
                 "pages.list",

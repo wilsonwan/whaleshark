@@ -11,7 +11,7 @@ import kotlinx.coroutines.*
 
 internal fun String.dictationMessage() = cutMessage(serverText(this).oneLine())
 
-internal class ComposerDictation(private val machine: MachineSessions, private val name: String) {
+internal class ComposerDictation(private val machine: MachineSessions) {
     private val calls = machine.actions.dictation
     private var source: Connected? = null
     private var events: Job? = null
@@ -36,10 +36,10 @@ internal class ComposerDictation(private val machine: MachineSessions, private v
     fun current(owner: ComposerState) = active?.takeIf { it.owner === owner }
 
     private val busyMessage
-        get() = "Another dictation is running on $name.".dictationMessage()
+        get() = "Another dictation is running on ${machine.name}.".dictationMessage()
 
     private val lost
-        get() = "Lost the connection to $name. Dictation stopped.".dictationMessage()
+        get() = "Lost the connection to ${machine.name}. Dictation stopped.".dictationMessage()
 
     fun observe() {
         if (source !== machine.connection) {

@@ -112,6 +112,7 @@ object SessionMethods {
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val updateSettings = SessionMethod("settings.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
     val pages =
         SessionMethod("pages.list") {
@@ -221,6 +222,7 @@ object SessionMethods {
                 addProject,
                 renameProject,
                 setTrust,
+                updateSettings,
                 pages,
                 page,
                 agents,

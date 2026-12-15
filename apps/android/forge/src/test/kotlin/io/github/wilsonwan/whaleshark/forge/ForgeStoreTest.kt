@@ -23,7 +23,7 @@ private class Fixture(
     val actions =
         SessionActions(
             fake,
-            "test",
+            { "test" },
             time.backgroundScope,
             StandardTestDispatcher(time.testScheduler),
         )
@@ -560,7 +560,7 @@ class ForgeStoreTest {
             val client =
                 SessionActions(
                     link,
-                    "test",
+                    { "test" },
                     time.backgroundScope,
                     StandardTestDispatcher(testScheduler),
                 )
@@ -1413,7 +1413,7 @@ class ForgeStoreTest {
             val client =
                 SessionActions(
                     link,
-                    "test",
+                    { "test" },
                     time.backgroundScope,
                     StandardTestDispatcher(testScheduler),
                 )
@@ -1491,7 +1491,7 @@ class ForgeStoreTest {
             val client =
                 SessionActions(
                     link,
-                    "test",
+                    { "test" },
                     time.backgroundScope,
                     StandardTestDispatcher(testScheduler),
                 )

@@ -549,6 +549,7 @@ class FakeMachine(
                     }
                 )
             }
+            "settings.update" -> return ok()
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {

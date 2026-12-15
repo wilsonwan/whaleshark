@@ -24,7 +24,7 @@ import kotlinx.coroutines.plus
 
 internal class MachineSessions(
     val link: MachineLink,
-    val name: String,
+    name: String,
     parent: CoroutineScope,
     val project: MutableStateFlow<String?>,
     val worker: CoroutineDispatcher = Dispatchers.Default,
@@ -32,9 +32,12 @@ internal class MachineSessions(
     val drafts: Drafts = Drafts(),
     val clock: TimeSource = TimeSource.Monotonic,
 ) {
+    /** What messages call this connection. */
+    var name by mutableStateOf(name)
+
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
-    val actions = SessionActions(link, name, scope, worker)
-    val dictation = ComposerDictation(this, name)
+    val actions = SessionActions(link, { this.name }, scope, worker)
+    val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
     val selected = MutableStateFlow<String?>(null)
 
@@ -46,6 +49,7 @@ internal class MachineSessions(
     val fileRequests = FileRequests(clock)
     val watching = PullWatchActions(this)
     val rowActions = RowActions(this)
+    val identity = IdentityChange(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)

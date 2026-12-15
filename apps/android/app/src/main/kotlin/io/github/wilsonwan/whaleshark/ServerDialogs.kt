@@ -66,7 +66,7 @@ internal class ServerDialogs {
             return
         }
         val view = panel.view()
-        val name = machine.entry.name
+        val name = machine.name
         val shown = dialog.shown
         val running = view.running && !view.progress.waiting
         fun move(page: ServerPage?, review: ServerView? = null) {
@@ -167,7 +167,7 @@ internal class ServerDialogs {
             Steps(step, view.progress.action)
             Text("Keep Whaleshark open until this finishes.")
         }
-        ServerReport(machine.entry.name, view, showingStep = step != null)
+        ServerReport(machine.name, view, showingStep = step != null)
         if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, this)
         if (view.progress.result is Outcome.Installed) ConnectionStatus(machine.state())
         if (
@@ -202,7 +202,7 @@ private fun InstallConfirmation(
     anyway: () -> Unit,
 ) {
     val offer = checkNotNull(view.offer)
-    val name = machine.entry.name
+    val name = machine.name
     val install = offer.install
     val verb = if (install) "Install" else "Update"
     Text(

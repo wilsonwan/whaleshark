@@ -348,7 +348,7 @@ class RowActionsTest {
         testScheduler.runCurrent()
         val store = machine.timeline.value!!
         val cursor = store.snapshot.value.cursor!!
-        val other = SessionActions(fake, "other", backgroundScope, worker).open("s")
+        val other = SessionActions(fake, { "other" }, backgroundScope, worker).open("s")
         testScheduler.runCurrent()
         assertTrue(other.snapshot.value.current)
         assertEquals(cursor, other.snapshot.value.cursor)

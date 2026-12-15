@@ -35,7 +35,7 @@ internal fun TestScope.testActions(
     link: MachineLink,
     scope: CoroutineScope = backgroundScope,
     random: () -> Double = Math::random,
-) = SessionActions(link, "Demo", scope, StandardTestDispatcher(testScheduler), random)
+) = SessionActions(link, { "Demo" }, scope, StandardTestDispatcher(testScheduler), random)
 
 internal fun TestScope.settle() = testScheduler.runCurrent()
 

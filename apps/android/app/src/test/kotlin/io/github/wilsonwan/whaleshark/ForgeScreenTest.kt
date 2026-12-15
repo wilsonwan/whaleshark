@@ -1146,7 +1146,7 @@ class ForgeScreenTest : ShellFixture() {
         val actions =
             io.github.wilsonwan.whaleshark.sessions.SessionActions(
                 fake,
-                "desk",
+                { "desk" },
                 backgroundScope,
                 StandardTestDispatcher(testScheduler),
             )

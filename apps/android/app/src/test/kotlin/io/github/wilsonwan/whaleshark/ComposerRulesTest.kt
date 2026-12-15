@@ -666,7 +666,12 @@ class ComposerRulesTest {
         assertEquals(1, machine.params("timeline.fetch").size)
         machine.play("s", Turn.APPROVAL)
         val other =
-            SessionActions(machine, "other", backgroundScope, StandardTestDispatcher(testScheduler))
+            SessionActions(
+                machine,
+                { "other" },
+                backgroundScope,
+                StandardTestDispatcher(testScheduler),
+            )
         other.requestDetails("s", pending.summary)
         other.answer("s", pending.summary, Answer.Dismiss)
         testScheduler.runCurrent()

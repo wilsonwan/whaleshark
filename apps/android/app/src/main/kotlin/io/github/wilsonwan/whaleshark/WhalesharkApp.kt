@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -98,6 +101,7 @@ open class WhalesharkApp : Application() {
 
 internal data class Machine(
     val entry: MachineEntry,
+    val name: String,
     val connection: MachineConnection?,
     val project: MutableStateFlow<String?>,
     val sessions: MachineSessions?,
@@ -135,6 +139,9 @@ internal class Shell(
         get() = engine.knownHosts
 
     private val file by lazy { SavedMachines(folder, known) }
+    private val identities = SeenIdentities(folder)
+    private val writing = Mutex()
+    @Volatile private var seen = emptyMap<String, Identity>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
@@ -153,6 +160,7 @@ internal class Shell(
                 }
             }
         if (saved.damaged) message.value = DAMAGED
+        seen = withContext(Dispatchers.IO) { identities.read() }
         publish(saved.entries)
     }
 
@@ -170,14 +178,18 @@ internal class Shell(
                 machine.setup?.cancel()
             }
         }
-        machines.value =
-            all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { entry ->
+        if (seen.keys.any { it !in entries }) remember(seen.filterKeys { it in entries })
+        show(
+            all.map { entry ->
                 val old = previous[entry.id]
                 val connection = connections.get(entry.id)
                 val project = old?.project ?: MutableStateFlow<String?>(null)
                 val sessions =
                     if (connection === old?.connection) old?.sessions
-                    else connection?.let { createSessions(it, project) }
+                    else
+                        connection?.let {
+                            createSessions(it, project).also { follow(entry.id, it) }
+                        }
                 val setup =
                     if (connection === old?.connection && entry == old?.entry) old.setup
                     else
@@ -190,8 +202,46 @@ internal class Shell(
                 val server =
                     if (setup === old?.setup) old?.server
                     else setup?.let { createServerPanel(checkNotNull(connection), it) }
-                Machine(entry, connection, project, sessions, setup, server)
+                Machine(entry, entry.name, connection, project, sessions, setup, server)
             }
+        )
+    }
+
+    private fun show(all: List<Machine>) {
+        val names = shownNames(all.map { it.entry }, seen)
+        machines.value =
+            all.map { machine ->
+                    val name = names.getValue(machine.entry.id)
+                    machine.connection?.name = name
+                    machine.sessions?.name = name
+                    machine.copy(name = name)
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    private fun follow(id: String, sessions: MachineSessions) {
+        sessions.scope.launch {
+            sessions.link.directory.snapshot
+                .mapNotNull { it.machine }
+                .distinctUntilChanged()
+                .collect { machine ->
+                    val identity = machine.identity
+                    if (identity == seen[id]) return@collect
+                    remember(if (identity == null) seen - id else seen + (id to identity))
+                    machines.value?.let(::show)
+                }
+        }
+    }
+
+    private fun remember(identities: Map<String, Identity>) {
+        seen = identities
+        scope.launch(Dispatchers.IO) {
+            writing.withLock {
+                try {
+                    this@Shell.identities.write(seen)
+                } catch (_: IOException) {}
+            }
+        }
     }
 
     fun refreshPermission() {

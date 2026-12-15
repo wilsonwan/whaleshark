@@ -38,7 +38,7 @@ internal fun AgentState.status(): Status {
 internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
     val connection = machine.state() as? Connected
     val agents = machine.sessions?.agents
-    val name = machine.directory().machineName(machine.entry.name, connection != null)
+    val name = machine.name
     val sessions = machine.sessions
     val setups = sessions?.setups
     RetainedEffect(agents) {

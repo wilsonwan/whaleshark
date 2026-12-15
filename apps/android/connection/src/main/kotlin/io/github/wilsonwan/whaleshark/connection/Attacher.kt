@@ -36,12 +36,13 @@ class Attacher(
         entry: MachineEntry,
         address: Address,
         person: Boolean,
+        name: () -> String = { entry.name },
     ): Attachment = oneAtATime.withLock {
         when (val login = signIn(entry, address, person)) {
             is Login.Refused -> Attachment(login.failure)
             is Login.Ready -> {
                 val attempt = Attempt(entry, address, person)
-                val result = attempt.attach(login.connection)
+                val result = attempt.attach(login.connection, name)
                 attempt.note(result.classification())
                 Attachment(result, login.key)
             }
@@ -192,7 +193,7 @@ class Attacher(
         private fun failed(message: String) =
             Opened.Failed(AttachResult.Failed(cutMessage(message)))
 
-        suspend fun attach(connection: SshConnection): AttachResult {
+        suspend fun attach(connection: SshConnection, name: () -> String): AttachResult {
             var carrier: AttachCarrier? = null
             var attached = false
             try {
@@ -204,7 +205,7 @@ class Attacher(
                             if (command == null) {
                                 StatusLine.CommandRefused
                             } else {
-                                AttachCarrier(scope, connection, command, entry.name, limits) {
+                                AttachCarrier(scope, connection, command, name, limits) {
                                         note(it)
                                     }
                                     .also { carrier = it }

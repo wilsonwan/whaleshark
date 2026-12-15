@@ -32,13 +32,11 @@ internal fun String.modeName() =
 
 @Composable
 internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit, files: () -> Unit) {
-    val directory = machine.directory()
-    val connected = machine.state() is MachineState.Connected
     ConversationDetails(
-        directory,
+        machine.directory(),
         id,
-        directory.machineName(machine.entry.name, connected),
-        connected,
+        machine.name,
+        machine.state() is MachineState.Connected,
         back,
         machine.sessions,
         files,

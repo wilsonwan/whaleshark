@@ -25,7 +25,7 @@ internal fun MachineState?.needsServerCard() =
 internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: () -> Unit) {
     val panel = machine.server ?: return
     Column(Modifier.fillMaxSize()) {
-        Header("Server · ${machine.entry.name}", back)
+        Header("Server · ${machine.name}", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             ConnectionStatus(machine.state())
             ServerCard(machine, panel, dialogs)
@@ -41,7 +41,7 @@ internal fun ServerRow(
     dialogs: ServerDialogs,
 ) {
     val view = panel.view()
-    val name = machine.entry.name
+    val name = machine.name
     if (view.offer != null || view.checking) ServerFacts(name, view, compact = true)
     ServerReport(name, view, compact = true)
     if (view.progress.canCancel || view.signIn)
@@ -52,7 +52,7 @@ internal fun ServerRow(
 @Composable
 internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDialogs) {
     val view = panel.view()
-    val name = machine.entry.name
+    val name = machine.name
     val offer = view.offer
     Column(Modifier.fillMaxWidth().testTag("server-card").padding(vertical = 8.dp)) {
         Text("Server", style = MaterialTheme.typography.titleMedium)
@@ -143,7 +143,7 @@ private fun OfferButton(
                 else "Install the server"
             else -> return
         }
-    val label = if (row) "$text on ${machine.entry.name}" else text
+    val label = if (row) "$text on ${machine.name}" else text
     Action(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
@@ -178,7 +178,7 @@ internal fun WaitingActions(
     dialogs: ServerDialogs,
     row: Boolean = false,
 ) {
-    val name = machine.entry.name
+    val name = machine.name
     val suffix = if (row) "-${machine.entry.id}" else ""
     val offer = view.offer
     if (view.progress.canCancel) {

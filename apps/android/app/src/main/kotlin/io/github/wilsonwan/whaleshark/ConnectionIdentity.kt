@@ -1,0 +1,76 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+/** What a server last said its connection is called. */
+internal data class Identity(val name: String)
+
+internal val DirectorySnapshot.machine
+    get() = entities.values.firstNotNullOfOrNull { it.data as? EntityData.Machine }
+
+/** Null for an older server, which has no display name. */
+internal val EntityData.Machine.identity
+    get() = if (hostName == null) null else Identity(name.oneLine())
+
+/** Names that several connections have are followed by the address. */
+internal fun shownNames(
+    entries: List<MachineEntry>,
+    seen: Map<String, Identity>,
+): Map<String, String> {
+    val names = entries.associate { entry ->
+        entry.id to (seen[entry.id]?.name?.takeIf { it.isNotBlank() } ?: entry.name)
+    }
+    val counts = names.values.groupingBy { it.lowercase() }.eachCount()
+    return entries.associate { entry ->
+        val name = names.getValue(entry.id)
+        entry.id to
+            if (counts.getValue(name.lowercase()) == 1) name
+            else "$name (${entry.user}@${entry.addresses.first()})"
+    }
+}
+
+/**
+ * Keeps what each server last said, for while its connection is off. A file that cannot be read
+ * counts as empty: each server says it again.
+ */
+internal class SeenIdentities(private val folder: () -> File) {
+    private fun file() = folder().resolve("identities.json")
+
+    fun read(): Map<String, Identity> =
+        try {
+            Json.parseToJsonElement(file().readText()).jsonObject.mapValues { (_, value) ->
+                Identity(value.jsonObject.text("name")!!)
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+
+    private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull
+
+    fun write(identities: Map<String, Identity>) {
+        val json = buildJsonObject {
+            for ((id, identity) in identities) putJsonObject(id) { put("name", identity.name) }
+        }
+        val file = file()
+        val temporary = Files.createTempFile(file.parentFile!!.toPath(), "identities", ".tmp")
+        try {
+            Files.writeString(temporary, json.toString())
+            Files.move(temporary, file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+}

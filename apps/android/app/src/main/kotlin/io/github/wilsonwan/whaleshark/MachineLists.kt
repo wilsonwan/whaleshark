@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import android.animation.ValueAnimator
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -77,6 +77,8 @@ internal fun MachinesList(
     selected: String?,
     open: (MachineEntry) -> Unit,
     connect: (MachineEntry) -> Unit,
+    identify: (MachineEntry) -> Unit,
+    configure: (MachineEntry) -> Unit,
     add: () -> Unit,
     key: () -> Unit,
     dialogs: ServerDialogs,
@@ -109,35 +111,45 @@ internal fun MachinesList(
                     items(machines, key = { it.entry.id }) { machine ->
                         val entry = machine.entry
                         val state = machine.state()
+                        var menu by rememberSaveable(entry.id) { mutableStateOf(false) }
                         Surface(
                             color =
                                 if (selected == entry.id)
                                     MaterialTheme.colorScheme.secondaryContainer
                                 else MaterialTheme.colorScheme.surface
                         ) {
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("open-${entry.id}")
-                                    .clickable { open(entry) }
-                                    .padding(16.dp)
-                            ) {
-                                Text(
-                                    entry.name,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Text(
-                                    entry.addresses.first().toString(),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                ConnectionStatus(state)
-                                if (machine.server != null)
-                                    ServerRow(machine, state, machine.server, dialogs)
-                                if (state == null || state is MachineState.NeedsPerson)
-                                    Action("Connect", "connect-${entry.id}") { connect(entry) }
+                            Row {
+                                Column(
+                                    Modifier.weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open-${entry.id}")
+                                        .combinedClickable(
+                                            onLongClickLabel = "More actions",
+                                            onLongClick = { menu = true },
+                                            onClick = { open(entry) },
+                                        )
+                                        .padding(16.dp)
+                                ) {
+                                    Text(
+                                        machine.name,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        entry.addresses.first().toString(),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    ConnectionStatus(state)
+                                    if (machine.server != null)
+                                        ServerRow(machine, state, machine.server, dialogs)
+                                    if (state == null || state is MachineState.NeedsPerson)
+                                        Action("Connect", "connect-${entry.id}") { connect(entry) }
+                                }
+                                MachineMenu(machine, menu, { menu = it }, { identify(entry) }) {
+                                    configure(entry)
+                                }
                             }
                         }
                         HorizontalDivider()
@@ -153,27 +165,55 @@ internal fun MachinesList(
     }
 }
 
+@Composable
+private fun MachineMenu(
+    machine: Machine,
+    open: Boolean,
+    show: (Boolean) -> Unit,
+    identify: () -> Unit,
+    configure: () -> Unit,
+) {
+    val id = machine.entry.id
+    Box(Modifier.padding(top = 8.dp)) {
+        IconButton(
+            onClick = { show(true) },
+            modifier =
+                Modifier.size(48.dp).testTag("more-$id").semantics {
+                    contentDescription = "More actions for ${machine.name}"
+                },
+        ) {
+            Text("⋮")
+        }
+        DropdownMenu(open, onDismissRequest = { show(false) }) {
+            CoverConversation()
+            for ((label, tag, action) in
+                listOf(
+                    Triple("Name…", "identify-$id", identify),
+                    Triple("Machine settings", "configure-$id", configure),
+                )) DropdownMenuItem(
+                text = { Text(label) },
+                onClick = {
+                    show(false)
+                    action()
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
+            )
+        }
+    }
+}
+
 private val emptyDirectory = DirectorySnapshot(null, emptyMap())
 
 @Composable
 internal fun Machine.directory() =
     sessions?.link?.directory?.snapshot?.collectAsState()?.value ?: emptyDirectory
 
-internal fun DirectorySnapshot.machineName(savedName: String, connected: Boolean): String {
-    val server =
-        if (connected)
-            entities.values.firstNotNullOfOrNull {
-                (it.data as? EntityData.Machine)?.name
-            }
-        else null
-    return server?.oneLine() ?: savedName
-}
-
 @Composable
 internal fun MachinePane(
     machine: Machine,
     back: (() -> Unit)?,
     connect: () -> Unit,
+    identify: () -> Unit,
     settings: () -> Unit,
     listState: LazyListState,
     selected: String?,
@@ -189,12 +229,12 @@ internal fun MachinePane(
     val state = machine.state()
     val sessions = machine.sessions
     if (sessions != null && sessions.archives.showing) {
-        ArchivePane(sessions, machine.directory(), machine.entry.name, selected, open)
+        ArchivePane(sessions, machine.directory(), machine.name, selected, open)
         return
     }
     val panel = machine.server
     SessionPane(
-        machine.entry.name,
+        machine.name,
         state,
         machine.directory(),
         back,
@@ -208,6 +248,7 @@ internal fun MachinePane(
         machine.sessions?.agents,
         newSession,
         machine = machine.sessions,
+        identify = identify,
         projects = projects,
         showAgents = showAgents,
         forge = forge.takeIf { sessions != null },
@@ -220,7 +261,7 @@ internal fun MachinePane(
 
 @Composable
 internal fun SessionPane(
-    savedName: String,
+    name: String,
     state: MachineState?,
     directory: DirectorySnapshot,
     back: (() -> Unit)?,
@@ -237,13 +278,12 @@ internal fun SessionPane(
     projects: (() -> Unit)? = null,
     showAgents: (() -> Unit)? = null,
     forge: (() -> Unit)? = null,
+    identify: (() -> Unit)? = null,
     card: @Composable () -> Unit = {},
     machine: MachineSessions? = null,
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val connected = state is MachineState.Connected
-    val name =
-        remember(directory, connected, savedName) { directory.machineName(savedName, connected) }
     val phase by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val now by
         produceState(currentTime(), directory, phase) {
@@ -265,6 +305,7 @@ internal fun SessionPane(
     val menu = buildMap {
         if (!connected) put("Connect", connect)
         if (server != null) put("Server", server)
+        if (identify != null) put("Name…", identify)
         put("Machine settings", settings)
         if (projects != null) put("Projects", projects)
         if (showAgents != null) put("Agents", showAgents)

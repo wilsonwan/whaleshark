@@ -108,7 +108,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
         attempt.outcome.complete {
             val link = FakeSshLink(server)
             links.add(link)
-            val carrier = AttachCarrier(scope, link, link, "Workbench", AttachLimits()) {}
+            val carrier = AttachCarrier(scope, link, link, { "Workbench" }, AttachLimits()) {}
             carrier.start(ByteArray(0))
             link.server.greet()
             AttachResult.Attached(carrier, timeLeft)

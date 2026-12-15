@@ -91,6 +91,25 @@ class DirectoryTest {
     }
 
     @Test
+    fun nameAndIconAreOptionalAndBounded() {
+        fun data(fields: String) = entity("machine", """{"name":"Studio"$fields}""")
+        assertEquals(
+            EntityData.Machine("Studio", null, "box", "", "laptop"),
+            read(data(""","hostName":"box","icon":"","detectedIcon":"laptop""""))
+                .getOrThrow()
+                .single()
+                .data,
+        )
+        for (bad in
+            listOf(
+                ""","hostName":"" """,
+                ""","detectedIcon":"" """,
+                ""","icon":"${"a".repeat(33)}" """,
+                ""","detectedIcon":"${"a".repeat(33)}" """,
+            )) assertFails(data(bad))
+    }
+
+    @Test
     fun readsEachKind() {
         val entities =
             read(
