@@ -1,3 +1,4 @@
+import { Interface } from "node:readline/promises";
 import { grok } from "../apps/server/src/grok.ts";
 import { runApprovalChecks } from "./acp-approvals-check.ts";
 import { CheckView, defaultTiming } from "./claude-code-check.ts";
@@ -66,6 +67,8 @@ test.each([
     await executable(
       "grok",
       `echo "$*" >> "$HOME/commands"
+if [ "$*" = "usage --json" ]; then echo '{"period":"weekly","usedPercent":20}'; exit 0; fi
+if [ "$*" = "whoami --format json" ]; then echo '{"isAuthenticated":true,"userInfo":{"email":"test@example.org"}}'; exit 0; fi
 ${script === "unasked" || script === "other" ? "export STAND_IN_UNASKED=1" : ""}
 ${script === "other" ? "export STAND_IN_OTHER=1" : ""}
 ${script === "mixed" ? "export STAND_IN_MIXED=1" : ""}
@@ -95,6 +98,10 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
         return response;
       });
       onTestFinished(() => spy.mockRestore());
+    }
+    if (usage) {
+      const question = vi.spyOn(Interface.prototype, "question").mockResolvedValue("yes");
+      onTestFinished(() => question.mockRestore());
     }
     const exit = await runAcpCheck({
       agent: "grok",
@@ -189,10 +196,12 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     if (usage) {
       expect(exit, report).toBe(0);
       expect(commands.filter((command) => command !== "--version")).toEqual([
+        "usage --json",
+        "whoami --format json",
         "agent --always-approve --no-leader stdio",
       ]);
       expect(report).toContain("pass  Session and model reports");
-      expect(report).toContain("Skipped the plan read");
+      expect(report).not.toContain("Skipped the plan read");
       expect(report).not.toMatch(
         /private-request|private-prompt|jsonrpc|Prompt token counts|stand-in-session|[a-f0-9]{48}|option-[a-z]|@example/u,
       );

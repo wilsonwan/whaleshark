@@ -1,3 +1,4 @@
+import { Interface } from "node:readline/promises";
 import { acpStandInPath, acpStandInVersion } from "../apps/server/src/test-setups.ts";
 import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { messageEvidence, refined, secretResult, checkTools } from "./acp-tools-
 import { askPerson, answerUntil } from "./acp-approvals-check.ts";
 import { checkEdit, CheckView } from "./claude-code-check.ts";
 import { acpTest, conversationHooks } from "../apps/server/src/test-acp-hooks.ts";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
 import {
   attachmentAnswer,
   conversationEvidence,
@@ -1112,9 +1113,14 @@ test.each([
         "read-after-edit": "export STAND_IN_READ_AFTER_EDIT=1\n",
         "no-grant": "export STAND_IN_PREAUTHORISED=1\n",
       };
+      if (scenario === "usage") {
+        const question = vi.spyOn(Interface.prototype, "question").mockResolvedValue("yes");
+        onTestFinished(() => question.mockRestore());
+      }
       executable(
         join(home, "agy"),
-        `${setup[scenario] ?? ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
+        `if [ "$*" = "usage --json" ]; then echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.4}]}]}}}'; exit 0; fi
+${setup[scenario] ?? ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";

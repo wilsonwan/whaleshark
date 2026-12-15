@@ -104,7 +104,7 @@ test("zero, inclusive cache and reasoning bounds and safe token totals", () => {
   ).toBeUndefined();
 });
 
-test("Grok estimates each turn once across resume without plan, stop or spending capabilities", async () => {
+test("Grok estimates each turn once across resume with read-only plan limits", async () => {
   const agent = "grok";
   const server = await begin(agent);
   let peer = await connect();
@@ -112,12 +112,12 @@ test("Grok estimates each turn once across resume without plan, stop or spending
   expect(
     (await client.call("agents.list", {})).agents.find((a) => a.id === agent)?.capabilities,
   ).toMatchObject({
-    limits: false,
+    limits: true,
     limitStop: false,
     spendReset: false,
   });
   expect((await client.call("usage.limits", {})).agents).toContainEqual(
-    expect.objectContaining({ agent, state: "missing", spendReset: false }),
+    expect.objectContaining({ agent, state: "failed", spendReset: false }),
   );
   expect((await refusal(client.call("usage.spendReset", { agent }))).code).toBe("unsupported");
   const session = await startSession(peer, agent, undefined, "auto");
