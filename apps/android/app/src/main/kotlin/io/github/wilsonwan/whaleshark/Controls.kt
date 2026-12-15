@@ -149,14 +149,7 @@ internal fun NavRow(
     enabled: Boolean = true,
     selected: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
-    trailing: @Composable () -> Unit = {
-        Icon(
-            LineIcons.chevronRight,
-            contentDescription = null,
-            Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    },
+    trailing: @Composable () -> Unit = { RowEnd() },
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -169,7 +162,7 @@ internal fun NavRow(
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
     ) {
         Row(
-            Modifier.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp),
             Arrangement.spacedBy(16.dp),
             Alignment.CenterVertically,
         ) {
@@ -203,6 +196,7 @@ internal fun NavRow(
     detail: String? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
+    trailing: @Composable () -> Unit = { RowEnd() },
     onClick: () -> Unit,
 ) =
     NavRow(
@@ -211,9 +205,27 @@ internal fun NavRow(
         detail,
         enabled,
         selected,
-        { Icon(icon, contentDescription = null, Modifier.size(iconSize)) },
-        onClick = onClick,
+        {
+            Icon(
+                icon,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailing,
+        onClick,
     )
+
+@Composable
+private fun RowEnd() {
+    Icon(
+        LineIcons.chevronRight,
+        contentDescription = null,
+        Modifier.size(20.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
 
 @Composable
 private fun Pill(selected: Boolean, enabled: Boolean, content: @Composable RowScope.() -> Unit) {
@@ -352,7 +364,8 @@ internal fun SlimLine(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = if (dismiss == null) 16.dp else 0.dp),
+        Modifier.fillMaxWidth()
+            .padding(start = 16.dp, top = 8.dp, end = if (dismiss == null) 16.dp else 4.dp),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {

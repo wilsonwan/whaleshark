@@ -15,7 +15,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal data class Status(val words: String, val color: ColorToken)
+internal data class Status(val words: String, val color: ColorToken) {
+    /** The words for where a heading already says that the session needs the person. */
+    val short
+        get() = words.removePrefix("Needs you: ")
+}
 
 internal fun MachineState.status(now: Long): Status =
     with(ColorTokens) {

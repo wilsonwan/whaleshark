@@ -202,9 +202,9 @@ class ReadMarksTest : ConversationFixture() {
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         compose.activityRule.scenario.recreate()
         settle()
-        await(hasTestTag("more-s"))
+        await(hasTestTag("session-s"))
         for ((index, action) in listOf("Rename", "Snooze", null).withIndex()) {
-            compose.onNodeWithTag("more-s").performClick()
+            compose.more("s")
             if (action != null) text(action).performClick()
             await(hasTestTag("cancel-row"))
             fake.play("s", Turn.REPLY)

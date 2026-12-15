@@ -219,7 +219,7 @@ class ProjectsScreenTest : ShellFixture() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         tag("add-project").assertExists()
         tap("back")
-        tag("settings").assertExists()
+        tag("home").assertExists()
     }
 
     @Test

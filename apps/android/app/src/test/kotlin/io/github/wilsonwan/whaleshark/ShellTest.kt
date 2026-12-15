@@ -155,6 +155,17 @@ internal fun SemanticsNodeInteraction.reach(): SemanticsNodeInteraction {
     return if (scrolls) performScrollTo() else this
 }
 
+internal fun SemanticsNodeInteractionsProvider.more(id: String) {
+    onNodeWithTag("session-$id").performTouchInput { longClick() }
+}
+
+internal val hasMore =
+    SemanticsMatcher("has more actions") { node ->
+        node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any {
+            it.label == "More actions"
+        }
+    }
+
 internal fun SemanticsNodeInteractionsProvider.openDetails() {
     onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
         .performClick()
@@ -198,17 +209,24 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
 
     internal fun dismissSheet(title: String) = compose.dismissSheet(title)
 
+    internal fun more(id: String) = compose.more(id)
+
     internal fun systemBack() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
     }
 
     internal fun openSettings(page: String) {
-        tap("place-SETTINGS")
-        tag("settings-$page").performScrollTo().performClick()
+        tap("side-sheet-open")
+        if (page in listOf("projects", "agents"))
+            tag("manage-$page").performScrollTo().performClick()
+        else {
+            tap("settings-open")
+            tag("settings-$page").performScrollTo().performClick()
+        }
     }
 
     internal fun openConnection(id: String = "m") {
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         tap("open-$id")
     }
 
@@ -340,24 +358,24 @@ class ShellTest : ShellFixture() {
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
         openSavedMachine()
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("Connecting…").fetchSemanticsNodes().isNotEmpty()
         }
-        tag("connect-m").assertDoesNotExist()
+        tag("fix-m").assertDoesNotExist()
         gate.complete(Unit)
-        awaitTag("connect-m")
-        compose.onNodeWithText("Needs you · unknown host key").assertExists()
+        awaitTag("fix-m")
+        compose.onNodeWithText("Has a host key to check").assertExists()
     }
 
     @Test
     fun settingsAsksAboutAKeyTrustedAfterOpening() {
         val entry = openSavedMachine()
-        tap("place-SETTINGS")
-        awaitTag("connect-m")
+        tap("side-sheet-open")
+        awaitTag("fix-m")
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
-        tap("connect-m")
+        tap("fix-m")
         tap("open-m")
         tap("configure")
         compose.waitUntil(10000) {
@@ -391,7 +409,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun pairingChecksTheEditedUser() {
         openSavedMachine()
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         tap("add")
         val code =
             EXAMPLE.replace("100.101.102.103", "WORK.EXAMPLE").replace("user sam", "user joe")
@@ -498,10 +516,10 @@ class ShellTest : ShellFixture() {
             shell.machines.value!!.single().connection!!.state.value is MachineState.NeedsPerson
         }
         awaitTag("home")
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         val entry = shell.machines.value!!.single().entry
         assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
-        tap("connect-${entry.id}")
+        tap("fix-${entry.id}")
         awaitTag("trust")
         tap("cancel")
     }
@@ -648,19 +666,16 @@ class ShellTest : ShellFixture() {
         addManual()
         tap("cancel")
         openConnection(shell.machines.value!!.single().entry.id)
-        tag("settings").assertDoesNotExist()
+        tag("home").assertDoesNotExist()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         compose.activityRule.scenario.recreate()
         awaitTag("connection")
-        tag("settings").assertIsDisplayed()
-        tag("back").assertDoesNotExist()
+        tag("home").assertIsDisplayed()
         RuntimeEnvironment.setQualifiers("w400dp-h900dp")
         compose.activityRule.scenario.recreate()
         awaitTag("connection")
-        tag("settings").assertDoesNotExist()
+        tag("home").assertDoesNotExist()
         tap("back")
-        tag("settings").assertIsDisplayed()
-        systemBack()
         tag("home").assertIsDisplayed()
     }
 
@@ -676,7 +691,8 @@ class ShellTest : ShellFixture() {
         tap("place-FORGE")
         tag("conversation").assertDoesNotExist()
         tag("forge").assertIsDisplayed()
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
+        tap("settings-open")
         tag("settings").assertIsDisplayed()
         assertControls()
         tap("place-SESSIONS")
@@ -700,8 +716,8 @@ class ShellTest : ShellFixture() {
         file.write(listOf(b, a))
         runBlocking { current.load() }
         awaitTag("filter")
-        tap("place-SETTINGS")
-        awaitTag("connect-a")
+        tap("side-sheet-open")
+        awaitTag("fix-a")
         assertTrue(
             tag("open-a").getUnclippedBoundsInRoot().top <
                 tag("open-b").getUnclippedBoundsInRoot().top
@@ -715,7 +731,7 @@ class ShellTest : ShellFixture() {
         tap("cancel")
         compose.activityRule.scenario.recreate()
         openConnection(shell.machines.value!!.single().entry.id)
-        if (wide) tag("settings").assertIsDisplayed() else tag("settings").assertDoesNotExist()
+        if (wide) tag("home").assertIsDisplayed() else tag("home").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w599dp-h900dp") fun narrow() = layout(false)
@@ -929,7 +945,7 @@ class ShellTest : ShellFixture() {
         assertControls()
         tap("project-p")
         fake.drop()
-        compose.onNodeWithText("office is not connected").assertIsDisplayed()
+        tag("side-sheet-open").assert(hasStateDescription("A connection needs attention"))
         tap("session-s2")
         compose.onNodeWithText("Not up to date").assertIsDisplayed()
         fake.restart()
@@ -977,7 +993,7 @@ class ShellTest : ShellFixture() {
         tag("session-s2")
             .assertContentDescriptionEquals("\u2068New session\u2069, Demo, Fake agent, Working")
         fake.play("s2", Turn.QUESTION)
-        tag("waiting").assertIsDisplayed().assertContentDescriptionEquals("1 needs you")
+        compose.onNodeWithText("Needs you").assertIsDisplayed()
         assertTrue(
             tag("session-s2").getUnclippedBoundsInRoot().top <
                 tag("session-s1").getUnclippedBoundsInRoot().top
@@ -1069,7 +1085,8 @@ class ShellTest : ShellFixture() {
         assertNull(shell.machines.value!!.single().project.value)
         replace("192.168.1.3")
         assertNull(shell.machines.value!!.single().sessions)
-        compose.onNodeWithText("office needs access to your local network").assertIsDisplayed()
+        tap("side-sheet-open")
+        compose.onNodeWithText("Needs access to your local network").assertIsDisplayed()
     }
 
     @Test
@@ -1164,13 +1181,13 @@ class ShellTest : ShellFixture() {
             }
         }
         compose.onNodeWithText("New session").assertIsDisplayed()
-        compose.onNodeWithText("$project · office").assertIsDisplayed()
+        compose.onNodeWithText("office · $project").assertIsDisplayed()
         val long = "😀".repeat(200)
         for (state in SessionState.entries) {
             compose.runOnIdle { data.value = session(state, title = long + "more") }
             compose.onNodeWithText(long).assertIsDisplayed()
             compose
-                .onNodeWithText("$project · office")
+                .onNodeWithText("office · $project")
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.StateDescription,

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,7 +41,10 @@ class MachinesScreenTest {
             (compose.activity.application as WhalesharkApp).shell.machines.value != null
         }
         compose.onNodeWithText("Welcome to Whaleshark").assertIsDisplayed()
-        for (tag in listOf("add", "start-scan")) compose.onNodeWithTag(tag).assertIsDisplayed()
+        for (tag in listOf("add", "start-scan")) compose
+            .onNodeWithTag(tag)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     private fun backgroundLuminance() =

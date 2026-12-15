@@ -41,6 +41,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
+    internal lateinit var sessionIcon: SessionIconSetting
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -91,6 +92,8 @@ open class WhalesharkApp : Application() {
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
         scope.launch { shell.load() }
+        sessionIcon = SessionIconSetting(scope, this)
+        scope.launch { sessionIcon.load() }
     }
 
     override fun onTerminate() {

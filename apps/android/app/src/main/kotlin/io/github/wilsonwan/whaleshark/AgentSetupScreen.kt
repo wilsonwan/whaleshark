@@ -162,8 +162,7 @@ internal fun AgentSetupScreen(
     )
     BackHandler { setups.back() }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-        Column(Modifier.fillMaxSize().imePadding().testTag("agent-setup")) {
-            Header(title, setups::back)
+        Page(title, setups::back, Modifier.testTag("agent-setup")) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -3,8 +3,6 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -16,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.forge.*
@@ -28,22 +25,20 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun ForgeScreen(
+    frame: Frame,
     machine: Machine,
-    wide: Boolean,
     back: () -> Unit,
     active: () -> Boolean,
     create: () -> Unit,
     linked: (String) -> Unit,
     choose: @Composable () -> Unit,
-    bar: @Composable () -> Unit,
+    side: (@Composable () -> Unit)?,
 ) {
     val sessions = machine.sessions
     val state = machine.state()
     val directory = machine.directory()
     val online = state is Connected
-    val top: @Composable (Boolean) -> Unit = { within ->
-        Header("Forge", back.takeIf { within })
-        if (!within) choose()
+    val status: @Composable () -> Unit = {
         if (!online)
             Box(Modifier.padding(horizontal = 16.dp)) {
                 ConnectionStatus(state, directory.cursor != null)
@@ -52,15 +47,15 @@ internal fun ForgeScreen(
     @Composable
     fun Choosing(content: @Composable () -> Unit) =
         Panes(
-            wide,
+            frame.listWidth,
             {
-                Column(Modifier.fillMaxSize()) {
-                    top(false)
+                TabPage(frame) {
+                    choose()
+                    status()
                     Box(Modifier.weight(1f)) { content() }
-                    bar()
                 }
             },
-            null,
+            side,
         )
     Box(Modifier.fillMaxSize().testTag("forge")) {
         if (sessions == null) {
@@ -134,42 +129,14 @@ internal fun ForgeScreen(
         val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
         val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
         val diffPosition = retain(store, view.selection.path) { LazyListState() }
-        val bars: @Composable () -> Unit = {
-            top(true)
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val name = projects.find { it.id == store.project }?.name.orEmpty()
-                Box(Modifier.weight(1f)) {
-                    Chip(
-                        "$name · ${view.login.orEmpty()}".marked(),
-                        "forge-choose",
-                        icon = {
-                            Icon(
-                                LineIcons.folder,
-                                contentDescription = null,
-                                Modifier.size(14.dp),
-                            )
-                        },
-                        opens = true,
-                    ) {
-                        store.leaving {
-                            project = null
-                            nav.close()
-                        }
-                    }
-                }
-                IconAction(
-                    LineIcons.refreshCw,
-                    "Refresh",
-                    "forge-refresh",
-                    enabled = online && Part.ACCOUNT !in view.busy,
-                    onClick = store::refresh,
-                )
-            }
-            ForgeStatus(store, view, Part.ACCOUNT, online)
-        }
+        val refresh =
+            HeaderAction(
+                LineIcons.refreshCw,
+                "Refresh",
+                "forge-refresh",
+                online && Part.ACCOUNT !in view.busy,
+                onClick = store::refresh,
+            )
         val actions: @Composable () -> Unit = {
             ForgeActions(store, view) { active() && nav.store === store }
         }
@@ -205,40 +172,107 @@ internal fun ForgeScreen(
         }
         val whole = view.selection.path != null || view.selection.log != null
         val open = view.item != null || view.form != null
-        if (wide && !whole)
-            Panes(
-                true,
-                {
-                    Column(Modifier.fillMaxSize()) {
-                        bars()
-                        if (!open) actions()
-                        Box(Modifier.weight(1f)) { ForgeList(nav, store, view, enabled) }
-                        bar()
-                    }
-                },
-                if (!open) null
-                else {
-                    {
-                        Column(Modifier.fillMaxSize()) {
-                            actions()
-                            if (view.form == null) detail()
+        val list: @Composable () -> Unit = {
+            var filters by remember(store, view.tab) { mutableStateOf(false) }
+            var searching by rememberSaveable(view.tab) { mutableStateOf(false) }
+            val query = view.list.filter.query.orEmpty()
+            TabPage(
+                frame,
+                listOfNotNull(
+                    HeaderAction(
+                            LineIcons.search,
+                            "Search",
+                            "forge-search-open",
+                            enabled,
+                            query.isNotEmpty(),
+                        ) {
+                            searching = true
                         }
+                        .takeIf { view.tab != ForgeTab.RUNS },
+                    HeaderAction(
+                        LineIcons.funnel,
+                        "Filters",
+                        "forge-filters",
+                        enabled,
+                        view.list.filter.copy(query = null) != ForgeFilter(),
+                    ) {
+                        filters = true
+                        store.choices()
+                    },
+                ),
+                search =
+                    HeaderSearch(
+                            query,
+                            "Search ${view.tab.label.lowercase()}",
+                            "forge-search",
+                            store::search,
+                            {
+                                store.search(store.state.value.list.filter.query.orEmpty(), true)
+                            },
+                        ) {
+                            searching = false
+                            if (query.isNotEmpty()) store.search("", true)
+                        }
+                        .takeIf { searching && view.tab != ForgeTab.RUNS },
+            ) {
+                status()
+                ForgeStatus(store, view, Part.ACCOUNT, online)
+                if (!open) actions()
+                ForgeList(
+                    nav,
+                    store,
+                    view,
+                    enabled,
+                    projects.find { it.id == store.project }?.name.orEmpty(),
+                    refresh,
+                ) {
+                    store.leaving {
+                        project = null
+                        nav.close()
                     }
-                },
-            )
-        else
-            Column(Modifier.fillMaxSize()) {
-                bars()
-                actions()
-                if (view.form == null)
-                    if (view.item != null) detail()
-                    else {
-                        Box(Modifier.weight(1f)) { ForgeList(nav, store, view, enabled) }
-                        bar()
-                    }
+                }
             }
+            if (filters) ForgeFilters(store, view, enabled) { filters = false }
+        }
+        val item: @Composable () -> Unit = {
+            Page(
+                view.heading(),
+                back.takeIf {
+                    !frame.wide ||
+                        whole ||
+                        view.selection.runId != null && view.tab == ForgeTab.PULLS
+                },
+                actions = listOf(refresh).takeIf { !frame.wide || whole }.orEmpty(),
+            ) {
+                if (!frame.wide || whole) {
+                    status()
+                    ForgeStatus(store, view, Part.ACCOUNT, online)
+                }
+                actions()
+                if (view.form == null) detail()
+            }
+        }
+        if (whole) item() else Panes(frame.listWidth, list, side ?: item.takeIf { open })
     }
 }
+
+internal val ForgeTab.label
+    get() =
+        when (this) {
+            ForgeTab.PULLS -> "Pull requests"
+            ForgeTab.ISSUES -> "Issues"
+            ForgeTab.RUNS -> "Runs"
+        }
+
+private fun Browser.heading() =
+    when {
+        selection.log != null -> "Log"
+        selection.path != null -> "Changes"
+        item == null -> "New issue"
+        selection.runId != null || tab == ForgeTab.RUNS -> "Run"
+        tab == ForgeTab.PULLS -> "Pull request"
+        else -> "Issue"
+    }
 
 @Composable
 internal fun ForgeButton(label: String, tag: String, enabled: Boolean = true, click: () -> Unit) {
@@ -262,11 +296,18 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
 }
 
 @Composable
-private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, enabled: Boolean) {
+private fun ForgeList(
+    nav: ForgeNavigation,
+    store: ForgeStore,
+    view: Browser,
+    enabled: Boolean,
+    project: String,
+    refresh: HeaderAction,
+    choose: () -> Unit,
+) {
     val tab = view.tab
     val list = view.list
     val page = list.page
-    var filters by remember(store, tab) { mutableStateOf(false) }
     val position = nav.position(tab, list.scrollRevision)
     val fallback = remember { FocusRequester() }
     val target = nav.focus
@@ -289,15 +330,12 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
     }
     Column(Modifier.fillMaxSize().testTag("forge-list").focusRequester(fallback).focusable()) {
         Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
             Arrangement.spacedBy(8.dp),
         ) {
             for (value in ForgeTab.entries) Chip(
-                when (value) {
-                    ForgeTab.PULLS -> "Pull requests"
-                    ForgeTab.ISSUES -> "Issues"
-                    ForgeTab.RUNS -> "Runs"
-                },
+                value.label,
                 "forge-$value",
                 selected = value == tab,
                 enabled = enabled,
@@ -305,31 +343,29 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
                 store.select(value)
             }
         }
-        if (tab != ForgeTab.RUNS) {
-            val query = list.filter.query.orEmpty()
-            OutlinedTextField(
-                query,
-                { store.search(it) },
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("forge-search").semantics {
-                    contentDescription = "Search"
-                },
-                enabled = enabled,
-                singleLine = true,
-                label = { Text("Search") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions =
-                    KeyboardActions(
-                        onSearch = {
-                            store.search(store.state.value.list.filter.query.orEmpty(), true)
-                        }
-                    ),
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                Chip(
+                    "$project · ${view.login.orEmpty()}".marked(),
+                    "forge-choose",
+                    icon = {
+                        Icon(LineIcons.folder, contentDescription = null, Modifier.size(14.dp))
+                    },
+                    opens = true,
+                    onClick = choose,
+                )
+            }
+            IconAction(
+                refresh.icon,
+                refresh.label,
+                refresh.tag,
+                enabled = refresh.enabled,
+                onClick = refresh.onClick,
             )
         }
-        Action("Filters", "forge-filters", enabled = enabled) {
-            filters = true
-            store.choices()
-        }
-        if (filters) ForgeFilters(store, view, enabled) { filters = false }
         ForgeStatus(store, view, Part.LIST, enabled)
         PullToRefreshBox(
             Part.LIST in view.busy,

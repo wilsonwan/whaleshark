@@ -22,7 +22,7 @@ internal fun DirectorySnapshot.archivedCount() =
 internal fun SectionHeading(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 6.dp).semantics {
+        modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp).semantics {
             heading()
         },
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -65,7 +65,7 @@ internal fun FilterSheet(
                 }
             }
             if (several) {
-                item { SectionHeading("Connection", Modifier.padding(horizontal = 8.dp)) }
+                item { SectionHeading("Connection") }
                 item {
                     Option("All connections", "all-connections", filter.connection == null) {
                         choose(filter.copy(connection = null, project = null))
@@ -82,7 +82,7 @@ internal fun FilterSheet(
                     }
                 }
             }
-            item { SectionHeading("Project", Modifier.padding(horizontal = 8.dp)) }
+            item { SectionHeading("Project") }
             item {
                 val count = shown.sumOf { it.directory.projectList(null).chosen.count }
                 Option("All projects ($count)", "all-projects", filter.project == null) {

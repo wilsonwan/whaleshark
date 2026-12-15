@@ -20,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal fun String.marked() = buildString {
     for (char in this@marked) {
@@ -69,33 +71,42 @@ internal fun ProjectsScreen(
     val projects = machine.sessions?.projects
     val browser = projects?.browser
     val list = rememberLazyListState()
-    Column(Modifier.fillMaxSize().testTag("projects")) {
-        Header(
-            if (browser == null) "Projects" else "Add a project",
-            if (browser == null) back else leave,
-        )
+    Page(
+        if (browser == null) "Projects" else "Add a project",
+        if (browser == null) back else leave,
+        Modifier.testTag("projects"),
+        actions =
+            if (browser != null) emptyList()
+            else
+                listOf(
+                    HeaderAction(
+                        LineIcons.plus,
+                        "Add a project",
+                        "add-project",
+                        connection != null && epoch != null,
+                    ) {
+                        projects?.browse()
+                    }
+                ),
+    ) {
         if (browser == null) choose()
         if (connection == null || epoch == null) ConnectionStatus(state, epoch != null)
         if (browser != null) {
             FolderScreen(browser, projects, connection, directory)
         } else {
-            Action(
-                "Add a project",
-                "add-project",
-                enabled = connection != null && epoch != null,
-                look = Look.FILLED,
-            ) {
-                projects?.browse()
-            }
             if (epoch != null && projects != null) {
                 val rows = remember(directory) { directory.projects() }
                 val highlighted = projects.highlight
                 val index = rows.indexOfFirst { it.id == highlighted }
                 LaunchedEffect(highlighted, index) { if (index >= 0) list.scrollToItem(index) }
                 if (rows.isEmpty() && connection != null) {
-                    Text("No projects on ${machine.name} yet.")
+                    Quiet(LineIcons.folder, "No projects on ${machine.name} yet.")
                 }
-                LazyColumn(Modifier.testTag("project-list"), state = list) {
+                LazyColumn(
+                    Modifier.testTag("project-list"),
+                    list,
+                    PaddingValues(vertical = 8.dp),
+                ) {
                     items(rows, key = { it.id }) { project ->
                         ProjectRow(project, project.id == highlighted) {
                             projects.open(project.id, epoch)
@@ -158,21 +169,43 @@ private fun ProjectRow(project: Project, highlighted: Boolean, open: () -> Unit)
     val path = project.data.path.marked()
     val trust = project.data.trust?.words
     val colors = MaterialTheme.colorScheme
-    Column(
+    Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .background(if (highlighted) colors.secondaryContainer else colors.surface)
+            .heightIn(min = 60.dp)
+            .background(if (highlighted) colors.secondaryContainer else colors.surfaceBright)
             .testTag("project-row-${project.id}")
             .clickable(onClick = open)
             .clearAndSetSemantics {
                 contentDescription = listOfNotNull(name, path, trust).joinToString(", ")
                 selected = highlighted
             }
-            .padding(12.dp)
+            .padding(horizontal = 20.dp, vertical = 9.dp),
+        Arrangement.spacedBy(13.dp),
     ) {
-        Text(name, style = MaterialTheme.typography.titleMedium)
-        Text(path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        if (trust != null) Text(trust)
+        ProjectIcon(project.data.name, Modifier.padding(top = 3.dp))
+        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Text(
+                    name,
+                    Modifier.weight(1f),
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (trust != null)
+                    Text(
+                        trust,
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+            }
+            Text(
+                path,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 

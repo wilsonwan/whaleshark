@@ -43,7 +43,9 @@ class HomePaneTest : ShellFixture() {
         compose.runOnUiThread {
             activity.setContent {
                 WhalesharkTheme {
+                    val sheet = rememberSideSheet()
                     HomePane(
+                        Frame(Place.SESSIONS, null, sheet, false) {},
                         sources.value,
                         filter.value,
                         rememberHomeView(),
@@ -52,15 +54,11 @@ class HomePaneTest : ShellFixture() {
                             { connection, session -> events += "open $connection $session" },
                             { filter.value = it },
                             { events += "archives $it" },
-                            { connection, trouble ->
-                                events += "${trouble.action} $connection ${trouble.connects}"
-                            },
-                            { events += "connections" },
                             { events += "add $it" },
+                            { events += "start" },
                         ),
-                    ) {
-                        now
-                    }
+                        currentTime = { now },
+                    )
                 }
             }
         }
@@ -95,7 +93,7 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
-    fun aConnectionInTroubleKeepsItsSessionsAndGetsOneLine() {
+    fun aConnectionInTroubleKeepsItsSessions() {
         val away = MachineState.Reconnecting(0, "offline")
         val row = "s" to session(SessionState.WORKING, 10, title = "Last")
         show(source("studio", project), source("attic", project, row, state = away))
@@ -105,15 +103,31 @@ class HomePaneTest : ShellFixture() {
             )
             .assertIsDisplayed()
         compose.onNodeWithText("Was: Working", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("attic cannot be reached").assertIsDisplayed()
-        tap("trouble")
-        sources.value = sources.value + source("pi", state = MachineState.Idle)
-        compose.onNodeWithText("2 connections need attention").assertIsDisplayed()
-        compose.onAllNodesWithTag("trouble").assertCountEquals(1)
-        tap("trouble")
-        filter.value = HomeFilter(connection = "studio")
-        tag("trouble").assertDoesNotExist()
-        assertEquals(listOf("Try now attic true", "connections"), events)
+    }
+
+    @Test
+    fun theSearchLooksAtEveryConnectionAndSaysWhenNothingMatches() {
+        show(
+            source(
+                "studio",
+                project,
+                "a" to session(SessionState.DONE, 30, title = "Retry uploads"),
+                "b" to session(SessionState.NEEDS_YOU, 20, title = "Release notes"),
+            ),
+            source("attic", project, "c" to session(SessionState.DONE, 10, title = "Upload icons")),
+        )
+        tap("search")
+        tag("session-search").assertIsFocused().performTextInput("upload")
+        assertEquals(listOf("session-a", "session-c"), shown())
+        compose.onNodeWithText("Needs you").assertDoesNotExist()
+        tag("session-search").performTextReplacement("garden")
+        assertEquals(emptyList<String>(), shown())
+        compose
+            .onNodeWithText("No session title has “garden” in it", substring = true)
+            .assertIsDisplayed()
+        tap("session-search-close")
+        tag("session-search").assertDoesNotExist()
+        assertEquals(listOf("session-b", "session-a", "session-c"), shown())
     }
 
     @Test
@@ -128,15 +142,13 @@ class HomePaneTest : ShellFixture() {
             ),
             source("attic", project, "c" to session(SessionState.NEEDS_YOU, 10)),
         )
-        assertEquals(listOf("session-a", "session-b", "session-c"), shown())
+        assertEquals(listOf("session-b", "session-c", "session-a"), shown())
+        compose.onNodeWithText("Needs you").assertIsDisplayed()
+        compose.onNodeWithText("Recent").assertIsDisplayed()
         tag("chip-connection").assertDoesNotExist()
-        compose.onNodeWithText("2 need you", useUnmergedTree = true).assertExists()
-        tap("waiting")
-        assertEquals(listOf("session-b", "session-c"), shown())
-        tap("waiting")
         tap("filter")
         tap("filter-studio")
-        assertEquals(listOf("session-a", "session-b"), shown())
+        assertEquals(listOf("session-b", "session-a"), shown())
         tap("filter")
         tag("filter-options").performScrollToNode(hasTestTag("project-other"))
         tap("project-other")
@@ -144,9 +156,9 @@ class HomePaneTest : ShellFixture() {
         tag("chip-project").assertContentDescriptionEquals("Remove filter: site")
         assertControls()
         tap("chip-project")
-        assertEquals(listOf("session-a", "session-b"), shown())
+        assertEquals(listOf("session-b", "session-a"), shown())
         tap("chip-connection")
-        assertEquals(listOf("session-a", "session-b", "session-c"), shown())
+        assertEquals(listOf("session-b", "session-c", "session-a"), shown())
     }
 
     @Test

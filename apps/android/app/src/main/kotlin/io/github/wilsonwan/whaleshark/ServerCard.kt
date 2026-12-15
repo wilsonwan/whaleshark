@@ -24,8 +24,7 @@ internal fun MachineState?.needsServerCard() =
 @Composable
 internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: (() -> Unit)?) {
     val panel = machine.server ?: return
-    Column(Modifier.fillMaxSize()) {
-        Header("Server · ${machine.name}", back, icon = machine.icon)
+    Page("Server · ${machine.name}", back, icon = machine.icon) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             ConnectionStatus(machine.state())
             ServerCard(machine, panel, dialogs)

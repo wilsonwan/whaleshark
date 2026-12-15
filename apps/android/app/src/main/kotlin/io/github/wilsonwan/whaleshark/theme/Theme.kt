@@ -50,7 +50,7 @@ fun tokenColorScheme(dark: Boolean): ColorScheme {
             outlineVariant = borderSubtle.value(),
             scrim = bgCanvas.dark,
             surfaceBright = bgElevated.value(),
-            surfaceDim = bgSurface.value(),
+            surfaceDim = if (dark) bgCanvas.dark else bgSurface.light,
             surfaceContainer = bgSurface2.value(),
             surfaceContainerHigh = bgHover.value(),
             surfaceContainerHighest = borderSubtle.value(),

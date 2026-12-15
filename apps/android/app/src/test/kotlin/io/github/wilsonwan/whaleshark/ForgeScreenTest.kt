@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -46,6 +47,7 @@ class ForgeScreenTest : ShellFixture() {
         sessions.newSession.edit("old")
         tap("forge-ISSUES")
         testScheduler.runCurrent()
+        tap("forge-search-open")
         tag("forge-search").performTextReplacement("  needle ")
         tag("forge-search").performImeAction()
         testScheduler.runCurrent()
@@ -117,7 +119,7 @@ class ForgeScreenTest : ShellFixture() {
         tag("forge-title").assertExists()
         tap("back")
         tag("forge-row-1001").assertIsFocused()
-        tap("back")
+        tap("forge-choose")
         tag("forge-project-a/b").assertTextContains("Last opened", substring = true)
         systemBack()
         tag("home").assertExists()
@@ -412,7 +414,7 @@ class ForgeScreenTest : ShellFixture() {
         awaitTag("log-2001")
         tap("back")
         awaitTag("check-0")
-        tap("back")
+        systemBack()
         awaitTag("forge-row-42")
     }
 
@@ -1305,8 +1307,6 @@ class ForgeScreenTest : ShellFixture() {
         detailTag("pull-Conversation")
         tap("back")
         tap("stay")
-        tap("forge-choose")
-        tap("stay")
         detailTag("forge-linked")
         tap("stay")
         detailTag("forge-start")
@@ -1644,13 +1644,17 @@ class ForgeScreenTest : ShellFixture() {
         tag("anchor-0").assertIsNotEnabled()
         tag("write-pending-0").assert(hasSetTextAction().not())
         fill("body", "New text")
-        tap("forge-choose")
+        repeat(3) { tap("back") }
         tag("discard-leave").assertIsNotEnabled()
         tap("stay")
         gate.complete(Unit)
         testScheduler.runCurrent()
-        tag("write-body").assertTextContains("New text")
-        tag("write-pending-0").assertDoesNotExist()
+        val draft =
+            shell.machines.value!!.single().sessions!!.drafts.forge.drafts.value.values.single {
+                it.action == ForgeOperation.REVIEW
+            }
+        assertEquals("New text", draft.body)
+        assertTrue(draft.lines.isEmpty())
         val sent = fake.params("forge.review").single()
         assertEquals(JsonPrimitive(next), sent["commit"])
         assertEquals(

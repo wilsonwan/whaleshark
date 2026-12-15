@@ -65,13 +65,11 @@ internal fun NewSessionPane(
             !draft.sendable -> "Enter a message."
             else -> null
         }
-    Column(Modifier.fillMaxSize().testTag("new-session-pane")) {
-        Header(
-            "New session",
-            back?.let {
-                { if (form.input.suggestions != null) form.input.dismiss() else it() }
-            },
-        )
+    Page(
+        "New session",
+        back?.let { { if (form.input.suggestions != null) form.input.dismiss() else it() } },
+        Modifier.testTag("new-session-pane"),
+    ) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val room = maxHeight
             Column {

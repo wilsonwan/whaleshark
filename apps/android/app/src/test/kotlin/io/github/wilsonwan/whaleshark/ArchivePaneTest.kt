@@ -102,7 +102,7 @@ class ArchivePaneTest : ConversationFixture() {
         assertEquals(1, fake.params("timeline.subscribe").size)
         tap("back")
         tag("archive-query").assertTextContains("Demo needle")
-        tap("more-s")
+        compose.more("s")
         tap("row-RENAME")
         tag("session-title").performTextReplacement("Needle again")
         tap("save-title")

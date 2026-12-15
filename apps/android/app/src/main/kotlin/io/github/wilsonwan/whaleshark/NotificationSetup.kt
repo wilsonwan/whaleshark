@@ -99,8 +99,7 @@ internal fun NotificationScreen(
         manual = !page.open(activity.packageName, activity.launchSettings)
         if (manual) scope.launch { scroll.scrollTo(0) }
     }
-    Column(Modifier.fillMaxSize()) {
-        Header(if (initial) "Notifications in the background" else "Notifications", back)
+    Page(if (initial) "Notifications in the background" else "Notifications", back) {
         Column(
             Modifier.verticalScroll(scroll).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

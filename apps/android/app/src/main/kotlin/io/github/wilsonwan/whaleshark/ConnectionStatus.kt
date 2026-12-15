@@ -63,7 +63,7 @@ internal fun trouble(name: String, state: MachineState?): Trouble? {
         is MachineState.Connecting -> null
         is MachineState.Connected ->
             if (state.warnings().isEmpty()) null else open("A host key of $name changed", "Review")
-        is MachineState.Reconnecting -> connect("$name cannot be reached", "Try now")
+        is MachineState.Reconnecting -> connect("$name cannot be reached", "Try again")
         is MachineState.NeedsPerson ->
             when (state.reason) {
                 is NeedsPersonReason.HostKeyUnknown ->

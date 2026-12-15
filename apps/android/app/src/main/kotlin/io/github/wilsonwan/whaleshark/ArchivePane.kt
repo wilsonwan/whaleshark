@@ -33,8 +33,7 @@ internal fun ArchivePane(
                     archives.older()
             }
     }
-    Column(Modifier.fillMaxSize()) {
-        Header("Archived sessions", archives::close)
+    Page("Archived sessions", archives::close) {
         choose()
         RowFailure(machine.rowActions)
         OutlinedTextField(
@@ -42,7 +41,10 @@ internal fun ArchivePane(
             archives::edit,
             label = { Text("Search archived sessions") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("archive-query"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
+                    .testTag("archive-query"),
         )
         if (connection == null) Text("Not connected to $name.")
         LazyColumn(state = state, modifier = Modifier.testTag("archived-list")) {

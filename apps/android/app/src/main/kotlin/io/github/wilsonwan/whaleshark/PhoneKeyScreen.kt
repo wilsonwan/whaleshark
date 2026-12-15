@@ -53,8 +53,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
         failed = key == null
         if (failed) replace = false
     }
-    Column(Modifier.fillMaxSize()) {
-        Header("Phone key", back)
+    Page("Phone key", back) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

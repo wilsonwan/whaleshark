@@ -70,7 +70,7 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theServersNameIsShownAndKeptWhileTheConnectionIsOff() = runTest {
         val fake = open(machine("Studio"))
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         tag("open-m").assert(hasAnyDescendant(hasText("Studio")) or hasText("Studio"))
         awaitFile("Studio")
         fake.change(machine("Loft", seq = 6))
@@ -162,7 +162,7 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theIconIsTheChosenOneThenTheDetectedOneThenTheLastOne() = runTest {
         val fake = open(machine("Studio", detected = "laptop"))
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         assertIcon("laptop")
         fake.change(machine("Studio", seq = 6, icon = "cloud", detected = "laptop"))
         settle()

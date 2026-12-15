@@ -103,7 +103,7 @@ class AgentsScreenTest : ShellFixture() {
         tag("agent-a0").assertExists()
         tag("agent-a1").assertDoesNotExist()
         tap("back")
-        tag("settings").assertExists()
+        tag("home").assertExists()
     }
 
     @Test

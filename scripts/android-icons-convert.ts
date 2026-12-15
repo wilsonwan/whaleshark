@@ -17,18 +17,23 @@ export const lucideIcons = {
   check: "check",
   chevronRight: "chevron-right",
   search: "search",
+  anvil: "anvil",
   archive: "archive",
   arrowDown: "arrow-down",
   arrowLeft: "arrow-left",
   arrowUp: "arrow-up",
   bell: "bell",
   bot: "bot",
+  calendarClock: "calendar-clock",
   camera: "camera",
+  chartColumn: "chart-column",
   chevronDown: "chevron-down",
   circle: "circle",
   circleAlert: "circle-exclamation-point",
   circleCheck: "circle-check",
+  circleDot: "circle-dot",
   circlePlay: "circle-play",
+  circleX: "circle-x",
   clock: "clock",
   copy: "copy",
   ellipsisVertical: "ellipsis-vertical",
@@ -36,6 +41,7 @@ export const lucideIcons = {
   folder: "folder",
   funnel: "funnel",
   gitBranch: "git-branch",
+  gitMerge: "git-merge",
   gitPullRequest: "git-pull-request",
   globe: "globe",
   image: "image",
@@ -49,6 +55,7 @@ export const lucideIcons = {
   moon: "moon",
   pencil: "pencil",
   pin: "pin",
+  play: "play",
   plus: "plus",
   refreshCw: "refresh-cw",
   scanLine: "scan-line",
@@ -60,6 +67,7 @@ export const lucideIcons = {
   shrink: "shrink",
   square: "square",
   squarePen: "square-pen",
+  squareTerminal: "square-terminal",
   terminal: "terminal",
   trash: "trash",
   triangleAlert: "triangle-exclamation-point",
@@ -93,6 +101,9 @@ export const ownIcons: Record<string, Shape[]> = {
 
 /** The mark `SessionRow.tsx` in the web app draws for a session that needs the person. */
 const needsYou: Shape[] = [["path", { d: "M12 2 22 12 12 22 2 12zM12 8v5m0 3v.2" }]];
+
+/** Two lines, so that the button of the side sheet is not taken for a list. */
+const menu: Shape[] = [["path", { d: "M4 8.5h16M4 15.5h10" }]];
 
 /** The agents' marks of the web app, by the agent's id. The package names the files. */
 export const agentMarks: Record<string, string> = {
@@ -180,7 +191,7 @@ export async function writeIcons(outPath: string) {
   for (const [name, lucide] of Object.entries(lucideIcons))
     icons[name] = await lucideShapes(lucide);
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, iconsKotlin({ ...icons, ...ownIcons, needsYou }));
+  writeFileSync(outPath, iconsKotlin({ ...icons, ...ownIcons, needsYou, menu }));
 }
 
 export interface Mark {

@@ -145,8 +145,7 @@ internal fun MachineForm(
         known.orEmpty().keys.filter { key ->
             form.endpoints.none { it.validHost && it.validPort && it.address().same(key) }
         }
-    Column(Modifier.fillMaxSize()) {
-        Header(if (adding) "Add a connection" else "Connection settings", back)
+    Page(if (adding) "Add a connection" else "Connection settings", back) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 internal fun DirectorySnapshot.home(now: Long = 0) =
-    homeList(sessions().map { HomeRow("m", it) }, waitingOnly = false, now)
+    homeList(sessions().map { HomeRow("m", it) }, now)
 
 class SessionListTest {
     @Test
@@ -29,10 +29,10 @@ class SessionListTest {
             )
         val before = directory.home(39)
         assertEquals(8, directory.projectList("project").chosen.count)
-        assertEquals(1, before.waiting)
+        assertEquals(listOf("waiting"), before.waiting.map { it.row.id })
         assertEquals(
-            listOf("d", "c", "waiting", "old", "recent"),
-            before.rows.map { it.row.id },
+            listOf("d", "c", "old", "recent"),
+            before.recent.map { it.row.id },
         )
         assertEquals(listOf("a", "b", "later"), before.snoozed.map { it.row.id })
         assertEquals(
@@ -40,8 +40,8 @@ class SessionListTest {
             before.snoozed.first().row.label("agent"),
         )
         assertEquals(
-            listOf("d", "a", "b", "c", "waiting", "old", "recent"),
-            directory.home(40).rows.map { it.row.id },
+            listOf("d", "a", "b", "c", "old", "recent"),
+            directory.home(40).recent.map { it.row.id },
         )
         assertNotNull(directory.sessions().find { it.id == "gone" })
         assertEquals(
@@ -76,12 +76,29 @@ class SessionListTest {
                     "c" to session(DONE, 5).copy(pinnedAt = 1),
                     "d" to session(NEEDS_YOU, 40),
                 )
-        val list = homeList(all, waitingOnly = false, now = 100)
-        assertEquals(listOf("n/c", "n/d", "m/b", "n/a", "m/a"), list.rows.map { it.key })
-        assertEquals(2, list.waiting)
-        val waiting = homeList(all, waitingOnly = true, now = 100)
-        assertEquals(listOf("n/d", "m/b"), waiting.rows.map { it.key })
-        assertTrue(waiting.snoozed.isEmpty())
+        val list = homeList(all, now = 100)
+        assertEquals(listOf("n/d", "m/b"), list.waiting.map { it.key })
+        assertEquals(listOf("n/c", "n/a", "m/a"), list.recent.map { it.key })
+        assertEquals(listOf("n/d", "m/b", "n/c", "n/a", "m/a"), list.all.map { it.key })
+    }
+
+    @Test
+    fun aSearchLooksInTheTitlesOfEveryGroup() {
+        val all =
+            snapshot(
+                    "a" to session(DONE, 10, title = "Fix the Upload page"),
+                    "b" to session(NEEDS_YOU, 20, title = "Retry uploads"),
+                    "c" to session(DONE, 30, title = "Release notes"),
+                    "d" to session(DONE, 40, title = "Upload icons").copy(snoozedUntil = 200),
+                )
+                .sessions()
+                .map { HomeRow("m", it) }
+        val found = homeList(all, now = 100, search = " UPLOAD ")
+        assertEquals(listOf("m/b"), found.waiting.map { it.key })
+        assertEquals(listOf("m/a"), found.recent.map { it.key })
+        assertEquals(listOf("m/d"), found.snoozed.map { it.key })
+        assertTrue(homeList(all, now = 100, search = "upload notes").all.isEmpty())
+        assertEquals(4, homeList(all, now = 100, search = "  ").all.size)
     }
 
     @Test

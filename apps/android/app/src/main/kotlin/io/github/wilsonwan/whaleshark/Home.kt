@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -8,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -23,9 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -35,7 +36,6 @@ internal data class ProjectFilter(val connection: String, val project: String)
 internal data class HomeFilter(
     val connection: String? = null,
     val project: ProjectFilter? = null,
-    val waiting: Boolean = false,
 ) {
     val active
         get() = connection != null || project != null
@@ -50,9 +50,13 @@ internal class HomeView(
     val listState: LazyListState,
     filtering: MutableState<Boolean>,
     snoozed: MutableState<Boolean>,
+    search: MutableState<String?>,
 ) {
     var filtering by filtering
     var snoozed by snoozed
+
+    /** Null while there is no search. */
+    var search by search
 }
 
 @Composable
@@ -60,16 +64,16 @@ internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
     val filtering = rememberSaveable { mutableStateOf(false) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
-    return remember(listState) { HomeView(listState, filtering, snoozed) }
+    val search = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember(listState) { HomeView(listState, filtering, snoozed, search) }
 }
 
 internal class HomeActions(
     val open: (connection: String, session: String) -> Unit,
     val filter: (HomeFilter) -> Unit,
     val archives: (String) -> Unit,
-    val fix: (connection: String, Trouble) -> Unit,
-    val connections: () -> Unit,
     val addProject: (String) -> Unit,
+    val start: (() -> Unit)?,
 )
 
 /** While it connects, a connection keeps the trouble it had, so that its line does not blink. */
@@ -105,8 +109,11 @@ private fun sessionClock(sources: List<HomeSource>, currentTime: () -> Long): Lo
     return now
 }
 
+private const val LOW_WINDOW = 360
+
 @Composable
 internal fun HomePane(
+    frame: Frame,
     sources: List<HomeSource>,
     filter: HomeFilter,
     view: HomeView,
@@ -117,6 +124,8 @@ internal fun HomePane(
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val now = sessionClock(sources, currentTime)
+    val low = LocalWindowInfo.current.containerDpSize.height < LOW_WINDOW.dp
+    val start = actions.start.takeIf { view.search == null }
     val several = sources.size > 1
     val shown = sources.filter(filter::shows)
     val rows = shown.flatMap { source ->
@@ -131,34 +140,46 @@ internal fun HomePane(
             }
         }
     }
-    val list = remember(rows, filter.waiting, now) { homeList(rows, filter.waiting, now) }
+    val search = view.search
+    val list = remember(rows, now, search) { homeList(rows, now, search.orEmpty()) }
     val byId = sources.associateBy { it.id }
-    StayAtTop(view.listState, list.rows.firstOrNull()?.key)
-    Column(Modifier.fillMaxSize().testTag("home")) {
-        Header("Whaleshark") {
-            IconAction(
-                LineIcons.funnel,
-                "Filter",
-                "filter",
-                tint =
-                    if (filter.active) MaterialTheme.colorScheme.primary
-                    else LocalContentColor.current,
-            ) {
+    StayAtTop(view.listState, (list.waiting + list.recent).firstOrNull()?.key)
+    TabPage(
+        frame,
+        listOfNotNull(
+            if (search == null)
+                HeaderAction(LineIcons.search, "Search", "search") { view.search = "" }
+            else null,
+            HeaderAction(LineIcons.funnel, "Filter", "filter", active = filter.active) {
                 view.filtering = true
-            }
-        }
+            },
+        ),
+        search =
+            search?.let {
+                HeaderSearch(
+                    it,
+                    "Search sessions",
+                    "session-search",
+                    { text ->
+                        view.search = text
+                        view.listState.requestScrollToItem(0)
+                    },
+                ) {
+                    view.search = null
+                }
+            },
+    ) {
         for (source in sources) key(source.id) { RowFailure(source.sessions?.rowActions) }
-        FilterChips(sources, filter, list.waiting, actions.filter)
-        TroubleLine(shown, actions)
+        FilterChips(sources, filter, actions.filter)
         notice()
         if (opening) SlimText("Opening the session…")
-        Box(Modifier.fillMaxSize()) {
-            if (list.rows.isEmpty() && list.snoozed.isEmpty()) HomeEmpty(shown, filter, actions)
+        Box(Modifier.weight(1f).testTag("home")) {
+            if (list.all.isEmpty()) HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
             else
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("sessions"),
                     state = view.listState,
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                 ) {
                     val item: @Composable (HomeRow) -> Unit = { row ->
                         val source = byId.getValue(row.connection)
@@ -166,8 +187,16 @@ internal fun HomePane(
                             actions.open(source.id, it)
                         }
                     }
-                    items(list.rows, { it.key }, { "session" }) { item(it) }
-                    if (list.snoozed.isNotEmpty()) {
+                    fun group(title: String, rows: List<HomeRow>) {
+                        if (rows.isEmpty()) return
+                        item(contentType = "section") { SectionHeading(title) }
+                        items(rows, { it.key }, { "session" }) { item(it) }
+                    }
+                    group("Needs you", list.waiting)
+                    group("Recent", list.recent)
+                    if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
+                        group("Snoozed", list.snoozed)
+                    else if (list.snoozed.isNotEmpty()) {
                         item(contentType = "section") {
                             SnoozedHeading(list.snoozed.size, view.snoozed) {
                                 view.snoozed = !view.snoozed
@@ -176,9 +205,11 @@ internal fun HomePane(
                         if (view.snoozed)
                             items(list.snoozed, { it.key }, { "session" }) { item(it) }
                     }
+                    if (start != null && low) item(contentType = "start") { StartBox(start) }
                 }
             SessionAnnouncements(list, view.listState, selected)
         }
+        if (start != null && !low) StartBox(start)
     }
     if (view.filtering)
         FilterSheet(
@@ -215,64 +246,61 @@ private fun SlimText(text: String) {
     )
 }
 
+/** Looks like the message box of a session, and opens the page that has one. */
 @Composable
-private fun TroubleLine(sources: List<HomeSource>, actions: HomeActions) {
-    val troubled = sources.filter { it.trouble != null }
-    val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
-    if (troubled.size > 1)
-        SlimLine(
-            "${troubled.size} connections need attention",
-            "Show",
-            "trouble",
-            LineIcons.triangleAlert,
-            color,
-            announced = true,
-            onClick = actions.connections,
-        )
-    else
-        troubled.singleOrNull()?.let { source ->
-            val trouble = checkNotNull(source.trouble)
-            SlimLine(
-                trouble.text,
-                trouble.action,
-                "trouble",
-                LineIcons.triangleAlert,
-                color,
-                announced = true,
-            ) {
-                actions.fix(source.id, trouble)
+private fun StartBox(start: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        start,
+        Modifier.fillMaxWidth()
+            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 4.dp)
+            .testTag("new-session")
+            .clearAndSetSemantics {
+                contentDescription = "Start a session"
+                role = Role.Button
+            },
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfaceContainer,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                LineIcons.plus,
+                contentDescription = null,
+                Modifier.padding(horizontal = 6.dp).size(iconSize),
+            )
+            Text(
+                "Start a session",
+                Modifier.weight(1f),
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Icon(LineIcons.mic, contentDescription = null, Modifier.size(iconSize))
+            Disc(enabled = false) {
+                Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
             }
         }
+    }
 }
 
 @Composable
 private fun FilterChips(
     sources: List<HomeSource>,
     filter: HomeFilter,
-    waiting: Int,
     change: (HomeFilter) -> Unit,
 ) {
-    if (waiting == 0 && !filter.active && !filter.waiting) return
+    if (!filter.active) return
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 16.dp, top = 8.dp, end = 16.dp),
         Arrangement.spacedBy(8.dp),
     ) {
-        if (waiting > 0 || filter.waiting)
-            Chip(
-                if (waiting == 1) "1 needs you" else "$waiting need you",
-                "waiting",
-                icon = {
-                    Icon(
-                        LineIcons.needsYou,
-                        contentDescription = null,
-                        Modifier.size(14.dp),
-                        tint = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg],
-                    )
-                },
-                selected = filter.waiting,
-            ) {
-                change(filter.copy(waiting = !filter.waiting))
-            }
         val source = sources.find { it.id == filter.connection }
         if (source != null)
             Chip(
@@ -312,7 +340,7 @@ private fun SnoozedHeading(count: Int, open: Boolean, toggle: () -> Unit) {
                 heading()
                 stateDescription = if (open) "Expanded" else "Collapsed"
             }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 20.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
@@ -335,7 +363,12 @@ private fun SnoozedHeading(count: Int, open: Boolean, toggle: () -> Unit) {
 }
 
 @Composable
-private fun HomeEmpty(sources: List<HomeSource>, filter: HomeFilter, actions: HomeActions) {
+private fun HomeEmpty(
+    sources: List<HomeSource>,
+    filter: HomeFilter,
+    search: String,
+    actions: HomeActions,
+) {
     val known = sources.filter { it.directory.cursor != null }
     val project = filter.project?.name(sources)
     val withoutProjects =
@@ -345,7 +378,13 @@ private fun HomeEmpty(sources: List<HomeSource>, filter: HomeFilter, actions: Ho
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when {
-            filter.waiting -> Quiet(LineIcons.circleCheck, "No session needs you.")
+            search.isNotEmpty() ->
+                Quiet(
+                    LineIcons.search,
+                    "No session title has “$search” in it" +
+                        if (filter.active) " with this filter." else ".",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             project != null -> Quiet(LineIcons.messagesSquare, "No sessions in $project.")
             known.isEmpty() ->
                 if (sources.all { it.trouble == null }) Quiet(LineIcons.refreshCw, "Connecting…")
@@ -364,8 +403,7 @@ private fun HomeEmpty(sources: List<HomeSource>, filter: HomeFilter, actions: Ho
                     actions.addProject(source.id)
                 }
             }
-            else ->
-                Quiet(LineIcons.messagesSquare, "No sessions yet. Start one with the plus button.")
+            else -> Quiet(LineIcons.messagesSquare, "No sessions yet. Start one below.")
         }
     }
 }
@@ -421,8 +459,7 @@ private fun BoxScope.SessionAnnouncements(
     val current by rememberUpdatedState(list)
     LaunchedEffect(state) {
         fun HomeList.waits(key: String) =
-            (rows + snoozed)
-                .find { it.key == key }
+            all.find { it.key == key }
                 ?.row
                 ?.session
                 ?.section(0)
@@ -434,7 +471,7 @@ private fun BoxScope.SessionAnnouncements(
         snapshotFlow { current to state.layoutInfo.visibleItemsInfo.map { it.key } }
             .collect { (next, keys) ->
                 if (previous !== next)
-                    for (item in next.rows) {
+                    for (item in next.waiting) {
                         if (
                             item.key != conversation &&
                                 item.key in visible &&

@@ -89,21 +89,21 @@ private fun ConversationBody(
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().testTag("conversation")) {
-        Header(
-            row?.title ?: "Session",
-            back?.let {
-                {
-                    val input = sessions?.composer?.input
-                    if (input?.suggestions != null) input.dismiss() else it()
-                }
-            },
-            buildMap {
-                if (files != null && sessions != null) put("Files", files)
-                if (row != null) put("Details") { details = true }
-            },
-            detail = row?.let { { Place(it, machine, connected) } },
-        )
+    Page(
+        row?.title ?: "Session",
+        back?.let {
+            {
+                val input = sessions?.composer?.input
+                if (input?.suggestions != null) input.dismiss() else it()
+            }
+        },
+        Modifier.testTag("conversation"),
+        buildMap {
+            if (files != null && sessions != null) put("Files", files)
+            if (row != null) put("Details") { details = true }
+        },
+        detail = row?.let { { Place(it, machine, connected) } },
+    ) {
         if (row?.session?.archivedAt != null && sessions != null) {
             val connection = sessions.link.state.collectAsState().value as? MachineState.Connected
             val epoch = directory.cursor?.epoch
@@ -193,7 +193,7 @@ private fun Place(row: SessionRow, machine: String, connected: Boolean) {
     ) {
         StateMark(row.session.state, if (connected) color else muted)
         Text(
-            "${row.project} · $machine",
+            "$machine · ${row.project}",
             Modifier.weight(1f, fill = false),
             color = muted,
             maxLines = 1,

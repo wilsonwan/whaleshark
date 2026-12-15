@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun fileLabel(text: String) =
@@ -87,42 +88,70 @@ internal fun FilesScreen(files: SessionFiles, title: String, close: () -> Unit) 
     val results = rememberLazyListState()
     val back = { if (!files.back()) close() }
     BackHandler(book != null || files.view != FileView.BROWSE) { files.back() }
-    Column(Modifier.fillMaxSize().testTag("files").padding(horizontal = 8.dp).imePadding()) {
-        if (book != null) FileHeader(book.path, back)
-        else
-            when (files.view) {
-                FileView.BROWSE -> {
-                    Header("Files", back)
-                    Text(
-                        fileLabel(title.prefixPoints(100)),
-                        inlineContent = marks,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        Action("Search", "files-search") { files.show(FileView.SEARCH) }
-                        Action("Go to file", "files-find") { files.show(FileView.FIND) }
-                        Action("Refresh", "files-refresh") { files.browse(files.path, true) }
+    val context = LocalContext.current
+    Page(
+        when {
+            book != null -> "File"
+            files.view == FileView.SEARCH -> "Search in files"
+            files.view == FileView.FIND -> "Go to file"
+            else -> "Files"
+        },
+        back,
+        Modifier.testTag("files"),
+        actions =
+            listOfNotNull(
+                book?.let {
+                    HeaderAction(LineIcons.copy, "Copy path", "copy-path") {
+                        context
+                            .getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("Path", it.path))
                     }
-                    Breadcrumbs(files)
                 }
-                else -> Query(files, back)
-            }
-        files.failure?.let {
+            ),
+        detail = {
             Text(
-                files.message(it),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                fileLabel(book?.path ?: title.prefixPoints(100)),
+                if (book == null) Modifier else Modifier.testTag("file-title"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                inlineContent = marks,
+                maxLines = 1,
+                overflow = if (book == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+                style = MaterialTheme.typography.bodySmall,
             )
-            Action("Try again", "files-retry") { files.retry() }
-        }
-        if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
-        if (book != null) key(book) { FileLines(files, book) }
-        else
-            when (files.view) {
-                FileView.BROWSE -> Browser(files, browser)
-                else -> Results(files, results)
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            if (book == null)
+                when (files.view) {
+                    FileView.BROWSE -> {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                            Arrangement.spacedBy(8.dp),
+                        ) {
+                            Action("Search", "files-search") { files.show(FileView.SEARCH) }
+                            Action("Go to file", "files-find") { files.show(FileView.FIND) }
+                            Action("Refresh", "files-refresh") { files.browse(files.path, true) }
+                        }
+                        Breadcrumbs(files)
+                    }
+                    else -> Query(files)
+                }
+            files.failure?.let {
+                Text(
+                    files.message(it),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                )
+                Action("Try again", "files-retry") { files.retry() }
             }
+            if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
+            if (book != null) key(book) { FileLines(files, book) }
+            else
+                when (files.view) {
+                    FileView.BROWSE -> Browser(files, browser)
+                    else -> Results(files, results)
+                }
+        }
     }
 }
 
@@ -251,9 +280,8 @@ private fun Entry(entry: FileEntry, index: Int, open: () -> Unit) {
 private fun Modifier.fileRow(tag: String) = fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
 
 @Composable
-private fun Query(files: SessionFiles, back: () -> Unit) {
+private fun Query(files: SessionFiles) {
     val search = files.view == FileView.SEARCH
-    Header(if (search) "Search in files" else "Go to file", back)
     OutlinedTextField(
         files.query,
         { files.change(it) },
@@ -326,26 +354,6 @@ private fun Results(files: SessionFiles, state: LazyListState) {
                 }
                 if (file.more > 0) item { Text("${file.more} more matching lines") }
             }
-        }
-    }
-}
-
-@Composable
-private fun FileHeader(path: String, back: () -> Unit) {
-    val context = LocalContext.current
-    Row(Modifier.fillMaxWidth()) {
-        Action("Back", "back", onClick = back)
-        Text(
-            fileLabel(path),
-            Modifier.weight(1f).testTag("file-title"),
-            inlineContent = marks,
-            maxLines = 1,
-            overflow = TextOverflow.StartEllipsis,
-        )
-        Action("Copy path", "copy-path") {
-            context
-                .getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("Path", path))
         }
     }
 }

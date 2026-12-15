@@ -132,7 +132,7 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         return panel
     }
 
@@ -406,6 +406,7 @@ class ServerScreenTest : ShellFixture() {
         panel.report(waiting)
         tap("back")
         tap("back")
+        tap("side-sheet-open")
         tag("server-now-m").assertTextEquals("Update now on office")
         tag("server-cancel-m").assertTextEquals("Cancel update on office")
         panel.report(Progress(Operation.UPDATE, result = Outcome.Installed("2.0.0")))
@@ -596,7 +597,7 @@ class ServerScreenTest : ShellFixture() {
         assertTrue(panel.closed)
         tag("server-dialog").assertDoesNotExist()
         tag("server-offer-m").assertDoesNotExist()
-        tag("connect-m").assertExists()
+        tag("fix-m").assertExists()
         tap("open-m")
         tag("server").assertDoesNotExist()
         tag("connect").assertExists()
@@ -655,7 +656,7 @@ class ServerScreenTest : ShellFixture() {
     @Test
     fun aRealAutomaticProbeNeverPromptsAndThePersonCanCheckAgain() {
         openSavedMachine()
-        tap("place-SETTINGS")
+        tap("side-sheet-open")
         card()
         compose.waitUntil(10000) {
             shell.machines.value!!.single().setup!!.progress.value.result is Outcome.Failure

@@ -53,7 +53,7 @@ class NewSessionPaneTest : ShellFixture() {
         tag("sessions").performScrollToKey("m/s70")
         val before = tag("session-s70").getUnclippedBoundsInRoot().top
         tag("new-session")
-            .assertContentDescriptionEquals("New session")
+            .assertContentDescriptionEquals("Start a session")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         testScheduler.runCurrent()
@@ -232,9 +232,7 @@ class NewSessionPaneTest : ShellFixture() {
         fake.change(FakeMachine.project())
         testScheduler.runCurrent()
         hint.assertDoesNotExist()
-        compose
-            .onNodeWithText("No sessions yet. Start one with the plus button.")
-            .assertIsDisplayed()
+        compose.onNodeWithText("No sessions yet. Start one below.").assertIsDisplayed()
         tag("new-session").assertIsDisplayed()
     }
 

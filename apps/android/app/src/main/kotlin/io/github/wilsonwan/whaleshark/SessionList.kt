@@ -53,10 +53,13 @@ internal data class HomeRow(val connection: String, val row: SessionRow) {
 }
 
 internal data class HomeList(
-    val rows: List<HomeRow>,
+    val waiting: List<HomeRow>,
+    val recent: List<HomeRow>,
     val snoozed: List<HomeRow>,
-    val waiting: Int,
-)
+) {
+    val all
+        get() = waiting + recent + snoozed
+}
 
 private val byPlace = compareBy<HomeRow>({ it.row.id }, { it.connection })
 
@@ -65,16 +68,17 @@ private val newest = compareByDescending<HomeRow> { it.row.session.lastActivity 
 private val firstPinnedThenNewest =
     compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }.then(newest)
 
-/** Pinned sessions first, then every other one by its last activity, whatever its connection. */
-internal fun homeList(all: List<HomeRow>, waitingOnly: Boolean, now: Long): HomeList {
-    val sections = all.groupBy { it.row.session.section(now) }
-    val waiting = sections[Section.NEEDS_YOU].orEmpty()
-    if (waitingOnly) return HomeList(waiting.sortedWith(newest), emptyList(), waiting.size)
+/** In every group pinned sessions come first, then the others by their last activity. */
+internal fun homeList(all: List<HomeRow>, now: Long, search: String = ""): HomeList {
+    val words = search.trim()
+    val sections =
+        all.filter { words.isEmpty() || it.row.title.contains(words, ignoreCase = true) }
+            .groupBy { it.row.session.section(now) }
     return HomeList(
-        (waiting + sections[Section.SESSIONS].orEmpty()).sortedWith(firstPinnedThenNewest),
+        sections[Section.NEEDS_YOU].orEmpty().sortedWith(firstPinnedThenNewest),
+        sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest),
         sections[Section.SNOOZED]
             .orEmpty()
             .sortedWith(compareBy<HomeRow> { it.row.session.snoozedUntil }.then(byPlace)),
-        waiting.size,
     )
 }

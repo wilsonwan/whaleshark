@@ -92,7 +92,7 @@ class ArchivedSessionsTest {
         assertEquals(500, rows.distinctBy { it.id }.size)
         assertEquals(501, directory.sessions().size)
         assertTrue(archives.more)
-        assertEquals("active", directory.home().rows.single().row.id)
+        assertEquals("active", directory.home().recent.single().row.id)
     }
 
     @Test
