@@ -140,7 +140,8 @@ function Panel({
 }) {
   const [by, group] = useState<Query["by"]>("model");
   const now = useMinuteClock();
-  const data = useDashboard(machines, metric === "Limits", days, agent, by, refresh);
+  const [spent, refreshAfterReset] = useState(0);
+  const data = useDashboard(machines, metric === "Limits", days, agent, by, refresh + spent);
   const plans = accounts(data.readings.filter((r) => !agent || r.entry.agent === agent));
   const waiting =
     data.pending ||
@@ -156,7 +157,22 @@ function Panel({
       ))}
       {metric === "Limits" ? (
         plans.length ? (
-          <AccountPlans plans={plans} now={now} />
+          <AccountPlans
+            plans={plans}
+            now={now}
+            onSpend={async (plan) => {
+              const machine = machines.find((m) => m.id === plan.reading.machine);
+              const accountKey = plan.limits.account?.key;
+              if (!machine || !plan.current || !plan.reading.entry.spendReset || !accountKey)
+                throw new Error("Refresh usage to verify this account.");
+              const result = await machine.source.spendReset({ agent: plan.agent, accountKey });
+              refreshAfterReset((n) => n + 1);
+              if (!result.ok) throw new Error(result.failure.message);
+              return result.value.state === "ok"
+                ? "Reset used."
+                : "Reset used. Refresh usage to check the new balance.";
+            }}
+          />
         ) : (
           <small role="status">
             {waiting ? "Reading plan limits…" : "No plan limits reported"}

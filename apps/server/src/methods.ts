@@ -672,7 +672,7 @@ function serverHandlers(
       return {};
     },
     "usage.limits": (params) => limits.list(params.refresh),
-    "usage.spendReset": (params) => limits.spend(params.agent),
+    "usage.spendReset": (params) => limits.spend(params.agent, params.accountKey),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update("person", params);

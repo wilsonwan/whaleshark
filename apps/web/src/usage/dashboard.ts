@@ -32,6 +32,7 @@ export interface Reading {
   entry: AgentLimits;
 }
 export interface Plan {
+  reading: Reading;
   key: string;
   names: string[];
   agent: string;
@@ -71,7 +72,8 @@ export function planName(agent: string, plan: string | null) {
 
 export function accounts(readings: Reading[]) {
   const plans = new Map<string, Plan>();
-  for (const { machine, name, entry } of readings) {
+  for (const reading of readings) {
+    const { machine, name, entry } = reading;
     const { agent, limits } = entry;
     if (!limits || (!limits.windows.length && !limits.banked && !limits.credits?.length)) continue;
     const key = JSON.stringify([
@@ -86,6 +88,7 @@ export function accounts(readings: Reading[]) {
       current = entry.state === "ok";
     if (!prior || (current !== prior.current ? current : at > prior.at))
       plans.set(key, {
+        reading,
         agent,
         key,
         names,

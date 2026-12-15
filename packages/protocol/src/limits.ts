@@ -34,7 +34,7 @@ export const limitsSchema = z.object({
   credits: z
     .array(
       z.object({
-        kind: z.enum(["full", "session", "weekly"]),
+        kind: z.enum(["full", "session", "weekly", "fable"]),
         expiresAt: safeCount().nullable(),
         count: safeCount().min(1).max(1000),
       }),
@@ -61,4 +61,7 @@ export const usageLimitsParamsSchema = z.object({ refresh: z.boolean().optional(
 export const usageLimitsResultSchema = z.object({
   agents: z.array(agentLimitsSchema).max(maxAgents),
 });
-export const usageSpendResetParamsSchema = z.object({ agent: agentIdSchema });
+export const usageSpendResetParamsSchema = z.object({
+  agent: agentIdSchema,
+  accountKey: limitsSchema.shape.account.unwrap().shape.key.optional(),
+});

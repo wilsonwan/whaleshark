@@ -61,7 +61,7 @@ export interface AgentAdapter {
   /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
   readLimits?(options: CheckOptions): Promise<Limits & { observed?: number }>;
   /** One attempt per explicit client request. Reject with a safe diagnostic for people. */
-  spendReset?(options: CheckOptions): Promise<void>;
+  spendReset?(options: CheckOptions, accountKey?: string): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
    * server with a header. Absent when its agent cannot take tools: the server then makes no token

@@ -502,3 +502,19 @@ test("a weekly reset expires its cached reading without repeatedly polling an ol
   await cache.list();
   expect(reads).toBe(2);
 });
+
+test("a reset confirmation for a previous account cannot spend the new account's credit", async () => {
+  let attempts = 0;
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({ ...limits, account: { key: "b".repeat(64) } }),
+    spendReset: async () => {
+      attempts++;
+    },
+  });
+  await cache.list();
+  await expect(cache.spend("fake", "a".repeat(64))).rejects.toThrow(
+    "account or reset balance changed",
+  );
+  expect(attempts).toBe(0);
+});

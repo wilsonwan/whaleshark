@@ -103,10 +103,26 @@ export function codexLimits(reply: unknown): Limits {
 }
 
 export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock) {
-  async function request(check: CheckOptions, method: string, params: Fields) {
+  async function request(check: CheckOptions, method: string, params: Fields, accountKey?: string) {
     const program = locate(check.env);
     if (!program) throw new Error("Codex is unavailable");
     return isolatedCodex(program, check, clock, "limits", async (rpc) => {
+      if (accountKey) {
+        const status = await rpc.request(
+          "account/rateLimits/read",
+          { excludeResetCreditDetails: false },
+          requestTimeoutMs,
+        );
+        const profile = await rpc.request("account/read", { refreshToken: false }, 2500);
+        const email =
+          isFields(profile) && isFields(profile.account) ? profile.account.email : undefined;
+        if (
+          !isFields(status) ||
+          planAccount(email, status.accountId).account?.key !== accountKey ||
+          !codexLimits(status).banked
+        )
+          throw new Error("The reset is no longer available for this account.");
+      }
       let observed = 0;
       const reply = await rpc.request(method, params, requestTimeoutMs, () => {
         observed = nextLimitObservation();
@@ -132,10 +148,15 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
       });
       return { ...codexLimits(reply), observed, ...(account && { account }) };
     },
-    async spendReset(check: CheckOptions) {
-      const { reply } = await request(check, "account/rateLimitResetCredit/consume", {
-        idempotencyKey: randomUUID(),
-      }).catch(() => {
+    async spendReset(check: CheckOptions, accountKey?: string) {
+      const { reply } = await request(
+        check,
+        "account/rateLimitResetCredit/consume",
+        {
+          idempotencyKey: randomUUID(),
+        },
+        accountKey,
+      ).catch(() => {
         throw new Error("Codex did not confirm spending a banked reset");
       });
       const outcome = isFields(reply) ? reply.outcome : undefined;

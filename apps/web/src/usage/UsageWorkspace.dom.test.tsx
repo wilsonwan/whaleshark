@@ -8,7 +8,7 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { ok } from "../sessions/project-actions";
 
-test("Usage hides the account until requested, simulates a reset and separates history from limits", async () => {
+test("Usage hides the account until requested, requires reset confirmation and separates history from limits", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
   const spend = vi.spyOn(source, "spendReset");
   const report = vi.spyOn(source, "usageReport");
@@ -34,7 +34,9 @@ test("Usage hides the account until requested, simulates a reset and separates h
   const { user } = renderApp({ source });
   const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
   await click("Usage");
-  await click("Dry run");
+  await click("Reset");
+  expect(await screen.findByRole("button", { name: "Confirm reset" })).toBeTruthy();
+  await click("Cancel");
   expect(spend).not.toHaveBeenCalled();
   expect(screen.queryByText("me@example.org")).toBeNull();
   await click("Reveal account");
@@ -86,7 +88,7 @@ test("the same signed-in plan on two connected machines renders one card and one
   expect(
     await screen.findByRole("button", { name: /Codex.*This computer.*build-linux.*1 reset/ }),
   ).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "Dry run" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1);
 });
 
 test("Claude previews only reported windows and returns Fable's share without spending a reset", async () => {
@@ -123,7 +125,7 @@ test("Claude previews only reported windows and returns Fable's share without sp
   );
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
-  const buttons = await screen.findAllByRole("button", { name: "Dry run" });
+  const buttons = await screen.findAllByRole("button", { name: "Reset" });
   expect(buttons).toHaveLength(2);
   expect(screen.getByRole("link", { name: /Check resets/ }).getAttribute("href")).toBe(
     "https://claude.ai/settings/usage",
@@ -131,8 +133,61 @@ test("Claude previews only reported windows and returns Fable's share without sp
   expect(screen.queryByText("5h reset")).toBeNull();
   await user.click(buttons[0]!);
   expect(screen.getByText("Weekly · All models · 28% → 100% left")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Continue to Claude/ }).getAttribute("href")).toBe(
+    "https://claude.ai/settings/usage",
+  );
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
   await user.click(buttons[1]!);
   expect(screen.getByText("Weekly · Fable · 55% → 100% left")).toBeTruthy();
   expect(screen.getByText("Weekly · All models · 28% → 51% left")).toBeTruthy();
+  expect(spend).not.toHaveBeenCalled();
+});
+
+test("Claude shows only unexpired credits and cancels a reset on Escape", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const spend = vi.spyOn(source, "spendReset");
+  const mock = vi.spyOn(source, "usageLimits");
+  const limits = (key: string) =>
+    ok({
+      agents: [
+        {
+          agent: "claudecode",
+          state: "ok" as const,
+          readAt: Date.now(),
+          message: null,
+          spendReset: false,
+          limits: {
+            plan: "Ultra",
+            account: { key: key.repeat(64) },
+            banked: 3,
+            credits: [
+              { kind: "weekly" as const, count: 2, expiresAt: Date.now() + 86400000 },
+              { kind: "fable" as const, count: 1, expiresAt: Date.now() - 60000 },
+            ],
+            windows: [
+              {
+                id: "weekly",
+                label: "Weekly",
+                lengthMs: 604800000,
+                percentUsed: 30,
+                scope: null,
+                resetsAt: null,
+              },
+            ],
+          },
+        },
+      ],
+    });
+  mock.mockResolvedValue(limits("a"));
+  const { user } = renderApp({ source });
+  await user.click(screen.getByRole("button", { name: "Usage" }));
+  expect(await screen.findByText("2 resets")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Reset" }));
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+  mock.mockResolvedValue(limits("b"));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(spend).not.toHaveBeenCalled();
 });

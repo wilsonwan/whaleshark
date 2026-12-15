@@ -1,5 +1,7 @@
 import { Eye, EyeOff, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { Button } from "../ui/Button";
+import { Dialog, DialogClose } from "../ui/Dialog";
+import { useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
 import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
@@ -25,19 +27,101 @@ function credits({ limits, agent }: Plan, now: number) {
       : [])
   );
 }
-function ClaudeResets({ plan }: { plan: Plan }) {
-  const [selected, select] = useState<string>();
+type Spend = (plan: Plan) => Promise<string>;
+const claudeUsage = "https://claude.ai/settings/usage";
+function ResetAction({
+  plan,
+  title,
+  children,
+  onSpend,
+  blocked,
+}: {
+  plan: Plan;
+  title: string;
+  children: React.ReactNode;
+  onSpend?: (plan: Plan) => Promise<void>;
+  blocked?: boolean;
+}) {
+  const [snapshot, show] = useState<Plan["reading"]>();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const open = !!snapshot && snapshot === plan.reading && !blocked;
+  return (
+    <Dialog
+      trigger={
+        <button className="usage-action" disabled={!plan.current || blocked}>
+          Reset
+        </button>
+      }
+      title={title}
+      description={
+        onSpend
+          ? "Use one " +
+            agentName(plan.agent) +
+            " reset on " +
+            plan.reading.name +
+            "? This cannot be undone."
+          : "Check the available resets and confirm your choice in Claude. Opening the page uses no credit."
+      }
+      open={open}
+      onOpenChange={(next) => show(next ? plan.reading : undefined)}
+      initialFocus={cancel}
+      footer={
+        <>
+          <DialogClose>
+            <Button ref={cancel}>Cancel</Button>
+          </DialogClose>
+          {onSpend ? (
+            <Button
+              variant="primary"
+              disabled={!open}
+              onClick={() => {
+                if (!open) return;
+                show(undefined);
+                void onSpend(plan);
+              }}
+            >
+              Confirm reset
+            </Button>
+          ) : (
+            <a
+              className="usage-action"
+              href={claudeUsage}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => show(undefined)}
+            >
+              Continue to Claude ↗
+            </a>
+          )}
+        </>
+      }
+    >
+      {children}
+    </Dialog>
+  );
+}
+
+function ClaudeResets({ plan, now }: { plan: Plan; now: number }) {
+  const available = credits(plan, now);
   const windows = plan.limits.windows.filter((w) => w.percentUsed !== null);
   const session = windows.find((w) => w.lengthMs === 18000000);
   const weekly = windows.find((w) => w.lengthMs === 604800000 && !w.scope);
   const fable = windows.find((w) => w.lengthMs === 604800000 && w.scope === "Fable");
-  const options = [session, weekly, fable].filter((w) => w !== undefined);
-  if (!options.length) return null;
+  const options = [session, weekly, fable]
+    .filter((w) => w !== undefined)
+    .filter(
+      (w) =>
+        !plan.limits.credits ||
+        available.some(
+          (c) => c.kind === (w === session ? "session" : w === weekly ? "weekly" : "fable"),
+        ),
+    );
+  if (!options.length || plan.limits.banked === 0) return null;
   return (
     <>
-      <h3>Reset previews</h3>
+      <h3>Limit resets</h3>
       {options.map((w) => {
-        const open = selected === w.id;
+        const label = w === session ? "5h" : w === weekly ? "Weekly" : "Fable";
         const changes = [{ window: w, restored: w.percentUsed! }];
         if (w === fable) {
           if (session) changes.push({ window: session, restored: session.percentUsed! });
@@ -45,35 +129,22 @@ function ClaudeResets({ plan }: { plan: Plan }) {
             changes.push({ window: weekly, restored: w.weeklyShare });
         }
         return (
-          <div key={w.id}>
-            <div className="usage-entry">
-              <span>{w === session ? "5h" : w === weekly ? "Weekly" : "Fable"} reset</span>
-              <button
-                className="usage-action"
-                disabled={!plan.current}
-                aria-expanded={open}
-                onClick={() => select(open ? undefined : w.id)}
-              >
-                {open ? "Close" : "Dry run"}
-              </button>
-            </div>
-            {open && (
-              <div role="status" className="mt-2 rounded-lg bg-hover p-3">
-                {changes.map(({ window, restored }) => {
-                  const left = 100 - window.percentUsed!;
-                  return (
-                    <div key={window.id}>
-                      {windowName(plan.agent, window)} · {Math.round(left * 10) / 10}% →{" "}
-                      {Math.round(Math.min(100, left + restored) * 10) / 10}% left
-                    </div>
-                  );
-                })}
-                {w === fable && weekly && w.weeklyShare === undefined && (
-                  <div>Weekly usage also drops by Fable’s share.</div>
-                )}
-                <small className="block">Preview only. No credit used.</small>
-              </div>
-            )}
+          <div key={w.id} className="usage-entry">
+            <span>{label} reset</span>
+            <ResetAction plan={plan} title={label + " reset in Claude"}>
+              {changes.map(({ window, restored }) => {
+                const left = 100 - window.percentUsed!;
+                return (
+                  <div key={window.id}>
+                    {windowName(plan.agent, window)} · {Math.round(left * 10) / 10}% →{" "}
+                    {Math.round(Math.min(100, left + restored) * 10) / 10}% left
+                  </div>
+                );
+              })}
+              {w === fable && weekly && w.weeklyShare === undefined && (
+                <div>Weekly usage also drops by Fable’s share.</div>
+              )}
+            </ResetAction>
           </div>
         );
       })}
@@ -81,9 +152,30 @@ function ClaudeResets({ plan }: { plan: Plan }) {
   );
 }
 
-function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
+function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpend: Spend }) {
   const [visible, setVisible] = useState(false);
-  const [simulation, setSimulation] = useState<string>();
+  const locked = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const [attempt, setAttempt] = useState<number>();
+  async function spend(target: Plan) {
+    if (locked.current) return;
+    locked.current = true;
+    setPending(true);
+    setAttempt(target.at);
+    setNotice(undefined);
+    try {
+      setNotice(await onSpend(target));
+    } catch (error) {
+      setNotice(
+        (error instanceof Error ? error.message + " " : "") +
+          "Check the balance before trying again.",
+      );
+    } finally {
+      locked.current = false;
+      setPending(false);
+    }
+  }
   const { agent, limits } = plan;
   const account = limits.account?.label;
   const available = credits(plan, now);
@@ -137,34 +229,32 @@ function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
             ))}
         </>
       )}
-      {agent === "claudecode" && !available.length && <ClaudeResets plan={plan} />}
-      {available.length > 0 && <h3>Reset credits</h3>}
-      {available.map(({ kind, count, expiresAt }, i) => {
-        const id = JSON.stringify([kind, expiresAt, i]);
-        const affected = limits.windows.filter(
-          (w) =>
-            kind === "full" ||
-            (kind === "weekly" ? w.lengthMs === 604800000 && !w.scope : w.lengthMs === 18000000),
-        );
-        return (
-          <div key={id}>
-            <div className="usage-entry">
-              <div>
+      {agent === "claudecode" && <ClaudeResets plan={plan} now={now} />}
+      {available.length > 0 && (
+        <>
+          <h3>Reset credits</h3>
+          {available.map(({ kind, count, expiresAt }, i) => (
+            <div className="usage-entry" key={i}>
+              <span>
                 <span className="capitalize">{kind}</span> reset × {count}
-                {usable(expiresAt) && <small className="block">Expires {exact(expiresAt)}</small>}
-              </div>
-              <button
-                className="usage-action"
-                disabled={!plan.current}
-                aria-expanded={simulation === id}
-                onClick={() => setSimulation(simulation === id ? undefined : id)}
-              >
-                {simulation === id ? "Close" : "Dry run"}
-              </button>
+              </span>
+              {usable(expiresAt) && <small>Expires {exact(expiresAt)}</small>}
             </div>
-            {simulation === id && (
-              <div role="status" className="mt-2 rounded-lg bg-hover p-3">
-                {affected
+          ))}
+          {agent === "claudecode" && available.some((c) => c.kind === "full") && (
+            <ResetAction plan={plan} title="Full reset in Claude">
+              Restore all eligible limits.
+            </ResetAction>
+          )}
+          {plan.reading.entry.spendReset && (
+            <div className="usage-entry">
+              <ResetAction
+                plan={plan}
+                title={"Reset " + agentName(agent) + " limits?"}
+                onSpend={spend}
+                blocked={pending || attempt === plan.at || !limits.account || !limits.banked}
+              >
+                {limits.windows
                   .filter((w) => w.percentUsed !== null)
                   .map((w) => (
                     <div key={w.id}>
@@ -172,17 +262,27 @@ function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
                       100% left
                     </div>
                   ))}
-                Credits {count} → {count - 1}
-                <small className="block">Preview only. No credit used.</small>
-              </div>
-            )}
-          </div>
-        );
-      })}
+                <div>
+                  Credits {limits.banked} → {(limits.banked ?? 1) - 1}
+                </div>
+              </ResetAction>
+            </div>
+          )}
+        </>
+      )}
+      {(pending || notice) && <small role="status">{pending ? "Reset pending…" : notice}</small>}
     </article>
   );
 }
-export function AccountPlans({ plans, now }: { plans: Plan[]; now: number }) {
+export function AccountPlans({
+  plans,
+  now,
+  onSpend,
+}: {
+  plans: Plan[];
+  now: number;
+  onSpend: Spend;
+}) {
   const [key, select] = useState<string>();
   const chosen = plans.find((p) => p.key === key) ?? plans[0];
   if (!chosen) return null;
@@ -267,7 +367,7 @@ export function AccountPlans({ plans, now }: { plans: Plan[]; now: number }) {
               {checkBalance && (
                 <a
                   className="absolute bottom-5 right-5 text-small text-muted hover:underline"
-                  href="https://claude.ai/settings/usage"
+                  href={claudeUsage}
                   target="_blank"
                   rel="noreferrer"
                   title="Check available resets in Claude Settings"
@@ -279,7 +379,7 @@ export function AccountPlans({ plans, now }: { plans: Plan[]; now: number }) {
           );
         })}
       </div>
-      <AccountDetail key={chosen.key} plan={chosen} now={now} />
+      <AccountDetail key={chosen.key} plan={chosen} now={now} onSpend={onSpend} />
     </>
   );
 }

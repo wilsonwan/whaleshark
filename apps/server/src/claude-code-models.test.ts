@@ -1,4 +1,4 @@
-import { claudeResetCount, readClaudeLimits } from "./claude-code-limits.ts";
+import { claudeResets, readClaudeLimits } from "./claude-code-limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -263,8 +263,8 @@ describe("listClaudeCodeModels", () => {
 test("Claude reset counts exclude paused and expired grants and preserve unknown balances", () => {
   const grant = { usable_now: true, resets_left: 2 };
   const count = (grants: unknown[]) =>
-    claudeResetCount({ cedar_ember: { grants } }, Date.parse("2026-12-15T00:00:00Z"));
-  expect(claudeResetCount({ cedar_ember: null }, 0)).toBeNull();
+    claudeResets({ cedar_ember: { grants } }, Date.parse("2026-12-15T00:00:00Z")).banked;
+  expect(claudeResets({ cedar_ember: null }, 0).banked).toBeNull();
   expect(count([])).toBe(0);
   expect(
     count([
@@ -275,4 +275,22 @@ test("Claude reset counts exclude paused and expired grants and preserve unknown
       { ...grant, ends_at: "2026-12-14T00:00:00Z" },
     ]),
   ).toBe(3);
+});
+
+test("Claude exposes usable reset types and expiries only when the next grant is usable", () => {
+  const grant = { id: "a", type: "weekly", usable_now: true, resets_left: 2 };
+  const grants = [
+    grant,
+    { ...grant, id: "b", gives_back_weekly: true, ends_at: "2027-01-01T00:00:00Z" },
+  ];
+  const read = (id: string) =>
+    claudeResets({ cedar_ember: { eligible: true, grants, next_grant_id: id } }, 0);
+  expect(read("a")).toEqual({
+    banked: 4,
+    credits: [
+      { kind: "weekly", count: 2, expiresAt: null },
+      { kind: "fable", count: 2, expiresAt: Date.UTC(2027, 0, 1) },
+    ],
+  });
+  expect(read("c")).toEqual({ banked: 0 });
 });

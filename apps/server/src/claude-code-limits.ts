@@ -28,12 +28,17 @@ function milliseconds(value: number) {
 
 const iso = z.iso.datetime({ offset: true });
 
-export function claudeResetCount(rates: unknown, now: number) {
+export function claudeResets(rates: unknown, now: number): Pick<Limits, "banked" | "credits"> {
   const result = z
     .object({
       cedar_ember: z.object({
+        eligible: z.boolean().optional(),
+        next_grant_id: z.string().nullish(),
         grants: z.array(
           z.object({
+            id: z.string().optional(),
+            type: z.string().optional(),
+            gives_back_weekly: z.boolean().optional(),
             usable_now: z.boolean(),
             paused: z.boolean().optional(),
             resets_left: z.int().min(0).max(1000),
@@ -43,15 +48,28 @@ export function claudeResetCount(rates: unknown, now: number) {
       }),
     })
     .safeParse(rates);
-  if (!result.success) return null;
-  const total = result.data.cedar_ember.grants.reduce(
-    (sum, g) =>
-      g.usable_now && !g.paused && (!g.ends_at || Date.parse(g.ends_at) > now)
-        ? sum + g.resets_left
-        : sum,
-    0,
+  if (!result.success || result.data.cedar_ember.eligible === false) return { banked: null };
+  const program = result.data.cedar_ember;
+  const active = program.grants.filter(
+    (g) =>
+      g.resets_left > 0 && g.usable_now && !g.paused && (!g.ends_at || Date.parse(g.ends_at) > now),
   );
-  return total <= 1000 ? total : null;
+  if (program.next_grant_id !== undefined && !active.some((g) => g.id === program.next_grant_id))
+    return { banked: 0 };
+  const banked = active.reduce((sum, g) => sum + g.resets_left, 0);
+  if (banked > 1000) return { banked: null };
+  const credits: NonNullable<Limits["credits"]> = [];
+  for (const grant of active) {
+    const kind = grant.gives_back_weekly ? "fable" : grant.type;
+    if (kind !== "weekly" && kind !== "session" && kind !== "fable" && kind !== "full")
+      return { banked };
+    credits.push({
+      kind,
+      count: grant.resets_left,
+      expiresAt: grant.ends_at ? Date.parse(grant.ends_at) : null,
+    });
+  }
+  return { banked, ...(credits.length > 0 && credits.length <= 64 && { credits }) };
 }
 
 async function claudePlan(options: ListingOptions, subscription: unknown, email?: string) {
@@ -166,7 +184,7 @@ export async function readClaudeLimits(
     ...planAccount(account?.email, undefined, account?.organization),
     plan: await claudePlan(options, reply.subscription_type, account?.email),
     windows: result,
-    banked: claudeResetCount(rates, (options.clock ?? systemSessionClock).now()),
+    ...claudeResets(rates, (options.clock ?? systemSessionClock).now()),
   };
 }
 
