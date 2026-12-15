@@ -10,7 +10,7 @@ import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { branchPrefix, worktreeFolder, worktreeIdleDays, worktreeSweep } from "./machine-settings";
-import { appScope, LeftOut, MachineScope } from "./MachineCaption";
+import { appScope, MachineCaption } from "./MachineCaption";
 import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
 import { NumberSetting, SettingRow, SwitchSetting } from "./SettingRows";
@@ -135,7 +135,8 @@ export function WorktreesPage() {
   const fetchBeforeWorktree = useFetchBeforeWorktree();
   return (
     <SettingsPageBody>
-      <SettingsGroup title="New worktrees" caption={<MachineScope />} note={<LeftOut />}>
+      <MachineCaption />
+      <SettingsGroup title="New worktrees">
         <WorktreeFolder />
         <BranchPrefix />
       </SettingsGroup>
@@ -152,7 +153,7 @@ export function WorktreesPage() {
           )}
         />
       </SettingsGroup>
-      <SettingsGroup title="Cleanup" caption={<MachineScope />}>
+      <SettingsGroup title="Cleanup">
         <Cleanup />
         <NumberSetting
           setting={worktreeIdleDays}

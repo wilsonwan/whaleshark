@@ -16,7 +16,6 @@ import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { useSelectAction } from "../ui/useSelectAction";
-import { MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 type Provider = CloudSettings["provider"];
@@ -467,7 +466,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
   }
 
   return (
-    <SettingsGroup title="Transcription" caption={<MachineScope own />}>
+    <SettingsGroup title="Transcription">
       <SettingsRow
         name="Where speech is transcribed"
         failure={error("choice")}

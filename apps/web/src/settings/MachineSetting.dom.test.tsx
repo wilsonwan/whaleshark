@@ -107,9 +107,9 @@ describe("the default permission mode, under Sessions", () => {
 describe("the default project trust, under Projects", () => {
   test("sits above the list with its description and the machine caption", async () => {
     const source = createMockSource({ projects: [], sessions: [] });
-    const { group } = await openProjects(source);
+    const { dialog, group } = await openProjects(source);
     expect(within(group).getByText("What a newly added project starts with.")).toBeTruthy();
-    expect(group.textContent).toContain(caption);
+    expect(dialog.textContent).toContain(caption);
   });
 
   test("shows the source's setting, lists the three trusts and saves a choice", async () => {

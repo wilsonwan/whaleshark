@@ -37,7 +37,7 @@ import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { Transcription } from "./Transcription";
-import { appScope, MachineCaption, MachineScope } from "./MachineCaption";
+import { appScope, MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -53,7 +53,7 @@ export function DictationPage() {
   const machine = useMachineName();
   return (
     <SettingsPageBody>
-      {dictation.status === "unavailable" && <MachineCaption own />}
+      <MachineCaption own />
       <div className="contents">
         {source.sample ? (
           <p className="text-muted">
@@ -130,7 +130,7 @@ function DictationControls({
       <div aria-live="polite" className="sr-only">
         <p key={news.count}>{news.text}</p>
       </div>
-      <SettingsGroup title="Engine" caption={<MachineScope own />}>
+      <SettingsGroup title="Engine">
         <SettingsRow
           name="Compute device"
           control={(id) => (
@@ -178,7 +178,7 @@ function DictationControls({
       </SettingsGroup>
       <ShortcutGroup />
       {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}
-      <SettingsGroup title="Models" caption={<MachineScope own />}>
+      <SettingsGroup title="Models">
         <RadioGroup
           aria-label="Model"
           value={state.model}

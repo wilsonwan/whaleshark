@@ -14,9 +14,9 @@ import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
-import { LeftOut, MachineScope } from "./MachineCaption";
+import { MachineCaption } from "./MachineCaption";
 import { DefaultProjectTrust } from "./MachineSetting";
-import { ownScope } from "./scope";
+import { chooseScope, ownScope, useScope } from "./scope";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -28,11 +28,12 @@ export const addProjectButtonMark = "data-add-project";
 
 function AddProjectButton() {
   const machines = useSourceState()?.machines ?? [];
+  const { chosen } = useScope();
   return (
     <Button
       {...{ [addProjectButtonMark]: "" }}
       icon={<FolderPlus />}
-      onClick={() => openAddProject("projects", ownScope(null, machines))}
+      onClick={() => openAddProject("projects", ownScope(chosen, machines))}
     >
       Add project…
     </Button>
@@ -53,26 +54,32 @@ export function ProjectsPage() {
   const added = state?.machines.find((row) => row.id === revealSource?.machineId);
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
-  const projects = [...(state?.projects ?? [])].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-  );
+  const { chosen } = useScope();
+  const projects = (state?.projects ?? [])
+    .filter((project) => chosen === null || project.machine === chosen)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const hidden = state?.projects.find(
+    (project) => project.id === reveal && !projects.includes(project),
+  )?.machine;
   const group = useRef<HTMLDivElement>(null);
   const shown = reveal !== null && projects.some((project) => project.id === reveal);
 
   useEffect(() => {
     if (obsolete) return revealed();
+    if (hidden !== undefined) return chooseScope(hidden);
     if (!shown) return;
     const rows = group.current?.querySelectorAll<HTMLElement>("[data-project-id]") ?? [];
     const row = [...rows].find((candidate) => candidate.dataset.projectId === reveal);
     row?.scrollIntoView?.({ block: "nearest" });
     revealed();
-  }, [shown, reveal, obsolete]);
+  }, [shown, hidden, reveal, obsolete]);
 
   const counts = new Map<string, number>();
   for (const row of state?.sessions ?? [])
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
+      <MachineCaption />
       {source.forMachine ? (
         state?.machines
           .filter((machine) => machine.active)
@@ -87,7 +94,7 @@ export function ProjectsPage() {
       ) : (
         <Clones />
       )}
-      <SettingsGroup title="New projects" caption={<MachineScope />} note={<LeftOut />}>
+      <SettingsGroup title="New projects">
         <DefaultProjectTrust />
       </SettingsGroup>
       <div ref={group}>

@@ -2,8 +2,15 @@ import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { createWorkspace } from "../machines/workspace";
+import { ready } from "../sessions/merged-source";
 import { sampleSettings } from "../sessions/mock";
-import { openSettings, openWordList, type SettingsPage } from "../shell/overlays";
+import {
+  openAddProject,
+  openSettings,
+  openWordList,
+  showAddedProject,
+  type SettingsPage,
+} from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
@@ -27,15 +34,24 @@ async function start({ desk = {} as Settings, harbor = {} as Settings | null, of
   const b = fakeServer(state, true);
   machines.part.server = (id) => (id === "local" ? a.server : b.server);
   const desktop = { machines: machines.part, server: a.server };
-  const { user } = renderApp({ workspace: createWorkspace(desktop), desktop });
-  await waitFor(() => expect(a.waiting()).toContain("directory.subscribe"));
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ workspace, desktop });
+  const live = harbor && !off ? [a, b] : [a];
+  await waitFor(() => {
+    for (const fake of live) expect(fake.waiting()).toContain("directory.subscribe");
+  });
   await act(async () => {
     const directory = { epoch: "e", seq: 1, reset: true };
     a.subscribed(1, { ...directory, entities: entities(1, "desk", { ...base, ...desk }) });
     if (!off && harbor)
       b.subscribed(1, { ...directory, entities: entities(1, "harbor", { ...base, ...harbor }) });
   });
-  return { user, a, b };
+  await waitFor(() =>
+    expect(
+      workspace.source.getState()?.machines.filter((row) => ready(row.connection)),
+    ).toHaveLength(live.length),
+  );
+  return { user, a, b, source: workspace.source };
 }
 
 type User = Awaited<ReturnType<typeof start>>["user"];
@@ -257,4 +273,57 @@ test("Agents lists each connection, or the chosen one", async () => {
   expect(await screen.findByRole("region", { name: "harbor" })).toBeTruthy();
   await choose(user, "harbor");
   await waitFor(() => expect(screen.queryByRole("region", { name: "desk" })).toBeNull());
+});
+
+test.each([
+  ["sessions", "Sessions"],
+  ["worktrees", "Worktrees"],
+  ["agent-tools", "Agent Tools"],
+  ["projects", "Projects"],
+  ["connections", "Connections"],
+  ["agents", "Agents"],
+  ["mcp", "MCP Servers"],
+  ["word-list", "Word list"],
+  ["dictation", "Dictation"],
+] as const)("the %s page has one choice of connection", async (name, title) => {
+  await start();
+  const dialog = await page(name, title);
+  expect(scopes()).toHaveLength(1);
+  const section = scopes()[0]!.closest("section");
+  expect(section).toBe(
+    name === "connections" ? dialog.getByRole("region", { name: "Access" }) : null,
+  );
+});
+
+test("Worktrees names a connection that is off once", async () => {
+  await start({ off: true });
+  await page("worktrees", "Worktrees");
+  expect(screen.getAllByText("harbor is not connected, so it keeps its settings.")).toHaveLength(1);
+});
+
+test("Projects lists the chosen connection's projects, and moves to the one that gets a new project", async () => {
+  const { user, a, b, source } = await start();
+  const project = (fake: Fake, name: string, id = "p1", seq = 2) =>
+    act(async () =>
+      fake.changed(1, "e", seq - 1, seq, [
+        { kind: "project", id, seq, data: { name, path: "/work/" + name } },
+      ]),
+    );
+  await project(a, "reef");
+  await project(b, "cove");
+  await page("projects", "Projects");
+  const listed = () =>
+    Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
+      row.getAttribute("data-project-id"),
+    );
+  await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", "local/p1"]));
+  await choose(user, "desk");
+  await waitFor(() => expect(listed()).toEqual(["local/p1"]));
+  act(() => {
+    openAddProject("projects", forgeId);
+    showAddedProject(forgeId + "/p2", source.forMachine!(forgeId));
+  });
+  await project(b, "tide", "p2", 3);
+  await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
+  expect(scopes()[0]!.textContent).toBe("harbor");
 });

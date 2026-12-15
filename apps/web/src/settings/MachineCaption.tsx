@@ -16,8 +16,8 @@ const everyConnection = "";
 export const scopeMark = "data-settings-scope";
 
 /**
-  A section's caption: the connections whose settings the section holds, and with several, the choice
-  of them. With `own`, the section holds what belongs to one connection, so it does not offer all.
+  The connections whose settings a page holds, and with several, the choice of them. With `own`, the
+  page holds what belongs to one connection, so it does not offer all.
 */
 export function MachineScope({ own = false }: { own?: boolean }) {
   const source = useSource();
@@ -80,7 +80,7 @@ export function LeftOut() {
   );
 }
 
-/** The caption of a page whose settings all have one scope. */
+/** The line at the top of a page with settings that connections keep. */
 export function MachineCaption({
   own = false,
   leftOut = !own,

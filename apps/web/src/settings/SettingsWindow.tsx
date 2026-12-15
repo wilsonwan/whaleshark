@@ -90,11 +90,10 @@ export function SettingsWindow() {
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
-  const lastScope = useRef(-1);
-  const scopes = () => [...(popup.current?.querySelectorAll<HTMLElement>(`[${scopeMark}]`) ?? [])];
+  const onScope = useRef(false);
   useLayoutEffect(() => {
     if (popup.current?.contains(document.activeElement)) return;
-    scopes()[lastScope.current]?.focus();
+    if (onScope.current) popup.current?.querySelector<HTMLElement>(`[${scopeMark}]`)?.focus();
   }, [source]);
   const initialFocus = () => {
     if (!getOverlays().focusAddProject) return true;
@@ -121,7 +120,7 @@ export function SettingsWindow() {
           key={page.id === "connections" ? page.id : source.routeKey}
           className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
           onFocus={({ currentTarget, target }) => {
-            if (currentTarget.contains(target)) lastScope.current = scopes().indexOf(target);
+            if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
           }}
         >
           {page.render()}
