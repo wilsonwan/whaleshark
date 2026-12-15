@@ -1,11 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
-import { createWorkspace, type Workspace } from "../machines/workspace";
+import { createWorkspace } from "../machines/workspace";
 import { getMemory } from "../new-session/memory";
-import { ready } from "../sessions/merged-source";
 import { closeSettings, getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { changed, done, input, refused, running } from "../test/clones";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
@@ -32,13 +32,6 @@ async function select(user: User, name: RegExp) {
   await user.click(await screen.findByRole("option", { name }));
 }
 
-const connected = (workspace: Workspace, count: number) =>
-  waitFor(() =>
-    expect(workspace.source.getState()?.machines.filter((m) => ready(m.connection))).toHaveLength(
-      count,
-    ),
-  );
-
 async function setup() {
   const machines = fakeMachines([local, forge]);
   const a = fakeServer(local.state, true);
@@ -54,7 +47,7 @@ async function setup() {
       fake.subscribed(1, directory);
     }
   });
-  await connected(workspace, 2);
+  await machinesConnected(workspace.source, 2);
   return { a, b, user, machines, workspace };
 }
 
@@ -79,7 +72,7 @@ async function listed(fake: FakeServer, path = input.parent, connection = 1) {
 test("the sample folder trees, tab and parent picker follow the explicit machine, including a switch back", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await connected(workspace, 2);
+  await machinesConnected(workspace.source, 2);
   await user.click(button("Add project"));
   await waitFor(() => expect(document.activeElement).toBe(machine()));
   expect(machine().textContent).toContain("workstation");
@@ -438,7 +431,7 @@ test("a typed folder is checked by code point before the request on the chosen s
 test("Try again makes the third sample tree available without losing the path or adding it", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await connected(workspace, 2);
+  await machinesConnected(workspace.source, 2);
   act(() => openAddProject());
   await select(user, /^vps-eu/);
   type(field(), "/home/dev/vps-eu");

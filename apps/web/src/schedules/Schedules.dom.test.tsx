@@ -1,7 +1,7 @@
 import { agentWith } from "../test/agents";
 import { createWorkspace } from "../machines/workspace";
 import { createMachinesStore } from "../machines/store";
-import { mergedSource, ready } from "../sessions/merged-source";
+import { mergedSource } from "../sessions/merged-source";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { commandById, runCommand } from "../commands/registry";
@@ -14,6 +14,7 @@ import { Editor } from "./Editor";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush } from "../test/server";
@@ -408,11 +409,7 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await waitFor(() =>
-    expect(workspace.source.getState()?.machines.filter((m) => ready(m.connection))).toHaveLength(
-      2,
-    ),
-  );
+  await machinesConnected(workspace.source, 2);
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Unsent draft" },
   });

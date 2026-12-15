@@ -18,6 +18,8 @@ import { currentView, getHistory } from "../history/history";
 import { ok, failed, type Outcome } from "../sessions/project-actions";
 import { missingMachine } from "../sessions/whole-id";
 import { renderApp } from "../test/app";
+import { pickerName } from "../test/composer-picker";
+import { machinesConnected } from "../test/connections";
 import { deferred } from "../test/agents";
 import {
   anvilId,
@@ -51,7 +53,8 @@ async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: R
 test("a limit to one connection filters the sidebar alone without leaving a conversation or moving its recording", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: /^Connections: / });
+  await machinesConnected(workspace.source, 2);
+  expect(button("Connections: Sample data")).toBeTruthy();
   const state = workspace.source.getState()!;
   expect(state.machines.map((m) => m.name)).toEqual(["workstation", "build-linux", "vps-eu"]);
   expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
@@ -129,7 +132,7 @@ async function desktopApp() {
       });
     }
   });
-  await screen.findByRole("button", { name: /^Connections: / });
+  await machinesConnected(workspace.source, 2);
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
@@ -286,12 +289,11 @@ test.each(["success", "failure"])(
       ),
     );
     expect(screen.queryByText(/Abandoned/)).toBeNull();
-    const picker = () => screen.getByRole("combobox", { name: "Agent" });
-    expect(picker().textContent).toContain("Loading agents");
+    expect(pickerName()).toContain("Loading agents");
     await act(async () =>
       b.replyTo("agents.list", result({ agents: [agent("new", "Current agent")] })),
     );
-    expect(picker().textContent).toContain("Current agent");
+    expect(pickerName()).toContain("Current agent");
   },
 );
 
@@ -426,7 +428,7 @@ test("All on a client without a local server shows the remote directory but neve
       entities: [machine("server", 1), sessionEntity(raw, 1)],
     });
   });
-  await screen.findByRole("button", { name: "Connections: all, 1 connected of 1" });
+  await machinesConnected(workspace.source, 1);
   expect(screen.getByText("Choose a connection to start a session.")).toBeTruthy();
   expect(workspace.source.getConnection()).toMatchObject({ state: noMachine });
   expect(server).toHaveBeenCalledExactlyOnceWith(forgeId);
@@ -442,7 +444,8 @@ test("removing the chosen machine on a client without This computer requires ano
   const other = sshSummary(anvilId, "Anvil", undefined, { active: false });
   const machines = fakeMachines([remote, other]);
   const forge = fakeServer(remote.state);
-  machines.part.server = () => forge.server;
+  const away = fakeServer(other.state);
+  machines.part.server = (id) => (id === forgeId ? forge.server : away.server);
   const desktop = {
     localServer: false,
     server: fakeServer(noMachine).server,
@@ -452,7 +455,7 @@ test("removing the chosen machine on a client without This computer requires ano
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(forge.waiting()).toContain("directory.subscribe"));
   await act(async () => forge.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  await screen.findByRole("button", { name: "Connections: all, 1 connected of 2" });
+  await machinesConnected(workspace.source, 1);
   await chooseMachine(user, /^Forge/);
   const picker = () => screen.getByRole("combobox", { name: "Connection" });
   fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
@@ -465,8 +468,25 @@ test("removing the chosen machine on a client without This computer requires ano
   fireEvent.click(button("Cancel"));
   expect(picker().textContent).toBe("Choose a connection");
   expect(screen.getByText("Choose a connection to start a session.")).toBeTruthy();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).readOnly).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Go" } });
   expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
-  await chooseMachine(user, /^Anvil/);
+  await user.click(picker());
+  const anvil = () => screen.getByRole("option", { name: "Anvil" });
+  expect((await screen.findByRole("option", { name: "Anvil" })).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  const back = connectedState(2, "2", [], anvilId);
+  act(() => {
+    away.setState(back);
+    machines.set([sshSummary(anvilId, "Anvil", back)]);
+  });
+  await waitFor(() => expect(away.waiting()).toContain("directory.subscribe"));
+  await act(async () => away.subscribed(2, { epoch: "a", seq: 1, reset: true, entities: [] }));
+  await machinesConnected(workspace.source, 1);
+  expect(picker().textContent).toBe("Choose a connection");
+  await waitFor(() => expect(anvil().getAttribute("aria-disabled")).toBeNull());
+  await user.click(anvil());
   expect(picker().textContent).toContain("Anvil");
   expect(machines.mocks.connect).not.toHaveBeenCalled();
 });
@@ -553,7 +573,7 @@ test("opening another waiting session marks it read on its own machine", async (
         }),
       ]);
   });
-  await waitFor(() => expect(row(key)?.textContent).toContain("Approval"));
+  await waitFor(() => expect(row(key)?.textContent).toContain("Needs you"));
   await user.click(row("local/" + raw)!);
   await user.click(await screen.findByRole("button", { name: "1 other session waiting" }));
   expect(view()).toEqual({ kind: "session", id: key });
@@ -757,7 +777,7 @@ test("a filtered-out conversation looks up and opens its own archived launcher w
 test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: /^Connections: / });
+  await machinesConnected(workspace.source, 2);
   const sessions = () => workspace.source.getState()!.sessions;
   const first = sessions().find((s) => s.id.endsWith("/s01"))!;
   await user.click(row(first.id)!);
@@ -856,7 +876,7 @@ test("the composer lists local and uninstalled machines even before session data
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(2));
   const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
-  expect(sidebar.queryByRole("button", { name: /Connections: all/ })).toBeNull();
+  expect(sidebar.getByRole("button", { name: "Connections: Connected" })).toBeTruthy();
   expect(sidebar.queryByText(/not installed|No sessions yet/i)).toBeNull();
   const here = workspace.source.forMachine!("local");
   const state = vi.spyOn(here, "getState").mockReturnValue(undefined);

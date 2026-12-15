@@ -7,8 +7,8 @@ import { microphoneKey, type Microphone } from "../dictation/microphone";
 import { saveShortcutMode } from "../dictation/shortcut-mode";
 import { createAgentSource, openSession, deferred, done, queueEntry } from "../test/agents";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { session } from "../test/sessions";
-import { ready } from "../sessions/merged-source";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { draftFor, getDraft, setDraft } from "./drafts";
 
@@ -1431,11 +1431,7 @@ test("pending saves survive a change of session and cannot run twice", async () 
 test("a filtered-out remote conversation uses its own machine and only server project ids", async () => {
   const workspace = createWorkspace({});
   renderApp({ workspace });
-  await waitFor(() =>
-    expect(workspace.source.getState()?.machines.filter((m) => ready(m.connection))).toHaveLength(
-      2,
-    ),
-  );
+  await machinesConnected(workspace.source, 2);
   const machine = "000000000001";
   const id = machine + "/s05";
   const current = workspace.source.getState()!.sessions.find((item) => item.id === id)!;

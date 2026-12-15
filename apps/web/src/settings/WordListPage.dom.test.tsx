@@ -12,6 +12,7 @@ import { appFailures, failed, ok, type Outcome } from "../sessions/project-actio
 import { openSettings, openWordList } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { project } from "../test/sessions";
 
 const mock = () => createMockDictationSource({ ticker: () => () => {} });
@@ -207,13 +208,14 @@ test("Projects opens the chosen machine's list using the server id", async () =>
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   const machine = "000000000001";
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await machinesConnected(workspace.source, 2);
   const read = vi.spyOn(workspace.tools.get(machine)!.dictation, "wordList");
   const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
   act(() => openSettings("projects"));
   await screen.findByRole("dialog", { name: "Projects" });
   const row = document.querySelector<HTMLElement>(`[data-project-id^="${machine}/"]`)!;
-  await user.click(within(row).getByRole("button", { name: "Word list" }));
+  await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+  await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
   expect(
     await screen.findByText(/Personal terms are used in every dictation on build-linux/),
   ).toBeTruthy();
@@ -368,7 +370,7 @@ test("a stale route cannot select a project on its replacement", async () => {
 test("the current machine filter supplies the default Personal list and limits project options", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await machinesConnected(workspace.source, 2);
   const remote = "000000000001";
   act(() => workspace.store.desktop.choose(remote));
   await waitFor(() => expect(workspace.source.getState()?.filter).toBe(remote));

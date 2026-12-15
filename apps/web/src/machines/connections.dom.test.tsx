@@ -71,11 +71,12 @@ describe("the Connections page with machines", () => {
       sshSummary(anvilId, "Anvil", undefined, { active: false }),
     ]);
     const page = await openPage(user);
-    expect(page.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
-      "This computer",
-      "Forge",
-      "Anvil",
-    ]);
+    expect(
+      page
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label"))
+        .filter((name) => name !== null),
+    ).toEqual(["This computer", "Forge", "Anvil"]);
     expect(page.getByRole("button", { name: "Add a connection…" })).toBeTruthy();
   });
 
@@ -84,7 +85,6 @@ describe("the Connections page with machines", () => {
     const page = await openPage(user);
     const forge = row(page, "Forge");
     expect(forge.getAllByRole("term").map((term) => term.textContent)).toEqual([
-      "State",
       "Connects as",
       "Server version",
       "Server protocol",
