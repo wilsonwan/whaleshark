@@ -3,12 +3,15 @@ import { useId, type ReactNode } from "react";
 export function SettingsGroup({
   title,
   caption,
+  note,
   actions,
   children,
 }: {
   title: string;
   /** Follows the title on its line, and describes the section. */
   caption?: ReactNode;
+  /** A line under the header. */
+  note?: ReactNode;
   /** Controls at the end of the header line. */
   actions?: ReactNode;
   children: ReactNode;
@@ -37,6 +40,7 @@ export function SettingsGroup({
         </div>
         {actions ? <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div> : null}
       </div>
+      {note}
       <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>
     </section>
   );
@@ -45,11 +49,14 @@ export function SettingsGroup({
 export function SettingsRow({
   name,
   description,
+  lines,
   control,
   failure,
 }: {
   name: string;
   description?: ReactNode;
+  /** What else there is to know about the value, a line each. */
+  lines?: readonly string[];
   /** Receives the id of the name, to label the control with. */
   control: (nameId: string) => ReactNode;
   failure?: string | null;
@@ -65,11 +72,19 @@ export function SettingsRow({
           {description ? (
             <span className="min-w-0 truncate text-small text-muted">{description}</span>
           ) : null}
+          {lines?.map((line) => (
+            <span key={line} className="text-small text-muted wrap-anywhere">
+              {line}
+            </span>
+          ))}
         </div>
         <div className="flex shrink-0 items-center">{control(id)}</div>
       </div>
       {failure ? (
-        <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">
+        <p
+          role="alert"
+          className="px-3.5 pb-2.5 text-small whitespace-pre-line text-error wrap-anywhere"
+        >
           {failure}
         </p>
       ) : null}

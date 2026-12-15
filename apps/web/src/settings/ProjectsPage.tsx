@@ -14,8 +14,8 @@ import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
-import { MachineScope } from "./MachineCaption";
-import { DefaultProjectTrust, MachineSettingsUnavailable } from "./MachineSetting";
+import { LeftOut, MachineScope } from "./MachineCaption";
+import { DefaultProjectTrust } from "./MachineSetting";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -102,9 +102,8 @@ export function ProjectsPage() {
       ) : (
         <Clones />
       )}
-      <SettingsGroup title="New projects" caption={<MachineScope />}>
+      <SettingsGroup title="New projects" caption={<MachineScope />} note={<LeftOut />}>
         <DefaultProjectTrust />
-        <MachineSettingsUnavailable />
       </SettingsGroup>
       <div ref={group}>
         <SettingsGroup

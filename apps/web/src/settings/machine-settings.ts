@@ -1,0 +1,100 @@
+import {
+  modeName,
+  permissionModes,
+  projectTrusts,
+  trustNames,
+  type PermissionMode,
+  type ProjectTrust,
+} from "../permissions/modes";
+import type { MachineSettings, SettingsChange } from "../sessions/data";
+import type { Setting } from "./setting";
+
+type Key = keyof MachineSettings;
+type KeysOf<Value> = {
+  [K in Key]-?: NonNullable<MachineSettings[K]> extends Value ? K : never;
+}[Key];
+
+const onOff = (value: boolean) => (value ? "On" : "Off");
+
+function flag(id: KeysOf<boolean>, group?: string): Setting<boolean> {
+  return {
+    id,
+    group,
+    read: (settings) => settings[id],
+    change: (value) => ({ [id]: value }) as unknown as SettingsChange,
+    show: onOff,
+  };
+}
+
+function count(id: KeysOf<number>, group?: string): Setting<number> {
+  return {
+    id,
+    group,
+    read: (settings) => settings[id],
+    change: (value) => ({ [id]: value }) as unknown as SettingsChange,
+    show: String,
+  };
+}
+
+/** A setting of two named values, shown as a switch. */
+function choice<K extends "agentSettingsAccess" | "agentAnswerScope">(
+  id: K,
+  off: MachineSettings[K],
+  on: MachineSettings[K],
+): Setting<boolean> {
+  return {
+    id,
+    read: (settings) => (settings[id] === on ? true : settings[id] === off ? false : undefined),
+    change: (value) => ({ [id]: value ? on : off }) as unknown as SettingsChange,
+    show: onOff,
+  };
+}
+
+const worktrees = "worktrees";
+
+export const defaultPermissionMode: Setting<string> = {
+  id: "defaultPermissionMode",
+  read: (settings) => settings.defaultPermissionMode,
+  change: (value) => ({ defaultPermissionMode: value as PermissionMode }),
+  show: modeName,
+};
+
+export const defaultProjectTrust: Setting<ProjectTrust> = {
+  id: "defaultProjectTrust",
+  read: (settings) => settings.defaultProjectTrust,
+  change: (value) => ({ defaultProjectTrust: value }),
+  show: (value) => trustNames[value],
+};
+
+export const modeItems = permissionModes.map((mode) => ({ value: mode, label: modeName(mode) }));
+export const trustItems = projectTrusts.map((trust) => ({
+  value: trust,
+  label: trustNames[trust],
+}));
+
+export const branchPrefix: Setting<string> = {
+  id: "branchPrefix",
+  group: worktrees,
+  read: (settings) => settings.branchPrefix,
+  change: (value) => ({ branchPrefix: value }),
+  show: (value) => value || "No prefix",
+};
+
+export const worktreeFolder: Setting<string | null> = {
+  id: "worktreeFolder",
+  group: worktrees,
+  read: (settings) => settings.worktreeFolder,
+  change: (value) => ({ worktreeFolder: value }),
+  show: (value) => value ?? "Default",
+};
+
+export const worktreeIdleDays = count("worktreeIdleDays", worktrees);
+export const worktreeSweep = flag("worktreeSweep", worktrees);
+export const continueAfterLimit = flag("continueAfterLimit");
+export const snoozeUntilLimit = flag("snoozeUntilLimit");
+export const allowPortForwardStreams = flag("allowPortForwardStreams");
+export const subagentDepth = count("subagentDepth");
+export const subagentsRunning = count("subagentsRunning");
+export const subagentFailures = count("subagentFailures");
+export const agentSettingsAccess = choice("agentSettingsAccess", "default", "widened");
+export const agentAnswerScope = choice("agentAnswerScope", "started", "any");

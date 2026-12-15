@@ -467,7 +467,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
   }
 
   return (
-    <SettingsGroup title="Transcription" caption={<MachineScope />}>
+    <SettingsGroup title="Transcription" caption={<MachineScope own />}>
       <SettingsRow
         name="Where speech is transcribed"
         failure={error("choice")}

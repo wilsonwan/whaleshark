@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   closeSettings,
   focusAfterClose,
@@ -23,6 +23,7 @@ import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
+import { scopeMark } from "./MachineCaption";
 import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
@@ -89,6 +90,12 @@ export function SettingsWindow() {
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
+  const lastScope = useRef(-1);
+  const scopes = () => [...(popup.current?.querySelectorAll<HTMLElement>(`[${scopeMark}]`) ?? [])];
+  useLayoutEffect(() => {
+    if (popup.current?.contains(document.activeElement)) return;
+    scopes()[lastScope.current]?.focus();
+  }, [source]);
   const initialFocus = () => {
     const { focusAddProject, addMachine } = getOverlays();
     if (!focusAddProject) return true;
@@ -118,6 +125,9 @@ export function SettingsWindow() {
         <div
           key={page.id === "connections" ? page.id : source.routeKey}
           className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
+          onFocus={({ currentTarget, target }) => {
+            if (currentTarget.contains(target)) lastScope.current = scopes().indexOf(target);
+          }}
         >
           {page.render()}
         </div>

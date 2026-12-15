@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
+import { chooseScope } from "../settings/scope";
 import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -66,7 +67,8 @@ test("the picker shows the stand-in until the name is known", async () => {
 test("Settings name the machine in captions, on project rows and under Connections", async () => {
   await start("desk");
   const projects = await page("projects");
-  expect(within(projects).getByText(/^Applies to/).textContent).toBe("Applies to desk");
+  act(() => chooseScope("local"));
+  expect(within(projects).getByRole("combobox", { name: "Applies to" }).textContent).toBe("desk");
   expect(projects.textContent).toContain("reef · On desk");
   expect(within(projects).getByRole("button", { name: "Add project on desk" })).toBeTruthy();
   const connections = within(await page("connections"));
@@ -81,11 +83,13 @@ test("Settings name the machine in captions, on project rows and under Connectio
 test("a name that arrives late replaces the stand-in everywhere at once", async () => {
   const { machines, local, forge } = await start("This computer");
   const projects = await page("projects");
-  expect(projects.textContent).toContain("Applies to this computer");
+  act(() => chooseScope("local"));
+  const scope = () => within(projects).getByRole("combobox", { name: "Applies to" }).textContent;
+  expect(scope()).toBe("This computer");
   expect(projects.textContent).toContain("reef · On this computer");
   act(() => machines.set([{ ...local, name: "desk" }, forge]));
   await waitFor(() => expect(projects.textContent).toContain("reef · On desk"));
-  expect(projects.textContent).toContain("Applies to desk");
+  expect(scope()).toBe("desk");
   expect(projects.textContent).not.toContain("this computer");
 });
 

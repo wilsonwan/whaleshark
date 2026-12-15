@@ -14,6 +14,7 @@ import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
 import { Select } from "../ui/SearchSelect";
 import { Tooltip } from "../ui/Tooltip";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
 
@@ -23,7 +24,7 @@ export function WordListPage() {
   const directory = useSource();
   const state = useSourceState();
   const { wordList } = useOverlays();
-  const machine = wordList?.machine ?? state?.filter ?? "local";
+  const machine = wordList?.machine ?? directory.machineId ?? "local";
   const name = inSentence(useMachineName(machine) ?? "this connection");
   const chosen = wordList?.route === directory.routeKey ? wordList?.project : null;
   const projects = state?.projects.filter((project) => project.machine === machine) ?? [];
@@ -32,6 +33,7 @@ export function WordListPage() {
   const selectId = useId();
   return (
     <SettingsPageBody>
+      <MachineCaption own />
       {source.sample && (
         <p className="text-small text-muted">
           This page shows sample data. It is not connected to a server.

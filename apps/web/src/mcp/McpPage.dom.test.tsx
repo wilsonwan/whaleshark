@@ -494,7 +494,7 @@ test("the workspace selector keeps namesakes separate and Escape closes only the
   const local = workspace.source.forMachine!("local");
   const change = vi.spyOn(remote, "changeMcp");
   const here = vi.spyOn(local, "changeMcp");
-  const picker = screen.getByRole("combobox", { name: "MCP connection" });
+  const picker = screen.getByRole("combobox", { name: "Applies to" });
   await user.click(picker);
   expect(screen.queryByRole("option", { name: "All connections" })).toBeNull();
   await user.click(await screen.findByRole("option", { name: "build-linux" }));
@@ -565,8 +565,8 @@ test("Retry brings the disconnected sample machine online", async () => {
   const { user } = renderApp({ workspace });
   await user.click(button("Settings"));
   await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
-  await user.click(screen.getByRole("combobox", { name: "MCP connection" }));
-  await user.click(await screen.findByRole("option", { name: "vps-eu" }));
+  await user.click(screen.getByRole("combobox", { name: "Applies to" }));
+  await user.click(await screen.findByRole("option", { name: /^vps-eu / }));
   await user.click(button("Retry"));
   expect(await screen.findByRole("button", { name: "Edit docs" })).toBeTruthy();
   expect(workspace.source.forMachine!("000000000002").getConnection()).toMatchObject({

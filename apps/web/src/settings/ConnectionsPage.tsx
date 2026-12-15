@@ -20,7 +20,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
-import { MachineScope } from "./MachineCaption";
+import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -85,7 +85,7 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
 
 function Access() {
   return (
-    <SettingsGroup title="Access" caption={<MachineScope />}>
+    <SettingsGroup title="Access" caption={<MachineScope />} note={<LeftOut />}>
       <ForwardSetting />
     </SettingsGroup>
   );

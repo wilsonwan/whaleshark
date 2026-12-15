@@ -1,4 +1,3 @@
-import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
@@ -7,12 +6,12 @@ import { useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
+import { useSource, useSourceState, useConnection } from "../sessions/data";
+import { MachineCaption } from "../settings/MachineCaption";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { Select } from "../ui/Select";
 import { Actions, type Selection } from "./Actions";
 import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
@@ -21,44 +20,18 @@ import { Review, Text, headerRules } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 
 export function McpPage() {
-  const root = useSource();
+  const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
   const name = useMachineName();
-  const fallback = connection.source === "server" ? connection.state.machine : "local";
-  const machines = root.forMachine
-    ? (state?.machines ?? [])
-    : fallback
-      ? [
-          {
-            id: fallback,
-            name: name ?? fallback,
-          },
-        ]
-      : [];
-  const [chosen, choose] = useState<string | null>(null);
-  const id = chosen ?? state?.filter ?? machines[0]?.id;
-  const machine = machines.find((row) => row.id === id);
-  const source = id && validMachine(id) ? (root.forMachine?.(id) ?? root) : null;
+  const connected = connection.source === "server" ? connection.state.machine : "local";
+  const id = source.machineId ?? connected;
+  const exists = !source.forMachine || state?.machines.some((machine) => machine.id === id);
   return (
     <SettingsPageBody>
-      <div className="flex items-center gap-3">
-        Connection{" "}
-        <Select
-          aria-label="MCP connection"
-          items={machines.map((row) => ({
-            value: row.id,
-            label: row.name,
-            icon: <ConnectionIcon machine={row.id} />,
-          }))}
-          value={machine?.id ?? null}
-          onValueChange={choose}
-        />
-      </div>
-      {source && machine ? (
-        <SourceProvider source={source}>
-          <Machine key={source.routeKey ?? id} id={machine.id} name={machine.name} />
-        </SourceProvider>
+      <MachineCaption own />
+      {id && validMachine(id) && exists ? (
+        <Machine key={source.routeKey ?? id} id={id} name={name ?? id} />
       ) : (
         <p>{state ? "Choose a connection that is on." : "Loading connections…"}</p>
       )}

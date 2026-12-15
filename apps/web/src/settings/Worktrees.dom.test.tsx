@@ -166,11 +166,13 @@ test("older servers explain all unavailable settings", async () => {
     }),
   });
   await open("worktrees");
-  expect(screen.getAllByText(/setting is unavailable/)).toHaveLength(4);
+  expect(screen.getAllByText(/Update the server on .* to change this setting/)).toHaveLength(4);
   expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
   expect(
-    screen.queryByRole("switch", { name: "Remove merged worktrees automatically" }),
-  ).toBeNull();
+    screen
+      .getByRole("switch", { name: "Remove merged worktrees automatically" })
+      .hasAttribute("data-disabled"),
+  ).toBe(true);
   expect(input("Branch name prefix").disabled).toBe(true);
 });
 
