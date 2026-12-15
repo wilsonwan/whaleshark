@@ -7,6 +7,8 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open settings", "Ctrl+,"],
   ["Open keyboard shortcuts", undefined],
   ["Open projects", undefined],
+  ["Open worktree settings", undefined],
+  ["Open about", undefined],
   ["Check for updates", undefined],
   ["Download and restart", undefined],
   ["Add project", undefined],

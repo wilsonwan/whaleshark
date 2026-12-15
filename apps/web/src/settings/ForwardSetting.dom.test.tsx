@@ -16,8 +16,8 @@ const setting = (allowPortForwardStreams?: boolean) =>
   }) as const;
 const toggle = () => screen.getByRole("switch", { name: "Allow port forwarding from Windows" });
 async function open() {
-  act(() => openSettings("general"));
-  await screen.findByRole("dialog", { name: "General" });
+  act(() => openSettings("connections"));
+  await screen.findByRole("dialog", { name: "Connections" });
 }
 test("the named machine accepts Space only when its directory publishes a policy, and remains authoritative", async () => {
   const { source, fake } = await liveSource({ entities: [setting()] });
@@ -53,7 +53,9 @@ test("filter changes never move or repeat a lost write", async () => {
     .spyOn(source.forMachine!(id), "updateSettings")
     .mockReturnValueOnce(pending.promise);
   await act(async () => workspace.store.desktop.choose(id));
-  expect(screen.getByText(/SSH forwarding rules/).textContent).toContain("build-linux");
+  expect(screen.getByText("Access").closest("section")?.textContent).toContain(
+    "build-linux: these settings are kept on this machine.",
+  );
   await user.click(toggle());
   expect(remote).toHaveBeenCalledExactlyOnceWith({ allowPortForwardStreams: false });
   await act(async () => workspace.store.desktop.choose(null));

@@ -18,7 +18,9 @@ import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { DictationPage } from "./DictationPage";
 import { WordListPage } from "./WordListPage";
+import { AboutPage } from "./AboutPage";
 import { GeneralPage } from "./GeneralPage";
+import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
 import { SessionsPage } from "./SessionsPage";
@@ -35,14 +37,17 @@ interface Category {
   pages: readonly PageEntry[];
 }
 
-/** The categories in order. A category with no pages is not shown. */
+/**
+ * The categories in order. A category with no pages is not shown, and one with no title shows
+ * its pages without a heading, apart from the categories above it.
+ */
 export const settingsCategories: readonly Category[] = [
   {
     title: "App",
     pages: [
       { id: "general", title: "General", render: () => <GeneralPage /> },
-      { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
       { id: "notifications", title: "Notifications", render: () => <NotificationsPage /> },
+      { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
     ],
   },
   {
@@ -56,6 +61,7 @@ export const settingsCategories: readonly Category[] = [
     title: "Workspace",
     pages: [
       { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
+      { id: "worktrees", title: "Worktrees", render: () => <WorktreesPage /> },
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
     ],
   },
@@ -63,10 +69,14 @@ export const settingsCategories: readonly Category[] = [
     title: "Agents",
     pages: [
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
+      { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
       { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
       { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
-      { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
     ],
+  },
+  {
+    title: "",
+    pages: [{ id: "about", title: "About", render: () => <AboutPage /> }],
   },
 ];
 
@@ -161,8 +171,13 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
           </p>
         )}
         {categories.map((category) => (
-          <div key={category.title} className="flex flex-col">
-            <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
+          <div
+            key={category.title}
+            className={cx("flex flex-col", !category.title && "border-t border-line pt-2")}
+          >
+            {category.title && (
+              <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
+            )}
             <ul className="flex flex-col gap-0.5">
               {category.pages.map((entry) => (
                 <li key={entry.id}>
@@ -188,11 +203,18 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
 }
 
 const searchTerms: Partial<Record<SettingsPage, string>> = {
-  general:
-    "appearance theme light dark sidebar group sessions security permissions session defaults worktrees fetch updates about",
-  shortcuts: "keyboard hotkeys",
-  connections: "machines local remote ssh",
-  dictation: "microphone speech",
-  "word-list": "vocabulary",
-  sessions: "usage limit reset continue snooze",
+  general: "appearance theme colour color mode light dark font ui scale sidebar group sessions",
+  notifications: "alert sound badge icon approval question finished failed test",
+  shortcuts: "keyboard hotkeys keys",
+  dictation: "microphone speech input shortcut mode engine transcription models",
+  "word-list": "vocabulary terms",
+  projects: "trust default project trust new projects folders",
+  worktrees:
+    "worktree fetch folder branch prefix branch name cleanup clean up remove merged unused",
+  connections: "machines local remote ssh access port forwarding windows android pair",
+  agents: "install sign in",
+  sessions: "permission mode default new sessions usage limit reset continue snooze",
+  mcp: "servers tools",
+  "agent-tools": "subagent limits nesting agent access",
+  about: "version update updates releases check for updates",
 };

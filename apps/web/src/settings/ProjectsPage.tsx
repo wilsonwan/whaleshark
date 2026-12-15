@@ -12,6 +12,8 @@ import { openAddProject, openWordList, revealed, useOverlays } from "../shell/ov
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
+import { MachineCaption } from "./MachineCaption";
+import { DefaultProjectTrust, MachineSettingsUnavailable } from "./MachineSetting";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -89,6 +91,11 @@ export function ProjectsPage() {
           <Clones />
         </>
       )}
+      <SettingsGroup title="New projects">
+        <MachineCaption inset />
+        <DefaultProjectTrust />
+        <MachineSettingsUnavailable />
+      </SettingsGroup>
       {projects.length > 0 && (
         <>
           <div ref={group}>

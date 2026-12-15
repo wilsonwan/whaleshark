@@ -69,30 +69,32 @@ export function NotificationsPage() {
           />
         )}
       </SettingsGroup>
-      <div className="flex flex-col items-start gap-2 text-small text-muted">
-        <p>Whether a sound plays depends on your system's notification settings.</p>
-        <p>Do not disturb is your system's: Whaleshark's notifications follow it.</p>
-        <Button
-          disabled={!supported}
-          onClick={() =>
-            void notifications?.show({
-              key: "test",
-              title: "Whaleshark",
-              body: "Notifications are working",
-              silent: false,
-              urgency: "normal",
-            })
-          }
-        >
-          Send a test notification
-        </Button>
-        <p>
-          If no notification appears, check that your system allows notifications for Whaleshark.
-        </p>
-        <p>
-          The Android app has its own notification settings, in the system's settings for the app.
-        </p>
-      </div>
+      <SettingsGroup title="Test">
+        <div className="flex flex-col items-start gap-2 px-3.5 py-1.5 text-small text-muted">
+          <p>Whether a sound plays depends on your system's notification settings.</p>
+          <p>Do not disturb is your system's: Whaleshark's notifications follow it.</p>
+          <Button
+            disabled={!supported}
+            onClick={() =>
+              void notifications?.show({
+                key: "test",
+                title: "Whaleshark",
+                body: "Notifications are working",
+                silent: false,
+                urgency: "normal",
+              })
+            }
+          >
+            Send a test notification
+          </Button>
+          <p>
+            If no notification appears, check that your system allows notifications for Whaleshark.
+          </p>
+          <p>
+            The Android app has its own notification settings, in the system's settings for the app.
+          </p>
+        </div>
+      </SettingsGroup>
     </SettingsPageBody>
   );
 }

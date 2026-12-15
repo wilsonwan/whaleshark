@@ -38,8 +38,8 @@ const settings = {
 } as const;
 
 async function open() {
-  act(() => openSettings("general"));
-  await screen.findByRole("dialog", { name: "General" });
+  act(() => openSettings("worktrees"));
+  await screen.findByRole("dialog", { name: "Worktrees" });
 }
 
 test("days save on blur only, never saving invalid input or a truncated prefix", async () => {
@@ -156,8 +156,8 @@ test("a Windows client without a machine cannot start cleanup or edit worktree s
   const command = commandById("worktrees.cleanup");
   expect(command.available()).toBe(false);
   expect(runCommand(command)).toBe(false);
-  await user.click(screen.getByRole("button", { name: "Settings" }));
-  const general = await screen.findByRole("dialog", { name: "General" });
+  act(() => openSettings("worktrees"));
+  const general = await screen.findByRole("dialog", { name: "Worktrees" });
   expect(general.textContent).toContain("No machine");
   expect(general.textContent).toContain("Connect to a machine to change this setting.");
   expect(cleanup().disabled).toBe(true);
@@ -182,14 +182,14 @@ test("a live directory alone cannot enable cleanup or writes without a selected 
   expect(sweep().hasAttribute("data-disabled")).toBe(true);
 });
 
-test("General and the palette use the chosen machine, and disconnect disables cleanup and settings", async () => {
+test("Worktrees and the palette use the chosen machine, and disconnect disables cleanup and settings", async () => {
   const { source, fake } = await liveSource({ entities: [settings] });
   const { user } = renderApp({ source });
   const command = commandById("worktrees.cleanup");
   await open();
   expect(command.available()).toBe(true);
   expect(cleanup().disabled).toBe(false);
-  expect(screen.getByRole("dialog", { name: "General" }).textContent).toContain("forge");
+  expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain("forge");
   await user.click(sweep());
   expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
     worktreeSweep: true,
@@ -217,7 +217,7 @@ test("General and the palette use the chosen machine, and disconnect disables cl
   expect(command.available()).toBe(false);
   expect(runCommand(command)).toBe(false);
   expect(cleanup().disabled).toBe(true);
-  expect(screen.getByRole("dialog", { name: "General" }).textContent).toContain("Not connected");
+  expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain("Not connected");
   expect(days().disabled).toBe(true);
   expect(sweep().hasAttribute("data-disabled")).toBe(true);
   expect(fake.waiting()).not.toContain("worktrees.cleanupPlan");
@@ -250,7 +250,7 @@ test("changing machines while saving days discards the edit and any reply for th
       message: "Old machine",
     });
   });
-  expect(screen.getByRole("dialog", { name: "General" }).textContent).toContain("Laptop");
+  expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain("Laptop");
   expect(days().value).toBe("3");
   expect(sweep().getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -272,7 +272,7 @@ test("a new connection before blur receives no old edit", async () => {
 
 const page = (name: string) => screen.getByRole("button", { name });
 
-test("returning to General keeps a pending days save exclusive and preserves refused days", async () => {
+test("returning to Worktrees keeps a pending days save exclusive and preserves refused days", async () => {
   const { source, user } = renderApp();
   const pending = deferred<Outcome<void>>();
   const save = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
@@ -281,7 +281,7 @@ test("returning to General keeps a pending days save exclusive and preserves ref
   await user.type(days(), "73");
   await user.click(page("Shortcuts"));
   expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 73 });
-  await user.click(page("General"));
+  await user.click(page("Worktrees"));
   await user.click(sweep());
   expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 73 });
   expect(days().disabled).toBe(true);
@@ -290,14 +290,14 @@ test("returning to General keeps a pending days save exclusive and preserves ref
   expect(days().value).toBe("73");
   expect(screen.getByRole("alert").textContent).toBe("Days refused");
   await user.click(page("Shortcuts"));
-  await user.click(page("General"));
+  await user.click(page("Worktrees"));
   expect(days().value).toBe("73");
   expect(screen.getByRole("alert").textContent).toBe("Days refused");
   await user.click(sweep());
   expect(save).toHaveBeenLastCalledWith({ worktreeSweep: true });
 });
 
-test("a sweep refusal arriving after General reopens is shown with the committed switch value", async () => {
+test("a sweep refusal arriving after Worktrees reopens is shown with the committed switch value", async () => {
   const { source, user } = renderApp();
   const pending = deferred<Outcome<void>>();
   const save = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
@@ -305,7 +305,7 @@ test("a sweep refusal arriving after General reopens is shown with the committed
   await user.click(sweep());
   expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeSweep: true });
   await user.click(page("Shortcuts"));
-  await user.click(page("General"));
+  await user.click(page("Worktrees"));
   await act(async () => pending.resolve(failed("Sweep refused")));
   expect(sweep().getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("alert").textContent).toBe("Sweep refused");
@@ -315,7 +315,7 @@ test("a sweep refusal arriving after General reopens is shown with the committed
   expect(sweep().getAttribute("aria-checked")).toBe("true");
 });
 
-test("reconnecting while away from General drops pending edits and ignores a late refusal", async () => {
+test("reconnecting while away from Worktrees drops pending edits and ignores a late refusal", async () => {
   const { source, fake } = await liveSource({ entities: [settings] });
   const { user } = renderApp({ source });
   const pending = deferred<Outcome<void>>();
@@ -325,7 +325,7 @@ test("reconnecting while away from General drops pending edits and ignores a lat
   await user.type(days(), "73");
   await user.click(page("Shortcuts"));
   await act(async () => restart(fake, [settings]));
-  await user.click(page("General"));
+  await user.click(page("Worktrees"));
   expect(days().value).toBe("14");
   expect(days().disabled).toBe(false);
   await user.click(sweep());

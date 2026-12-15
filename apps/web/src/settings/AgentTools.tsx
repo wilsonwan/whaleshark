@@ -8,9 +8,9 @@ import {
   type SettingsChange,
 } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
-import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Input } from "../ui/Input";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const limits = [
@@ -195,14 +195,7 @@ export function AgentTools() {
     setTarget({ source, connection, key: target.key + 1 });
   return (
     <SettingsPageBody>
-      <p>
-        Machine{" "}
-        {connection.source === "server" ? (
-          <Revealed controls text={connection.machine ?? source.machineId ?? "Unavailable"} />
-        ) : (
-          "This computer"
-        )}
-      </p>
+      <MachineCaption />
       <SettingsGroup title="Subagent limits">
         {limits.map((limit) => (
           <Limit

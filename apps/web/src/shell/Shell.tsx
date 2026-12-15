@@ -249,7 +249,7 @@ function HelpMenu() {
             return;
           }
           check();
-          openSettings("general");
+          openSettings("about");
         }}
       >
         Check for updates

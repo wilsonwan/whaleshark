@@ -112,10 +112,27 @@ export const commands: readonly Command[] = [
     run: () => openSettings("projects"),
   },
   {
+    id: "settings.worktrees",
+    title: "Open worktree settings",
+    words: ["settings", "cleanup", "branch", "prefix", "folder"],
+    available: always,
+    run: () => openSettings("worktrees"),
+  },
+  {
+    id: "settings.about",
+    title: "Open about",
+    words: ["settings", "version", "updates", "releases"],
+    available: always,
+    run: () => openSettings("about"),
+  },
+  {
     id: "update.check",
     title: "Check for updates",
     available: () => canCheck(),
-    run: check,
+    run: () => {
+      check();
+      openSettings("about");
+    },
   },
   {
     id: "update.download",

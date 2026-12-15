@@ -67,7 +67,7 @@ function api(linux = true, canDownload = true) {
 }
 afterEach(() => vi.restoreAllMocks());
 
-test("Later keeps the verified offer in General and hides repeat checks until a newer release", async () => {
+test("Later keeps the verified offer in About and hides repeat checks until a newer release", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { desktop, emit, raw, off } = api();
   const { user, unmount } = renderApp({ desktop });
@@ -84,6 +84,7 @@ test("Later keeps the verified offer in General and hides repeat checks until a 
   emit({ offerId: 2 });
   expect(screen.queryByLabelText("Update")).toBeNull();
   await user.keyboard("{Control>},{/Control}");
+  await user.click(await screen.findByRole("button", { name: "About" }));
   const settings = within(await screen.findByRole("region", { name: "Updates" }));
   expect(settings.getByText(/GitHub sees this computer's address/)).toBeTruthy();
   await user.click(settings.getByRole("switch", { name: "Check for updates" }));
@@ -171,6 +172,7 @@ test("An unrecognised Windows install can only check and open the release", asyn
   });
   expect(screen.queryByLabelText("Update")).toBeNull();
   await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "About" }));
   expect(await screen.findByText(failures.unsigned)).toBeTruthy();
   emit({
     kind: "idle",
@@ -188,6 +190,7 @@ test("the plain browser offers only the public releases page", async () => {
   const { user } = renderApp();
   expect(commandById("update.check").available()).toBe(false);
   await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "About" }));
   await screen.findByText(
     "This copy of Whaleshark is not updated by itself. Get new versions from the project's releases.",
   );
@@ -300,5 +303,6 @@ test("Later survives a renderer reload in the same desktop session", async () =>
   expect(screen.queryByLabelText("Update")).toBeNull();
   expect(raw.later).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
   await second.user.click(button("Settings"));
+  await second.user.click(await screen.findByRole("button", { name: "About" }));
   expect(await screen.findByText("Version 1.0.1 is available.")).toBeTruthy();
 });

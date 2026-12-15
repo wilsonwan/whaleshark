@@ -65,7 +65,7 @@ describe("settings window", () => {
     expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
-  test("shows the pages under App, Voice, Workspace and Agents with no empty category", async () => {
+  test("shows the pages under App, Voice, Workspace and Agents, then About alone, with no empty category", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
@@ -80,17 +80,51 @@ describe("settings window", () => {
         .map((page) => page.textContent),
     ).toEqual([
       "General",
-      "Shortcuts",
       "Notifications",
+      "Shortcuts",
       "Dictation",
       "Word list",
       "Projects",
+      "Worktrees",
       "Connections",
       "Agents",
+      "Sessions",
       "MCP Servers",
       "Agent Tools",
-      "Sessions",
+      "About",
     ]);
+  });
+
+  test.each([
+    ["branch prefix", "Worktrees"],
+    ["cleanup", "Worktrees"],
+    ["version", "About"],
+    ["update", "About"],
+    ["permission mode", "Sessions"],
+    ["trust", "Projects"],
+    ["port forwarding", "Connections"],
+    ["group sessions", "General"],
+    ["microphone", "Dictation"],
+  ])("searching %s finds %s", async (query, title) => {
+    const { user } = renderApp();
+    await user.keyboard("{Control>},{/Control}");
+    const pages = await screen.findByRole("navigation", { name: "Settings pages" });
+    await user.type(within(pages).getByRole("searchbox", { name: "Search settings" }), query);
+    expect(
+      within(pages)
+        .getAllByRole("button")
+        .map((page) => page.textContent),
+    ).toEqual([title]);
+  });
+
+  test.each([
+    ["open worktree settings", "Worktrees"],
+    ["open about", "About"],
+  ])("%s opens %s", async (command, title) => {
+    const { user } = renderApp();
+    await openFromPalette(user, command);
+    expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
+    expect(pageButton(title).getAttribute("aria-current")).toBe("page");
   });
 
   test("Open word list opens the personal list", async () => {

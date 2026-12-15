@@ -15,6 +15,8 @@ export type SettingsPage =
   | "connections"
   | "agent-tools"
   | "projects"
+  | "worktrees"
+  | "about"
   | "dictation"
   | "sessions"
   | "word-list"

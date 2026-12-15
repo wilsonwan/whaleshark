@@ -10,13 +10,19 @@ import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
 
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const button = (name: string) => {
+  const found = screen
+    .getAllByRole<HTMLButtonElement>("button", { name })
+    .filter((candidate) => !candidate.closest("nav"));
+  if (found.length !== 1) throw new Error(`${found.length} buttons named ${name}`);
+  return found[0]!;
+};
 const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const path = (index: number) => input("Ignored path " + index);
 const base = () => screen.getByRole("combobox", { name: "Default base" });
-const open = async (page: "projects" | "general") => {
+const open = async (page: "projects" | "worktrees") => {
   act(() => openSettings(page));
-  await screen.findByRole("dialog", { name: page === "projects" ? "Projects" : "General" });
+  await screen.findByRole("dialog", { name: page === "projects" ? "Projects" : "Worktrees" });
 };
 test("a project loads its saved base on demand, offers automatic and reflects saved defaults in New session", async () => {
   const bases = sampleBases();
@@ -112,7 +118,7 @@ test("a non-repository has no worktree settings", async () => {
   ).toBeTruthy();
   expect(screen.queryByText("Default base")).toBeNull();
 });
-test("General uses the folder browser without adding a project, and keeps refused paths and prefixes", async () => {
+test("Worktrees uses the folder browser without adding a project, and keeps refused paths and prefixes", async () => {
   const source = createMockSource({
     projects: [],
     sessions: [],
@@ -121,7 +127,7 @@ test("General uses the folder browser without adding a project, and keeps refuse
   const add = vi.spyOn(source, "addProject");
   const save = vi.spyOn(source, "updateSettings");
   const { user } = renderApp({ source });
-  await open("general");
+  await open("worktrees");
   const prefix = input("Branch name prefix");
   expect(prefix.value).toBe("ws/");
   await user.type(prefix, "..");
@@ -155,7 +161,7 @@ test("older servers explain all unavailable settings", async () => {
       settings: { defaultProjectTrust: "ask", defaultPermissionMode: "auto" },
     }),
   });
-  await open("general");
+  await open("worktrees");
   expect(screen.getAllByText(/setting is unavailable/)).toHaveLength(4);
   expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
   expect(
@@ -238,7 +244,7 @@ test("a saved branch prefix reveals hidden characters and keeps the original on 
   });
   const save = vi.spyOn(source, "updateSettings");
   const { user } = renderApp({ source });
-  await open("general");
+  await open("worktrees");
   const prefix = input("Branch name prefix");
   expect(prefix.getAttribute("aria-description")).toBe("w[U+200B]s/");
   expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();

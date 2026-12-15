@@ -38,6 +38,7 @@ import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { Transcription } from "./Transcription";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -62,11 +63,7 @@ export function DictationPage() {
   return (
     <SettingsPageBody>
       <div className="flex flex-col gap-1 text-ui">
-        <p>
-          {machine
-            ? `Dictation runs on this machine, ${machine}.`
-            : "Dictation runs on this machine."}
-        </p>
+        <MachineCaption name={machine} />
         {source.sample ? (
           <p className="text-muted">
             This page shows sample data. It is not connected to a machine.
@@ -353,7 +350,7 @@ function MicrophoneRow() {
 function ShortcutGroup() {
   const [mode, setMode] = useShortcutMode();
   return (
-    <SettingsGroup title="Shortcut">
+    <SettingsGroup title="Input">
       <MicrophoneRow />
       <SettingsRow
         name="Shortcut mode"

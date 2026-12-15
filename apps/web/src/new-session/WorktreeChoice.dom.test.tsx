@@ -382,21 +382,24 @@ test("a branch reveals hidden characters while sending the original name", async
   expect(start.mock.calls[0]?.[0].worktree?.branch).toBe(name);
 });
 
-test.each([true, false])("remote worktree fetch follows General settings (%s)", async (fetch) => {
-  const bases = enabled();
-  bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
-  const source = setup(bases);
-  const start = vi.spyOn(source, "startSession").mockResolvedValue({
-    outcome: "not-started",
-    failure: { code: "not_found", message: "No folder" },
-  });
-  const { user } = renderApp({ source });
-  await screen.findByRole("combobox", { name: "Base" });
-  act(() => openSettings("general"));
-  const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  if (!fetch) await user.click(toggle);
-  await user.keyboard("{Escape}");
-  await user.type(message(), "hello{Enter}");
-  expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { ...bases.default, fetch } });
-});
+test.each([true, false])(
+  "remote worktree fetch follows the Worktrees settings (%s)",
+  async (fetch) => {
+    const bases = enabled();
+    bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
+    const source = setup(bases);
+    const start = vi.spyOn(source, "startSession").mockResolvedValue({
+      outcome: "not-started",
+      failure: { code: "not_found", message: "No folder" },
+    });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    act(() => openSettings("worktrees"));
+    const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    if (!fetch) await user.click(toggle);
+    await user.keyboard("{Escape}");
+    await user.type(message(), "hello{Enter}");
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { ...bases.default, fetch } });
+  },
+);

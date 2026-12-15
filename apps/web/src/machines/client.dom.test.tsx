@@ -100,7 +100,7 @@ test("removing the last connection in Settings focuses Name when Settings closes
   await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
 });
 
-test.each([true, false])("General and Connections with local server %s", async (localServer) => {
+test.each([true, false])("About and Connections with local server %s", async (localServer) => {
   const machines = fakeMachines([localSummary(undefined, { selection: 1 })]);
   const desktop = readDesktop({
     localServer,
@@ -112,9 +112,11 @@ test.each([true, false])("General and Connections with local server %s", async (
   const { user } = renderApp({ desktop, workspace });
   await user.click(button("Settings"));
   const general = within(await screen.findByRole("dialog", { name: "General" }));
-  expect(general.getByText("App version")).toBeTruthy();
-  expect(general.getByText(app.version + " (development build)")).toBeTruthy();
-  await user.click(general.getByRole("button", { name: "Connections" }));
+  await user.click(general.getByRole("button", { name: "About" }));
+  const about = within(await screen.findByRole("dialog", { name: "About" }));
+  expect(about.getByText("App version")).toBeTruthy();
+  expect(about.getByText(app.version + " (development build)")).toBeTruthy();
+  await user.click(about.getByRole("button", { name: "Connections" }));
   const page = within(await screen.findByRole("dialog", { name: "Connections" }));
   expect(!!page.queryByText("This computer")).toBe(localServer);
   expect(!!page.queryByText("App version")).toBe(localServer);

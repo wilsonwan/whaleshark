@@ -13,6 +13,8 @@ import { subscribeAddRequest, takeAddRequest } from "../machines/request";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { PairAndroid } from "./PairAndroid";
+import { ForwardSetting } from "./ForwardSetting";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -72,6 +74,15 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
     <Detail term="Connects as">
       {"error" in view ? view.error : `${view.user}@${view.hostname}:${view.port}`}
     </Detail>
+  );
+}
+
+function Access() {
+  return (
+    <SettingsGroup title="Access">
+      <MachineCaption inset />
+      <ForwardSetting />
+    </SettingsGroup>
   );
 }
 
@@ -202,6 +213,7 @@ export function ConnectionsPage() {
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
         </p>
+        <Access />
         <PairAndroid sample />
       </SettingsPageBody>
     );
@@ -265,6 +277,7 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      <Access />
       {localServer !== false && <PairAndroid />}
       {dialog?.kind === "add" ? (
         <ConnectionDialog

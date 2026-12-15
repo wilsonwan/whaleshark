@@ -4,6 +4,8 @@ import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Switch } from "../ui/Switch";
 import { machineSave } from "./machine-save";
+import { MachineCaption } from "./MachineCaption";
+import { DefaultPermissionMode, MachineSettingsUnavailable } from "./MachineSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const limitSettings = {
@@ -61,12 +63,14 @@ function LimitSwitch({ setting }: { setting: LimitSetting }) {
 }
 
 export function SessionsPage() {
-  const state = useSourceState();
-  const owner = state?.machines.find((m) => m.id === (state.filter ?? "local"));
   return (
     <SettingsPageBody>
+      <MachineCaption />
+      <SettingsGroup title="New sessions">
+        <DefaultPermissionMode />
+        <MachineSettingsUnavailable />
+      </SettingsGroup>
       <SettingsGroup title="When a limit stops a turn">
-        {owner && <p className="px-3.5 text-muted">On {owner.name}</p>}
         <p className="px-3.5 py-1.5 text-small text-muted">
           Snooze lasts until a known reset. Continuation schedules a fixed message one minute after
           the reset, up to three consecutive automatic turns to avoid an endless loop. Sending a

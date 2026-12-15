@@ -476,7 +476,7 @@ describe("the heading", () => {
 
   test("sample data is labelled as such", async () => {
     await openPage();
-    expect(screen.getByText("Dictation runs on this machine.")).toBeTruthy();
+    expect(screen.getByText("These settings are kept on this machine.")).toBeTruthy();
     expect(
       screen.getByText("This page shows sample data. It is not connected to a machine."),
     ).toBeTruthy();
@@ -491,7 +491,9 @@ describe("the heading", () => {
     fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [machine("forge", 1)] });
     act(() => openSettings("dictation"));
     const page = await screen.findByRole("dialog", { name: "Dictation" });
-    expect(await within(page).findByText("Dictation runs on this machine, forge.")).toBeTruthy();
+    await waitFor(() =>
+      expect(page.textContent).toContain("forge: these settings are kept on this machine."),
+    );
     expect(within(page).queryByText(/sample data/)).toBeNull();
     expect(within(page).getByRole("status").textContent).toBe(lines["no-dictation"]);
     expect(within(page).queryByRole("radiogroup")).toBeNull();
