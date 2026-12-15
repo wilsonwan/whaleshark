@@ -4,7 +4,7 @@ import { gitStoreFor } from "../git/holder";
 import { branchLine } from "../git/model";
 import { PathText } from "../git/PathText";
 import { useGitConnection, useGitSource } from "../git/source";
-import { useMachineName } from "../projects/Clones";
+import { useMachineName } from "../machines/name";
 import { agentRunning } from "../sessions/current";
 import { useSourceState } from "../sessions/data";
 import { folderOwner, type Session } from "../sessions/model";
@@ -32,7 +32,7 @@ function useSessionBranch(session: Session) {
 }
 
 export function AgentLine({ session }: { session: Session }) {
-  const machine = useMachineName();
+  const machine = useMachineName() ?? "the machine";
   const branch = useSessionBranch(session);
   return (
     <div className="flex items-center gap-1 pt-1">

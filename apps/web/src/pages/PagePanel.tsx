@@ -2,7 +2,7 @@ import { ChevronDown, RotateCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Page } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
-import { useNoticeMachine } from "../machines/context";
+import { inSentence, useNoticeMachine } from "../machines/name";
 import { useConnection, useSource } from "../sessions/data";
 import type { Outcome } from "../sessions/project-actions";
 import { placeNative } from "../shell/place-native";
@@ -72,7 +72,7 @@ function PageBody({ book, tab }: Props) {
     case "unsafe":
       return "Pages cannot be shown safely by this build.";
     case "offline":
-      return "Not connected to " + plainText(machine.name) + ".";
+      return "Not connected to " + plainText(inSentence(machine.name)) + ".";
     case "blocked":
       return "This page tried to open another address and was stopped.";
     case "stopped":

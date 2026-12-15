@@ -1,19 +1,75 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { maxMachineNameLength, type MachineEntity } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 
 export interface HostNameSetup {
-  /** Reads the host name as the operating system gives it. It is given the server's data folder. */
+  /** Reads the name people know the machine by. It is given the server's data folder. */
   read(dataDir: string): string;
   /** How long the server waits between two reads, in milliseconds. */
   checkIntervalMs: number;
 }
 
-/** The production source: the operating system's host name, read every 30 seconds. */
+export interface NameSources {
+  platform: NodeJS.Platform;
+  hostName: () => string;
+  /** The computer name set in macOS. */
+  computerName: () => string;
+  /** The text of `/etc/machine-info`, where systemd keeps the pretty host name. */
+  machineInfo: () => string;
+}
+
+const systemSources: NameSources = {
+  platform: process.platform,
+  hostName: hostname,
+  computerName: () =>
+    execFileSync("/usr/sbin/scutil", ["--get", "ComputerName"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    }),
+  machineInfo: () => readFileSync("/etc/machine-info", "utf8"),
+};
+
+function attempt(read: () => string): string {
+  try {
+    return read().trim();
+  } catch {
+    return "";
+  }
+}
+
+function prettyHostName(machineInfo: string): string {
+  const value = /^[ \t]*PRETTY_HOSTNAME=(.*)$/m.exec(machineInfo)?.[1]?.trim() ?? "";
+  const quoted = /^(["'])(.*)\1$/.exec(value);
+  if (!quoted) return value.replace(/\\(.)/g, "$1");
+  return quoted[1] === '"' ? quoted[2]!.replace(/\\(["\\$`])/g, "$1") : quoted[2]!;
+}
+
+/**
+ * The name the person gave the machine, which is the computer name on macOS and the pretty host
+ * name on Linux. Without one, the host name up to its domain.
+ */
+export function readMachineName(sources: NameSources = systemSources): string {
+  const { platform, hostName, computerName, machineInfo } = sources;
+  const given =
+    platform === "darwin"
+      ? attempt(computerName)
+      : platform === "linux"
+        ? prettyHostName(attempt(machineInfo)).trim()
+        : "";
+  if (given) return given;
+  const full = hostName().trim();
+  return isIP(full) ? full : full.split(".", 1)[0] || full;
+}
+
+/** The production source: the operating system's name for the machine, read every 30 seconds. */
 export const systemHostName: HostNameSetup = {
-  read: () => hostname(),
+  read: () => readMachineName(),
   checkIntervalMs: 30_000,
 };
 

@@ -1,5 +1,4 @@
 import { writeFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import {
   encodeMessage,
@@ -12,7 +11,7 @@ import { serverApp } from "./app.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { ConnectionPool } from "./connections.ts";
 import { Directory } from "./directory.ts";
-import { machineName } from "./machine.ts";
+import { machineName, readMachineName } from "./machine.ts";
 import { directoryHandlers } from "./methods.ts";
 import { listen } from "./socket.ts";
 import { setupHandlers } from "./test-connection.ts";
@@ -98,7 +97,7 @@ describe("on the real server", () => {
         kind: "machine",
         id: expect.any(String) as string,
         seq: expect.any(Number) as number,
-        data: { name: machineName(hostname()), archivedSessions: 0 },
+        data: { name: machineName(readMachineName()), archivedSessions: 0 },
       },
       {
         kind: "settings",

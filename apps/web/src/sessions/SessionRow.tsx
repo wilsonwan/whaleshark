@@ -140,8 +140,7 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
-  const local = machine ? machine.kind === "local" : session.machine === "local";
-  const Machine = local ? Monitor : Cloud;
+  const Machine = machine?.kind === "local" ? Monitor : Cloud;
   return (
     <span className="flex w-full items-center gap-1 text-meta text-muted">
       {session.pinnedAt !== null ? (
@@ -154,12 +153,14 @@ function ProjectLine({
       <span className="session-project min-w-0 truncate">
         <Revealed text={project} />
       </span>
-      <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
-        <Machine className="size-3 shrink-0" aria-hidden />
-        <span className="truncate">
-          <Revealed text={local ? "Local" : (machine?.name ?? session.machine)} />
+      {machine && (
+        <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
+          <Machine className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">
+            <Revealed text={machine.name} />
+          </span>
         </span>
-      </span>
+      )}
     </span>
   );
 }

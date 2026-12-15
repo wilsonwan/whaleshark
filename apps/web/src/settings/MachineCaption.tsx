@@ -1,12 +1,12 @@
-import { useMachineInSentence } from "../machines/useMachineInSentence";
+import { inSentence, useMachineName } from "../machines/name";
 import { Revealed } from "../ui/Revealed";
 
 /** A section's caption: the machine whose settings the section holds. */
 export function MachineScope() {
-  const machine = useMachineInSentence();
+  const machine = useMachineName();
   return (
     <>
-      Applies to <Revealed text={machine ?? "the machine you connect to"} />
+      Applies to <Revealed text={inSentence(machine ?? "the machine you connect to")} />
     </>
   );
 }

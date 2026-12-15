@@ -1,7 +1,12 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
-import { Machine, machineName, systemHostName } from "./machine.ts";
-import { hostname } from "node:os";
+import {
+  Machine,
+  machineName,
+  readMachineName,
+  systemHostName,
+  type NameSources,
+} from "./machine.ts";
 
 function setup(first: string | Error) {
   let current: string | Error = first;
@@ -39,8 +44,47 @@ describe("the machine's name", () => {
     expect(machineName(`${"🐋".repeat(254)}\u3000🐋`)).toBe("🐋".repeat(254));
   });
 
-  test("production reads the operating system's host name, at least once a minute", () => {
-    expect(systemHostName.read("/ignored")).toBe(hostname());
+  const named = (change: Partial<NameSources>) =>
+    readMachineName({
+      platform: "linux",
+      hostName: () => "box.example.net",
+      computerName: () => "Ada's laptop\n",
+      machineInfo: () => {
+        throw new Error("ENOENT");
+      },
+      ...change,
+    });
+  const info = (text: string) => named({ machineInfo: () => text });
+
+  test("is the host name without its domain when the person gave none", () => {
+    expect(named({})).toBe("box");
+    expect(named({ hostName: () => "box" })).toBe("box");
+    expect(named({ hostName: () => "192.168.1.20" })).toBe("192.168.1.20");
+    expect(named({ hostName: () => "" })).toBe("");
+    expect(info("CHASSIS=desktop\n")).toBe("box");
+    expect(info('PRETTY_HOSTNAME=""\n')).toBe("box");
+  });
+
+  test("is the pretty host name on Linux when one is set", () => {
+    expect(info('CHASSIS=desktop\nPRETTY_HOSTNAME="Ada\'s \\"big\\" box"\n')).toBe(
+      'Ada\'s "big" box',
+    );
+    expect(info("PRETTY_HOSTNAME='Work box'")).toBe("Work box");
+    expect(info("PRETTY_HOSTNAME=Workbox\n")).toBe("Workbox");
+  });
+
+  test("is the computer name on macOS, and the host name when it cannot be read", () => {
+    const platform = "darwin";
+    expect(named({ platform })).toBe("Ada's laptop");
+    const computerName = () => {
+      throw new Error("no scutil");
+    };
+    expect(named({ platform, computerName })).toBe("box");
+    expect(named({ platform: "win32" })).toBe("box");
+  });
+
+  test("production reads the machine's own name, at least once a minute", () => {
+    expect(systemHostName.read("/ignored")).toBe(readMachineName());
     expect(systemHostName.checkIntervalMs).toBeGreaterThan(0);
     expect(systemHostName.checkIntervalMs).toBeLessThanOrEqual(60_000);
   });

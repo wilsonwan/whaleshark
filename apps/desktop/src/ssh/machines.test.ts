@@ -145,6 +145,40 @@ async function connected(t: ReturnType<typeof setup>, machineId: string) {
 }
 
 describe("the list", () => {
+  test("names this computer as its server does, and keeps the name after the connection ends", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const names = () => t.machines.list().map((item) => item.name);
+    const reports = (name: string, seq: number) => {
+      t.last("local").send({
+        type: "event",
+        name: "directory.changed",
+        data: {
+          epoch: "e",
+          previous: seq - 1,
+          seq,
+          entities: [{ kind: "machine", id: "m", seq, data: { name } }],
+        },
+      });
+    };
+    await connected(t, "local");
+    expect(names()).toEqual(["This computer", "Machine 1"]);
+    const before = t.changes.length;
+    reports("studio", 1);
+    expect(names()).toEqual(["studio", "Machine 1"]);
+    expect(t.registry.target("local")?.name).toBe("studio");
+    expect(t.changes.length).toBeGreaterThan(before);
+    reports("unknown", 2);
+    reports(" ", 3);
+    expect(names()[0]).toBe("studio");
+    reports("x".repeat(100), 4);
+    expect(names()[0]).toBe("x".repeat(64));
+    reports("machine 1", 5);
+    expect(names()).toEqual(["machine 1 (this computer)", "Machine 1"]);
+    t.last("local").end();
+    await settle();
+    expect(names()[0]).toBe("machine 1 (this computer)");
+  });
+
   test("holds this computer first, then the entries in saved order, each with its state", () => {
     const t = setup({
       entries: [machine(2, { host: "[::1]", user: "u", port: 22, identityFile: "/k" }), machine(1)],

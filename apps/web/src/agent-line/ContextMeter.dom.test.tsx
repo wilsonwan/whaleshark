@@ -58,7 +58,7 @@ describe("the context meter", () => {
     });
     expect(button.previousElementSibling).toBe(picker);
     const details = picker.previousElementSibling!;
-    expect(details.textContent).toContain("This computer");
+    expect(details.textContent).toContain("test machine");
     expect(details.textContent).toContain("feature/footer");
   });
 

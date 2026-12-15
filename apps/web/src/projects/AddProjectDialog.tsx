@@ -17,7 +17,7 @@ import { Tabs } from "../ui/Tabs";
 import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { MachineChoice } from "../machines/MachineChoice";
-import { useMachineName } from "./Clones";
+import { useMachineName } from "../machines/name";
 import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   clearCloneReview,
@@ -144,7 +144,7 @@ export function FolderDialog({
   const source = useSource();
   const addProject = !picker && !worktree;
   const connection = useConnection();
-  const machine = useMachineName();
+  const machine = useMachineName() ?? "the machine";
   const scoped = !!source.forMachine && !worktree;
   const live = !scoped || ready(connection);
   const link =

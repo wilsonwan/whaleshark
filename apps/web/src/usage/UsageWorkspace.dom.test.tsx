@@ -92,7 +92,7 @@ test("the same signed-in plan on two connected machines renders one card and one
   }
   await user.click(screen.getByRole("button", { name: "Usage" }));
   expect(
-    await screen.findByRole("button", { name: /Codex.*This computer.*build-linux.*1 reset/ }),
+    await screen.findByRole("button", { name: /Codex.*workstation.*build-linux.*1 reset/ }),
   ).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1);
 });

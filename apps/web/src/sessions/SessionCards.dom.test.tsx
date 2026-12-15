@@ -3,9 +3,27 @@ import { act, screen, within, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
 import { project, session, needing } from "../test/sessions";
+import { connectedState } from "../test/server";
+import type { SourceMachine } from "./data";
 import { createMockSource } from "./mock";
 import { linkIssue, rememberIssue } from "./issue-link";
 import { setSidebarGrouping } from "./sidebar-grouping";
+
+const studio: SourceMachine = {
+  id: "local",
+  name: "studio",
+  kind: "local",
+  active: true,
+  connection: {
+    source: "server",
+    state: connectedState(1),
+    machine: "studio",
+    live: true,
+    tooOld: false,
+  },
+  settings: null,
+  archivedCount: 0,
+};
 
 function start() {
   const source = createMockSource({
@@ -25,6 +43,13 @@ function start() {
       needing("waiting", "approval", 10, { title: "Review", project: "p2", lastActivity: 10 }),
     ],
   });
+  const list = source.getState;
+  let last = { ...list()!, machines: [studio] };
+  source.getState = () => {
+    const { sessions } = list()!;
+    if (sessions !== last.sessions) last = { ...list()!, machines: [studio] };
+    return last;
+  };
   return { ...renderApp({ source }), source };
 }
 function card(title: string) {
@@ -39,7 +64,7 @@ test("session cards keep pinned rows first and show project, branch, machine and
   const pinned = card("Pinned work");
   expect(pinned.querySelector("[data-pinned]")).toBeTruthy();
   expect(pinned.querySelector("[data-agent] img")?.getAttribute("src")).toBe(claude);
-  expect(pinned.textContent).toContain("whalesharkLocal");
+  expect(pinned.textContent).toContain("whalesharkstudio");
   expect(pinned.textContent).toContain("ui/cards");
   expect(pinned.querySelector('[data-icon="merged"]')).toBeTruthy();
   expect(card("Review").textContent).toContain("Needs you");

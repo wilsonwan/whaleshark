@@ -13,6 +13,9 @@ interface View {
   allowed?: boolean;
 }
 
+/** What a server calls its machine when it cannot read a name. */
+const unknownName = "unknown";
+
 interface Interruptions {
   retired: Set<string>;
   disabled: boolean;
@@ -80,6 +83,7 @@ export class Directory {
   #tooOld = false;
   #activity: Activity = "unknown";
   #revision = 0;
+  #machineName?: string;
 
   constructor(request: () => Promise<RequestOutcome>, limits: { events: number; bytes: number }) {
     this.#request = request;
@@ -102,6 +106,19 @@ export class Directory {
   }
   get allowPortForwardStreams() {
     return this.#activity === "unknown" ? undefined : this.#view?.allowed;
+  }
+  /** The last name the server gave its machine, kept while it is not connected. */
+  get machineName() {
+    return this.#machineName;
+  }
+  #readName(entities: Entity[]) {
+    for (const entity of entities) {
+      if (entity.kind !== "machine") continue;
+      const name = entity.data.name.replace(/\p{Cc}/gu, " ").trim();
+      if (!name || name === unknownName || name === this.#machineName) continue;
+      this.#machineName = name;
+      for (const listener of this.#listeners) listener();
+    }
   }
   get activity() {
     return this.#activity;
@@ -190,6 +207,7 @@ export class Directory {
       this.#pending = undefined;
       if (reply.outcome === "result" && reply.connection === this.#connection && !this.#overflow) {
         const { epoch, seq, reset, entities } = reply.result as DirectorySubscribeResult;
+        this.#readName(entities);
         if (reset) {
           const previous = this.#view;
           if (previous && previous.epoch === epoch) {
@@ -273,6 +291,7 @@ export class Directory {
     return true;
   }
   change(change: DirectoryChanged) {
+    this.#readName(change.entities);
     if (!this.#known || (this.#known.epoch === change.epoch && this.#known.seq < change.seq))
       this.#known = { epoch: change.epoch, seq: change.seq };
     if (this.#pending) {

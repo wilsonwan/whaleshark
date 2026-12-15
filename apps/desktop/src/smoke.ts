@@ -16,6 +16,7 @@ export function isLocalRequest(url: string) {
 
 export interface SmokeOptions {
   project: string;
+  machineName: () => string | undefined;
   clientVersion?: string;
   label: string;
   fail: (reason: string) => void;
@@ -24,7 +25,7 @@ export interface SmokeOptions {
 
 export function installSmokeChecks(
   window: BrowserWindow,
-  { project, clientVersion, label, fail, pass }: SmokeOptions,
+  { project, machineName, clientVersion, label, fail, pass }: SmokeOptions,
 ) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
@@ -49,6 +50,7 @@ export function installSmokeChecks(
     nativeTheme.themeSource = scheme;
   });
   ipcMain.handle("smoke-project", (event) => (own(event) ? project : undefined));
+  ipcMain.handle("smoke-machine-name", (event) => (own(event) ? machineName() : undefined));
   ipcMain.on("smoke-failed", (event, reason: string) => {
     if (own(event)) fail(`Smoke check failed: ${reason}`);
   });

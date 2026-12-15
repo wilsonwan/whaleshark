@@ -25,7 +25,7 @@ import {
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
-import { useMachineInSentence } from "../machines/useMachineInSentence";
+import { inSentence, useMachineName } from "../machines/name";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -50,7 +50,7 @@ const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutM
 export function DictationPage() {
   const dictation = useDictation();
   const source = useDictationSource();
-  const machine = useMachineInSentence();
+  const machine = useMachineName();
   return (
     <SettingsPageBody>
       <div className="contents">
@@ -67,7 +67,7 @@ export function DictationPage() {
         <DictationControls
           state={dictation.state}
           source={source}
-          machine={machine ?? "this machine"}
+          machine={inSentence(machine ?? "this machine")}
         />
       ) : null}
     </SettingsPageBody>

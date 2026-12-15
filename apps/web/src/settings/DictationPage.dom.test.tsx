@@ -488,7 +488,7 @@ describe("the heading", () => {
         within(page).getByRole("region", { name }).getAttribute("aria-describedby")!,
       )?.textContent;
     for (const name of ["Engine", "Transcription", "Models"])
-      expect(caption(name)).toBe("Applies to this computer");
+      expect(caption(name)).toBe("Applies to this server");
     expect(caption("Input")).toBe("Applies to this app, on every machine");
     expect(within(page).getByRole("heading", { name: "Engine" }).textContent).toBe("Engine");
   });

@@ -45,7 +45,7 @@ function sampleConnection(id: string, name: string): MachineState {
 }
 
 function sampleMachines(desktopServer?: Desktop["server"], client = false) {
-  let rows: MachineSummary[] = ["This computer", "build-linux", "vps-eu"].map((name, i) => {
+  let rows: MachineSummary[] = ["workstation", "build-linux", "vps-eu"].map((name, i) => {
     const id = ["local", "000000000001", "000000000002"][i]!;
     const state: MachineState =
       i === 2

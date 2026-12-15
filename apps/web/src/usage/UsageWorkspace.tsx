@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import { useMachineName } from "../machines/name";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { Select } from "../ui/SearchSelect";
 import { AccountPlans } from "./AccountPlans";
@@ -216,7 +217,8 @@ function Panel({
 export function UsageWorkspace() {
   const source = useSource(),
     state = useSourceState(),
-    connection = useConnection();
+    connection = useConnection(),
+    name = useMachineName();
   const [metric, setMetric] = useState<Metric>("Limits"),
     [days, setDays] = useState(7),
     [machine, choose] = useState(""),
@@ -228,12 +230,7 @@ export function UsageWorkspace() {
   function add(id: string, name: string, c: number | undefined) {
     if (c !== undefined && (!machine || machine === id)) targets.push({ id, name, connection: c });
   }
-  if (state?.filter === undefined && single)
-    add(
-      single,
-      connection.source === "sample" ? "This computer" : (connection.machine ?? single),
-      connectionId(connection),
-    );
+  if (state?.filter === undefined && single) add(single, name ?? single, connectionId(connection));
   else
     for (const row of machines) if (row.active) add(row.id, row.name, connectionId(row.connection));
   const key = JSON.stringify(targets);

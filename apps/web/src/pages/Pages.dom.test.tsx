@@ -160,7 +160,7 @@ test("the page reports each failure without interpreting server text", async () 
   const { report, desktop } = await setup();
   fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
   for (const [state, message] of [
-    ["offline", "Not connected to This computer."],
+    ["offline", "Not connected to this server."],
     ["stopped", "This page stopped."],
     ["blocked", "This page tried to open another address and was stopped."],
     ["unsafe", "Pages cannot be shown safely by this build."],

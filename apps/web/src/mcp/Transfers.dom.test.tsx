@@ -25,7 +25,7 @@ function toggleFile() {
 }
 const p1 = project("p1");
 function RepositoryFile({ machine }: { machine: string }) {
-  const { label, toggle, panel } = useRepository(p1, { id: machine, name: machine });
+  const { label, toggle, panel } = useRepository(p1, machine);
   return (
     <>
       <button onClick={toggle}>{label}</button>

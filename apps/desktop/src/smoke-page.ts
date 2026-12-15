@@ -2,6 +2,8 @@ interface SmokeChannel {
   step: (name: string) => void;
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   projectFolder(): Promise<string>;
+  /** The name the server gave for the machine the app runs on. */
+  machineName(): Promise<string>;
 }
 
 const smokeProjectName = "smoke-project";
@@ -536,7 +538,10 @@ async function checkCleanup() {
   await until(() => !dialog(), "the worktree cleanup dialog to close");
 }
 
-async function checkMachines(packaged: boolean) {
+async function checkMachines(channel: SmokeChannel, packaged: boolean) {
+  const local = await channel.machineName();
+  if (!local || local === "This computer")
+    throw new Error("The server's machine has no name of its own");
   function copies(...names: string[]) {
     const rows = [
       ...document.querySelectorAll<HTMLButtonElement>(
@@ -609,7 +614,7 @@ async function checkMachines(packaged: boolean) {
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
   );
-  const both = ["This computer, Connected", `${smokeMachineName}, Connected`];
+  const both = [`${local}, Connected`, `${smokeMachineName}, Connected`];
   await until(
     () => listedMachines(document).join() === both.join(),
     () => `the picker to list both machines, not "${listedMachines(document).join()}"`,
@@ -617,19 +622,19 @@ async function checkMachines(packaged: boolean) {
   menuItem(document, "All machines")!.click();
   await until(
     () =>
-      copies("This computer", smokeMachineName) &&
+      copies(local, smokeMachineName) &&
       !!document.querySelector('[aria-label="Machines: all, 2 connected of 2"]'),
     "both copies under All machines",
   );
-  await until(() => !machineItem(document, "This computer"), "the picker to close");
+  await until(() => !machineItem(document, local), "the picker to close");
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
   );
-  await until(() => !!machineItem(document, "This computer"), "the local filter");
-  machineItem(document, "This computer")!.click();
+  await until(() => !!machineItem(document, local), "the local filter");
+  machineItem(document, local)!.click();
   await until(
-    () => chosenMachine(document) === both[0] && directoryShown() && copies("This computer"),
-    () => `this computer's directory again, not that of "${chosenMachine(document)}"`,
+    () => chosenMachine(document) === `${local}, Connected` && directoryShown() && copies(local),
+    () => `the directory of ${local} again, not that of "${chosenMachine(document)}"`,
   );
 }
 
@@ -1442,7 +1447,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     await checkCleanup();
   }
   channel.step("Machines");
-  await checkMachines(packaged);
+  await checkMachines(channel, packaged);
   if (!packaged) {
     channel.step("Worktree");
     await checkWorktree();

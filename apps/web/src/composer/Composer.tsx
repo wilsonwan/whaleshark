@@ -7,7 +7,7 @@ import { commandById, runCommand } from "../commands/registry";
 import { dictationShortcut } from "../dictation/display";
 import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
 import { useDictationSource } from "../dictation/source";
-import { useNoticeMachine } from "../machines/context";
+import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";

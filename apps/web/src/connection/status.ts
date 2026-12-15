@@ -1,5 +1,6 @@
 import type { NeedsPersonReason, ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
+import { inSentence } from "../machines/name";
 import type { ConnectionStatus } from "../sessions/data";
 
 export type ConnectionTone = "sample" | "off" | "connected" | "trying" | "failed";
@@ -74,7 +75,7 @@ export function noticeText(
   machine: NoticeMachine,
   tooOld: boolean,
 ): NoticeText | undefined {
-  const where = machine.local ? "this computer" : machine.name;
+  const where = inSentence(machine.name);
   switch (state.state) {
     case "no-machine":
     case "connecting":
@@ -96,11 +97,11 @@ export function noticeText(
     case "not-installed":
       return state.reason === "missing"
         ? {
-            title: `Whaleshark is not installed on ${machine.name}.`,
+            title: `Whaleshark is not installed on ${where}.`,
             advice: "Install the server there. This app checks again every 5 minutes.",
           }
         : {
-            title: `The server on ${machine.name} is too old for this app. Update the server.`,
+            title: `The server on ${where} is too old for this app. Update the server.`,
             advice: "This app checks again every 5 minutes.",
           };
   }
@@ -154,7 +155,7 @@ export function machineDescription(machine: import("../sessions/data").SourceMac
   const summary = directorySummary(machine);
   return (
     "On " +
-    machine.name +
+    inSentence(machine.name) +
     ", " +
     summary.text +
     (summary.tone === "connected" ? "" : ", last known")

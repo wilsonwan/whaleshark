@@ -1,7 +1,7 @@
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machineDescription } from "../connection/status";
 import { useMachines, useMachinesStore } from "../machines/context";
-import { nameInSentence } from "../machines/sentence";
+import { inSentence } from "../machines/name";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
@@ -38,7 +38,7 @@ function AddProjectButton({
       icon={<FolderPlus />}
       onClick={() => openAddProject("projects", machine?.id)}
     >
-      {machine && named ? "Add project on " + nameInSentence(machine) : "Add project…"}
+      {machine && named ? "Add project on " + inSentence(machine.name) : "Add project…"}
     </Button>
   );
 }
@@ -82,9 +82,9 @@ export function ProjectsPage() {
     <SettingsPageBody>
       {hidden && added && (
         <div role="status">
-          Project added on {nameInSentence(added)}.{" "}
+          Project added on {inSentence(added.name)}.{" "}
           <Button onClick={() => store?.desktop.choose(added.id)}>
-            Show projects on {nameInSentence(added)}
+            Show projects on {inSentence(added.name)}
           </Button>
         </div>
       )}
@@ -159,10 +159,7 @@ function ProjectRow({
 }) {
   const source = useSource();
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
-  const repository = useRepository(project, {
-    id: project.machine,
-    name: machine?.name ?? project.machine,
-  });
+  const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -194,9 +191,7 @@ function ProjectRow({
               {machine && (several || offline) && (
                 <span className="text-muted">
                   {" · "}
-                  {offline
-                    ? machineDescription({ ...machine, name: nameInSentence(machine) })
-                    : "On " + nameInSentence(machine)}
+                  {offline ? machineDescription(machine) : "On " + inSentence(machine.name)}
                 </span>
               )}
             </span>

@@ -1,6 +1,6 @@
 import { maxMcpServers, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
-import { nameInSentence } from "../machines/sentence";
+import { inSentence } from "../machines/name";
 import { useSource, useSourceState, useConnection } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Project } from "../sessions/model";
@@ -20,11 +20,8 @@ type Reading =
 type Add = { initial: Draft; from: string; opener: HTMLElement; target: Target };
 
 /** Reads a project's own MCP files on request. The panel goes below the project's row. */
-export function useRepository(
-  project: Project,
-  { id, name: machine }: { id: string; name: string },
-) {
-  const inSentence = nameInSentence({ id, name: machine });
+export function useRepository(project: Project, machine: string) {
+  const where = inSentence(machine);
   const source = useSource();
   const connection = useConnection();
   const directory = useSourceState()?.mcp;
@@ -121,7 +118,7 @@ export function useRepository(
                             " in " +
                             project.name +
                             " on " +
-                            inSentence
+                            where
                           }
                           disabled={blocked}
                           onClick={(e) => open(row, file.file, e.currentTarget)}
@@ -183,7 +180,7 @@ export function useRepository(
     </div>
   );
   return {
-    label: "MCP file in this repository for " + project.name + " on " + inSentence,
+    label: "MCP file in this repository for " + project.name + " on " + where,
     shown,
     toggle: () => (shown ? hide() : void read()),
     panel,

@@ -134,15 +134,13 @@ describe("the machine on a project row", () => {
       source: createMockSource({ projects: [project("a", "Alpha")], sessions: [] }),
     });
     const alone = await openProjects(one.user);
-    expect(alone.querySelector("[data-project-id]")?.textContent).not.toContain("this computer");
+    expect(alone.querySelector("[data-project-id]")?.textContent).not.toMatch(/\bOn /);
     one.unmount();
     const several = renderApp({ workspace: createWorkspace({}) });
     const dialog = await openProjects(several.user);
-    expect(within(dialog).getAllByText(/On this computer$/).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/On workstation$/).length).toBeGreaterThan(0);
     expect(within(dialog).queryByText(/, Connected/)).toBeNull();
-    expect(
-      within(dialog).getByRole("button", { name: "Add project on this computer" }),
-    ).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Add project on workstation" })).toBeTruthy();
   });
 });
 

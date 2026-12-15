@@ -59,7 +59,7 @@ test("preview follows the other row, ignores a cancelled read and accepts a deta
   await start();
   expect(status).toHaveBeenCalledWith("a");
   expect(button().disabled).toBe(true);
-  expect(dialog().textContent).toContain("This computer");
+  expect(dialog().textContent).toContain("test machine");
   expect(dialog().textContent).toContain("/code/p1");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(row()));

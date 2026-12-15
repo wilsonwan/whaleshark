@@ -133,9 +133,7 @@ test("the picker follows a link to an existing project, handles root, and return
   const list = picker().getByRole("listbox");
   fireEvent.keyDown(list, { key: "ArrowDown" });
   await act(async () => enter(list));
-  expect(
-    picker().getByRole("listbox", { name: "Folders in /added on This computer" }),
-  ).toBeTruthy();
+  expect(picker().getByRole("listbox", { name: "Folders in /added on This server" })).toBeTruthy();
   await act(async () => {
     fireEvent.click(choose());
   });
@@ -158,7 +156,7 @@ test("the picker follows a link to an existing project, handles root, and return
     fireEvent.click(picker().getByRole("button", { name: "Up" }));
   });
   fireEvent.click(choose());
-  expect(form().getByText("This computer · /repo")).toBeTruthy();
+  expect(form().getByText("This server · /repo")).toBeTruthy();
   expect(source.getState()).toBe(before);
 });
 

@@ -1,7 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
-import { useMachines } from "../machines/context";
-import { nameInSentence } from "../machines/sentence";
+import { inSentence, useMachineName } from "../machines/name";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useConnection, useSource, type Agent, type SessionSource } from "../sessions/data";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
@@ -28,7 +27,7 @@ export function Agents({ compact = false }: { compact?: boolean }) {
   const source = useSource();
   const connection = useConnection();
   const server = connection.source === "server" ? connection : null;
-  const { machines } = useMachines();
+  const name = useMachineName(server?.state.machine ?? localMachine);
   if (server?.state.state === "no-machine") return <p>Connect to a machine to see its agents.</p>;
   const machine = server?.state.machine ?? "";
   let setups = stores.get(source);
@@ -36,32 +35,10 @@ export function Agents({ compact = false }: { compact?: boolean }) {
     setups = new Setups(source, machine);
     stores.set(source, setups);
   }
-  const name =
-    machines.find((item) => item.id === machine)?.name ??
-    server?.machine ??
-    (machine && machine !== localMachine ? machine : "This computer");
-  return (
-    <AgentList
-      key={machine}
-      setups={setups}
-      compact={compact}
-      name={name}
-      inSentence={nameInSentence({ id: machine || localMachine, name })}
-    />
-  );
+  return <AgentList key={machine} setups={setups} compact={compact} name={name ?? machine} />;
 }
 
-function AgentList({
-  setups,
-  compact,
-  name,
-  inSentence,
-}: {
-  setups: Setups;
-  compact: boolean;
-  name: string;
-  inSentence: string;
-}) {
+function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean; name: string }) {
   useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
   const { list, reload } = useAgentList(setups.source);
   const [selection, select] = useState<Selection | null>(null);
@@ -151,7 +128,7 @@ function AgentList({
         </div>
       )}
       {offline ? (
-        !compact && <p>Connect to {inSentence} to see its agents.</p>
+        !compact && <p>Connect to {inSentence(name)} to see its agents.</p>
       ) : compact ? (
         <div className="flex max-h-36 flex-wrap items-start gap-2 overflow-y-auto empty:hidden">
           {agents
@@ -209,7 +186,7 @@ function AgentList({
           key={selection.run?.summary.id ?? selection.action}
           setups={setups}
           selection={selection}
-          machine={inSentence}
+          machine={inSentence(name)}
           select={select}
           list={list}
           reload={reload}

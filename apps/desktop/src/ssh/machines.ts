@@ -2,7 +2,14 @@ import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "..
 import type { ConnectionState } from "../server-state";
 import { localMachine } from "../server-state";
 import type { MachineView } from "./describe";
-import { checkEntry, endpointOf, sameRoute, type EntryField, type MachineEntry } from "./entry";
+import {
+  checkEntry,
+  endpointOf,
+  maxNameCharacters,
+  sameRoute,
+  type EntryField,
+  type MachineEntry,
+} from "./entry";
 import type { OpenSshGate } from "./openssh";
 import { storeProblemMessage, type MachineStore } from "./store";
 
@@ -27,7 +34,8 @@ export type MachineResult =
   | { ok: true; id: string }
   | { ok: false; field?: EntryField; message: string };
 
-export const localName = "This computer";
+const unnamed = "This computer";
+const sameNameSuffix = " (this computer)";
 const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
 const onlinePollMs = 2_000;
@@ -196,12 +204,22 @@ export class MachineRegistry {
     this.#changed();
   }
 
+  #name({ entry, connection }: Link): string {
+    if (entry) return entry.name;
+    const reported = connection.directory.machineName;
+    if (!reported) return unnamed;
+    const cut = (length: number) => Array.from(reported).slice(0, length).join("").trimEnd();
+    const name = cut(maxNameCharacters);
+    const taken = this.#entries().some((saved) => saved.name.toLowerCase() === name.toLowerCase());
+    return taken ? cut(maxNameCharacters - sameNameSuffix.length) + sameNameSuffix : name;
+  }
+
   list(): MachineSummary[] {
     return [...this.#links.values()].map((link) => {
       const { entry } = link;
       const summary: MachineSummary = {
         id: link.id,
-        name: entry?.name ?? localName,
+        name: this.#name(link),
         kind: entry ? "ssh" : "local",
         active: link.active,
         route: link.routeNumber,
@@ -335,7 +353,7 @@ export class MachineRegistry {
     if (!link || this.#closed) return;
     return {
       id,
-      name: link.entry?.name ?? localName,
+      name: this.#name(link),
       connection: link.connection,
       signal: link.route.signal,
       route: link.routeNumber,

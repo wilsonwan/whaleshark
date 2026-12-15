@@ -3,7 +3,8 @@ import type { ScheduleRun } from "@whaleshark/protocol";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { showView } from "../history/history";
 import { MachineChoice } from "../machines/MachineChoice";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { useMachineName } from "../machines/name";
+import { useConnection, useSource } from "../sessions/data";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -317,8 +318,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
 }
 export function SchedulesView({ machine, linked }: { machine: string; linked?: string }) {
   const source = useSource();
-  const state = useSourceState();
-  const name = state?.machines.find((m) => m.id === machine)?.name ?? "This computer";
+  const name = useMachineName(machine) ?? machine;
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-1 p-3">
       <MachineChoice onChoose={(machine) => showView({ kind: "schedules", machine })} />

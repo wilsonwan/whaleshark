@@ -18,7 +18,7 @@ import {
 } from "../desktop/desktop";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines } from "../machines/context";
-import { nameInSentence } from "../machines/sentence";
+import { inSentence, useMachineName } from "../machines/name";
 import type { MachineSummary } from "../machines/interface";
 import { SetupDialog, type Change, type Choice } from "../machines/SetupDialog";
 import { formatSize } from "../dictation/display";
@@ -292,7 +292,8 @@ export function ServerSetup({
   const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
   const local = id === localMachine;
   const machine = useMachines().machines.find((m) => m.id === id);
-  const name = nameInSentence({ id, name: machine?.name ?? state.socket });
+  const known = useMachineName(id);
+  const name = inSentence(local ? known! : (machine?.name ?? state.socket));
   const { setup, carriedServer } = desktop;
   const { progress, result, info: checked } = rows[id] ?? {};
   const [dialog, setDialog] = useState<Change>();

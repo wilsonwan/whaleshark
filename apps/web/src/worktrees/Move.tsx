@@ -1,7 +1,8 @@
 import { byteLength, maxBranchNameBytes } from "@whaleshark/protocol";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { composerOf } from "../composer/focus";
-import { maxErrorTextLength } from "../desktop/server";
+import { localMachine, maxErrorTextLength } from "../desktop/server";
+import { useMachineName } from "../machines/name";
 import { PathText } from "../git/PathText";
 import type { GitSource } from "../git/source";
 import {
@@ -277,6 +278,7 @@ export function useMove(
 ) {
   const source = useSource();
   const state = useSourceState();
+  const local = useMachineName(localMachine);
   const [target, setTarget] = useState<Target>();
   const [reports, setReports] = useState<Report[]>([]);
   const [waiting, setWaiting] = useState<Target[]>([]);
@@ -304,9 +306,8 @@ export function useMove(
     const path = data?.projects.find((p) => p.id === session.project)?.path;
     if (!path) return;
     const machine =
-      session.machine === "local"
-        ? "This computer"
-        : (data?.machines.find((m) => m.id === session.machine)?.name ?? session.machine);
+      data?.machines.find((m) => m.id === session.machine)?.name ??
+      (session.machine === localMachine ? local : session.machine);
     const git = gitFor(session.machine);
     setTarget({
       source: part,

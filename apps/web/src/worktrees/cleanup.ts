@@ -1,4 +1,4 @@
-import { useMachines } from "../machines/context";
+import { useMachineName } from "../machines/name";
 import type { ConnectionStatus, SessionSource } from "../sessions/data";
 
 export interface CleanupTarget {
@@ -11,13 +11,8 @@ export function connected(connection: ConnectionStatus) {
 }
 
 export function useCleanupMachine(connection: ConnectionStatus): string {
-  const { machines } = useMachines();
+  const machine = connection.source === "server" ? connection.state.machine : null;
+  const name = useMachineName(machine ?? undefined);
   if (connection.source === "sample") return "Sample data";
-  const { machine } = connection.state;
-  if (machine === null) return "No machine";
-  return (
-    machines.find((item) => item.id === machine)?.name ??
-    connection.machine ??
-    (machine === "local" ? "This computer" : machine)
-  );
+  return (machine !== null && name) || "No machine";
 }

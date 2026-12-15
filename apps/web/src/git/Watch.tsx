@@ -2,6 +2,7 @@ import { methods, type Params, type PullRequestSummary } from "@whaleshark/proto
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Outcome } from "../sessions/project-actions";
 import { viewVisit } from "../history/history";
+import { inSentence } from "../machines/name";
 import { actionState, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Session } from "../sessions/model";
@@ -128,8 +129,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   const offline = target.offline || !ready(connection);
   const disabled =
     offline || !!busy || target.stale || (!!watch && !on && watch.state !== "stopped");
-  const name =
-    source.getState()?.machines.find((m) => m.id === session.machine)?.name ?? session.machine;
+  const name = inSentence(
+    source.getState()?.machines.find((m) => m.id === session.machine)?.name ?? session.machine,
+  );
   async function change(next: boolean) {
     const version = generation.current;
     const before = revision.current;

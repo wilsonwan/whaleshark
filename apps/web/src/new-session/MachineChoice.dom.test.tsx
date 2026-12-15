@@ -34,7 +34,7 @@ async function sample() {
     user,
     choose,
     remote: () => choose("Machine", /^build-linux/),
-    local: () => choose("Machine", /^This computer/),
+    local: () => choose("Machine", /^workstation/),
   };
 }
 
@@ -50,7 +50,7 @@ test("the remembered project selects a machine until a person chooses one, then 
   write("local only");
   act(() => showView({ kind: "session", id: build + "/s02" }));
   act(() => showView({ kind: "new" }));
-  expect(picker("Machine").textContent).toContain("This computer");
+  expect(picker("Machine").textContent).toContain("workstation");
   expect(message().value).toBe("local only");
   await remote();
   expect(picker("Project").textContent).toContain("api-gateway");
@@ -239,7 +239,7 @@ test("remounting the composer keeps the workspace connected and its controls usa
   first.unmount();
   const { user } = renderApp({ workspace });
   await screen.findByRole("combobox", { name: "Project" });
-  expect(picker("Machine").textContent).toContain("This computer");
+  expect(picker("Machine").textContent).toContain("workstation");
   await user.click(picker("Machine"));
   await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
   expect(picker("Machine").textContent).toBe("build-linux");

@@ -3,14 +3,16 @@ import { protocolMajor } from "@whaleshark/protocol";
 import { useEffect, useState, type ReactNode } from "react";
 import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
 import { connectionSummary, machineSummary, type Summary } from "../connection/status";
-import type { ServerState } from "../desktop/server";
+import { localMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
+import { useMachineName } from "../machines/name";
 import type { MachineSummary, MachineView } from "../machines/interface";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { subscribeAddRequest, takeAddRequest } from "../machines/request";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
@@ -88,6 +90,7 @@ function Access() {
 interface Row {
   id: string;
   name: string;
+  local: boolean;
   entry?: MachineSummary;
   state: ServerState;
   summary: Summary;
@@ -123,6 +126,7 @@ function MachineRow({
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 text-ui font-medium [overflow-wrap:anywhere]">
           {row.name}
+          {row.local && <Badge className="ml-1.5 font-normal">Local</Badge>}
         </span>
         {entry ? (
           <>
@@ -198,6 +202,7 @@ export function ConnectionsPage() {
   const directory = useSourceState();
   const store = useMachinesStore();
   const { machines, storeProblem } = useMachines();
+  const name = useMachineName();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   useEffect(() => {
     const take = () => {
@@ -232,6 +237,7 @@ export function ConnectionsPage() {
           return {
             id: machine.id,
             name: machine.name,
+            local: machine.kind === "local" && !store.sample,
             ...(machine.kind === "ssh" ? { entry: machine } : {}),
             active: machine.active,
             ...(machine.active && connection?.source === "server"
@@ -247,7 +253,15 @@ export function ConnectionsPage() {
         })
       : localServer === false || !chosen
         ? []
-        : [{ id: chosen, name: "This computer", active: true, ...chosenRow }];
+        : [
+            {
+              id: chosen,
+              name: name ?? chosen,
+              local: chosen === localMachine && !!store && !store.sample,
+              active: true,
+              ...chosenRow,
+            },
+          ];
   const entries = machines.filter((machine) => machine.kind === "ssh");
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;

@@ -3,7 +3,7 @@ import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useMachinesStore } from "../machines/context";
-import { nameInSentence } from "../machines/sentence";
+import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
@@ -23,6 +23,7 @@ export function McpPage() {
   const root = useSource();
   const state = useSourceState();
   const connection = useConnection();
+  const name = useMachineName();
   const fallback = connection.source === "server" ? connection.state.machine : "local";
   const machines = root.forMachine
     ? (state?.machines ?? [])
@@ -30,8 +31,7 @@ export function McpPage() {
       ? [
           {
             id: fallback,
-            name:
-              connection.source === "server" ? (connection.machine ?? fallback) : "This computer",
+            name: name ?? fallback,
           },
         ]
       : [];
@@ -330,9 +330,9 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     <>
       <div className="flex items-start gap-3">
         <div className="flex-1 text-small text-muted">
-          Sign in once on <Revealed controls ignorables text={nameInSentence({ id, name })} /> for
-          all agents. OK does not guarantee reachability or an agent’s grant. Additions, renames and
-          newly enabled offers wait for the next agent open. Removal, transport changes and lost
+          Sign in once on <Revealed controls ignorables text={inSentence(name)} /> for all agents.
+          OK does not guarantee reachability or an agent’s grant. Additions, renames and newly
+          enabled offers wait for the next agent open. Removal, transport changes and lost
           eligibility can withdraw access immediately.
         </div>
         <Transfers

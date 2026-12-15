@@ -306,7 +306,7 @@ test("an older server still shows states and a failed read can be retried", asyn
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   expect(screen.getByText("Signed out")).toBeTruthy();
   act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
-  expect(screen.getByText("Connect to this computer to see its agents.")).toBeTruthy();
+  expect(screen.getByText("Connect to forge to see its agents.")).toBeTruthy();
   act(() => fake.setState(connectedState(2)));
   expect(fake.waiting()).toContain("agents.setupRuns");
 });
@@ -406,7 +406,7 @@ test.each([
 test("closing an install keeps control until reconnect, which replaces output, handles a missing run and ignores stale data", async () => {
   const { fake, user, run, output } = await begin(missing);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  expect(screen.getByText(/Every device connected to this computer sees the output/)).toBeTruthy();
+  expect(screen.getByText(/Every device connected to forge sees the output/)).toBeTruthy();
   output("first");
   await user.keyboard("{Escape}");
   output(" second");

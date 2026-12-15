@@ -258,6 +258,7 @@ if (process.argv.includes("--smoke")) {
         step: (name) => ipcRenderer.send("smoke-step", name),
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
+        machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),
       },
       startup?.packaged,
       startup?.localServer === false ? startup.app.version : undefined,

@@ -55,7 +55,13 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   const window = { webContents: sender, isDestroyed: () => destroyed } as unknown as BrowserWindow;
   const pass = vi.fn();
   const fail = vi.fn();
-  installSmokeChecks(window, { project: "project", label: "test", pass, fail });
+  installSmokeChecks(window, {
+    project: "project",
+    machineName: () => "studio",
+    label: "test",
+    pass,
+    fail,
+  });
   sender.emit("dom-ready");
   expect(sender.focus).toHaveBeenCalledOnce();
   const send = (event: unknown) => {
@@ -64,6 +70,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     ipc.emit("smoke-failed", event, "error");
     ipc.emit("smoke-passed", event, "test");
     handlers.get("smoke-color-scheme")!(event, "dark");
+    const name = handlers.get("smoke-machine-name")!(event);
+    expect(name).toBe(handlers.get("smoke-project")!(event) && "studio");
     return handlers.get("smoke-project")!(event);
   };
   expect(send({ ...own, sender: {} })).toBeUndefined();

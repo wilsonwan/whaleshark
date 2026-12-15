@@ -317,6 +317,7 @@ async function openWindow() {
     const project = app.commandLine.getSwitchValue("smoke-project");
     installSmokeChecks(window, {
       project,
+      machineName: () => registry.machines.list().find((row) => row.kind === "local")?.name,
       clientVersion: platform.localServer ? undefined : app.getVersion(),
       label: basename(dataDir),
       fail,

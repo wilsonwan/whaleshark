@@ -4,6 +4,7 @@ import { findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { Agents } from "../agents/Agents";
 import { MachineChoice } from "../machines/MachineChoice";
+import { inSentence } from "../machines/name";
 import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
 import { activeRecording, dictate } from "../composer/dictate";
@@ -340,7 +341,7 @@ export function NewSessionView() {
               <div className="flex items-center gap-3 px-3 text-small text-muted">
                 <span>
                   {target
-                    ? "Add a project on " + target.name + " to start a session"
+                    ? "Add a project on " + inSentence(target.name) + " to start a session"
                     : "Add a project to start a session"}
                 </span>
                 <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>

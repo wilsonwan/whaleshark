@@ -86,15 +86,15 @@ async function openDialog(source: MockSource = testSource()) {
   await result.user.click(screen.getByRole("button", { name: "Add project" }));
   await screen.findByRole("dialog", { name: "Add project" });
   await waitFor(() =>
-    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on This computer"),
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on This server"),
   );
   await waitFor(() => expect(optionNames().length).toBeGreaterThan(0));
   return result;
 }
 
-async function browsed(path: string) {
+async function browsed(path: string, machine = "This server") {
   await waitFor(() =>
-    expect(list().getAttribute("aria-label")).toBe(`Folders in ${path} on This computer`),
+    expect(list().getAttribute("aria-label")).toBe(`Folders in ${path} on ${machine}`),
   );
 }
 
@@ -237,7 +237,7 @@ describe("browsing", () => {
     await browsed("/home/u/beta/inner");
     expect(field().value).toBe("/home/u/beta/inner");
     expect(
-      within(dialog()).getByText("This computer · /home/u/beta/inner", { selector: "span" }),
+      within(dialog()).getByText("This server · /home/u/beta/inner", { selector: "span" }),
     ).toBeTruthy();
   });
 
@@ -636,7 +636,7 @@ describe("when the app is not connected", () => {
         },
       }),
     );
-    await browsed("/home/u");
+    await browsed("/home/u", "This computer");
     expect(optionNames()).toEqual(["app"]);
   });
 });
