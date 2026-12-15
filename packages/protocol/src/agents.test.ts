@@ -229,6 +229,13 @@ describe("agents.models", () => {
     expect(methods["agents.models"].result).toBe(agentsModelsResultSchema);
   });
 
+  test("a model can name its provider", () => {
+    expect(agentModelSchema.parse(model({ provider: "OpenAI" })).provider).toBe("OpenAI");
+    expect(agentModelSchema.parse(model())).not.toHaveProperty("provider");
+    for (const provider of ["", null, "x".repeat(201)])
+      expect(accepts(model({ provider }))).toBe(false);
+  });
+
   test("takes an agent's id", () => {
     expect(agentsModelsParamsSchema.safeParse({ agent: "fake" }).success).toBe(true);
     expect(agentsModelsParamsSchema.safeParse({ agent: "Fake agent" }).success).toBe(false);

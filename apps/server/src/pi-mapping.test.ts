@@ -45,6 +45,7 @@ test("the starting model uses Pi's levels, others use their own definitions", ()
     id: "p/x/y",
     name: "p/x/y",
     description: "Provider: p",
+    provider: "p",
     default: true,
     thinkingLevels: [
       { id: "off", name: "Off" },

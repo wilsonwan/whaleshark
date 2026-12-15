@@ -56,15 +56,30 @@ test("levels are the model's own, with the default one marked when it is known",
   ]);
 });
 
-test("providers are read only from an agent that lists models of several", () => {
-  const from = (id: string, provider: string) =>
-    model(id, { description: `Provider: ${provider}\nFast` });
-  expect([...modelProviders(list(from("a", "One"), from("b", "Two"), model("c")))]).toEqual([
+test("providers are given only for an agent that lists models of several", () => {
+  const from = (id: string, provider: string, fields: Partial<Model> = {}) =>
+    model(id, { provider, ...fields });
+  const several = list(from("a", "One"), from("b", "Two"), model("c"));
+  expect([...modelProviders(several)]).toEqual([
     ["a", "One"],
     ["b", "Two"],
   ]);
+  expect(modelItems(several, null).map((item) => item.note)).toEqual([
+    undefined,
+    "One",
+    "Two",
+    undefined,
+  ]);
   expect(modelProviders(list(from("a", "One"), from("b", "One"))).size).toBe(0);
-  expect(modelProviders(list(model("a", { description: "Fast\nProvider: One" }))).size).toBe(0);
+  expect(modelProviders(list(model("a"), model("b"))).size).toBe(0);
+});
+
+test("a description that only repeats the provider is left out when the provider is named", () => {
+  const description = "Provider: openai";
+  const detail = (fields: Partial<Model>) => modelItems(list(model("a", fields)), "a")[1]!.detail;
+  expect(detail({ description, provider: "OpenAI" })).toBeUndefined();
+  expect(detail({ description })).toBe(description);
+  expect(detail({ description: "Fast", provider: "OpenAI" })).toBe("Fast");
 });
 
 test("only Claude Code's id for its own default counts as no choice", () => {

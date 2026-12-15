@@ -16,6 +16,7 @@ import { cutString } from "./item-size.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
 import { piError } from "./pi-turn.ts";
+import { providerName } from "./provider-names.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export function modelParts(id: string) {
@@ -96,6 +97,7 @@ export function piModels(rows: unknown[], state: Fields, offered: unknown[]): Ag
       id,
       name,
       description: `Provider: ${id.slice(0, id.indexOf("/"))}`,
+      provider: providerName(id.slice(0, id.indexOf("/"))),
       default: initial,
       thinkingLevels: levels,
       defaultThinkingLevel: !row.reasoning

@@ -277,6 +277,7 @@ export interface Model {
   id: string;
   name: string;
   description: string | null;
+  provider?: string;
   isDefault: boolean;
   defaultLevel?: string;
   fast?: boolean;

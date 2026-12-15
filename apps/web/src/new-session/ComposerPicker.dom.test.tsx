@@ -273,22 +273,125 @@ test("the first level can be picked while the level is not set", async () => {
   expect(await sent(app)).toMatchObject({ thinkingLevel: "low" });
 });
 
-test("models of the same name show their provider, and the search finds it", async () => {
-  const from = (id: string, provider: string): Model => ({
-    ...sonnet,
-    id,
-    name: "Step 5",
-    description: `Provider: ${provider}`,
-  });
-  const { user } = claudeApp([opus, from("one/step", "First"), from("two/step", "Second")]);
-  await openPicker(user);
-  expect(
-    screen.getAllByRole("button", { name: /^Step 5/ }).map((row) => row.textContent.trim()),
-  ).toEqual(["Step 5 First", "Step 5 Second"]);
-  await user.type(screen.getByRole("searchbox"), "second");
-  expect(screen.getByRole("button", { name: "Step 5 Second" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Step 5 First" })).toBeNull();
+const from = (provider: string, ...names: string[]): Model[] =>
+  names.map((name) => ({ ...sonnet, id: `${provider}/${name}`, name, provider }));
+const heading = (name: RegExp) => screen.getByRole("button", { name });
+const expanded = () =>
+  within(screen.getByRole("dialog", { name: "Agent and model" }))
+    .getAllByRole("button", { name: /, \d+ models?$/ })
+    .map((item) => [item.getAttribute("aria-label"), item.getAttribute("aria-expanded")]);
+const rowNames = () => [
+  ...new Set(
+    screen
+      .queryAllByRole("button", { name: /^(Step|Flash|Mini)/ })
+      .map((item) => item.textContent.trim()),
+  ),
+];
+const many = () => {
+  const [step, ...rest] = from("Second", "Step 5", "Step 6", "Step 7");
+  return [
+    ...from("First", "Step 5", "Flash 1", "Flash 2", "Flash 3"),
+    { ...step!, isDefault: true },
+    ...rest,
+    ...from("Third", "Mini 1", "Mini 2"),
+  ];
+};
+
+async function openModels(user: ReturnType<typeof claudeApp>["user"]) {
+  await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code ./ }));
+  await screen.findByRole("searchbox");
+}
+
+test("models of several providers are in sections, and only the selected model's is open", async () => {
+  const app = claudeApp(many());
+  await openModels(app.user);
+  expect(expanded()).toEqual([
+    ["First, 4 models", "false"],
+    ["Second, 3 models", "true"],
+    ["Third, 2 models", "false"],
+  ]);
+  expect(rowNames()).toEqual(["Step 5 Default", "Step 6", "Step 7"]);
+  expect(screen.getByRole("group", { name: "Second, 3 models" })).toBeTruthy();
+});
+
+test("a section opens and closes, and choosing a model in it closes no other", async () => {
+  const app = claudeApp(many());
+  await openModels(app.user);
+  await app.user.click(heading(/^Third/));
+  await app.user.click(screen.getByRole("button", { name: "Mini 2" }));
+  expect(expanded().map(([, open]) => open)).toEqual(["false", "true", "true"]);
+  await app.user.click(heading(/^Second/));
+  expect(rowNames()).toEqual(["Mini 1", "Mini 2"]);
+  expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
+});
+
+test("a short list has every section open", async () => {
+  const app = claudeApp([opus, ...from("First", "Step 5"), ...from("Second", "Step 5")]);
+  await openModels(app.user);
+  expect(expanded()).toEqual([
+    ["First, 1 model", "true"],
+    ["Second, 1 model", "true"],
+  ]);
+});
+
+test("keys move over headings and open rows, and Enter opens a section and picks a model", async () => {
+  const app = claudeApp(many());
+  await openModels(app.user);
+  const { user } = app;
+  const focused = () =>
+    document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent;
+  await user.click(screen.getByRole("searchbox"));
+  await user.keyboard("{ArrowDown}");
+  expect(focused()).toBe("First, 4 models");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(focused()).toContain("Step 5");
+  await user.keyboard("{End}");
+  expect(focused()).toBe("Third, 2 models");
+  await user.keyboard("{Enter}{End}");
+  expect(focused()).toContain("Mini 2");
+  await user.keyboard("{Enter}{Home}");
+  expect(focused()).toBe("First, 4 models");
+  await user.keyboard("{ArrowUp}");
+  expect(focused()).toBe("Search models");
+  expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
+});
+
+test("a search is one flat list that names and finds the provider, and Enter picks the first", async () => {
+  const app = claudeApp(many());
+  await openModels(app.user);
+  await app.user.type(screen.getByRole("searchbox"), "step 5");
+  expect(screen.queryByRole("group", { name: /models?$/ })).toBeNull();
+  expect(rowNames()).toEqual(["Step 5 First", "Step 5 Second Default"]);
+  await app.user.clear(screen.getByRole("searchbox"));
+  await app.user.type(screen.getByRole("searchbox"), "third");
+  expect(rowNames()).toEqual(["Mini 1 Third", "Mini 2 Third"]);
+  await app.user.keyboard("{Enter}");
+  expect(await sent(app)).toMatchObject({ model: "Third/Mini 1" });
+});
+
+test("favourites name the provider", async () => {
+  const { user } = claudeApp(many());
+  await openModels(user);
+  await user.click(heading(/^First/));
+  await user.click(screen.getByRole("button", { name: "Favorite Step 5, First" }));
   await user.click(screen.getByRole("button", { name: "Favorite Step 5, Second" }));
   await user.click(screen.getByRole("button", { name: "Favorite models" }));
-  expect(screen.getByRole("button", { name: "Step 5 Second" })).toBeTruthy();
+  expect(rowNames()).toEqual(["Step 5 First", "Step 5 Second Default"]);
+});
+
+test("the button names the provider in its tooltip and accessible name only", async () => {
+  const { user } = claudeApp(many());
+  await openModels(user);
+  expect(pickerButton().textContent).toBe("Step 5");
+  expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
+  expect(pickerButton().title).toBe("Step 5 · Second");
+});
+
+test("one provider, or none named, has no headings and names no provider", async () => {
+  const one = from("First", "Step 5", "Step 6");
+  const { user } = claudeApp([{ ...one[0]!, isDefault: true }, one[1]!]);
+  await openModels(user);
+  expect(screen.queryByRole("group", { name: /models?$/ })).toBeNull();
+  expect(rowNames()).toEqual(["Step 5 Default", "Step 6"]);
+  expect(pickerButton().title).toBe("");
 });

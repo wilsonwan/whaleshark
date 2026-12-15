@@ -426,14 +426,15 @@ Only the starting connection can send input or stop a run, using its UUID. Send 
 
 A model has these fields:
 
-| Field                  | Meaning                                                                                                                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                   | What the agent is told to run: 1 to 100 characters, each from U+0021 to U+007E, except `"` and `\`. Unique within the list.                                                         |
-| `name`                 | Its name for people: 1 to 200 characters.                                                                                                                                           |
-| `description`          | 1 to 1,000 characters, or `null`.                                                                                                                                                   |
-| `default`              | Whether the agent runs it when no model is chosen. At most one model of the list has `true`.                                                                                        |
-| `thinkingLevels`       | 0 to 10 levels, from the least thinking to the most. Each has `id`, 1 to 32 characters from the same set as a model's id, unique within the model, and `name`, 1 to 100 characters. |
-| `defaultThinkingLevel` | The id of the level the model runs at when none is chosen, which is one of its `thinkingLevels`, or `null`.                                                                         |
+| Field                  | Meaning                                                                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | What the agent is told to run: 1 to 100 characters, each from U+0021 to U+007E, except `"` and `\`. Unique within the list.                                                            |
+| `name`                 | Its name for people: 1 to 200 characters.                                                                                                                                              |
+| `description`          | 1 to 1,000 characters, or `null`.                                                                                                                                                      |
+| `provider`             | The name for people of the API provider the agent runs it through, 1 to 200 characters. Optional, and absent when the agent reports none. Models of one provider need not be together. |
+| `default`              | Whether the agent runs it when no model is chosen. At most one model of the list has `true`.                                                                                           |
+| `thinkingLevels`       | 0 to 10 levels, from the least thinking to the most. Each has `id`, 1 to 32 characters from the same set as a model's id, unique within the model, and `name`, 1 to 100 characters.    |
+| `defaultThinkingLevel` | The id of the level the model runs at when none is chosen, which is one of its `thinkingLevels`, or `null`.                                                                            |
 
 A list holds at most 100 models, and the server keeps the first 100. The schema fails a list with more models, a repeated model id, or more than one `default`, and a model with more than 10 levels, a repeated level id, or a `defaultThinkingLevel` that is not one of its levels. A model that breaks a rule is dropped from the server's list and logged, and the rest of the list is kept. The largest result fits in one frame.
 

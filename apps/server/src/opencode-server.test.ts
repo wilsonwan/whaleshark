@@ -973,12 +973,13 @@ test("one private model listing is shared, leaves no history and ends with its f
   expect(first.models).toMatchObject([
     {
       id: "test/example",
-      description: "Provider: Test Cloud",
+      description: null,
+      provider: "Test Cloud",
       default: true,
       thinkingLevels: [{ id: "low" }, { id: "high" }, { id: "refused" }],
       defaultThinkingLevel: null,
     },
-    { id: "test/plain", default: false, thinkingLevels: [] },
+    { id: "test/plain", provider: "Test Cloud", default: false, thinkingLevels: [] },
   ]);
   expect(listing()).toHaveLength(1);
   const [record] = listing();

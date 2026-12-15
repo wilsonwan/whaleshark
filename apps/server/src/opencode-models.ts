@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   maxModelDescriptionLength,
   maxModelNameLength,
+  maxModels,
   maxThinkingLevelNameLength,
   maxThinkingLevels,
   modelIdSchema,
@@ -15,6 +16,7 @@ import { killProcessGroup } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import { fields, OpenCodeError, readEvents, type OpenCodeHttp } from "./opencode-http.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
+import { providerName } from "./provider-names.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const levels = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -110,21 +112,35 @@ export function openCodeModels(rows: unknown[], initial: unknown, config: unknow
   return result;
 }
 
-/** Each model with its provider on the first line of its description. */
-export function describeProviders(models: readonly AgentModel[], reply: unknown): AgentModel[] {
+/**
+ * Each model with its provider's name, in the order OpenCode lists its providers, as its order of
+ * models differs between runs. A provider missing from the reply comes last, by name.
+ */
+export function nameProviders(models: readonly AgentModel[], reply: unknown): AgentModel[] {
   const names = new Map<string, string>();
   if (fields(reply) && Array.isArray(reply.data))
     for (const row of reply.data as unknown[])
-      if (fields(row) && typeof row.id === "string" && typeof row.name === "string" && row.name)
-        names.set(row.id, label(row.name, maxModelNameLength));
-  return models.map((model) => {
-    const provider = model.id.slice(0, model.id.indexOf("/"));
-    const lines = [`Provider: ${names.get(provider) ?? provider}`, model.description ?? ""];
-    return {
-      ...model,
-      description: cutString(lines.join("\n").trim(), maxModelDescriptionLength),
-    };
-  });
+      if (fields(row) && typeof row.id === "string")
+        names.set(
+          row.id,
+          typeof row.name === "string" && row.name
+            ? label(row.name, maxModelNameLength)
+            : providerName(row.id),
+        );
+  const order = [...names.keys()];
+  const place = (id: string) => (names.has(id) ? order.indexOf(id) : order.length);
+  return models
+    .slice(0, maxModels)
+    .map((model) => {
+      const id = model.id.slice(0, model.id.indexOf("/"));
+      return { place: place(id), model: { ...model, provider: names.get(id) ?? providerName(id) } };
+    })
+    .sort(
+      (a, b) =>
+        a.place - b.place ||
+        (a.place === order.length ? a.model.provider.localeCompare(b.model.provider) : 0),
+    )
+    .map(({ model }) => model);
 }
 
 export class OpenCodeModels {
@@ -262,7 +278,7 @@ export async function listOpenCodeModels(
       .catch(() => {})
       .finally(() => models.updated());
     const listed = (await models.list()).map((row) => row.model);
-    return describeProviders(listed, await http.get("/provider").catch(() => undefined));
+    return nameProviders(listed, await http.get("/provider").catch(() => undefined));
   } finally {
     signal.removeEventListener("abort", abort);
     abort();

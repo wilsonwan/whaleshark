@@ -116,6 +116,8 @@ export const agentModelSchema = z
     id: modelIdSchema,
     name: boundedText(maxModelNameLength),
     description: boundedText(maxModelDescriptionLength).nullable(),
+    /** The name of the API provider the agent runs it through, when the agent reports one. */
+    provider: boundedText(maxModelNameLength).optional(),
     /** Whether the agent runs it when no model is chosen. */
     default: z.boolean(),
     fast: z.boolean().optional(),

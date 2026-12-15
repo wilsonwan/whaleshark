@@ -10,13 +10,31 @@ export interface SelectItem<Value extends string> {
   group?: string;
   accessibleName?: string;
   disabled?: boolean;
+  /** Muted text after the label, in the list and in the closed control. */
+  note?: string;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
 }
 
+function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {
+  return (
+    <>
+      <Revealed text={label} />
+      {note && (
+        <>
+          {" "}
+          <span className="text-meta text-muted">
+            <Revealed text={note} />
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
 const drawn = <Value extends string>(item: SelectItem<Value>) => ({
   value: item.value,
-  label: <Revealed text={item.label} />,
+  label: <Label label={item.label} note={item.note} />,
 });
 
 export interface SelectProps<Value extends string> {
@@ -71,7 +89,7 @@ export function Select<Value extends string>({
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <BaseSelect.ItemText className="min-w-0 truncate">
-          <Revealed text={item.label} />
+          <Label label={item.label} note={item.note} />
         </BaseSelect.ItemText>
         {item.detail ? (
           <span className="text-meta wrap-anywhere text-muted">

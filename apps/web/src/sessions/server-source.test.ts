@@ -1412,6 +1412,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
           id: "fake-large",
           name: "Fake large",
           description: "The larger one",
+          provider: "Fake cloud",
           default: true,
           thinkingLevels: [
             { id: "low", name: "Low" },
@@ -1429,6 +1430,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
           id: "fake-large",
           name: "Fake large",
           description: "The larger one",
+          provider: "Fake cloud",
           isDefault: true,
           levels: [
             { id: "low", name: "Low" },

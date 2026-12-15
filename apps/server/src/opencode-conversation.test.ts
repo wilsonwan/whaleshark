@@ -13,7 +13,7 @@ import type { AdapterAttachment, AgentAdapter } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxEventBytes } from "./opencode-http.ts";
 import { openCodeInput, openCodeCommands, commandFor } from "./opencode-input.ts";
-import { describeProviders, openCodeModels } from "./opencode-models.ts";
+import { nameProviders, openCodeModels } from "./opencode-models.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { folder, useSessionServers } from "./test-session-server.ts";
 
@@ -76,20 +76,31 @@ test("a model's level stays unknown until a variant is set or the model has the 
   expect(level(["default", "high"])).toBe("default");
 });
 
-test("models of the same name are told apart by their provider's name, or its id", () => {
-  const rows = ["one", "two", "three"].map((providerID) => ({
+test("models are named by provider and follow OpenCode's order of providers, then by name", () => {
+  const rows = ["openai", "two", "one", "a-proxy", "two"].map((providerID, index) => ({
     ...model,
     providerID,
-    description: "Fast",
+    id: "m" + index,
   }));
   const models = openCodeModels(rows, null, []).map((row) => row.model);
-  const providers = { data: [{ id: "one", name: "First" }, { id: "two", name: "Second" }, null] };
-  expect(describeProviders(models, providers).map((row) => row.description)).toEqual([
-    "Provider: First\nFast",
-    "Provider: Second\nFast",
-    "Provider: three\nFast",
+  const named = (reply: unknown) =>
+    nameProviders(models, reply).map((row) => [row.id, row.provider]);
+  expect(
+    named({ data: [{ id: "one", name: "First" }, null, { id: "two", name: "Second" }] }),
+  ).toEqual([
+    ["one/m2", "First"],
+    ["two/m1", "Second"],
+    ["two/m4", "Second"],
+    ["a-proxy/m3", "a-proxy"],
+    ["openai/m0", "OpenAI"],
   ]);
-  expect(describeProviders(models, undefined)[0].description).toBe("Provider: one\nFast");
+  expect(named(undefined).map(([id]) => id)).toEqual([
+    "a-proxy/m3",
+    "one/m2",
+    "openai/m0",
+    "two/m1",
+    "two/m4",
+  ]);
 });
 
 test("maximum model and command lists fit a frame and cut each label by code point", () => {

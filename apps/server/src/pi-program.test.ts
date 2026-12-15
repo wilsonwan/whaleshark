@@ -242,6 +242,18 @@ test("each listed model has the level Pi starts it with, its own or the usual on
   ]);
 });
 
+test("each listed model has its provider's name", async () => {
+  const models = await piAdapter(() => piStandIn()).listModels({
+    env: { HOME: home },
+    signal: new AbortController().signal,
+  });
+  expect(models.map((model) => [model.id, model.provider])).toEqual([
+    ["example/vision", "example"],
+    ["other/reason/v2", "other"],
+    ["example/plain", "example"],
+  ]);
+});
+
 test("aborting a listing removes the working folder and ends the child", async () => {
   const controller = new AbortController();
   const pi = piAdapter(() => piStandIn("hang-listing"));

@@ -1319,7 +1319,16 @@ const fakeLarge = {
 
 const agentsModels = {
   params: [{ agent: "fake" }, { agent: "claudecode" }],
-  result: [{ models: [fakeSmall, fakeLarge] }, { models: [] }],
+  result: [
+    { models: [fakeSmall, fakeLarge] },
+    { models: [] },
+    {
+      models: [
+        { ...fakeSmall, id: "openai/small", provider: "OpenAI" },
+        { ...fakeSmall, id: "openrouter/small", provider: "OpenRouter" },
+      ],
+    },
+  ],
 };
 
 const sessionsStart = {
