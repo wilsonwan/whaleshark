@@ -5,7 +5,9 @@ import { maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/prot
 import type { ReportedLimits } from "./adapter.ts";
 import { nextLimitObservation } from "./usage/limits.ts";
 import { isolatedQuery, type ListingOptions } from "./claude-code-models.ts";
-import type { SessionClock } from "./timeline.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { runProgram } from "./agent-versions.ts";
+import { tmpdir } from "node:os";
 
 const hour = 3_600_000;
 function weekly(id: string, scope: string | null) {
@@ -25,6 +27,59 @@ function milliseconds(value: number) {
 }
 
 const iso = z.iso.datetime({ offset: true });
+
+export function claudeResetCount(rates: unknown, now: number) {
+  const result = z
+    .object({
+      cedar_ember: z.object({
+        grants: z.array(
+          z.object({
+            usable_now: z.boolean(),
+            paused: z.boolean().optional(),
+            resets_left: z.int().min(0).max(1000),
+            ends_at: iso.nullish(),
+          }),
+        ),
+      }),
+    })
+    .safeParse(rates);
+  if (!result.success) return null;
+  const total = result.data.cedar_ember.grants.reduce(
+    (sum, g) =>
+      g.usable_now && !g.paused && (!g.ends_at || Date.parse(g.ends_at) > now)
+        ? sum + g.resets_left
+        : sum,
+    0,
+  );
+  return total <= 1000 ? total : null;
+}
+
+async function claudePlan(options: ListingOptions, subscription: unknown, email?: string) {
+  if (typeof subscription !== "string") return null;
+  if (subscription.toLowerCase() !== "max") return subscription;
+  const { program, signal, env } = options;
+  const status = await runProgram({
+    command: program.command,
+    args: [...program.args, "auth", "status", "--json"],
+    signal,
+    env,
+    cwd: tmpdir(),
+    clock: options.clock ?? systemSessionClock,
+    timeoutMs: 3000,
+  });
+  if (status?.code !== 0) return subscription;
+  try {
+    const profile = z
+      .object({ loggedIn: z.literal(true), planTier: z.string(), email: z.string().optional() })
+      .parse(JSON.parse(status.stdout));
+    if (email && email !== profile.email) return subscription;
+    if (["max_20x", "ultra"].includes(profile.planTier)) return "Ultra";
+    if (profile.planTier === "max_5x") return "Max";
+  } catch {
+    return subscription;
+  }
+  return subscription;
+}
 
 export async function readClaudeLimits(
   options: ListingOptions,
@@ -109,9 +164,9 @@ export async function readClaudeLimits(
   return {
     observed,
     ...planAccount(account?.email, undefined, account?.organization),
-    plan: typeof reply.subscription_type === "string" ? reply.subscription_type : null,
+    plan: await claudePlan(options, reply.subscription_type, account?.email),
     windows: result,
-    banked: null,
+    banked: claudeResetCount(rates, (options.clock ?? systemSessionClock).now()),
   };
 }
 

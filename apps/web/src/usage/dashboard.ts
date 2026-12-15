@@ -51,6 +51,24 @@ function orderedWindows(windows: LimitWindow[]) {
   );
 }
 
+export function planName(agent: string, plan: string | null) {
+  if (!plan || plan === agentName(agent)) return null;
+  if (agent === "codex") {
+    switch (plan.toLowerCase().replace(/[_ -]/gu, "")) {
+      case "prolite":
+      case "pro100":
+        return "Pro 100";
+      case "pro":
+      case "pro200":
+        return "Pro 200";
+      case "promax":
+      case "pro500":
+        return "Pro 500";
+    }
+  }
+  return plan;
+}
+
 export function accounts(readings: Reading[]) {
   const plans = new Map<string, Plan>();
   for (const { machine, name, entry } of readings) {

@@ -1,4 +1,4 @@
-import { readClaudeLimits } from "./claude-code-limits.ts";
+import { claudeResetCount, readClaudeLimits } from "./claude-code-limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -258,4 +258,21 @@ describe("listClaudeCodeModels", () => {
     expect(pids).toEqual([]);
     expect(readdirSync(root)).toEqual(["home"]);
   });
+});
+
+test("Claude reset counts exclude paused and expired grants and preserve unknown balances", () => {
+  const grant = { usable_now: true, resets_left: 2 };
+  const count = (grants: unknown[]) =>
+    claudeResetCount({ cedar_ember: { grants } }, Date.parse("2026-12-15T00:00:00Z"));
+  expect(claudeResetCount({ cedar_ember: null }, 0)).toBeNull();
+  expect(count([])).toBe(0);
+  expect(
+    count([
+      grant,
+      { ...grant, resets_left: 1 },
+      { ...grant, paused: true },
+      { ...grant, usable_now: false },
+      { ...grant, ends_at: "2026-12-14T00:00:00Z" },
+    ]),
+  ).toBe(3);
 });

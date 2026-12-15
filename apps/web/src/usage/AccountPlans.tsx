@@ -2,7 +2,7 @@ import { Eye, EyeOff, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
-import { agentColor, agentName, windowName, type Plan } from "./dashboard";
+import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
@@ -15,12 +15,14 @@ const date = new Intl.DateTimeFormat(undefined, {
 function exact(at: number | null) {
   return usable(at) ? date.format(at) : "—";
 }
-function credits({ limits }: Plan, now: number) {
+function credits({ limits, agent }: Plan, now: number) {
   return (
     limits.credits
       ?.filter((c) => c.expiresAt === null || c.expiresAt > now)
       .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity)) ??
-    (limits.banked ? [{ kind: "full" as const, count: limits.banked, expiresAt: null }] : [])
+    (agent !== "claudecode" && limits.banked
+      ? [{ kind: "full" as const, count: limits.banked, expiresAt: null }]
+      : [])
   );
 }
 function ClaudeResets({ plan }: { plan: Plan }) {
@@ -69,7 +71,7 @@ function ClaudeResets({ plan }: { plan: Plan }) {
                 {w === fable && weekly && w.weeklyShare === undefined && (
                   <div>Weekly usage also drops by Fable’s share.</div>
                 )}
-                <small className="block">Preview only. Reset availability is unknown.</small>
+                <small className="block">Preview only. No credit used.</small>
               </div>
             )}
           </div>
@@ -90,8 +92,13 @@ function AccountDetail({ plan, now }: { plan: Plan; now: number }) {
       <div className="flex flex-wrap items-center gap-2">
         <AgentMark agent={agent} />
         <strong>{agentName(agent)}</strong>
-        <small className="capitalize">
-          {limits.plan === agentName(agent) ? null : limits.plan}
+        <small
+          className="capitalize"
+          title={
+            agent === "copilot" && limits.plan ? "Estimated from monthly AI credits" : undefined
+          }
+        >
+          {planName(agent, limits.plan)}
         </small>
         <small className="ml-auto">{plan.names.join(", ")}</small>
       </div>
@@ -184,66 +191,91 @@ export function AccountPlans({ plans, now }: { plans: Plan[]; now: number }) {
       <div className="usage-plans">
         {plans.map((plan) => {
           const { agent, limits } = plan;
-          const balance = credits(plan, now).reduce((sum, c) => sum + c.count, 0);
+          const balance =
+            agent === "claudecode" && !limits.credits
+              ? limits.banked
+              : credits(plan, now).reduce((sum, c) => sum + c.count, 0);
+          const checkBalance = agent === "claudecode" && balance === null && plan.current;
           return (
-            <button
-              key={plan.key}
-              aria-pressed={plan === chosen}
-              onClick={() => select(plan.key)}
-              className="usage-plan"
-            >
-              <span className="flex items-center gap-2">
-                <AgentMark agent={agent} />
-                <strong>{agentName(agent)}</strong>
-                <small className="capitalize">
-                  {limits.plan === agentName(agent) ? null : limits.plan}
-                </small>
-                <ChevronRight size={14} className="ml-auto" />
-              </span>
-              {limits.windows.map((w) => {
-                const left =
-                  w.percentUsed === null ? null : Math.round((100 - w.percentUsed) * 10) / 10;
-                return (
-                  <span key={w.id} className="mt-3 block">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span>{windowName(agent, w)}</span>
-                      <small className="ml-auto" title={exact(w.resetsAt)}>
-                        {usable(w.resetsAt) && w.resetsAt > now
-                          ? "↻ " + duration(w.resetsAt - now)
-                          : null}
-                      </small>
+            <div key={plan.key} className="relative flex min-w-0">
+              <button
+                aria-pressed={plan === chosen}
+                onClick={() => select(plan.key)}
+                className="usage-plan w-full"
+              >
+                <span className="flex items-center gap-2">
+                  <AgentMark agent={agent} />
+                  <strong>{agentName(agent)}</strong>
+                  <small
+                    className="capitalize"
+                    title={
+                      agent === "copilot" && limits.plan
+                        ? "Estimated from monthly AI credits"
+                        : undefined
+                    }
+                  >
+                    {planName(agent, limits.plan)}
+                  </small>
+                  <ChevronRight size={14} className="ml-auto" />
+                </span>
+                {limits.windows.map((w) => {
+                  const left =
+                    w.percentUsed === null ? null : Math.round((100 - w.percentUsed) * 10) / 10;
+                  return (
+                    <span key={w.id} className="mt-3 block">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>{windowName(agent, w)}</span>
+                        <small className="ml-auto" title={exact(w.resetsAt)}>
+                          {usable(w.resetsAt) && w.resetsAt > now
+                            ? "↻ " + duration(w.resetsAt - now)
+                            : null}
+                        </small>
+                        {left !== null && (
+                          <span
+                            style={{ color: left < 15 ? "var(--status-appr-badge-fg)" : undefined }}
+                          >
+                            {left}% left
+                          </span>
+                        )}
+                      </span>
                       {left !== null && (
-                        <span
-                          style={{ color: left < 15 ? "var(--status-appr-badge-fg)" : undefined }}
-                        >
-                          {left}% left
+                        <span className="usage-track">
+                          <span
+                            style={{
+                              width: left + "%",
+                              background: agentColor(agent),
+                            }}
+                          />
                         </span>
                       )}
                     </span>
-                    {left !== null && (
-                      <span className="usage-track">
-                        <span
-                          style={{
-                            width: left + "%",
-                            background: agentColor(agent),
-                          }}
-                        />
-                      </span>
-                    )}
-                  </span>
-                );
-              })}
-              <span className="mt-auto flex justify-between gap-2 pt-3">
-                <small>{plan.names.join(", ")}</small>
-                {!plan.current ? (
-                  <small>Previous reading</small>
-                ) : balance > 0 ? (
-                  <small>
-                    {balance} reset{balance === 1 ? "" : "s"}
+                  );
+                })}
+                <span className="mt-auto flex justify-between gap-2 pt-3">
+                  <small className={checkBalance ? "truncate pr-28" : undefined}>
+                    {plan.names.join(", ")}
                   </small>
-                ) : null}
-              </span>
-            </button>
+                  {!plan.current ? (
+                    <small>Previous reading</small>
+                  ) : balance !== null && (balance > 0 || agent === "claudecode") ? (
+                    <small>
+                      {balance} reset{balance === 1 ? "" : "s"}
+                    </small>
+                  ) : null}
+                </span>
+              </button>
+              {checkBalance && (
+                <a
+                  className="absolute bottom-5 right-5 text-small text-muted hover:underline"
+                  href="https://claude.ai/settings/usage"
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Check available resets in Claude Settings"
+                >
+                  Check resets ↗
+                </a>
+              )}
+            </div>
           );
         })}
       </div>

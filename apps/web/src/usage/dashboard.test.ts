@@ -2,6 +2,7 @@ import type { Report } from "./report";
 import { expect, test } from "vite-plus/test";
 import {
   agentColor,
+  planName,
   agentShares,
   providers,
   accounts,
@@ -152,4 +153,14 @@ test("plan refresh follows the next reset and ignores unavailable and already re
   expect(limitRefreshDelay([plan], 81000)).toBe(300000);
   plan.entry.state = "waiting";
   expect(limitRefreshDelay([plan], 81000)).toBe(10000);
+});
+
+test("Codex Pro tiers remain distinct without renaming other subscriptions", () => {
+  expect(["prolite", "pro", "promax", "plus"].map((p) => planName("codex", p))).toEqual([
+    "Pro 100",
+    "Pro 200",
+    "Pro 500",
+    "plus",
+  ]);
+  expect(planName("copilot", "Pro")).toBe("Pro");
 });

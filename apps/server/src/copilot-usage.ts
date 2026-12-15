@@ -96,6 +96,27 @@ export async function copilotQuery(
   return isObject(reply) && isObject(reply.result) ? reply.result : undefined;
 }
 
+// GitHub's individual monthly AI credit allowances, December 2026.
+export function copilotPlan(quota: unknown) {
+  if (
+    !isObject(quota) ||
+    quota.tokenBasedBilling !== true ||
+    quota.hasQuota !== true ||
+    quota.isUnlimitedEntitlement !== false
+  )
+    return null;
+  switch (quota.entitlementRequests) {
+    case 1500:
+      return "Pro";
+    case 7000:
+      return "Pro+";
+    case 20000:
+      return "Max";
+    default:
+      return null;
+  }
+}
+
 export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) => {
   let login: string | undefined;
   const quotas = (
@@ -125,7 +146,7 @@ export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) =>
   const host = typeof account?.host === "string" ? account.host : "github.com";
   return {
     ...planAccount(login, undefined, host.toLowerCase()),
-    plan: null,
+    plan: isObject(quotas) ? copilotPlan(quotas.premium_interactions) : null,
     banked: null,
     windows,
   };

@@ -1,3 +1,4 @@
+import { copilotPlan } from "./copilot-usage.ts";
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -448,4 +449,19 @@ test("the exchange enforces version, stream bounds, EOF, status and abort", asyn
   controller.abort();
   await pending;
   expect(cleaned()).toBe(8);
+});
+
+test("Copilot tiers use only recognized metered AI credit allowances", () => {
+  const quota = {
+    tokenBasedBilling: true,
+    hasQuota: true,
+    isUnlimitedEntitlement: false,
+    entitlementRequests: 1500,
+  };
+  expect(
+    [1500, 7000, 20000, 300].map((entitlementRequests) =>
+      copilotPlan({ ...quota, entitlementRequests }),
+    ),
+  ).toEqual(["Pro", "Pro+", "Max", null]);
+  expect(copilotPlan({ ...quota, tokenBasedBilling: false })).toBeNull();
 });

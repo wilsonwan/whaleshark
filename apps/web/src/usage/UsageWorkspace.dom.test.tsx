@@ -125,6 +125,9 @@ test("Claude previews only reported windows and returns Fable's share without sp
   await user.click(screen.getByRole("button", { name: "Usage" }));
   const buttons = await screen.findAllByRole("button", { name: "Dry run" });
   expect(buttons).toHaveLength(2);
+  expect(screen.getByRole("link", { name: /Check resets/ }).getAttribute("href")).toBe(
+    "https://claude.ai/settings/usage",
+  );
   expect(screen.queryByText("5h reset")).toBeNull();
   await user.click(buttons[0]!);
   expect(screen.getByText("Weekly · All models · 28% → 100% left")).toBeTruthy();
