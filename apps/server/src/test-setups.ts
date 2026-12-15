@@ -103,6 +103,7 @@ export type AcpStandInCapability =
   | "check"
   | "resume"
   | "load"
+  | "audio"
   | "close"
   | "deaf-close"
   | "modes-only"
@@ -347,6 +348,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.spendReset": noSessions,
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
+    "attachments.read": noAttachments,
     "files.find": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,

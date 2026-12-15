@@ -25,6 +25,7 @@ export const allCapabilities: AgentCapabilities = {
   commands: true,
   images: true,
   files: true,
+  audio: false,
   limits: true,
   limitStop: true,
   spendReset: true,

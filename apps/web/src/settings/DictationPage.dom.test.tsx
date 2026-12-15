@@ -515,6 +515,19 @@ describe("the heading", () => {
   });
 });
 
+test("Send recordings as they are is off at first, says which models it is for, and is kept by this app", async () => {
+  const source = createMockDictationSource({ ticker: () => () => {} });
+  const { user } = await openPage(source);
+  const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("on");
+  await user.click(toggle());
+  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
+});
+
 describe("Clean-up by model", () => {
   const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
   test.each([true, false])(

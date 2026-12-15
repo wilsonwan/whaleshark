@@ -411,6 +411,7 @@ describe("the adapter's description", () => {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     });
     expect(adapter.tools).toBe("http");

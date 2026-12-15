@@ -31,6 +31,7 @@ export const acpTexts = {
   hidden: (name: string) =>
     `Whaleshark sets this for ${name} itself. Use the session's controls instead.`,
   noImage: (name: string) => `${name} cannot take images in this session.`,
+  noAudio: (name: string) => `${name} cannot take recordings in this session.`,
   attachment: (name: string) => `Whaleshark could not prepare an attachment for ${name}.`,
   tooLarge: "The message is too large to send. Try fewer or smaller images.",
   modelSwitch: (name: string) => `${name} does not switch its model through Whaleshark yet`,

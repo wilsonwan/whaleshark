@@ -90,6 +90,7 @@ describe("hello and states", () => {
         "schedule-checks",
         "project-icons",
         "dictation-engines",
+        "audio-attachments",
         "clientRequests",
         "browserActions",
       ],

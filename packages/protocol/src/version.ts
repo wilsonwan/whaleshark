@@ -15,12 +15,15 @@ export const supportedFeatures: readonly string[] = [
   "schedule-checks",
   "project-icons",
   "dictation-engines",
+  "audio-attachments",
 ];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
- * `dictation-engines`: `dictation.begin` takes `engine` and `terms`.
+ * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
+ * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
+ * use, it shows a recording to the client as a `file`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -30,6 +33,7 @@ export const serverFeatures: readonly string[] = [
   "browserActions",
   "project-icons",
   "dictation-engines",
+  "audio-attachments",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

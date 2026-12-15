@@ -128,6 +128,12 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   const minimum = (versions as Readonly<Record<string, Version>>)[hooks.minimumVersion] as Version;
   const locate = options.locate ?? ((env: AgentEnvironment) => locateProgram(hooks, env));
   const { name } = hooks;
+  const heard: Heard = { audio: false };
+  const learn = (result: unknown) => {
+    const facts = validateInitialize(hooks, result);
+    heard.audio = facts.prompt.audio;
+    return facts;
+  };
   const readVersion = hooks.readVersion ?? readProgramVersion;
   async function versionOf(
     program: AcpProgram,
@@ -166,7 +172,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     clock,
     (options) => auxiliary(options, options.folder),
     initializeParams(hooks),
-    (result) => validateInitialize(hooks, result),
+    learn,
   );
   return {
     ...(title && { title }),
@@ -198,6 +204,9 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       commands: hooks.commands ?? false,
       images: hooks.images ?? false,
       files: hooks.files ?? false,
+      get audio() {
+        return heard.audio;
+      },
     },
     listModels: async (options) => {
       if (!hooks.models) return [];
@@ -217,7 +226,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         clock,
         (folder) => auxiliary(options, folder),
         initializeParams(hooks),
-        (result) => validateInitialize(hooks, result),
+        learn,
       );
     },
     async open(open) {
@@ -231,7 +240,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         `Starting ${hooks.id} ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
       const create = (options: AdapterOpenOptions) =>
-        new AcpSession(options, program, hooks, clock);
+        new AcpSession(options, program, hooks, clock, heard);
       return hooks.opening ? launchSession(open, create) : create(open);
     },
     async check({ env, signal }) {
@@ -273,6 +282,10 @@ export function initializeParams(hooks: AcpHooks) {
     clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
     clientCapabilities: capabilities,
   };
+}
+
+interface Heard {
+  audio: boolean;
 }
 
 export function validateInitialize(hooks: AcpHooks, result: unknown) {
@@ -340,7 +353,16 @@ class AcpSession implements AdapterSession {
   #exited: Promise<void>;
   #resolveExited: () => void = () => {};
 
-  constructor(open: AdapterOpenOptions, program: AcpProgram, hooks: AcpHooks, clock: SessionClock) {
+  readonly #heard: Heard;
+
+  constructor(
+    open: AdapterOpenOptions,
+    program: AcpProgram,
+    hooks: AcpHooks,
+    clock: SessionClock,
+    heard: Heard,
+  ) {
+    this.#heard = heard;
     this.#open = open;
     this.#program = program;
     this.#hooks = hooks;
@@ -411,7 +433,7 @@ class AcpSession implements AdapterSession {
     try {
       params = await acpInput(
         this.#hooks,
-        this.#facts.prompt.image,
+        this.#facts.prompt,
         sessionId,
         () => link.nextId,
         text,
@@ -471,7 +493,7 @@ class AcpSession implements AdapterSession {
       text,
       attachments,
       this.#hooks,
-      this.#facts.prompt.image,
+      this.#facts.prompt,
       this.#sessionId,
       this.#link,
       accepting,
@@ -875,6 +897,7 @@ class AcpSession implements AdapterSession {
       throw new AcpFailure(this.#agentText(answered.error.message) ?? acpTexts.didNotStart(name));
     }
     this.#facts = validateInitialize(this.#hooks, answered.result);
+    this.#heard.audio = this.#facts.prompt.audio;
     this.#models.initialize(answered.result);
     const evidence = this.#evidence;
     evidence?.observe({ type: "initialize", result: answered.result });

@@ -372,6 +372,15 @@ const screenshot = {
   mediaType: "image/png",
 };
 const logFile = { id: logFileId, kind: "file", name: "build.log", size: 20971520, mediaType: null };
+const recordingId = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
+const recording = {
+  id: recordingId,
+  kind: "audio",
+  name: "Recording.wav",
+  size: 128044,
+  mediaType: "audio/wav",
+  durationMs: 4000,
+};
 const emptyFile = {
   id: "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b",
   kind: "file",
@@ -391,7 +400,7 @@ const attachmentOnlyEntry = {
   kind: "steer",
   text: "",
   at: 1765451104000,
-  attachments: [screenshot],
+  attachments: [screenshot, recording],
 };
 
 const directorySubscribe = {
@@ -1140,6 +1149,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1162,6 +1172,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1188,6 +1199,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1210,6 +1222,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1236,6 +1249,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1258,6 +1272,7 @@ const agentsList = {
             steer: true,
             images: true,
             files: true,
+            audio: false,
             commands: true,
           },
         },
@@ -1280,6 +1295,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: true,
+            audio: false,
             commands: false,
           },
         },
@@ -1503,6 +1519,7 @@ const sessionsSend = {
       attachments: [screenshotId, logFileId],
     },
     { session: sessionId, text: "", attachments: [screenshotId] },
+    { session: sessionId, text: "Listen to this", attachments: [recordingId] },
     { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
     { session: sessionId, text: "No attachments", attachments: [] },
   ],
@@ -1809,6 +1826,7 @@ export const itemExamples: readonly unknown[] = [
     attachments: [screenshot, logFile],
   },
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
+  { ...envelope(1), kind: "user", text: "", attachments: [recording] },
   { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
@@ -2526,8 +2544,24 @@ const attachmentsUpload = {
     { name: "screenshot.png", size: 183204, transfer: 1 },
     { name: "build.log", size: 20971520, transfer: 2147483647 },
     { name: "empty.txt", size: 0, transfer: 7 },
+    { name: "Recording.wav", size: 128044, transfer: 8, audio: true },
   ],
-  result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
+  result: [
+    { attachment: screenshot },
+    { attachment: logFile },
+    { attachment: emptyFile },
+    { attachment: recording },
+  ],
+};
+
+const attachmentsRead = {
+  params: [{ id: recordingId }],
+  result: [
+    {
+      mediaType: "audio/wav",
+      data: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=",
+    },
+  ],
 };
 
 const refusal = (id: number, code: string, message: string) => ({
@@ -4231,6 +4265,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("attachments.read", 795, attachmentsRead.params),
     ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
@@ -5325,6 +5360,7 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,
   "browser.announce": announce,

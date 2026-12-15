@@ -17,6 +17,7 @@ import {
   unavailableLines,
 } from "../dictation/display";
 import { loadMicrophone, saveMicrophone } from "../dictation/microphone";
+import { setSendRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { Select, type SelectItem } from "../ui/SearchSelect";
 import { useShortcutMode } from "../dictation/shortcut-mode";
 import {
@@ -108,7 +109,21 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
         control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
       />
       {children}
+      <SendRecordingsRow />
     </SettingsGroup>
+  );
+}
+
+function SendRecordingsRow() {
+  const on = useSendRecordings();
+  return (
+    <SettingsRow
+      name="Send recordings as they are"
+      description="For models that can hear. Others still get text."
+      control={(id) => (
+        <Switch aria-labelledby={id} checked={on} onCheckedChange={setSendRecordings} />
+      )}
+    />
   );
 }
 

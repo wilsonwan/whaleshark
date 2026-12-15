@@ -12,6 +12,7 @@ import {
   type ProjectTrust,
   type Result,
 } from "@whaleshark/protocol";
+import { audioFeature } from "./attachments/older-clients.ts";
 import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
@@ -765,7 +766,12 @@ function serverHandlers(
     "browser.announce": (params, call) => browser.announce(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
-    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
+    "attachments.upload": (params, call) =>
+      attachments.upload(
+        { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
+        call.transfers,
+      ),
+    "attachments.read": (params) => attachments.read(params.id),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>

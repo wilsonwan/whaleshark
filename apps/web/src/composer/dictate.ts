@@ -8,6 +8,7 @@ import {
 } from "../dictation/display";
 import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
 import { watchSpeechChoice, type SpeechTarget } from "../dictation/place";
+import type { Microphone } from "../dictation/microphone";
 import type { DictationSource, WordList } from "../dictation/source";
 import type { SessionSource } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
@@ -41,7 +42,15 @@ export type Bar =
       choose?: boolean;
     }
   | { kind: "missing"; message: string; download: () => void; choose: boolean }
+  | { kind: "recording"; since: number; stop: () => void; cancel: () => void }
   | { kind: "ready"; message: string };
+
+/** Whether the microphone, or a download for it, is in use for the draft. */
+export const micBusy = (bar: Bar | undefined) =>
+  bar?.kind === "listening" ||
+  bar?.kind === "transcribing" ||
+  bar?.kind === "recording" ||
+  bar?.kind === "downloading";
 
 export function activeRecording(draft: Draft) {
   const { dictation } = draft.read();
@@ -146,6 +155,12 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
   }
 }
 
+/** Sound to dictate from instead of the microphone, and what to do once it became text. */
+export interface Replay {
+  microphone: Microphone;
+  transcribed: () => void;
+}
+
 /**
  * Dictates into the draft of the session `id`, whose own connection's dictation is `home`, where
  * `target` says.
@@ -158,9 +173,10 @@ export function dictate(
   id: string,
   field: HTMLTextAreaElement,
   newSession?: { project: string | null; agent: string | null },
+  replay?: Replay,
 ) {
   const { text, dictation, taking } = draft.read();
-  if (taking || dictation?.kind === "downloading" || activeRecording(draft)) return;
+  if (taking || micBusy(dictation)) return;
   if (!target.ok) {
     draft.update({
       dictation: {
@@ -245,6 +261,7 @@ export function dictate(
   const engine = target.engine && { engine: target.engine };
   const recording = record(source, {
     machine,
+    ...(replay && { microphone: replay.microphone }),
     params:
       elsewhere && projectId && engine
         ? readTerms(home.wordList(projectId)).then((terms) => ({
@@ -338,6 +355,7 @@ export function dictate(
       else {
         if (cleanUp) error(draft, cleanUp);
         else draft.update({ dictation: undefined });
+        if (reason === "finished") replay?.transcribed();
         if (
           reason === "finished" &&
           !changedDuringSend &&

@@ -13,7 +13,12 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
-import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
+import {
+  attachmentsReadParamsSchema,
+  attachmentsReadResultSchema,
+  attachmentsUploadParamsSchema,
+  attachmentsUploadResultSchema,
+} from "./attachments.ts";
 import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
@@ -425,6 +430,14 @@ export const methods = {
   "attachments.upload": {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
+  },
+  /**
+   * Gives the bytes of a stored recording, for playing it. Fails with `not_found` for an id that
+   * names no recording, or one whose file was removed. Only with the feature `audio-attachments`.
+   */
+  "attachments.read": {
+    params: attachmentsReadParamsSchema,
+    result: attachmentsReadResultSchema,
   },
   ...scheduleMethods,
 } as const satisfies Record<string, MethodSpec>;

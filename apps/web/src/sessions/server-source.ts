@@ -214,6 +214,7 @@ function agentOf({
           commands: capabilities.commands,
           images: capabilities.images,
           files: capabilities.files,
+          audio: capabilities.audio ?? false,
           limits: capabilities.limits ?? false,
           limitStop: capabilities.limitStop ?? false,
           spendReset: capabilities.spendReset ?? false,
@@ -1463,6 +1464,18 @@ export function createServerSource(
         ? ok(outcome.result.attachment)
         : { ok: false, failure: failureOf(outcome) };
     },
+    uploadRecording: async (name, bytes, signal) => {
+      const outcome = await onMachine<"attachments.upload">(() =>
+        server.upload({ name, size: bytes.byteLength, audio: true }, bytes, signal),
+      );
+      return outcome.outcome === "result"
+        ? ok(outcome.result.attachment)
+        : { ok: false, failure: failureOf(outcome) };
+    },
+    readRecording: (id) =>
+      call("attachments.read", { id }, ({ data }) =>
+        Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
+      ),
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
@@ -1496,8 +1509,10 @@ export function createServerSource(
               thinkingLevels,
               defaultThinkingLevel,
               fast,
+              audio,
             }) => ({
               ...(fast && { fast }),
+              ...(audio && { audio }),
               ...(provider && { provider }),
               ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
               id,

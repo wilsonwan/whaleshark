@@ -2,22 +2,38 @@ import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { Fish, Mic } from "lucide-react";
-import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
-import { findModel, keptLevel } from "../agent-line/choices";
+import {
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
+import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { Agents } from "../agents/Agents";
 import { MachineChoice } from "../machines/MachineChoice";
 import { inSentence } from "../machines/name";
 import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
-import { activeRecording, dictate } from "../composer/dictate";
+import { activeRecording, dictate, micBusy } from "../composer/dictate";
+import { DeafNotice } from "../composer/DeafNotice";
+import { recordClip, stopRecording, turnIntoText } from "../composer/recording";
+import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { DictationBar } from "../composer/DictationBar";
 import { useDictationSource } from "../dictation/source";
 import { dictationShortcut } from "../dictation/display";
 import { registerDictation, toggleDictation, type HeldShortcut } from "../dictation/shortcut";
 import { IconButton } from "../ui/IconButton";
 import { commandById } from "../commands/registry";
-import { clearNewSessionAttachments, readyFiles, useDraft, type Draft } from "../composer/drafts";
+import {
+  clearNewSessionAttachments,
+  readyFiles,
+  useDraft,
+  type Chip,
+  type Draft,
+} from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
@@ -27,6 +43,7 @@ import {
   useSource,
   useSourceState,
   type Agent,
+  type Model,
   type StartRequest,
 } from "../sessions/data";
 import { Button } from "../ui/Button";
@@ -206,7 +223,10 @@ export function NewSessionView() {
   const field = useRef<HTMLTextAreaElement>(null);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
-  const reason = blockedBy(chips, chosenAgent?.capabilities);
+  const running = modelEntry ?? (wanted === null ? defaultModel(models) : undefined);
+  const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
+  const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
+  const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(project, starting);
   const fast = !!(choice?.fast && modelEntry?.fast);
   const [ultraMachine, setUltraMachine] = useState<string | null>(null);
@@ -231,6 +251,7 @@ export function NewSessionView() {
   const canStart =
     live &&
     !activeRecording(inputs) &&
+    dictation?.kind !== "recording" &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
@@ -287,6 +308,17 @@ export function NewSessionView() {
           {source.forMachine && dictation && (
             <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
           )}
+          {deafChip && (
+            <NewDeafNotice
+              field={field}
+              draft={inputs}
+              chip={deafChip}
+              model={running}
+              project={project}
+              agent={agent}
+            />
+          )}
+
           <MessageField
             compact
             fieldRef={field}
@@ -315,6 +347,7 @@ export function NewSessionView() {
                     draft={inputs}
                     project={project}
                     agent={agent}
+                    hears={hears}
                     disabled={!live || starting}
                   />
                 )}
@@ -406,19 +439,58 @@ export function NewSessionView() {
   );
 }
 
+function NewDeafNotice({
+  field,
+  draft,
+  chip,
+  model,
+  project,
+  agent,
+}: {
+  field: RefObject<HTMLTextAreaElement | null>;
+  draft: Draft;
+  chip: Chip;
+  model: Model | undefined;
+  project: string | null;
+  agent: string | null;
+}) {
+  const voice = useDictationSource();
+  const source = useSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
+  const { dictation } = useSyncExternalStore(draft.subscribe, draft.read);
+  return (
+    <DeafNotice
+      model={model}
+      busy={micBusy(dictation)}
+      turn={() =>
+        field.current &&
+        void turnIntoText(draft, chip, source, voice, speech(), newSessionKey, field.current, {
+          project,
+          agent,
+        })
+      }
+    />
+  );
+}
+
 function NewDictation({
   field,
   draft,
   project,
   agent,
+  hears,
   disabled,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   draft: Draft;
   project: string | null;
   agent: string | null;
+  hears: boolean;
   disabled: boolean;
 }) {
+  const recordsAsIs = useSendRecordings() && hears;
+  const hearing = useRef(hears);
+  hearing.current = hears;
   const voice = useDictationSource();
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
@@ -429,28 +501,33 @@ function NewDictation({
     return registerDictation(
       held,
       () => {
-        if (!field.current || !ready(source.getConnection())) return;
+        if (!ready(source.getConnection())) return;
+        if (sendsRecordings() && hearing.current) return recordClip(draft, voice, source);
+        if (!field.current) return;
         field.current.focus();
         dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });
       },
-      () => draft.read().dictation?.kind === "listening",
-      () => activeRecording(draft)?.recording.finish(),
-      () => activeRecording(draft)?.recording.cancel(),
+      () => {
+        const kind = draft.read().dictation?.kind;
+        return kind === "listening" || kind === "recording";
+      },
+      () => stopRecording(draft, "finish"),
+      () => stopRecording(draft, "cancel"),
     );
   }, [draft, voice, speech, source, disabled, field, project, agent]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;
-      activeRecording(draft)?.recording.cancel();
+      stopRecording(draft, "cancel");
     },
     [draft, disabled],
   );
   return (
     <IconButton
-      label="Dictate"
+      label={recordsAsIs ? "Record" : "Dictate"}
       shortcut={dictationShortcut}
       icon={<Mic />}
-      pressed={kind === "listening"}
+      pressed={kind === "listening" || kind === "recording"}
       disabled={disabled || kind === "transcribing" || kind === "downloading"}
       onPressedChange={toggleDictation}
     />

@@ -34,6 +34,8 @@ function line(bar: Bar, loading: boolean) {
       return loading ? `Loading ${bar.model}…` : `Listening · ${bar.model} · ${bar.machine}`;
     case "transcribing":
       return `Transcribing… · ${bar.model}`;
+    case "recording":
+      return "Recording to send as it is";
     default:
       return bar.message;
   }
@@ -85,11 +87,19 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
               )
             )}
             {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
+            {bar.kind === "recording" && (
+              <>
+                <Elapsed since={bar.since} />
+                <Button onClick={bar.stop}>Stop</Button>
+              </>
+            )}
             {bar.kind === "listening" && (
               <Button onClick={() => bar.recording.finish()}>Stop</Button>
             )}
             {active ? (
               <Button onClick={active.recording.cancel}>Cancel</Button>
+            ) : bar.kind === "recording" ? (
+              <Button onClick={bar.cancel}>Cancel</Button>
             ) : bar.kind === "downloading" ? (
               <Button onClick={bar.cancel}>Cancel</Button>
             ) : (

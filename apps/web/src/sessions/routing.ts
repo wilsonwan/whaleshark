@@ -258,6 +258,8 @@ export function routed(
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
+    uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
+    readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
     listFolder: (machine, params) =>
       call(machine, async (s, target) => {
         const reply = await s.listFolder(params);
@@ -330,6 +332,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (agent) => source.listModels(machine, agent),
     upload: (...args) => source.upload(machine, ...args),
+    uploadRecording: (...args) => source.uploadRecording(machine, ...args),
+    readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
