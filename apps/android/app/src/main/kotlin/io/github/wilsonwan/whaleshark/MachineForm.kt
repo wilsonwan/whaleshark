@@ -36,10 +36,16 @@ private fun Field(
     error: FieldError?,
     update: (String) -> Unit,
 ) {
-    val message = error?.takeIf { it.field == tag }?.message
+    var edited by rememberSaveable { mutableStateOf(false) }
+    val message = error?.takeIf { it.field == tag && (edited || value.isNotEmpty()) }?.message
     OutlinedTextField(
         value,
-        { if (it.length <= MAX_CODE_BYTES) update(it) },
+        {
+            if (it.length <= MAX_CODE_BYTES) {
+                edited = true
+                update(it)
+            }
+        },
         Modifier.fillMaxWidth().testTag(tag),
         singleLine = true,
         label = { Text(label) },

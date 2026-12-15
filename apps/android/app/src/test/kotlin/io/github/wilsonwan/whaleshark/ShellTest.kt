@@ -280,6 +280,18 @@ class ShellTest : ShellFixture() {
     }
 
     @Test
+    fun anEmptyFieldShowsNoErrorUntilItIsEdited() {
+        val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+        tap("add")
+        tag("user").assert(!error).performTextInput("Sam")
+        tag("user").assert(error).performTextClearance()
+        tag("user").assert(error)
+        tag("save").assertIsNotEnabled()
+        tag("user").performTextInput("sam")
+        tag("user").assert(!error)
+    }
+
+    @Test
     fun storageOpensOffMain() {
         assertTrue(app.storageThreads.isNotEmpty())
         assertFalse(app.storageThreads.contains(Looper.getMainLooper().thread))
