@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
@@ -107,6 +108,7 @@ internal data class Machine(
     val sessions: MachineSessions?,
     val setup: MachineSetup?,
     val server: ServerPanel?,
+    val icon: MachineIcon = MachineIcon.SERVER,
 )
 
 internal sealed interface AddState {
@@ -214,7 +216,10 @@ internal class Shell(
                     val name = names.getValue(machine.entry.id)
                     machine.connection?.name = name
                     machine.sessions?.name = name
-                    machine.copy(name = name)
+                    machine.copy(
+                        name = name,
+                        icon = seen[machine.entry.id]?.icon ?: MachineIcon.SERVER,
+                    )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
@@ -225,7 +230,8 @@ internal class Shell(
                 .mapNotNull { it.machine }
                 .distinctUntilChanged()
                 .collect { machine ->
-                    val identity = machine.identity
+                    val identity =
+                        machine.identity?.let { it.copy(icon = it.icon ?: seen[id]?.icon) }
                     if (identity == seen[id]) return@collect
                     remember(if (identity == null) seen - id else seen + (id to identity))
                     machines.value?.let(::show)

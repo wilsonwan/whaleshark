@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.runBlocking
@@ -15,7 +16,13 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 
 class ConnectionIdentityTest : ShellFixture() {
-    private fun machine(name: String, host: String? = "box", seq: Int = 5) = buildJsonObject {
+    private fun machine(
+        name: String,
+        host: String? = "box",
+        seq: Int = 5,
+        icon: String = "",
+        detected: String? = null,
+    ) = buildJsonObject {
         put("id", "server")
         put("seq", seq)
         put("kind", "machine")
@@ -23,7 +30,8 @@ class ConnectionIdentityTest : ShellFixture() {
             put("name", name)
             if (host != null) {
                 put("hostName", host)
-                put("icon", "")
+                put("icon", icon)
+                if (detected != null) put("detectedIcon", detected)
             }
         }
     }
@@ -87,7 +95,9 @@ class ConnectionIdentityTest : ShellFixture() {
         assertEquals("office", shell.machines.value!!.single().name)
         tap("more-m")
         tap("identify-m")
-        compose.onNodeWithText("Update the server on office to change its name.").assertExists()
+        compose
+            .onNodeWithText("Update the server on office to change its name and icon.")
+            .assertExists()
         tag("identity-save").assertDoesNotExist()
     }
 
@@ -103,7 +113,7 @@ class ConnectionIdentityTest : ShellFixture() {
         val fake = open(machine("box"))
         tag("open-m").performTouchInput { longClick() }
         tap("identify-m")
-        compose.onNodeWithText("Name of box").assertExists()
+        compose.onNodeWithText("Name and icon of box").assertExists()
         tag("identity-name").performTextInput("a".repeat(65))
         compose.onNodeWithText("Use at most 64 characters.").assertExists()
         tag("identity-save").assertIsNotEnabled()
@@ -142,6 +152,74 @@ class ConnectionIdentityTest : ShellFixture() {
         settle()
         tap("more-m")
         tap("identify-m")
-        compose.onNodeWithText("Connect to change its name.").assertExists()
+        compose.onNodeWithText("Connect to change its name and icon.").assertExists()
+    }
+
+    private fun assertIcon(icon: String) =
+        compose.onAllNodesWithTag("icon-$icon", useUnmergedTree = true).assertCountEquals(1)
+
+    @Test
+    fun theIconIsTheChosenOneThenTheDetectedOneThenTheLastOne() = runTest {
+        val fake = open(machine("Studio", detected = "laptop"))
+        assertIcon("laptop")
+        fake.change(machine("Studio", seq = 6, icon = "cloud", detected = "laptop"))
+        settle()
+        assertIcon("cloud")
+        fake.change(machine("Studio", seq = 7, icon = "toaster", detected = "kettle"))
+        settle()
+        assertIcon("cloud")
+        awaitFile("cloud")
+        fake.drop()
+        runBlocking { shell.load() }
+        settle()
+        assertIcon("cloud")
+        tap("open-m")
+        assertIcon("cloud")
+    }
+
+    @Test
+    fun aConnectionWithoutAnIconIsAServer() {
+        openSavedMachine()
+        assertIcon("server")
+    }
+
+    @Test
+    fun onlyAPickedIconIsSent() = runTest {
+        val fake = open(machine("box", icon = "toaster", detected = "linux"))
+        tap("more-m")
+        tap("identify-m")
+        for (icon in MachineIcon.entries) tag("choose-${icon.wire}").assertIsNotSelected()
+        tag("icon-automatic").assertIsNotSelected()
+        compose.onNodeWithText("Automatic (Linux)").assertExists()
+        tap("identity-save")
+        settle()
+        tap("more-m")
+        tap("identify-m")
+        tag("choose-mini-pc").performScrollTo().performClick()
+        compose.activityRule.scenario.recreate()
+        awaitTag("identity-name")
+        tag("choose-mini-pc").assertIsSelected()
+        tap("identity-save")
+        settle()
+        tap("more-m")
+        tap("identify-m")
+        tag("icon-automatic").performScrollTo().performClick()
+        tap("identity-save")
+        settle()
+        assertEquals(
+            listOf(null, "mini-pc", "").map { updateIdentity("", it).params },
+            fake.params("settings.update"),
+        )
+    }
+
+    @Test
+    fun theIconChoicesAreLargeEnoughForAThumb() = runTest {
+        open(machine("box"))
+        tap("more-m")
+        tap("identify-m")
+        for (icon in MachineIcon.entries) tag("choose-${icon.wire}")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
     }
 }

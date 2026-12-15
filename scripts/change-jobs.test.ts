@@ -108,6 +108,7 @@ test.each([
   "scripts/android-sdk-install.ts",
   ".github/workflows/android-release.yml",
   "scripts/android-tokens.ts",
+  "scripts/android-icons.ts",
   "scripts/android-sdk.ts",
   "scripts/android-tokens-convert.test.ts",
   "scripts/check-gradle-wrapper.ts",

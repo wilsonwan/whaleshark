@@ -32,6 +32,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -130,12 +131,20 @@ internal fun MachinesList(
                                         )
                                         .padding(16.dp)
                                 ) {
-                                    Text(
-                                        machine.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
+                                    ProvideTextStyle(MaterialTheme.typography.titleMedium) {
+                                        Row(
+                                            Modifier,
+                                            Arrangement.spacedBy(8.dp),
+                                            Alignment.CenterVertically,
+                                        ) {
+                                            ConnectionIcon(machine.icon)
+                                            Text(
+                                                machine.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                     Text(
                                         entry.addresses.first().toString(),
                                         maxLines = 1,
@@ -188,7 +197,7 @@ private fun MachineMenu(
             CoverConversation()
             for ((label, tag, action) in
                 listOf(
-                    Triple("Name…", "identify-$id", identify),
+                    Triple("Name and icon…", "identify-$id", identify),
                     Triple("Machine settings", "configure-$id", configure),
                 )) DropdownMenuItem(
                 text = { Text(label) },
@@ -249,6 +258,7 @@ internal fun MachinePane(
         newSession,
         machine = machine.sessions,
         identify = identify,
+        icon = machine.icon,
         projects = projects,
         showAgents = showAgents,
         forge = forge.takeIf { sessions != null },
@@ -279,6 +289,7 @@ internal fun SessionPane(
     showAgents: (() -> Unit)? = null,
     forge: (() -> Unit)? = null,
     identify: (() -> Unit)? = null,
+    icon: MachineIcon? = null,
     card: @Composable () -> Unit = {},
     machine: MachineSessions? = null,
     currentTime: () -> Long = System::currentTimeMillis,
@@ -305,14 +316,14 @@ internal fun SessionPane(
     val menu = buildMap {
         if (!connected) put("Connect", connect)
         if (server != null) put("Server", server)
-        if (identify != null) put("Name…", identify)
+        if (identify != null) put("Name and icon…", identify)
         put("Machine settings", settings)
         if (projects != null) put("Projects", projects)
         if (showAgents != null) put("Agents", showAgents)
         if (forge != null) put("Forge", forge)
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
-        Header(name, back, menu)
+        Header(name, back, menu, icon)
         RowFailure(actions)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {

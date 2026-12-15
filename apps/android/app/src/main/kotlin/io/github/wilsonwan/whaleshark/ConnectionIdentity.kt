@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.knownIcon
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -15,15 +17,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-/** What a server last said its connection is called. */
-internal data class Identity(val name: String)
+/** What a server last said about itself. The icon is null when this version knows none of them. */
+internal data class Identity(val name: String, val icon: MachineIcon? = null)
 
 internal val DirectorySnapshot.machine
     get() = entities.values.firstNotNullOfOrNull { it.data as? EntityData.Machine }
 
 /** Null for an older server, which has no display name. */
 internal val EntityData.Machine.identity
-    get() = if (hostName == null) null else Identity(name.oneLine())
+    get() = if (hostName == null) null else Identity(name.oneLine(), knownIcon)
 
 /** Names that several connections have are followed by the address. */
 internal fun shownNames(
@@ -52,7 +54,10 @@ internal class SeenIdentities(private val folder: () -> File) {
     fun read(): Map<String, Identity> =
         try {
             Json.parseToJsonElement(file().readText()).jsonObject.mapValues { (_, value) ->
-                Identity(value.jsonObject.text("name")!!)
+                Identity(
+                    value.jsonObject.text("name")!!,
+                    MachineIcon.known(value.jsonObject.text("icon")),
+                )
             }
         } catch (_: Exception) {
             emptyMap()
@@ -62,7 +67,10 @@ internal class SeenIdentities(private val folder: () -> File) {
 
     fun write(identities: Map<String, Identity>) {
         val json = buildJsonObject {
-            for ((id, identity) in identities) putJsonObject(id) { put("name", identity.name) }
+            for ((id, identity) in identities) putJsonObject(id) {
+                put("name", identity.name)
+                if (identity.icon != null) put("icon", identity.icon.wire)
+            }
         }
         val file = file()
         val temporary = Files.createTempFile(file.parentFile!!.toPath(), "identities", ".tmp")

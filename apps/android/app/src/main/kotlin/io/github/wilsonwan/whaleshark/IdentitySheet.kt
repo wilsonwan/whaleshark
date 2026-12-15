@@ -6,9 +6,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -31,13 +33,13 @@ internal class IdentityChange(private val machine: MachineSessions) {
         saved = false
     }
 
-    fun save(connection: Connected, name: String) {
+    fun save(connection: Connected, name: String, icon: String?) {
         if (busy) return
         busy = true
         reset()
         machine.scope.launch {
             try {
-                val result = machine.actions.write(connection) { identify(name, null) }
+                val result = machine.actions.write(connection) { identify(name, icon) }
                 if (result is SessionResult.Success) saved = true
                 else
                     failure =
@@ -56,8 +58,8 @@ private fun blocked(name: String, state: MachineState?, machine: EntityData.Mach
             state is MachineState.NotInstalled && state.reason != NotInstalledReason.Missing ||
             state is Connected && machine != null && machine.hostName == null
     return when {
-        outdated -> "Update the server on $name to change its name."
-        state !is Connected || machine == null -> "Connect to change its name."
+        outdated -> "Update the server on $name to change its name and icon."
+        state !is Connected || machine == null -> "Connect to change its name and icon."
         else -> null
     }
 }
@@ -86,11 +88,13 @@ internal fun IdentitySheet(machine: Machine, dismiss: () -> Unit) {
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
     var typed by rememberSaveable(machine.entry.id) { mutableStateOf<String?>(null) }
+    var picked by rememberSaveable(machine.entry.id) { mutableStateOf<String?>(null) }
     val name = typed ?: settings?.displayName.orEmpty()
     val problem = problem(name)
-    Sheet("Name of ${machine.name}", close) {
+    Sheet("Name and icon of ${machine.name}", close) {
         Column(
-            Modifier.verticalScroll(rememberScrollState())
+            Modifier.weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -101,30 +105,47 @@ internal fun IdentitySheet(machine: Machine, dismiss: () -> Unit) {
             if (blocked != null) MessageLine(blocked)
             else {
                 val message = problem ?: change?.failure
-                OutlinedTextField(
-                    name,
-                    {
-                        typed = it.take(MAX_RENAME_INPUT)
-                        change?.failure = null
-                    },
-                    Modifier.fillMaxWidth().testTag("identity-name"),
-                    label = { Text("Name") },
-                    placeholder = reported?.hostName?.let { { Text(it.oneLine()) } },
-                    singleLine = true,
-                    isError = message != null,
-                    supportingText = message?.let { { Text(it) } },
-                )
-                Button(
-                    onClick = { if (state is Connected) change?.save(state, name) },
-                    enabled = problem == null && change?.busy == false,
-                    modifier =
-                        Modifier.align(Alignment.End)
-                            .heightIn(min = 48.dp)
-                            .testTag("identity-save"),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Name",
+                        Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    OutlinedTextField(
+                        name,
+                        {
+                            typed = it.take(MAX_RENAME_INPUT)
+                            change?.failure = null
+                        },
+                        Modifier.fillMaxWidth().testTag("identity-name").semantics {
+                            contentDescription = "Name"
+                        },
+                        placeholder = reported?.hostName?.let { { Text(it.oneLine()) } },
+                        singleLine = true,
+                        isError = message != null,
+                        supportingText = message?.let { { Text(it) } },
+                    )
+                }
+                IconField(
+                    picked ?: reported?.icon.orEmpty(),
+                    MachineIcon.known(reported?.detectedIcon) ?: MachineIcon.SERVER,
                 ) {
-                    Text("Save")
+                    picked = it
+                    change?.failure = null
                 }
             }
         }
+        if (blocked == null)
+            Button(
+                onClick = { if (state is Connected) change?.save(state, name, picked) },
+                enabled = problem == null && change?.busy == false,
+                modifier =
+                    Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("identity-save"),
+            ) {
+                Text("Save")
+            }
     }
 }

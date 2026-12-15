@@ -26,6 +26,7 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 
 @Composable
 internal fun Action(text: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
@@ -43,12 +44,17 @@ internal fun Header(
     title: String,
     back: (() -> Unit)? = null,
     menu: Map<String, () -> Unit> = emptyMap(),
+    icon: MachineIcon? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (back != null) Action("Back", "back", onClick = back)
+        if (icon != null)
+            ProvideTextStyle(MaterialTheme.typography.titleLarge) {
+                ConnectionIcon(icon, Modifier.padding(start = 8.dp))
+            }
         Text(
             title,
             Modifier.weight(1f).padding(horizontal = 8.dp),
