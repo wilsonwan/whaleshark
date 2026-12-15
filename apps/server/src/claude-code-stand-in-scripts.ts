@@ -1,4 +1,4 @@
-import { wrotePayload } from "./test-load.ts";
+import { floodWriter } from "./test-load.ts";
 import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 import type { FakeTools } from "./fake-tool-scripts.ts";
@@ -1510,6 +1510,7 @@ export const standInScripts: Record<string, StandInScript> = {
   async flood(player) {
     const message = new Assistant(player, { partial: true });
     const index = await message.beginText();
+    const wrotePayload = await floodWriter(floodBytes);
     const piece = "y".repeat(floodDeltaChars);
     for (let written = 0; written < floodBytes; written += piece.length) {
       if (written % (64 * piece.length) === 0) await player.sleep(0);

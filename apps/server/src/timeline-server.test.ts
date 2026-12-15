@@ -528,7 +528,7 @@ async function floodUntil(
   done: () => boolean,
   sample?: () => void,
 ): Promise<void> {
-  const ping = pingDuringLoad(await connect(), home, sessions.length === 20 ? 16 * mib : 8 * mib);
+  const ping = await pingDuringLoad(await connect(), home, 128 * mib);
   const turns = new Map<string, number>();
   while (!done()) {
     for (const session of sessions) {
@@ -574,7 +574,7 @@ const largestEvent = maxTimelineEventBytes + 64 * 1024;
 
 describe("a client that does not read", () => {
   test("during flood it is closed once its unsent output passes 32 MiB, with one log line, and the sessions go on", async () => {
-    const server = await start();
+    const server = await start("flood-sessions");
     const reader = await connect();
     const sessions = await startSessions(reader, 4);
     const stalled = await stalledClient(sessions);
@@ -599,7 +599,7 @@ describe("a client that does not read", () => {
   });
 
   test("twenty stalled clients, each on its own session during flood: the one holding the most is cut each time the total passes 256 MiB, memory stays bounded, and a reading client is served", async () => {
-    const server = await start();
+    const server = await start("flood-sessions");
     const reader = await connect();
     const sessions = await startSessions(reader, 20);
     const pid = server.child.pid as number;

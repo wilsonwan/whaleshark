@@ -1,4 +1,4 @@
-import { wrotePayload } from "./test-load.ts";
+import { floodWriter } from "./test-load.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
@@ -879,6 +879,7 @@ export const scripts: Record<string, Script> = {
         exitCode: null,
       }),
     );
+    const wrotePayload = await floodWriter(floodBytes);
     const piece = "y\n".repeat(32 * 1024);
     for (let written = 0; written < floodBytes; written += piece.length) {
       if (written % (16 * piece.length) === 0) await player.sleep(0);

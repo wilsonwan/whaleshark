@@ -1,4 +1,4 @@
-import { wrotePayload } from "./test-load.ts";
+import { floodWriter } from "./test-load.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -492,6 +492,7 @@ async function playSlow(player: StandInPlayer, text: string): Promise<void> {
 async function playFlood(player: StandInPlayer, text: string): Promise<void> {
   await begin(player, text);
   const piece = "y".repeat(floodDeltaChars);
+  const wrotePayload = await floodWriter(floodBytes);
   const perMessage = floodBytes / floodMessages;
   for (let message = 0; message < floodMessages; message++) {
     const id = player.itemId();

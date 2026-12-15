@@ -476,14 +476,14 @@ test("two Pi conversations survive server restart independently, including an in
 }, 15000);
 
 test("64 MiB streams under a 96 MiB heap limit while another client can ping", async () => {
-  const server = await start("pi", { NODE_OPTIONS: "--max-old-space-size=96" });
+  const server = await start("flood-pi", { NODE_OPTIONS: "--max-old-space-size=96" });
   const client = await connect();
   const other = await connect();
   const session = await startSession(client, "pi");
   const pid = server.child.pid!;
   const baseline = residentBytes(pid);
   const from = client.events.length;
-  const ping = pingDuringLoad(other);
+  const ping = await pingDuringLoad(other);
   await client.client.call("sessions.send", { session, text: "flood" });
   do {
     await ping();

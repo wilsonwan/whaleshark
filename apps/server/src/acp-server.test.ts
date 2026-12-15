@@ -716,7 +716,7 @@ const floodMemoryBound = 160 * 1024 * 1024;
 describe("flood with Antigravity", () => {
   const hooks = antigravity;
   test("memory stays bounded, another connection is served, the text goes on with nothing lost, the output keeps its end, and the 2 MiB diff has no hunks", async () => {
-    const server = await begin("acp", {
+    const server = await begin("flood-acp", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
     });
     const pid = server.child.pid as number;
@@ -726,7 +726,7 @@ describe("flood with Antigravity", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
-    const ping = pingDuringLoad(other);
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
     do {
       await ping();

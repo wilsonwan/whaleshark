@@ -242,7 +242,7 @@ describe("scripts", () => {
   });
 
   test("flood: memory stays bounded, another connection is served, and the output ends truncated", async () => {
-    const server = await start();
+    const server = await start("flood-sessions");
     const pid = server.child.pid as number;
     const client = await connect();
     const other = await connect();
@@ -250,7 +250,7 @@ describe("scripts", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
-    const ping = pingDuringLoad(other);
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
     do {
       await ping();

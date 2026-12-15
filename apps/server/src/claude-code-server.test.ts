@@ -562,7 +562,7 @@ describe("a turn", () => {
   });
 
   test("flood: memory stays bounded, another connection is served, the text goes on in new items and the output ends truncated", async () => {
-    const server = await start("sessions", {
+    const server = await start("flood-sessions", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
     });
     const pid = server.child.pid as number;
@@ -572,7 +572,7 @@ describe("a turn", () => {
     const before = residentBytes(pid);
     let peak = before;
     const from = client.events.length;
-    const ping = pingDuringLoad(other);
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
     do {
       await ping();

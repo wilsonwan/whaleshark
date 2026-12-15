@@ -1,4 +1,4 @@
-import { payloadBytes, startCountingPayload } from "./test-load.ts";
+import { payloadBytes, missedPing, replyProgress, startCountingPayload } from "./test-load.ts";
 import { statSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -405,36 +405,52 @@ export async function waitForUpdate<T>(
 
 function measurePings(
   client: ProtocolClient,
+  directory: string,
   progress: () => number,
   limit: number,
   description: string,
 ) {
-  let previous = 0;
   return async () => {
+    const previous = progress();
     expect(await client.client.call("ping")).toEqual({});
-    const current = progress();
+    const current = replyProgress(directory);
+
     expect(current - previous, description).toBeLessThanOrEqual(limit);
-    previous = current;
     return current;
   };
 }
 
-export function pingDuringLoad(client: ProtocolClient, directory = home, limit = 4 * 1024 * 1024) {
+export async function pingDuringLoad(
+  client: ProtocolClient,
+  directory = home,
+  limit = 32 * 1024 * 1024,
+) {
   startCountingPayload(directory);
-  return measurePings(
+  const ping = measurePings(
     client,
+    directory,
     () => payloadBytes(directory),
     limit,
-    "payload bytes written between ping replies",
+    "payload bytes written while a ping was outstanding",
   );
+  expect(await ping()).toBe(0);
+  return async () => {
+    const total = await ping();
+    expect(
+      missedPing(directory),
+      "a producer wrote over half its flood with a ping outstanding",
+    ).toBe(false);
+    return total;
+  };
 }
 
 export function pingDuringReads(client: ProtocolClient, directory = home) {
   const finished = join(directory, "finished");
   return measurePings(
     client,
+    directory,
     () => statSync(finished, { throwIfNoEntry: false })?.size ?? 0,
     24,
-    "completed reads between ping replies",
+    "completed reads while a ping was outstanding",
   );
 }

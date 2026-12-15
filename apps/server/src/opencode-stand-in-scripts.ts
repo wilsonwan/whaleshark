@@ -1,4 +1,4 @@
-import { wrotePayload } from "./test-load.ts";
+import { floodWriter } from "./test-load.ts";
 import type { ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
 
@@ -79,7 +79,7 @@ export class OpenCodeScripts {
     });
   }
 
-  async #text(text: string, type = "text") {
+  async #text(text: string, type = "text", wrotePayload?: (bytes: number) => void) {
     const part = { assistantMessageID: this.#message, ordinal: 0 };
     await this.#send(`session.${type}.started`, part);
     if (this.script !== "nodelta") {
@@ -88,7 +88,7 @@ export class OpenCodeScripts {
           ...part,
           delta: text.slice(start, start + 64 * 1024),
         });
-        if (this.script === "flood") wrotePayload(64 * 1024);
+        wrotePayload?.(64 * 1024);
       }
     }
     await this.#send(`session.${type}.ended`, { ...part, text });
@@ -593,13 +593,15 @@ export class OpenCodeScripts {
         await this.#write("x".repeat(17 * 1024 * 1024 - "data: ".length));
         await this.#text("Still here");
         break;
-      case "flood":
-        for (let index = 0; index < 7; index++) {
+      case "flood": {
+        const wrotePayload = await floodWriter(27 * 1024 * 1024);
+        for (let index = 0; index < 3; index++) {
           if (index) await this.#step();
-          await this.#text("x".repeat(9 * 1024 * 1024));
+          await this.#text("x".repeat(9 * 1024 * 1024), "text", wrotePayload);
         }
         await this.#tool("shell", command, "y".repeat(9 * 1024 * 1024) + "end");
         break;
+      }
       case "loop":
         this.#messages = [{ type: "user", id: item.id, text: "loop", time }];
         this.stream?.end();

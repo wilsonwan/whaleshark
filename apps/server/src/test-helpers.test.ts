@@ -22,7 +22,13 @@ import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { finishWork } from "./server.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
-import { payloadBytes, startCountingPayload, wrotePayload } from "./test-load.ts";
+import {
+  payloadBytes,
+  recordReply,
+  replyProgress,
+  startCountingPayload,
+  wrotePayload,
+} from "./test-load.ts";
 import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
@@ -863,11 +869,14 @@ describe("scaledClock and default real-time clock seams", () => {
   });
 });
 
-test("flood progress totals the payloads written by all producers", () => {
+test("a ping records the combined payload before later writes", () => {
   const home = tempFolder("ws-progress-");
   startCountingPayload(home);
   expect(payloadBytes(home)).toBe(0);
   wrotePayload(16384, home);
   wrotePayload(65536, home);
-  expect(payloadBytes(home)).toBe(81920);
+  recordReply(home, payloadBytes(home));
+  wrotePayload(16384, home);
+  expect(replyProgress(home)).toBe(81920);
+  expect(payloadBytes(home)).toBe(98304);
 });

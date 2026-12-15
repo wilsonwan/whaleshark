@@ -1,7 +1,7 @@
 import { callFailure } from "./test-support.ts";
 import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, openSync, rmSync } from "node:fs";
+import { closeSync, constants, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -11,6 +11,7 @@ import {
   addProject,
   connect,
   folder,
+  home,
   refusal,
   root,
   start,
@@ -174,7 +175,10 @@ describe("files.list and files.read on the server", () => {
       if ("code" in outcome) expect(outcome.code).toBe(errorCode.filesBusy);
       else expect(outcome.result.size).toBe(bytes);
     }
-    expect(await ping()).toBe(outcomes.filter((result) => "result" in result).length);
+    const successful = outcomes.filter((result) => "result" in result).length;
+    expect(await ping()).toBe(successful);
+    const yielded = statSync(join(home, "yielded"), { throwIfNoEntry: false })?.size ?? 0;
+    expect(yielded, "reads that yielded between open and the first page").toBe(successful);
     expect(outcomes.filter((outcome) => "code" in outcome).length).toBeLessThanOrEqual(28);
   });
 });
