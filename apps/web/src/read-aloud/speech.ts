@@ -1,0 +1,140 @@
+import { maxReadAloudTextLength } from "@whaleshark/protocol";
+import { parseMarkdown, type Block, type Inline } from "../markdown/parse";
+
+/**
+ * One stretch to say, and the block it comes from: the index of the block among those that
+ * carry `data-leaf` in the rendered message, in document order.
+ */
+export interface SpokenUnit {
+  text: string;
+  leaf: number;
+}
+
+const address = /\b(?:https?:\/\/|www\.)\S+/gi;
+const isAddress = /\b(?:https?:\/\/|www\.)\S+/i;
+
+function inlineText(nodes: readonly Inline[]): string {
+  return nodes
+    .map((node) => {
+      switch (node.type) {
+        case "text":
+          return node.value;
+        case "break":
+        case "softbreak":
+          return " ";
+        case "code":
+          return node.value.replace(/[^\p{L}\p{N}'\s]+/gu, " ");
+        case "link": {
+          const words = inlineText(node.children);
+          return words.trim() === node.href || isAddress.test(words) ? "a link" : words;
+        }
+        case "image":
+          return node.text === node.href ? "" : node.text;
+        default:
+          return inlineText(node.children);
+      }
+    })
+    .join("");
+}
+
+/** Plain words: no addresses, no Markdown marks, sentence marks kept. */
+export function plainWords(text: string): string {
+  return text
+    .replace(address, "a link")
+    .replace(/[*_`~#|<>[\]{}\\^]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sentence(text: string): string {
+  const words = plainWords(text);
+  return words && !/[.!?…:;]["')\]]*$/.test(words) ? `${words}.` : words;
+}
+
+/**
+ * What a reply says, a stretch for each paragraph, heading, table row and, unless skipped, code
+ * block, in the order the message shows them.
+ */
+export function spokenUnits(markdown: string, skipCode: boolean): SpokenUnit[] {
+  const units: SpokenUnit[] = [];
+  let leaf = 0;
+  const say = (text: string) => {
+    if (text) units.push({ text, leaf });
+    leaf++;
+  };
+  const walk = (blocks: readonly Block[]) => {
+    for (const block of blocks) {
+      switch (block.type) {
+        case "paragraph":
+          say(sentence(inlineText(block.children)));
+          break;
+        case "heading":
+          say(sentence(inlineText(block.children)));
+          break;
+        case "list":
+          for (const item of block.items) walk(item.children);
+          break;
+        case "blockquote":
+          walk(block.children);
+          break;
+        case "table":
+          for (const row of [block.head, ...block.rows])
+            say(
+              sentence(
+                row
+                  .map((cell) => plainWords(inlineText(cell)))
+                  .filter(Boolean)
+                  .join(", "),
+              ),
+            );
+          break;
+        case "code":
+          say(skipCode ? "" : sentence(block.text.replace(/[^\p{L}\p{N}'.,\s]+/gu, " ")));
+          break;
+        case "rule":
+          break;
+      }
+    }
+  };
+  walk(parseMarkdown(markdown));
+  return units;
+}
+
+/**
+ * Units in groups that fit one reading: each group's text, its units joined by line breaks,
+ * within the server's limit. A unit longer than the limit is cut at sentences.
+ */
+export function readingGroups(
+  units: readonly SpokenUnit[],
+  limit = maxReadAloudTextLength,
+  maxLines = 500,
+): SpokenUnit[][] {
+  const fitted = units.flatMap((unit) => {
+    if (unit.text.length <= limit) return [unit];
+    const parts: SpokenUnit[] = [];
+    let rest = unit.text;
+    while (rest.length > limit) {
+      const window = rest.slice(0, limit);
+      const cut = Math.max(window.lastIndexOf(". "), window.lastIndexOf(" "));
+      const at = cut > 0 ? cut + 1 : limit;
+      parts.push({ text: rest.slice(0, at).trim(), leaf: unit.leaf });
+      rest = rest.slice(at).trim();
+    }
+    if (rest) parts.push({ text: rest, leaf: unit.leaf });
+    return parts;
+  });
+  const groups: SpokenUnit[][] = [];
+  let group: SpokenUnit[] = [];
+  let length = 0;
+  for (const unit of fitted) {
+    if (group.length && (length + unit.text.length + 1 > limit || group.length >= maxLines)) {
+      groups.push(group);
+      group = [];
+      length = 0;
+    }
+    group.push(unit);
+    length += unit.text.length + 1;
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}

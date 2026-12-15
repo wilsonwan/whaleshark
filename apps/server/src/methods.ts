@@ -27,6 +27,7 @@ import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Favorites } from "./favorites.ts";
+import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -151,6 +152,7 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  readAloud?: ReadAloudHandlerOptions;
   /**
    * Whether the server may start its terminal host as a user unit when it runs under the service
    * manager.
@@ -648,6 +650,7 @@ function serverHandlers(
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...dictation.handlers,
+    ...createReadAloudHandlers(parts, options.readAloud),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);

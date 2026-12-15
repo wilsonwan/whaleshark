@@ -142,7 +142,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `project-icons` answers [`projects.icon`](#a-projects-icon).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `project-icons` answers [`projects.icon`](#a-projects-icon).
 
 ## Methods and events
 
@@ -1671,6 +1671,39 @@ At `dictation.begin` the server takes the personal list and the list for the opt
 A `dictation.revised` can follow once per piece, before `dictation.ended`, only on the originating connection. Every change must replace up to four words with an exact listed term. Changes to preferred spellings, numbers, negations or punctuation, extra words and replies invalidate the whole answer. The server allows 20 seconds per piece from the original event, including queue time. Without a revision the original text stands.
 
 For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failure stops further clean-ups for the recording and leaves transcription running.
+
+## Read aloud
+
+A server that announces the `read-aloud` feature reads text aloud with a local model, Kokoro 82M, in a child process of its own. The model is downloaded only when a client asks, pinned by revision, size and SHA-256, and can be deleted. The process starts at the first piece and ends after five minutes without one. Text goes to that process only and is never logged.
+
+| Method                     | Params                             | Result                                                                                |
+| -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------- |
+| `readAloud.subscribe`      | None.                              | The read-aloud state. Each later state comes as a `readAloud.changed` event.          |
+| `readAloud.download`       | None.                              | An empty object, once the download has started, or at once when the model is `ready`. |
+| `readAloud.cancelDownload` | None.                              | An empty object, also when no download runs.                                          |
+| `readAloud.deleteModel`    | None.                              | An empty object. Every reading ends.                                                  |
+| `readAloud.start`          | `text`, `voice` and `speed`.       | `reading`, its id, and `pieces`.                                                      |
+| `readAloud.next`           | `reading` and an optional `speed`. | `piece`, `audio` and `last`.                                                          |
+| `readAloud.stop`           | `reading`.                         | An empty object, also when the reading has ended.                                     |
+
+| Event               | Data                                                                    |
+| ------------------- | ----------------------------------------------------------------------- |
+| `readAloud.changed` | The whole read-aloud state, sent to a connection that subscribed to it. |
+
+The read-aloud state has these fields:
+
+- `model`: `id`, `name`, `bytes` (every file it needs), `licence` and `download`, which has the `state` of a dictation model's download: `absent`, `downloading` with `received` and `total`, `ready`, or `failed` with `code` and `message`.
+- `voices`: the model's voices, the default first, at most 64. Each has `id`, 1 to 64 letters, digits, `_`, `.` and `-`, and `name` and `language`, each 1 to 100 characters.
+- `engine`: its `state` is `stopped`, `starting`, `loading`, `ready`, or `failed` with a `message`.
+
+A reading:
+
+- `readAloud.start` takes `text`, 1 to 20,000 UTF-16 code units of plain sentences, not Markdown, `maxReadAloudTextLength`; `voice`, the id of one of `voices`; and `speed`, a number from 0.5 to 2. A line break ends a piece, so a client puts one between the parts it wants to tell apart, such as paragraphs. It fails with `model_missing` until the model is `ready`, with `invalid_params` for an unknown voice, a text with nothing to say, or more than 2,000 pieces, and with `limit_reached` when the connection has 2 readings open, `maxReadingsPerConnection`, or the server 4, `maxReadings`.
+- Its result gives `pieces`, each a `start` and an `end` in UTF-16 code units of `text`, in the order they are read. A piece is a sentence, or a part of a long one, and none crosses a line break. The server starts making the first piece at once.
+- `readAloud.next` gives the next piece once it is made, and starts making the one after it, so one piece is made ahead and no more. `piece` is its index in `pieces`. `audio` is signed 16-bit little-endian samples at 24 kHz, mono, in padded base64, at most one minute; empty for a piece with nothing to say. `last` is true for the last piece, and the reading ends with it. A `speed` applies to the pieces made from then on; the one made ahead keeps its own.
+- A second `readAloud.next` for a reading while one waits fails with `conflict`. A reading another connection opened, or one that has ended, is `not_found`. A voice that fails ends the reading with `failed`.
+- A reading ends with its last piece, with `readAloud.stop`, when its connection closes, when the model is deleted, and after 10 minutes without a `readAloud.next`.
+- The model gives no timing of words, so a client marks no single word.
 
 ## Session port forward streams
 

@@ -39,6 +39,9 @@ import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
+import { ReadAloudProvider } from "./read-aloud/context";
+import { deviceSpeech } from "./read-aloud/device";
+import { createPlayer, webAudioOutput } from "./read-aloud/player";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
 import { Shell } from "./shell/Shell";
@@ -144,6 +147,14 @@ export function App({
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
   useRetainHistory(source, forge);
+  const readAloud = useMemo(() => {
+    const sourceFor = (machine: string) => workspace?.tools.get(machine)?.readAloud;
+    return {
+      sourceFor,
+      player: createPlayer({ sourceFor, output: webAudioOutput, speech: deviceSpeech }),
+    };
+  }, [workspace]);
+  useEffect(() => () => readAloud.player.stop(), [readAloud]);
   useEffect(() => keepConversations(source), [source]);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
@@ -162,50 +173,52 @@ export function App({
   }, [source, machines, forge]);
   return (
     <CSPProvider disableStyleElements>
-      <SourceProvider source={source}>
-        <MachinesProvider store={machines}>
-          <GitProvider source={active?.git ?? git}>
-            <TooltipProvider>
-              <SetupProvider desktop={desktop}>
-                <SourceProvider source={sessionSource}>
-                  <FilesProvider source={active?.files ?? files}>
-                    <TerminalProvider source={active?.terminals ?? terminals}>
-                      <Voice source={active?.dictation}>
-                        <Shell
-                          gitFor={(machine) =>
-                            workspace
-                              ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                              : git
-                          }
-                          forge={forge}
-                          directory={source}
-                          desktopWindow={desktop.window}
-                          pages={desktop.pages}
-                        />
-                      </Voice>
-                    </TerminalProvider>
-                  </FilesProvider>
-                </SourceProvider>
-                <CommandPalette />
-                <SourceProvider source={source.forMachine?.(target) ?? source}>
-                  <CleanupOverlay />
-                </SourceProvider>
-                <SourceProvider source={settingsSource}>
-                  <Voice source={settings?.dictation}>
-                    <SettingsWindow />
-                  </Voice>
-                </SourceProvider>
-                <AddProjectDialog />
-              </SetupProvider>
-              {notice}
-              {desktop.notifications && (
-                <Notifications desktop={desktop.notifications} machines={machines} />
-              )}
-              {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
-            </TooltipProvider>
-          </GitProvider>
-        </MachinesProvider>
-      </SourceProvider>
+      <ReadAloudProvider value={readAloud}>
+        <SourceProvider source={source}>
+          <MachinesProvider store={machines}>
+            <GitProvider source={active?.git ?? git}>
+              <TooltipProvider>
+                <SetupProvider desktop={desktop}>
+                  <SourceProvider source={sessionSource}>
+                    <FilesProvider source={active?.files ?? files}>
+                      <TerminalProvider source={active?.terminals ?? terminals}>
+                        <Voice source={active?.dictation}>
+                          <Shell
+                            gitFor={(machine) =>
+                              workspace
+                                ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                : git
+                            }
+                            forge={forge}
+                            directory={source}
+                            desktopWindow={desktop.window}
+                            pages={desktop.pages}
+                          />
+                        </Voice>
+                      </TerminalProvider>
+                    </FilesProvider>
+                  </SourceProvider>
+                  <CommandPalette />
+                  <SourceProvider source={source.forMachine?.(target) ?? source}>
+                    <CleanupOverlay />
+                  </SourceProvider>
+                  <SourceProvider source={settingsSource}>
+                    <Voice source={settings?.dictation}>
+                      <SettingsWindow />
+                    </Voice>
+                  </SourceProvider>
+                  <AddProjectDialog />
+                </SetupProvider>
+                {notice}
+                {desktop.notifications && (
+                  <Notifications desktop={desktop.notifications} machines={machines} />
+                )}
+                {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
+              </TooltipProvider>
+            </GitProvider>
+          </MachinesProvider>
+        </SourceProvider>
+      </ReadAloudProvider>
     </CSPProvider>
   );
 }

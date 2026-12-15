@@ -234,6 +234,12 @@
   -webkit-app-region: drag;
 }
 
+[data-reading] {
+  border-radius: 4px;
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
 [data-drag-region] :is(button, input, a, [role="separator"], [tabindex]) {
   -webkit-app-region: no-drag;
 }

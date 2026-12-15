@@ -32,6 +32,7 @@ describe("the dictation methods", () => {
         "browserActions",
         "project-icons",
         "favorites",
+        "read-aloud",
       ],
     });
   });

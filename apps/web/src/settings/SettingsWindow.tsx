@@ -18,6 +18,7 @@ import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { DictationPage } from "./DictationPage";
 import { WordListPage } from "./WordListPage";
+import { ReadAloudPage } from "./ReadAloudPage";
 import { AboutPage } from "./AboutPage";
 import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
@@ -56,6 +57,7 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "dictation", title: "Dictation", render: () => <DictationPage /> },
       { id: "word-list", title: "Word list", render: () => <WordListPage /> },
+      { id: "read-aloud", title: "Read aloud", render: () => <ReadAloudPage /> },
     ],
   },
   {
@@ -213,6 +215,7 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   shortcuts: "keyboard hotkeys keys",
   dictation: "microphone speech input shortcut mode engine transcription models",
   "word-list": "vocabulary terms",
+  "read-aloud": "speech voice speak listen text to speech tts kokoro speed code blocks sample",
   projects: "trust default project trust new projects folders",
   worktrees:
     "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",

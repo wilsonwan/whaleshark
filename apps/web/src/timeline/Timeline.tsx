@@ -1,4 +1,6 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
+import { ReadingSession } from "../read-aloud/context";
+import { ReadingFollower } from "../read-aloud/follow";
 import { composerOf } from "../composer/focus";
 import { sessionDraft } from "../composer/drafts";
 import { readerRows } from "./reader";
@@ -156,6 +158,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
+  const reading = useMemo(
+    () => ({ session: session.id, machine: session.machine }),
+    [session.id, session.machine],
+  );
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -436,54 +442,58 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             <KeepInPlaceContext.Provider value={keepInPlace}>
               <ScrollRootContext.Provider value={scrollRoot}>
                 <QuoteContext.Provider value={canQuote ? quote : null}>
-                  <SubagentStopContext.Provider value={stop}>
-                    {rows.map((row) => {
-                      if (row.kind === "changes")
-                        return <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />;
-                      if (row.kind === "files") {
-                        const first = row.calls[0]!;
-                        return (
-                          <div
-                            key={"files:" + first.id}
-                            data-seq={first.seq}
-                            className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
-                          >
-                            <FileActivity
-                              key={reader.mode}
-                              calls={row.calls}
-                              full={reader.mode === "Full"}
-                            />
-                          </div>
-                        );
-                      }
-                      const { item, tight, divider } = row;
-                      return (
-                        <Fragment key={"entry:" + item.id}>
-                          {divider && (
-                            <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-                              <span className="max-w-[80%] truncate">
-                                <Revealed text={divider} />
-                              </span>
+                  <ReadingSession.Provider value={reading}>
+                    <SubagentStopContext.Provider value={stop}>
+                      {rows.map((row) => {
+                        if (row.kind === "changes")
+                          return (
+                            <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />
+                          );
+                        if (row.kind === "files") {
+                          const first = row.calls[0]!;
+                          return (
+                            <div
+                              key={"files:" + first.id}
+                              data-seq={first.seq}
+                              className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
+                            >
+                              <FileActivity
+                                key={reader.mode}
+                                calls={row.calls}
+                                full={reader.mode === "Full"}
+                              />
                             </div>
-                          )}
-                          <TimelineEntry
-                            key={
-                              item.kind === "thinking"
-                                ? String(reader.reasoning)
-                                : item.kind === "tool"
-                                  ? reader.mode
-                                  : item.id
-                            }
-                            item={item}
-                            tight={tight}
-                            now={now}
-                            full={reader.mode === "Full"}
-                            reasoning={reader.reasoning}
-                          />
-                        </Fragment>
-                      );
-                    })}
-                  </SubagentStopContext.Provider>
+                          );
+                        }
+                        const { item, tight, divider } = row;
+                        return (
+                          <Fragment key={"entry:" + item.id}>
+                            {divider && (
+                              <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                                <span className="max-w-[80%] truncate">
+                                  <Revealed text={divider} />
+                                </span>
+                              </div>
+                            )}
+                            <TimelineEntry
+                              key={
+                                item.kind === "thinking"
+                                  ? String(reader.reasoning)
+                                  : item.kind === "tool"
+                                    ? reader.mode
+                                    : item.id
+                              }
+                              item={item}
+                              tight={tight}
+                              now={now}
+                              full={reader.mode === "Full"}
+                              reasoning={reader.reasoning}
+                            />
+                          </Fragment>
+                        );
+                      })}
+                    </SubagentStopContext.Provider>
+                  </ReadingSession.Provider>
                 </QuoteContext.Provider>
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
@@ -492,6 +502,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
+      <ReadingFollower scroller={scroller} session={session.id} />
       {followingShown ? null : (
         <button
           type="button"

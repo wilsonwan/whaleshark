@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
+import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { cx } from "../ui/classes";
 import {
   outcomeLabels,
@@ -116,6 +117,9 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
       )}
+      {item.kind === "agent" && !item.streaming && item.text && (
+        <ReadAloudButton item={item.id} text={item.text} />
+      )}
       {quote && item.text && (
         <button
           type="button"
@@ -139,7 +143,11 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
 
 function AgentMessageView({ item, now }: { item: AgentMessage; now: number }) {
   return (
-    <article aria-label={item.author} className="group flex min-w-0 flex-col gap-1">
+    <article
+      aria-label={item.author}
+      data-item={item.id}
+      className="group flex min-w-0 flex-col gap-1"
+    >
       <div data-body data-quote-body>
         <Markdown text={item.text} streaming={item.streaming} />
       </div>

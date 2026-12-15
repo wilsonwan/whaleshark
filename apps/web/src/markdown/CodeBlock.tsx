@@ -72,6 +72,7 @@ export const CodeBlock = memo(function CodeBlock({
         />
       </div>
       <pre
+        data-leaf
         data-highlighted={tokens ? "" : undefined}
         className="overflow-x-auto px-3 py-2 font-code text-code whitespace-pre"
       >

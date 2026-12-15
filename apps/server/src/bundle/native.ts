@@ -45,6 +45,22 @@ export function keptPackages(arch: BundleArch): readonly KeptPackage[] {
       reason: `The speech engine's shared libraries for Linux ${arch}.`,
     },
     {
+      name: "onnxruntime-node",
+      reason:
+        "The read-aloud voice's runtime. It loads its prebuilt Node add-on from its bin folder, by a path relative to itself. The other platforms' builds are left out.",
+      skip: [
+        "bin/napi-v6/darwin",
+        "bin/napi-v6/win32",
+        `bin/napi-v6/linux/${arch === "x64" ? "arm64" : "x64"}`,
+        "script",
+      ],
+    },
+    {
+      name: "onnxruntime-common",
+      dependent: "onnxruntime-node",
+      reason: "The interface of onnxruntime-node, which it loads as a package.",
+    },
+    {
       name: "node-pty",
       reason:
         "The terminal host's pseudo-terminals. It loads its prebuilt Node add-on from its prebuilds folder, by a path relative to itself. The other platforms' prebuilds are left out.",

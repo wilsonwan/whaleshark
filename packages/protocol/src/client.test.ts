@@ -68,7 +68,7 @@ describe("client connection", () => {
       {
         type: "hello",
         protocol: 1,
-        features: ["dictation", "schedule-checks", "project-icons", "favorites"],
+        features: ["dictation", "schedule-checks", "project-icons", "favorites", "read-aloud"],
         app: { name: "test-client", version: "1.2.3" },
       },
     ]);

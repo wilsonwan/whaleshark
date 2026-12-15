@@ -15,12 +15,14 @@ export const supportedFeatures: readonly string[] = [
   "schedule-checks",
   "project-icons",
   "favorites",
+  "read-aloud",
 ];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`. `favorites`: it keeps the
- * starred models, with the `favorites.*` methods and the directory entity of that kind.
+ * starred models, with the `favorites.*` methods and the directory entity of that kind. `read-aloud`: it reads text aloud with
+ * the `readAloud.*` methods.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -30,6 +32,7 @@ export const serverFeatures: readonly string[] = [
   "browserActions",
   "project-icons",
   "favorites",
+  "read-aloud",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

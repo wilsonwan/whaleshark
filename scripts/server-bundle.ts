@@ -145,14 +145,21 @@ const entryFile = "lib/main.js";
 const builtPrograms = {
   main: "src/main.ts",
   "engine-program": "src/dictation/engine-program.ts",
+  "voice-program": "src/read-aloud/voice-program.ts",
   "pi-extension": "src/pi-extension.ts",
   "host-main": "src/terminals/host-main.ts",
 };
-const fakeBackendStub = `export function createFakeBackend() {
+const fakeStubs: Readonly<Record<string, string>> = {
+  "dictation/fake-backend.ts": `export function createFakeBackend() {
   throw new Error("The fake speech backend is not part of the server bundle");
 }
-`;
-const stubId = "\0whaleshark-fake-backend-stub";
+`,
+  "read-aloud/fake-voice.ts": `export function fakeVoice() {
+  throw new Error("The fake voice is not part of the server bundle");
+}
+`,
+};
+const stubPrefix = "\0whaleshark-stub:";
 
 export function bundleVersion(packageVersion: string, buildId: string | undefined): string {
   if (buildId !== undefined && !buildIdPattern.test(buildId)) {
@@ -163,18 +170,20 @@ export function bundleVersion(packageVersion: string, buildId: string | undefine
   return version;
 }
 
-/** Replaces `dictation/fake-backend.ts`, which only tests use, with a module that throws. */
+/** Replaces the fake speech backend and the fake voice, which only tests use, with modules that throw. */
 export function withoutFakeBackend(serverSrc: string): Plugin {
-  const fake = join(serverSrc, "dictation", "fake-backend.ts");
+  const stubs = new Map(
+    Object.entries(fakeStubs).map(([path, code]) => [join(serverSrc, path), code] as const),
+  );
   return {
     name: "without-fake-backend",
     enforce: "pre",
     async resolveId(source, importer, options) {
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
-      return resolved?.id === fake ? stubId : undefined;
+      return resolved && stubs.has(resolved.id) ? stubPrefix + resolved.id : undefined;
     },
     load(id) {
-      return id === stubId ? fakeBackendStub : undefined;
+      return id.startsWith(stubPrefix) ? stubs.get(id.slice(stubPrefix.length)) : undefined;
     },
   };
 }
