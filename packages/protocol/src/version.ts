@@ -10,11 +10,15 @@ export const protocolMajor = 1;
  * The feature flags this version supports and announces in its hello. A feature is used on a
  * connection only when both sides announced it.
  */
-export const supportedFeatures: readonly string[] = ["dictation", "schedule-checks"];
+export const supportedFeatures: readonly string[] = [
+  "dictation",
+  "schedule-checks",
+  "project-icons",
+];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
- * `dictation.*` methods.
+ * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -22,6 +26,7 @@ export const serverFeatures: readonly string[] = [
   "schedule-checks",
   "clientRequests",
   "browserActions",
+  "project-icons",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

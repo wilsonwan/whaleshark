@@ -924,6 +924,18 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const projectsIcon = {
+  params: [
+    { project: apiId },
+    { project: webId, types: ["image/png", "image/webp", "image/jpeg"], version: "5f2b9c" },
+  ],
+  result: [
+    { icon: { version: "5f2b9c", type: "image/png", data: "iVBORw0KGgo=" } },
+    { icon: { version: "5f2b9c", type: "image/png" } },
+    { icon: null },
+  ],
+};
+
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
 const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
 const runningClone = {
@@ -4159,6 +4171,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -5211,6 +5224,7 @@ export const methodExamples: Record<
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
+  "projects.icon": projectsIcon,
   "agents.setupProviders": setupProviders,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,

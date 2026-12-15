@@ -110,6 +110,7 @@ describe("hello and ping", () => {
         "schedule-checks",
         "clientRequests",
         "browserActions",
+        "project-icons",
       ],
       app: { name: "whaleshark-server", version },
     };

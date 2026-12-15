@@ -240,6 +240,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "clones.subscribe": noProjects,
     "clones.cancel": noProjects,
     "projects.rename": noProjects,
+    "projects.icon": noProjects,
     "projects.setTrust": noProjects,
     "settings.update": noSettings,
     "mcp.add": noSettings,
