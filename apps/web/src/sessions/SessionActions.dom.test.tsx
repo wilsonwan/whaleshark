@@ -335,6 +335,16 @@ describe("rename", () => {
     expect(titles("Snoozed")).toContain("Moving");
     await waitFor(() => expect(document.activeElement).toBe(row("Moving")));
   });
+
+  test("a rename goes on when the session starts to need the user", async () => {
+    const { user, source } = start([session("a", { title: "Asking" })]);
+    const rename = vi.spyOn(source, "rename");
+    row("Asking").focus();
+    await user.keyboard("{F2}Typed");
+    act(() => source.put({ sessions: [needing("a", "question", T0, { title: "Asking" })] }));
+    await user.keyboard(" on{Enter}");
+    expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Typed on");
+  });
 });
 
 test("Tab goes from a row to its quick actions", async () => {

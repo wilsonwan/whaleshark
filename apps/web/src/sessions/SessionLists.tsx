@@ -68,6 +68,9 @@ interface RenameState {
   section: Section;
 }
 
+/** A session that needs the user stays in the list of sessions. */
+const listOf = (section: Section | null) => (section === "needs-you" ? "sessions" : section);
+
 const drawerLabels: Record<Drawer, string> = { snoozed: "Snoozed", archived: "Archived" };
 
 function pointAnchor(x: number, y: number): Anchor {
@@ -387,7 +390,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [menu, menuOpen]);
   const renameSection = rename && sectionNow(rename.id);
   useEffect(() => {
-    if (rename && renameSection !== rename.section) setRename(null);
+    if (rename && listOf(renameSection) !== listOf(rename.section)) setRename(null);
   }, [rename, renameSection]);
 
   const menuTarget = (session: Session, section: Section, anchor: Anchor): MenuState => {
@@ -442,7 +445,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const saveRename = (id: string, section: Section, text: string) => {
     const current = renameRef.current;
-    if (!current || current.id !== id || sectionNow(id) !== section) return;
+    if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section)) return;
     setRename(null);
     pendingFocus.current = id;
     const session = latest.current.sessions.get(id);
@@ -580,7 +583,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             snooze={(until) => perform(actionTarget(), until)}
             archive={() => archiveSession(actionTarget())}
           >
-            {rename?.id === session.id && rename.section === section ? (
+            {rename?.id === session.id && listOf(rename.section) === listOf(section) ? (
               <RenamingRow
                 {...common}
                 onSave={(text) => saveRename(session.id, section, text)}
