@@ -34,7 +34,7 @@ export function WorktreesPage() {
   const fetchRow = (
     <SettingsRow
       name="Fetch before creating a worktree"
-      description="Update the remote branch before starting a new session. Turn this off to use the last fetched commit. This switch is kept in this app, for every machine."
+      description="Kept in this app, for every machine. Update the remote branch before starting a new session. Turn this off to use the last fetched commit."
       control={(id) => (
         <Switch
           aria-labelledby={id}
