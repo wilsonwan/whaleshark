@@ -6,7 +6,14 @@ import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
-import { defaultChoice, descriptionLimit, levelItems, modelItems, toChoice } from "./choices";
+import {
+  defaultChoice,
+  defaultModel,
+  descriptionLimit,
+  levelItems,
+  modelItems,
+  toChoice,
+} from "./choices";
 
 const pickerWidth = "@container w-48 max-w-full min-w-0";
 
@@ -48,7 +55,7 @@ export function ModelPicker({
         aria-label="Model"
         aria-busy={busy || loading || undefined}
         items={modelItems(list, value)}
-        value={value ?? defaultChoice}
+        value={value ?? defaultModel(list)?.id ?? defaultChoice}
         onValueChange={(next) => onChoose(toChoice(next))}
         disabled={disabled || loading}
         icon={busyIcon(busy)}
@@ -83,8 +90,8 @@ export function ThinkingPicker({
         aria-label="Thinking"
         aria-busy={busy || undefined}
         items={levelItems(model, value)}
-        value={value ?? defaultChoice}
-        onValueChange={(next) => onChoose(toChoice(next))}
+        value={value ?? model.defaultLevel ?? defaultChoice}
+        onValueChange={(next) => onChoose(next === model.defaultLevel ? null : toChoice(next))}
         disabled={disabled}
         icon={busyIcon(busy)}
       />

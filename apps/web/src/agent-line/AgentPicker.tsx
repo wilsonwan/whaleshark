@@ -24,7 +24,7 @@ import { useModelList } from "../new-session/models";
 import { useSessionMode } from "../permissions/ModePicker";
 import { useSelectAction } from "../ui/useSelectAction";
 import { sessionDraft } from "../composer/drafts";
-import { descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
+import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
 import { registerAgentPicker } from "./picker";
 
 function options(list: AgentList, session: Session, known: Agent | null) {
@@ -211,7 +211,7 @@ export function AgentPicker({ session }: { session: Session }) {
         list={list}
         agent={known ?? undefined}
         models={models.list}
-        model={session.model}
+        model={chosenModel(session.agent, session.model)}
         level={session.thinkingLevel}
         mode={permission.mode}
         fast={!!session.fast}

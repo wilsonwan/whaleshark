@@ -64,7 +64,8 @@ export class AgentModels {
 
   /**
    * Fails with `model_unavailable` unless the model is in the agent's list and the level, when
-   * given, is one of the model's. A null model passes.
+   * given, is one of the model's. A null model passes. The agent's alias for its default is
+   * checked as the default model, and passes when the list marks none.
    */
   async checkChoice(
     adapter: AgentAdapter,
@@ -73,8 +74,11 @@ export class AgentModels {
     fast = false,
   ) {
     if (model === null) return;
-    const offered = (await this.list(adapter)).find((listed) => listed.id === model);
+    const models = await this.list(adapter);
+    const alias = model === adapter.defaultModelAlias;
+    const offered = models.find((listed) => (alias ? listed.default : listed.id === model));
     if (offered === undefined) {
+      if (alias) return;
       throw new MethodError(
         errorCode.modelUnavailable,
         `The agent ${quote(adapter.id, 64)} does not offer the model ${quote(model)}`,

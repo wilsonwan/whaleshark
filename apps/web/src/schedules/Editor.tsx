@@ -1,6 +1,6 @@
 import { weekdays, type Schedule } from "@whaleshark/protocol";
 import { useState } from "react";
-import { findModel, keptLevel } from "../agent-line/choices";
+import { chosenModel, defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
@@ -188,10 +188,13 @@ export function Editor({
   const agent = picked ?? startingAgent(agents, null);
   const entry = agents.find((a) => a.id === agent);
   const [mode, setMode] = useState(start?.mode);
-  const [model, setModel] = useState<string | null>(start?.model ?? null);
+  const [model, setModel] = useState<string | null>(
+    start?.model ? chosenModel(start.agent, start.model) : null,
+  );
   const [level, setLevel] = useState<string | null>(start?.thinkingLevel ?? null);
   const models = useModelList(source, agent ?? "", kind === "new" && !!entry?.capabilities.models);
-  const found = findModel(models.list, model);
+  const found = model === null ? defaultModel(models.list) : findModel(models.list, model);
+  const sentModel = model ?? (level === null ? null : (found?.id ?? null));
   const {
     bases,
     failure,
@@ -222,7 +225,10 @@ export function Editor({
       if (!entry || !canRun(entry)) return report("Choose an available agent.");
       if (!creator && mode && !entry.modes?.some((m) => m.mode === mode))
         return report("Choose an offered mode.");
-      if (model && (!entry.capabilities.models || !found || keptLevel(found, level) !== level))
+      if (
+        (sentModel || level) &&
+        (!entry.capabilities.models || !found || keptLevel(found, level) !== level)
+      )
         return report("Choose an available model and thinking level.");
       if (worktree && (!bases || !base || !offered(bases, base)))
         return report("Choose an available worktree base.");
@@ -233,7 +239,7 @@ export function Editor({
         project: raw(project),
         agent: entry.id,
         ...(!creator && mode && { mode }),
-        ...(model && { model }),
+        ...(sentModel && { model: sentModel }),
         ...(level && { thinkingLevel: level }),
         ...(worktree &&
           selectedBase && { worktree: { base: selectedBase, ...(hint && { hint }) } }),

@@ -18,7 +18,7 @@ import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
-/** The value of the row Claude Code runs when no model is chosen. */
+/** The value of the row that stands for the model Claude Code runs when none is chosen. */
 export const defaultModelValue = "default";
 
 export const thinkingLevelNames: Readonly<Record<string, string>> = {
@@ -34,17 +34,34 @@ export function withoutControlCharacters(text: string): string {
 }
 
 export function claudeCodeModels(list: readonly ModelInfo[]): ReportedModel[] {
-  return list.slice(0, maxModels).map(claudeCodeModel);
+  const pointer = list.find((info) => info.value === defaultModelValue);
+  const models = list.filter((info) => info !== pointer).slice(0, maxModels);
+  const preferred = pointer && pointedModel(pointer, models);
+  return models.map((info) => claudeCodeModel(info, info === preferred));
 }
 
-export function claudeCodeModel(info: ModelInfo): ReportedModel {
+const contextSuffix = /\[[^[\]]*\]$/;
+
+function pointedModel(pointer: ModelInfo, models: readonly ModelInfo[]): ModelInfo | undefined {
+  const target = pointer.resolvedModel;
+  if (!target) return;
+  const exact = models.find((info) => info.resolvedModel === target || info.value === target);
+  if (exact) return exact;
+  const plain = (id: string | undefined) => id?.replace(contextSuffix, "");
+  const alike = models.filter((info) =>
+    [info.resolvedModel, info.value].some((id) => plain(id) === plain(target)),
+  );
+  return alike.length === 1 ? alike[0] : undefined;
+}
+
+export function claudeCodeModel(info: ModelInfo, isDefault: boolean): ReportedModel {
   return {
     id: info.value,
     name: cutString(withoutControlCharacters(info.displayName), maxModelNameLength),
     description: info.description
       ? cutString(withoutControlCharacters(info.description), maxModelDescriptionLength)
       : null,
-    default: info.value === defaultModelValue,
+    default: isDefault,
     ...(info.supportsFastMode && { fast: true }),
     thinkingLevels: thinkingLevels(info.supportedEffortLevels ?? []),
     defaultThinkingLevel: null,

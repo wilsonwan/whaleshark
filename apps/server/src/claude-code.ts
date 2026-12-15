@@ -55,7 +55,7 @@ import {
   type InitDetails,
 } from "./claude-code-mapping.ts";
 import { claudeCodeCleanUp, claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
-import { listClaudeCodeModels } from "./claude-code-models.ts";
+import { defaultModelValue, listClaudeCodeModels } from "./claude-code-models.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
   claudeCodeModes,
@@ -242,6 +242,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       if (!program) throw new Error(notInstalledText);
       return claudeCodeTitle(program, request, clock);
     },
+    defaultModelAlias: defaultModelValue,
     async listModels({ env, signal }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);

@@ -3,7 +3,14 @@ import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Check, Search, Shield, Star, Zap } from "lucide-react";
 import { useState } from "react";
-import { findModel, levelItems, modelItems, toChoice } from "../agent-line/choices";
+import {
+  chosenModel,
+  defaultModel,
+  findModel,
+  levelItems,
+  modelItems,
+  toChoice,
+} from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
 import { modeName, type PermissionMode } from "../permissions/modes";
 import { useSource, type Agent } from "../sessions/data";
@@ -37,7 +44,8 @@ function readFavorites(key: string): Favorite[] {
             "name" in row &&
             typeof row.agent === "string" &&
             typeof row.model === "string" &&
-            typeof row.name === "string",
+            typeof row.name === "string" &&
+            chosenModel(row.agent, row.model) !== null,
         )
       : [];
   } catch {
@@ -103,12 +111,7 @@ export function ComposerPicker({
           agentName(a).localeCompare(agentName(b), undefined, { sensitivity: "base" }),
         )
       : [];
-  const entry = findModel(models, model);
-  const current =
-    entry ??
-    (model === null && models.status === "listed"
-      ? models.models.find((item) => item.isDefault)
-      : undefined);
+  const current = model === null ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
   const title =
@@ -274,7 +277,8 @@ export function ComposerPicker({
                   ) : (
                     filtered.map((item) => {
                       const owner = agents.find((candidate) => candidate.id === item.agent);
-                      const selected = agent?.id === item.agent && (model ?? "") === item.model;
+                      const selected =
+                        agent?.id === item.agent && (model ?? current?.id ?? "") === item.model;
                       const saved = favorites.some(
                         (f) => f.agent === item.agent && f.model === item.model,
                       );
@@ -330,9 +334,7 @@ export function ComposerPicker({
               {current && current.levels.length > 0 && (
                 <EffortSlider
                   key={current.id}
-                  items={levelItems(current, null).filter(
-                    (item) => item.value || !current.defaultLevel,
-                  )}
+                  items={levelItems(current, null)}
                   selected={selectedLevel}
                   disabled={disabled}
                   onChoose={(value) =>

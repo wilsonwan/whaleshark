@@ -5,7 +5,12 @@ import { mergedSource } from "../sessions/merged-source";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { commandById, runCommand } from "../commands/registry";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { Schedule } from "@whaleshark/protocol";
+import { SourceProvider } from "../sessions/data";
+import { TooltipProvider } from "../ui/Tooltip";
+import { Editor } from "./Editor";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
@@ -435,6 +440,8 @@ test("an agent schedule stays in its creator's project and the server chooses pe
   await user.click(dialog.getByLabelText("Project"));
   await screen.findByRole("option", { name: "p1" });
   expect(screen.queryByRole("option", { name: "p2" })).toBeNull();
+  const search = screen.getByRole("combobox", { name: "Search options" });
+  await waitFor(() => expect(document.activeElement).toBe(search));
   await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(write.mock.calls[0]?.[2]).toEqual({
@@ -522,6 +529,62 @@ test("a new schedule sends only the selected capabilities and never a fixed bran
     },
   });
   expect(write.mock.calls[0]?.[2]).not.toHaveProperty("target.worktree.branch");
+});
+test("a schedule saved with Claude Code's old default entry shows the default model, and keeps its level", async () => {
+  const levels = [
+    { id: "low", name: "Low" },
+    { id: "high", name: "High" },
+  ];
+  const source = createMockSource(
+    { projects: [project("p1")], sessions: [] },
+    {
+      agents: [agentWith("claudecode", { models: true })],
+      models: {
+        claudecode: [
+          { id: "opus", name: "Opus", description: null, isDefault: true, levels },
+          { id: "sonnet", name: "Sonnet", description: null, isDefault: false, levels },
+        ],
+      },
+    },
+  );
+  const original: Schedule = {
+    ...sample,
+    enabled: true,
+    check: undefined,
+    createdBy: { kind: "person" },
+    target: {
+      kind: "new",
+      project: "p1",
+      agent: "claudecode",
+      model: "default",
+      thinkingLevel: "high",
+    },
+  };
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <SourceProvider source={source}>
+      <TooltipProvider>
+        <Editor original={original} save={save} disabled={false} />
+      </TooltipProvider>
+    </SourceProvider>,
+  );
+  const combobox = (name: string) => screen.getByRole("combobox", { name });
+  await waitFor(() => expect(combobox("Model").textContent).toBe("Opus"));
+  expect(combobox("Thinking").textContent).toBe("High");
+  await waitFor(() => expect(button("Save").hasAttribute("disabled")).toBe(false));
+  await user.click(button("Save"));
+  expect(save.mock.lastCall![0].target).toEqual(original.target);
+  await user.click(combobox("Permission mode"));
+  await user.click(await screen.findByRole("option", { name: "Default" }));
+  await user.click(combobox("Thinking"));
+  await user.click(await screen.findByRole("option", { name: "Low" }));
+  await user.click(button("Save"));
+  expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "low" });
+  await user.click(combobox("Thinking"));
+  await user.click(await screen.findByRole("option", { name: "Default" }));
+  await user.click(button("Save"));
+  expect(save.mock.lastCall![0].target).not.toHaveProperty("model");
 });
 test("an agent without models has no model or thinking controls", async () => {
   const source = createMockSource(

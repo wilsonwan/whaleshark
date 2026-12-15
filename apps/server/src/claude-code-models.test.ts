@@ -33,6 +33,7 @@ describe("claudeCodeModel", () => {
         supportsEffort: true,
         supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
       }),
+      false,
     );
     expect(model).toEqual({
       id: "claude-x",
@@ -52,14 +53,10 @@ describe("claudeCodeModel", () => {
     expect(agentModelSchema.safeParse(model).success).toBe(true);
   });
 
-  test("the row whose value is default is the default, an empty description is null, and a model with no levels has none", () => {
-    expect(
-      claudeCodeModel(
-        row({ value: "default", displayName: "Default (recommended)", description: "" }),
-      ),
-    ).toEqual({
-      id: "default",
-      name: "Default (recommended)",
+  test("a default model says so, an empty description is null, and a model with no levels has none", () => {
+    expect(claudeCodeModel(row({ description: "" }), true)).toEqual({
+      id: "claude-x",
+      name: "Claude X",
       description: null,
       default: true,
       thinkingLevels: [],
@@ -76,7 +73,7 @@ describe("claudeCodeModel", () => {
       "",
       "low",
     ] as ModelInfo["supportedEffortLevels"];
-    expect(claudeCodeModel(row({ supportedEffortLevels: levels })).thinkingLevels).toEqual([
+    expect(claudeCodeModel(row({ supportedEffortLevels: levels }), false).thinkingLevels).toEqual([
       { id: "high", name: "High" },
       { id: "ultra", name: "ultra" },
       { id: "low", name: "Low" },
@@ -87,6 +84,7 @@ describe("claudeCodeModel", () => {
     const levels = Array.from({ length: maxThinkingLevels + 3 }, (_, index) => `l${index}`);
     const model = claudeCodeModel(
       row({ supportedEffortLevels: levels as ModelInfo["supportedEffortLevels"] }),
+      false,
     );
     expect(model.thinkingLevels).toHaveLength(maxThinkingLevels);
     expect(agentModelSchema.safeParse(model).success).toBe(true);
@@ -95,7 +93,7 @@ describe("claudeCodeModel", () => {
   test("a long name and description are cut to the protocol's lengths", () => {
     const name = "n".repeat(maxModelNameLength + 10);
     const description = "d".repeat(maxModelDescriptionLength + 10);
-    const model = claudeCodeModel(row({ displayName: name, description }));
+    const model = claudeCodeModel(row({ displayName: name, description }), false);
     expect(model).toMatchObject({
       name: cutString(name, maxModelNameLength),
       description: cutString(description, maxModelDescriptionLength),
@@ -105,12 +103,15 @@ describe("claudeCodeModel", () => {
 
   test("control characters in a name and a description become spaces", () => {
     expect(
-      claudeCodeModel(row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" })),
+      claudeCodeModel(
+        row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" }),
+        false,
+      ),
     ).toMatchObject({ name: "Claude [31m X ", description: "one two" });
   });
 
   test("a value that breaks the id rule is passed on as it is, for the server to drop", () => {
-    const model = claudeCodeModel(row({ value: "has space" }));
+    const model = claudeCodeModel(row({ value: "has space" }), false);
     expect(model.id).toBe("has space");
     expect(agentModelSchema.safeParse(model).success).toBe(false);
   });
@@ -120,6 +121,37 @@ describe("claudeCodeModel", () => {
     const models = claudeCodeModels(list);
     expect(models).toHaveLength(maxModels);
     expect(models.at(-1)?.id).toBe(`m${maxModels - 1}`);
+  });
+});
+
+describe("the default model of a listing", () => {
+  const pointer = (resolvedModel?: string) => row({ value: "default", resolvedModel });
+  const opus = row({ value: "opus", resolvedModel: "claude-opus-5-5" });
+  const wide = row({ value: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]" });
+  const sonnet = row({ value: "sonnet", resolvedModel: "claude-sonnet-5-5" });
+  const listed = (...list: ModelInfo[]) =>
+    claudeCodeModels(list).map((model) => `${String(model.id)}${model.default ? " *" : ""}`);
+
+  test("the default entry is left out, and the model it resolves to is the default", () => {
+    expect(listed(pointer("claude-opus-5-5"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
+    expect(listed(sonnet, opus, pointer("claude-sonnet-5-5"))).toEqual(["sonnet *", "opus"]);
+  });
+
+  test("it also matches a model listed by the resolved id alone", () => {
+    expect(listed(pointer("claude-x"), sonnet, row({}))).toEqual(["sonnet", "claude-x *"]);
+  });
+
+  test("the same context window wins, and a lone model matches without it", () => {
+    expect(listed(pointer("claude-opus-5-5[1m]"), opus, wide)).toEqual(["opus", "opus[1m] *"]);
+    expect(listed(pointer("claude-opus-5-5"), wide, opus)).toEqual(["opus[1m]", "opus *"]);
+    expect(listed(pointer("claude-opus-5-5[1m]"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
+  });
+
+  test("no model is the default when the entry names none, an unlisted one, or one of several", () => {
+    expect(listed(pointer(), opus, sonnet)).toEqual(["opus", "sonnet"]);
+    expect(listed(pointer("claude-opus-5"), opus, sonnet)).toEqual(["opus", "sonnet"]);
+    expect(listed(pointer("claude-opus-5-5[2m]"), opus, wide)).toEqual(["opus", "opus[1m]"]);
+    expect(listed(opus, sonnet)).toEqual(["opus", "sonnet"]);
   });
 });
 
@@ -204,7 +236,11 @@ describe("listClaudeCodeModels", () => {
 
   test("reads the stand-in's three models, then its process is gone, its folder removed, and no conversation recorded", async () => {
     const { listing, pids } = list(new AbortController().signal);
-    expect(await listing).toEqual(standInModels.map((info) => claudeCodeModel(info as ModelInfo)));
+    expect(await listing).toEqual(
+      standInModels
+        .slice(1)
+        .map((info) => claudeCodeModel(info as ModelInfo, info.value === "stand-in-large")),
+    );
     expect(pids).toHaveLength(1);
     expect(isRunning(pids[0] as number)).toBe(false);
     expect(readdirSync(root)).toEqual(["home"]);

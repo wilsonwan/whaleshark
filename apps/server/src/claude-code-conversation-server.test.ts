@@ -373,9 +373,9 @@ describe("models and effort", () => {
     expect(second).toEqual(first);
     expect(first.models).toEqual([
       {
-        id: "default",
-        name: "Default (recommended)",
-        description: "The stand-in's own choice",
+        id: "stand-in-large",
+        name: "Stand-in large",
+        description: "The stand-in's largest model",
         default: true,
         thinkingLevels: [
           { id: "low", name: "Low" },

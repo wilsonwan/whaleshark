@@ -225,19 +225,30 @@ export const plainCapabilities = ["interrupt_receipt_v1"];
 export const standInModels = [
   {
     value: "default",
+    resolvedModel: "stand-in-large-1[1m]",
     displayName: "Default (recommended)",
     description: "The stand-in's own choice",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
   },
   {
+    value: "stand-in-large",
+    resolvedModel: "stand-in-large-1",
+    displayName: "Stand-in large",
+    description: "The stand-in's largest model",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
     value: "stand-in-small",
+    resolvedModel: "stand-in-small-1",
     displayName: "Stand-in small",
     description: "",
     supportsEffort: false,
   },
   {
     value: "stand-in-refused",
+    resolvedModel: "stand-in-refused-1",
     displayName: "Stand-in refused",
     description: "A model the stand-in will not switch to",
     supportsEffort: true,

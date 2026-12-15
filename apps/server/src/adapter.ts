@@ -58,6 +58,8 @@ export interface AgentAdapter {
    * aborts the signal after 30 seconds.
    */
   listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
+  /** An id the agent accepts for its own default and `listModels` leaves out. */
+  readonly defaultModelAlias?: string;
   /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
   readLimits?(options: CheckOptions): Promise<Limits & { observed?: number }>;
   /**

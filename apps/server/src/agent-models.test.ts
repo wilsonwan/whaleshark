@@ -267,4 +267,22 @@ describe("checking a choice of model", () => {
       message: 'The model "small" does not offer the thinking level "high"',
     });
   });
+
+  test("the alias of the default is checked as the default model, and passes when none is marked", async () => {
+    const { models, adapter, listing } = setup();
+    const aliased = { ...adapter, defaultModelAlias: "default" };
+    listing.models = [
+      model("large", { default: true, thinkingLevels: [{ id: "high", name: "High" }] }),
+    ];
+    await models.checkChoice(aliased, "default", "high");
+    expect((await refusal(models.checkChoice(aliased, "default", "low"))).code).toBe(
+      "model_unavailable",
+    );
+    expect((await refusal(models.checkChoice(adapter, "default", null))).code).toBe(
+      "model_unavailable",
+    );
+    listing.models = [model("large")];
+    models.forget(adapter.id);
+    await models.checkChoice(aliased, "default", "high");
+  });
 });

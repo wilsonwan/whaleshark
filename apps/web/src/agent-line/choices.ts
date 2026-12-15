@@ -18,38 +18,46 @@ export function findModel(list: ModelList, id: string | null): Model | undefined
     : undefined;
 }
 
-function defaultLabel(list: ModelList): string {
-  const fallback = list.status === "listed" ? list.models.find((model) => model.isDefault) : null;
-  return fallback ? `Default (${named(fallback.name)})` : "Default";
+export function defaultModel(list: ModelList): Model | undefined {
+  return list.status === "listed" ? list.models.find((model) => model.isDefault) : undefined;
 }
 
-/** The current model is listed by its id when the listing does not hold it. */
+/**
+ * Claude Code's id for its own default was once listed as a model, so saved choices can hold it.
+ * Such a choice counts as no choice.
+ */
+export function chosenModel(agent: string, model: string | null): string | null {
+  return agent === "claudecode" && model === "default" ? null : model;
+}
+
+/**
+ * The models, after one row for the agent's default when none of them is marked as it. The current
+ * model is listed by its id when the listing does not hold it.
+ */
 export function modelItems(list: ModelList, current: string | null): SelectItem<string>[] {
-  const items: SelectItem<string>[] = [{ value: defaultChoice, label: defaultLabel(list) }];
-  if (list.status === "listed") {
-    for (const model of list.models) {
-      items.push({
-        value: model.id,
-        label: named(model.name),
-        detail: model.description ? cut(model.description, descriptionLimit) : undefined,
-      });
-    }
-  }
-  if (current !== null && !items.some((item) => item.value === current)) {
-    items.splice(1, 0, { value: current, label: named(current), disabled: true });
-  }
-  return items;
+  const models = list.status === "listed" ? list.models : [];
+  return [
+    ...(defaultModel(list) ? [] : [{ value: defaultChoice, label: "Agent's default" }]),
+    ...(current === null || models.some((model) => model.id === current)
+      ? []
+      : [{ value: current, label: named(current), disabled: true }]),
+    ...models.map((model) => ({
+      value: model.id,
+      label: named(model.name),
+      detail: model.description ? cut(model.description, descriptionLimit) : undefined,
+    })),
+  ];
 }
 
+/** The model's levels, after one row for its default when the default level is not known. */
 export function levelItems(model: Model, current: string | null): SelectItem<string>[] {
-  const items: SelectItem<string>[] = [
-    { value: defaultChoice, label: "Default" },
+  return [
+    ...(model.defaultLevel ? [] : [{ value: defaultChoice, label: "Default" }]),
+    ...(current === null || model.levels.some((level) => level.id === current)
+      ? []
+      : [{ value: current, label: named(current), disabled: true }]),
     ...model.levels.map((level) => ({ value: level.id, label: named(level.name) })),
   ];
-  if (current !== null && !model.levels.some((level) => level.id === current)) {
-    items.splice(1, 0, { value: current, label: named(current), disabled: true });
-  }
-  return items;
 }
 
 export function keptLevel(model: Model | undefined, level: string | null): string | null {

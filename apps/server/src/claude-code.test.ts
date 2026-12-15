@@ -1126,7 +1126,7 @@ describe("models and effort", () => {
       signal,
     });
     expect(listed.map((model) => [model.id, model.default])).toEqual([
-      ["default", true],
+      ["stand-in-large", true],
       ["stand-in-small", false],
       ["stand-in-refused", false],
     ]);
