@@ -50,7 +50,6 @@ function creditLabel(kind: Credit["kind"], count: number) {
   );
 }
 type Spend = (plan: Plan) => Promise<string>;
-const claudeUsage = "https://claude.ai/settings/usage";
 function ResetAction({
   plan,
   title,
@@ -61,7 +60,7 @@ function ResetAction({
   plan: Plan;
   title: string;
   children: React.ReactNode;
-  onSpend?: (plan: Plan) => Promise<void>;
+  onSpend: (plan: Plan) => Promise<void>;
   blocked?: boolean;
 }) {
   const [snapshot, show] = useState<Plan["reading"]>();
@@ -76,13 +75,11 @@ function ResetAction({
       }
       title={title}
       description={
-        onSpend
-          ? "Use one " +
-            agentName(plan.agent) +
-            " reset on " +
-            plan.reading.name +
-            "? This cannot be undone."
-          : "Check the available resets and confirm your choice in Claude. Opening the page uses no credit."
+        "Use one " +
+        agentName(plan.agent) +
+        " reset on " +
+        plan.reading.name +
+        "? This cannot be undone."
       }
       open={open}
       onOpenChange={(next) => show(next ? plan.reading : undefined)}
@@ -92,97 +89,22 @@ function ResetAction({
           <DialogClose>
             <Button ref={cancel}>Cancel</Button>
           </DialogClose>
-          {onSpend ? (
-            <Button
-              variant="primary"
-              disabled={!open}
-              onClick={() => {
-                if (!open) return;
-                show(undefined);
-                void onSpend(plan);
-              }}
-            >
-              Confirm reset
-            </Button>
-          ) : (
-            <a
-              className="usage-action"
-              href={claudeUsage}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => show(undefined)}
-            >
-              Continue to Claude ↗
-            </a>
-          )}
+          <Button
+            variant="primary"
+            disabled={!open}
+            onClick={() => {
+              if (!open) return;
+              show(undefined);
+              void onSpend(plan);
+            }}
+          >
+            Confirm reset
+          </Button>
         </>
       }
     >
       {children}
     </Dialog>
-  );
-}
-
-function ClaudeResets({ plan, now }: { plan: Plan; now: number }) {
-  const available = credits(plan, now);
-  const recorded = plan.limits.creditsRecordedAt;
-  const windows = plan.limits.windows.filter((w) => w.percentUsed !== null);
-  const session = windows.find((w) => w.lengthMs === 18000000);
-  const weekly = windows.find((w) => w.lengthMs === 604800000 && !w.scope);
-  const fable = windows.find((w) => w.lengthMs === 604800000 && w.scope === "Fable");
-  const options = plan.limits.credits
-    ? available.map((c) => c.kind)
-    : (["session", "weekly", "fable"] as const).filter(
-        (kind) => ({ session, weekly, fable })[kind],
-      );
-  if (!options.length || plan.limits.banked === 0) return null;
-  return (
-    <>
-      <h3>{plan.limits.credits ? "Reset credits" : "Limit resets"}</h3>
-      {recorded && <small>Recorded {exact(recorded)} · Estimated expiry times</small>}
-      {options.map((kind) => {
-        const label = names[kind];
-        const grant = available.find((c) => c.kind === kind);
-        const w = { session, weekly, fable, full: undefined }[kind];
-        const changes = w ? [{ window: w, restored: w.percentUsed! }] : [];
-        if (w && w === fable) {
-          if (session) changes.push({ window: session, restored: session.percentUsed! });
-          if (weekly && w.weeklyShare !== undefined)
-            changes.push({ window: weekly, restored: w.weeklyShare });
-        }
-        return (
-          <div key={kind} className="usage-entry">
-            <div>
-              <span>{grant ? creditLabel(kind, grant.count) : label + " reset"}</span>
-              {grant?.batches.map(
-                ([expiry, count]) =>
-                  usable(expiry) && (
-                    <small className="block" key={expiry}>
-                      {grant.batches.length > 1 ? count + " × " : ""}Expires in{" "}
-                      {recorded ? "≈ " : ""}
-                      {duration(expiry - now)} · {exact(expiry)}
-                    </small>
-                  ),
-              )}
-            </div>
-            <ResetAction plan={plan} title={label + " reset in Claude"}>
-              {changes.map(({ window, restored }) => {
-                const left = 100 - window.percentUsed!;
-                return (
-                  <div key={window.id}>
-                    {windowName(plan.agent, window)} · {Math.round(left * 10) / 10}% →{" "}
-                    {Math.round(Math.min(100, left + restored) * 10) / 10}% left
-                  </div>
-                );
-              })}
-              {w && w === fable && weekly && w.weeklyShare === undefined && (
-                <div>Weekly usage also drops by Fable’s share.</div>
-              )}
-            </ResetAction>
-          </div>
-        );
-      })}
-    </>
   );
 }
 
@@ -263,8 +185,7 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
             ))}
         </>
       )}
-      {agent === "claudecode" && <ClaudeResets plan={plan} now={now} />}
-      {agent !== "claudecode" && available.length > 0 && (
+      {available.length > 0 && (
         <>
           <h3>Reset credits</h3>
           {available.map(({ kind, count, batches }) => (
@@ -274,7 +195,8 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
                 ([expiry, n]) =>
                   usable(expiry) && (
                     <small key={expiry}>
-                      {batches.length > 1 ? n + " × " : ""}Expires {exact(expiry)}
+                      {batches.length > 1 ? n + " × " : ""}Expires in {duration(expiry - now)} ·{" "}
+                      {exact(expiry)}
                     </small>
                   ),
               )}
@@ -388,9 +310,6 @@ export function AccountPlans({
                     <small>Previous reading</small>
                   ) : balance > 0 ? (
                     <small className="ml-auto flex flex-wrap justify-end gap-x-3">
-                      {limits.creditsRecordedAt && (
-                        <span title={"Recorded " + exact(limits.creditsRecordedAt)}>Recorded</span>
-                      )}
                       {groups.map(({ kind, count }) => (
                         <span key={kind}>{creditLabel(kind, count)}</span>
                       ))}

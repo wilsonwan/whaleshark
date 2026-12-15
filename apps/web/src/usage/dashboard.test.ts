@@ -165,11 +165,10 @@ test("Codex Pro tiers remain distinct without renaming other subscriptions", () 
   expect(planName("copilot", "Pro")).toBe("Pro");
 });
 
-test("an explicit live zero supersedes a saved reset count across machines", () => {
-  const saved = read("desktop", "a", 20, "claudecode");
+test("an explicit live zero supersedes an older reset count across machines", () => {
+  const saved = read("desktop", "a", 15, "claudecode");
   Object.assign(saved.entry.limits!, {
     banked: null,
-    creditsRecordedAt: 10,
     credits: [{ kind: "weekly", count: 1, expiresAt: 30 }],
   });
   const live = read("remote", "a", 18, "claudecode");

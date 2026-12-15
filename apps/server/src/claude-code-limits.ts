@@ -33,11 +33,10 @@ export function claudeResets(rates: unknown, now: number): Pick<Limits, "banked"
     .object({
       cedar_ember: z.object({
         eligible: z.boolean().optional(),
-        next_grant_id: z.string().nullish(),
         grants: z.array(
           z.object({
-            id: z.string().optional(),
-            type: z.string().optional(),
+            clears: z.array(z.string()).nullish(),
+            type: z.string().nullish(),
             gives_back_weekly: z.boolean().optional(),
             usable_now: z.boolean(),
             paused: z.boolean().optional(),
@@ -54,13 +53,17 @@ export function claudeResets(rates: unknown, now: number): Pick<Limits, "banked"
     (g) =>
       g.resets_left > 0 && g.usable_now && !g.paused && (!g.ends_at || Date.parse(g.ends_at) > now),
   );
-  if (program.next_grant_id !== undefined && !active.some((g) => g.id === program.next_grant_id))
-    return { banked: 0 };
   const banked = active.reduce((sum, g) => sum + g.resets_left, 0);
   if (banked > 1000) return { banked: null };
   const credits: NonNullable<Limits["credits"]> = [];
   for (const grant of active) {
-    const kind = grant.gives_back_weekly ? "fable" : grant.type;
+    let kind = grant.gives_back_weekly ? "fable" : grant.type;
+    if (!kind && grant.clears?.length) {
+      const session = grant.clears.includes("five_hour");
+      const weekly = grant.clears.some((window) => /^seven_day(?:_|$)/u.test(window));
+      if (weekly) kind = session ? "full" : "weekly";
+      else if (session) kind = "session";
+    }
     if (kind !== "weekly" && kind !== "session" && kind !== "fable" && kind !== "full")
       return { banked };
     credits.push({

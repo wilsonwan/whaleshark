@@ -57,7 +57,7 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
-import { planForClient } from "./usage/reset-record.ts";
+import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
@@ -675,9 +675,7 @@ function serverHandlers(
     "usage.limits": async (params) => {
       const { agents } = await limits.list(params.refresh);
       return {
-        agents: agents.map((entry) =>
-          planForClient(entry, parts.dataDir, sessionClock.now(), params.includeScopedCredits),
-        ),
+        agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
       };
     },
     "usage.spendReset": (params) => limits.spend(params.agent, params.accountKey),

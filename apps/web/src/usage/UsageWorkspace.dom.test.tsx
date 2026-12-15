@@ -91,7 +91,7 @@ test("the same signed-in plan on two connected machines renders one card and one
   expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1);
 });
 
-test("Claude previews only reported windows and returns Fable's share without spending a reset", async () => {
+test("Claude usage windows alone do not imply available credits", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
   const spend = vi.spyOn(source, "spendReset");
   const weekly = {
@@ -125,23 +125,13 @@ test("Claude previews only reported windows and returns Fable's share without sp
   );
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
-  const buttons = await screen.findAllByRole("button", { name: "Reset" });
-  expect(buttons).toHaveLength(2);
-  expect(screen.queryByRole("link", { name: /Check resets/ })).toBeNull();
-  expect(screen.queryByText("5h reset")).toBeNull();
-  await user.click(buttons[0]!);
-  expect(screen.getByText("Weekly · All models · 28% → 100% left")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Continue to Claude/ }).getAttribute("href")).toBe(
-    "https://claude.ai/settings/usage",
-  );
-  await user.click(screen.getByRole("button", { name: "Cancel" }));
-  await user.click(buttons[1]!);
-  expect(screen.getByText("Weekly · Fable · 55% → 100% left")).toBeTruthy();
-  expect(screen.getByText("Weekly · All models · 28% → 51% left")).toBeTruthy();
+  expect(await screen.findByText("Weekly · Fable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+  expect(screen.queryByText("Reset credits")).toBeNull();
   expect(spend).not.toHaveBeenCalled();
 });
 
-test("Claude shows only unexpired credits and cancels a reset on Escape", async () => {
+test("Claude shows reported credit types and filters expired grants across refreshes", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
   const spend = vi.spyOn(source, "spendReset");
   const mock = vi.spyOn(source, "usageLimits");
@@ -159,8 +149,12 @@ test("Claude shows only unexpired credits and cancels a reset on Escape", async 
             account: { key: key.repeat(64) },
             banked: 3,
             credits: [
-              { kind: "weekly" as const, count: 2, expiresAt: Date.now() + 86400000 },
-              { kind: "fable" as const, count: 1, expiresAt: Date.now() - 60000 },
+              { kind: "weekly" as const, count: 1, expiresAt: Date.now() + 86400000 },
+              {
+                kind: "fable" as const,
+                count: 2,
+                expiresAt: Date.now() + (key === "a" ? 900000 : -60000),
+              },
             ],
             windows: [
               {
@@ -179,16 +173,15 @@ test("Claude shows only unexpired credits and cancels a reset on Escape", async 
   mock.mockResolvedValue(limits("a"));
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
-  expect(await screen.findAllByText("2 weekly resets")).toHaveLength(2);
+  expect(await screen.findAllByText("1 weekly reset")).toHaveLength(2);
   expect(mock).toHaveBeenCalledWith({ includeScopedCredits: true });
-  expect(screen.queryByText(/Fable reset/)).toBeNull();
-  expect(screen.getByText(/Expires in/)).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Reset" }));
-  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(screen.getAllByText("2 Fable resets")).toHaveLength(2);
+  expect(screen.getAllByText(/Expires in/)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   mock.mockResolvedValue(limits("b"));
-  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Refresh usage" }));
   await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByText(/Fable reset/)).toBeNull());
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(spend).not.toHaveBeenCalled();
 });

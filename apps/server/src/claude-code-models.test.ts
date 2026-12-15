@@ -277,7 +277,7 @@ test("Claude reset counts exclude paused and expired grants and preserve unknown
   ).toBe(3);
 });
 
-test("Claude exposes usable reset types and expiries only when the next grant is usable", () => {
+test("Claude exposes usable reset types and expiries independently of redemption order", () => {
   const grant = { id: "a", type: "weekly", usable_now: true, resets_left: 2 };
   const grants = [
     grant,
@@ -292,5 +292,16 @@ test("Claude exposes usable reset types and expiries only when the next grant is
       { kind: "fable", count: 2, expiresAt: Date.UTC(2027, 0, 1) },
     ],
   });
-  expect(read("c")).toEqual({ banked: 0 });
+  expect(read("c")).toEqual(read("a"));
+});
+
+test("Claude reports the scope of untyped reset grants from the windows they clear", () => {
+  const grants = [["five_hour"], ["seven_day_opus"], ["five_hour", "seven_day"]].map((clears) => ({
+    clears,
+    usable_now: true,
+    resets_left: 1,
+  }));
+  const reading = claudeResets({ cedar_ember: { grants } }, 0);
+  expect(reading.credits?.map((c) => c.kind)).toEqual(["session", "weekly", "full"]);
+  expect(claudeResets({ cedar_ember: { eligible: false, grants } }, 0)).toEqual({ banked: null });
 });

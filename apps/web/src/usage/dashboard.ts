@@ -86,8 +86,7 @@ export function accounts(readings: Reading[]) {
     if (!names.includes(name)) names.push(name);
     const at = entry.readAt ?? 0,
       current = entry.state === "ok";
-    const rank = (value: Limits) =>
-      value.creditsRecordedAt ? 1 : value.credits || value.banked !== null ? 2 : 0;
+    const rank = (value: Limits) => (value.credits || value.banked !== null ? 1 : 0);
     if (
       !prior ||
       (current !== prior.current
