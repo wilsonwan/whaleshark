@@ -1,4 +1,4 @@
-import { LoaderCircle } from "lucide-react";
+import { Clock } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -28,7 +28,7 @@ export function ActionButton({
         disabled={!availability.enabled}
         focusableWhenDisabled
         aria-busy={busy || undefined}
-        icon={busy ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : icon}
+        icon={busy ? <Clock aria-hidden data-pending className="text-muted" /> : icon}
         onClick={onClick}
       >
         {label}

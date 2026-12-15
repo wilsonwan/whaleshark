@@ -1,3 +1,4 @@
+import { Clock } from "lucide-react";
 import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { agentRunning } from "../sessions/current";
@@ -32,7 +33,7 @@ import type { GitSnapshot, GitStore } from "./store";
 function Header({ repository }: { repository: GitRepository }) {
   const branch = branchLine(repository);
   return (
-    <div className="flex flex-col gap-0.5 px-3 pt-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-1 px-3 pt-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
         <span className="min-w-0 truncate font-semibold">
@@ -182,7 +183,7 @@ function Loaded({
         )}
       </ScrollArea>
       {snapshot.form ? null : (
-        <div className="flex min-h-0 flex-1 flex-col border-t border-line">
+        <div className="flex min-h-0 flex-1 flex-col ">
           <ScrollArea
             aria-label="Files"
             className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}
@@ -220,13 +221,14 @@ function Body({
   return (
     <>
       {connected ? null : (
-        <p role="status" className="px-3 pt-2 font-medium">
+        <p role="status" className="sr-only">
           Not connected
         </p>
       )}
       {connected && status.kind === "loading" ? (
-        <p role="status" className="px-3 py-2 text-muted">
-          Loading the Git status
+        <p role="status" className="flex items-center gap-2 px-3 py-2 text-muted">
+          <Clock aria-hidden className="size-3.5" />
+          <span className="sr-only">Loading the Git status</span>
         </p>
       ) : null}
       {connected && status.kind === "failed" ? (

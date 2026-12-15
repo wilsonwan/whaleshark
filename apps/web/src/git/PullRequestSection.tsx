@@ -1,3 +1,4 @@
+import { linkColors } from "../ui/github";
 import { ok } from "../sessions/project-actions";
 import { Watch } from "./Watch";
 import { showView } from "../history/history";
@@ -26,7 +27,7 @@ const states = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed
 const checkIcons = {
   failed: <CircleX className="text-error" />,
   passed: <CircleCheck className="text-done" />,
-  pending: <Clock className="text-working" />,
+  pending: <Clock className="text-muted" />,
   none: <CircleDashed className="text-muted" />,
 };
 
@@ -129,7 +130,7 @@ export function PullRequestSection({
       ref={section}
       tabIndex={-1}
       aria-label="Pull request"
-      className="mx-3 mt-2 flex flex-col items-start gap-1.5 border-y border-line py-2 text-small wrap-anywhere"
+      className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-lg bg-surface px-2 py-2 text-small wrap-anywhere"
     >
       {link ? (
         <>
@@ -137,7 +138,9 @@ export function PullRequestSection({
             <strong>
               #{link.number} {plainText(link.title)}
             </strong>
-            <Badge>{states[link.state]}</Badge>
+            <Badge>
+              <span className={linkColors[link.state]}>{states[link.state]}</span>
+            </Badge>
           </div>
           <p className="text-muted">
             {plainText(link.head)} → {plainText(link.base)}

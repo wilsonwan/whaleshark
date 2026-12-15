@@ -364,13 +364,13 @@ export const DiffView = memo(function DiffView({
         <button
           type="button"
           onClick={showMore}
-          className="flex h-7 w-full items-center border-t border-line px-3 text-small text-accent hover:bg-hover"
+          className="flex h-7 w-full items-center  px-3 text-small text-accent hover:bg-hover"
         >
           Show {count(more)} more {lines(more)}
         </button>
       ) : null}
       {(expanded || more <= 0) && hidden > 0 ? (
-        <p className="border-t border-line px-3 py-1 text-small text-muted">
+        <p className=" px-3 py-1 text-small text-muted">
           {count(hidden)} {lines(hidden)} not shown
         </p>
       ) : null}

@@ -18,7 +18,6 @@ import { ActionButton } from "./ActionButton";
 import { focusTarget } from "./focus";
 import {
   fileLists,
-  isClean,
   listCount,
   listHasFiles,
   listLabel,
@@ -167,12 +166,18 @@ function Row({
   );
   const verb = staged ? "Unstage" : "Stage";
   return (
-    <li className="flex items-center gap-1 pr-1">
+    <li className="action-row flex items-center gap-0.5 rounded-md pr-1 hover:bg-hover">
       {row.tooltip === undefined ? button : <Tooltip content={row.tooltip}>{button}</Tooltip>}
       {path ? (
-        <IconButton label="Open file" icon={<FileText />} onClick={() => openFile(path)} />
+        <IconButton
+          className="row-action"
+          label="Open file"
+          icon={<FileText />}
+          onClick={() => openFile(path)}
+        />
       ) : null}
       <IconButton
+        className="row-action"
         label={`${verb} ${plainText(row.path)}`}
         icon={staged ? <Minus /> : <Plus />}
         tabIndex={-1}
@@ -306,7 +311,6 @@ export function FileLists({
 
   return (
     <div ref={root}>
-      {isClean(repository) ? <p className="px-3 py-2 text-muted">No changes</p> : null}
       {listNames.map((list) =>
         lists[list].length === 0 && !listHasFiles(repository, list) ? null : (
           <FileList

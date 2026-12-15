@@ -301,10 +301,10 @@ describe("the file lists", () => {
     ).toBeTruthy();
   });
 
-  test("a clean repository says there are no changes", async () => {
+  test("a clean repository omits empty lists", async () => {
     await openWith({ files: [] });
     await loaded();
-    expect(text("No changes")).toBeTruthy();
+    expect(within(tools()).queryByText("No changes")).toBeNull();
     expect(within(tools()).queryByRole("list")).toBeNull();
   });
 

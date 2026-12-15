@@ -320,7 +320,7 @@ describe("fetch, pull and push", () => {
     await user.click(button("Push"));
     await waitFor(() => expect(git.pending()).toHaveLength(1));
     expect(button("Push").getAttribute("aria-busy")).toBe("true");
-    expect(button("Push").querySelector("[data-spinner]")).toBeTruthy();
+    expect(button("Push").querySelector("[data-pending]")).toBeTruthy();
     expect(button("Fetch").getAttribute("aria-busy")).toBeNull();
     for (const name of ["Fetch", "Pull", "Push", "Stage all"]) {
       expect(disabled(name)).toBe(true);
