@@ -40,6 +40,13 @@ describe("command palette", () => {
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
   });
 
+  test.each(["automation", "schedule", "schedules"])("%s finds Automations", async (query) => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard(query);
+    await waitFor(() => expect(titles()[0]).toBe("Open automations"));
+  });
+
   test("lists every available command in registry order, with its shortcut", async () => {
     const { user } = renderApp();
     await openPalette(user);
@@ -50,7 +57,7 @@ describe("command palette", () => {
       "Open worktree settings",
       "Open about",
       "Add project",
-      "Open schedules",
+      "Open automations",
       "New session",
       "Open connections",
       "Toggle sidebar",

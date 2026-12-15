@@ -147,7 +147,8 @@ export const commands: readonly Command[] = [
   },
   {
     id: "schedules.open",
-    title: "Open schedules",
+    title: "Open automations",
+    words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
     run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
   },

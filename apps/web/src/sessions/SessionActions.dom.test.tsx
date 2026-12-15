@@ -375,13 +375,13 @@ describe("keyboard, with the quick actions hidden", () => {
 
   test("the rows are one tab stop, entered at the first row or the open session's row", async () => {
     const { user } = start(sessions());
-    screen.getByRole("button", { name: "Schedules" }).focus();
+    screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Asking"));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
     await user.click(row("Second"));
-    screen.getByRole("button", { name: "Schedules" }).focus();
+    screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Second"));
   });
@@ -396,7 +396,7 @@ describe("keyboard, with the quick actions hidden", () => {
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(row("Second"));
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Schedules" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Automations" }));
   });
 
   test("after the arrows, Tab leaves the lists, and coming back lands on the open session", async () => {

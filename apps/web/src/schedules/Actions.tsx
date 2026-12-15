@@ -12,10 +12,10 @@ export type Action =
   | { kind: "new" }
   | { kind: "edit" | "review" | "delete"; row: Row; name: string };
 const titles = {
-  new: "New schedule",
-  edit: "Edit schedule",
+  new: "New automation",
+  edit: "Edit automation",
   review: "Review script",
-  delete: "Delete schedule",
+  delete: "Delete automation",
 };
 
 export function Actions({
@@ -91,7 +91,7 @@ export function Actions({
       close();
     } catch (error) {
       if (error instanceof ScheduleError && error.code === "conflict") refresh();
-      report(error instanceof Error ? error.message : "Could not save the schedule.");
+      report(error instanceof Error ? error.message : "Could not save the automation.");
     }
   }
   return (
@@ -104,14 +104,14 @@ export function Actions({
         if (!open) close();
       }}
     >
-      {unavailable && <p role="status">Schedules are unavailable. Saving is disabled.</p>}
+      {unavailable && <p role="status">Automations are unavailable. Saving is disabled.</p>}
       {kind !== "new" && !current && !unavailable ? (
-        <p role="alert">This schedule was removed.</p>
+        <p role="alert">This automation was removed.</p>
       ) : (
         <>
           {!unavailable && changed && kind !== "review" && (
             <p role="alert">
-              This schedule changed in another window.{" "}
+              This automation changed in another window.{" "}
               {kind === "edit" && (
                 <>
                   Saving overwrites the fields you changed.{" "}
@@ -140,7 +140,7 @@ export function Actions({
             failed ? (
               <Button onClick={refresh}>Retry</Button>
             ) : (
-              <p role="status">Loading schedule…</p>
+              <p role="status">Loading automation…</p>
             )
           ) : (
             <>

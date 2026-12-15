@@ -12,7 +12,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Check for updates", undefined],
   ["Download and restart", undefined],
   ["Add project", undefined],
-  ["Open schedules", undefined],
+  ["Open automations", undefined],
   ["New session", "Ctrl+N"],
   ["Open connections", "Ctrl+Shift+M"],
   ["Toggle sidebar", "Ctrl+B"],

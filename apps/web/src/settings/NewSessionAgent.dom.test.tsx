@@ -162,7 +162,7 @@ test("a new schedule starts from what is set, and a pick replaces it", async () 
   const { user, source } = app(small);
   const write = vi.spyOn(source.schedules!, "write");
   act(() => showView({ kind: "schedules", machine: "local" }));
-  await user.click(await screen.findByRole("button", { name: "New schedule" }));
+  await user.click(await screen.findByRole("button", { name: "New automation" }));
   const combobox = (name: string) => screen.getByRole("combobox", { name });
   await waitFor(() => expect(combobox("Model").textContent).toBe("Small"));
   expect(combobox("Agent").textContent).toContain("Codex");
@@ -176,7 +176,7 @@ test("a new schedule starts from what is set, and a pick replaces it", async () 
   expect(write.mock.lastCall?.[2]).toMatchObject({
     target: { agent: "codex", model: "small", thinkingLevel: "high", fast: true },
   });
-  await user.click(await screen.findByRole("button", { name: "New schedule" }));
+  await user.click(await screen.findByRole("button", { name: "New automation" }));
   await waitFor(() => expect(combobox("Model").textContent).toBe("Small"));
   await user.click(combobox("Model"));
   await user.click(await screen.findByRole("option", { name: /Large/ }));

@@ -336,7 +336,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         onClick={() => runCommand(commandById("schedules.open"))}
       >
         <CalendarClock aria-hidden className="size-3.5 stroke-[1.75]" />
-        Schedules
+        Automations
       </Button>
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
@@ -487,7 +487,7 @@ export function Shell({
                     {view.kind === "forge"
                       ? "Forge"
                       : view.kind === "schedules"
-                        ? "Schedules"
+                        ? "Automations"
                         : view.kind === "usage"
                           ? "Usage"
                           : "New session"}

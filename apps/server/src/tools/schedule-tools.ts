@@ -97,7 +97,8 @@ function targetFor(
   target: Input["target"],
 ): Schedule["target"] {
   const { data } = server.session(caller);
-  if (data.parent) throw new ActionError(errorCode.notAllowed, "A subagent cannot make a schedule");
+  if (data.parent)
+    throw new ActionError(errorCode.notAllowed, "A subagent cannot make an automation");
   if (target === "self") return { kind: "self", session: caller };
   const { agent = data.agent, model, thinkingLevel } = target.new;
   const { worktree, base } = resolveWorktree(server, data.project, target.new);
@@ -155,7 +156,7 @@ function notice(
   sessions.addNotice(
     caller,
     clean(
-      `${action} the schedule "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(schedule.target, caller)}.`,
+      `${action} the automation "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(schedule.target, caller)}.`,
       maxNoticeLength,
     ),
   );
@@ -164,12 +165,12 @@ function notice(
 function own(server: Conversation, caller: string, id: string) {
   checkValues(server, caller, [id]);
   const row = server.schedules.visible(server.session(caller).data.project, id)[0];
-  if (!row) throw new ActionError(errorCode.notFound, "No such schedule");
+  if (!row) throw new ActionError(errorCode.notFound, "No such automation");
   const { createdBy } = row.schedule;
   if (createdBy.kind !== "agent" || createdBy.session !== caller)
     throw new ActionError(
       errorCode.notAllowed,
-      "You can change only schedules made by this session",
+      "You can change only automations made by this session",
     );
   return row.schedule;
 }
@@ -179,9 +180,9 @@ export const scheduleTools = [
     name: "schedule_create",
     area: "schedules",
     askFirst: true,
-    title: "Create a schedule",
+    title: "Create an automation",
     description:
-      "Schedule a prompt for this session or a new session in this project. Give at as an ISO date and time with seconds and its offset (Z or ±HH:MM). A check script needs separate user approval. Returns the schedule id and next due time.",
+      "Create an automation, which sends a prompt on a schedule to this session or a new session in this project. Give at as an ISO date and time with seconds and its offset (Z or ±HH:MM). A check script needs separate user approval. Returns the automation id and next due time.",
     input: createInput,
     async run(server, caller, input, signal, _log, _started, sessions) {
       const target = targetFor(server, caller, input.target);
@@ -202,7 +203,7 @@ export const scheduleTools = [
           target,
         });
         if (!parsed.success) {
-          const message = "Check the schedule text, time spacing, model and worktree choices";
+          const message = "Check the automation text, time spacing, model and worktree choices";
           for (const issue of parsed.error.issues) {
             const limit = definitionLimits.get(issue.path.join("."));
             if (limit) throw new ScheduleLimitError("invalid_input", message, limit);
@@ -242,7 +243,7 @@ export const scheduleTools = [
           ),
         }),
         ...(schedule.check && {
-          note: clean("Its check script runs only after the user approves it in Schedules.", 300),
+          note: clean("Its check script runs only after the user approves it in Automations.", 300),
         }),
       };
     },
@@ -250,9 +251,9 @@ export const scheduleTools = [
   tool({
     name: "schedule_list",
     area: "schedules",
-    title: "List project schedules",
+    title: "List project automations",
     description:
-      "List schedules in this project with their next due time, last run and whether this session made them. Pass next as offset for another page.",
+      "List automations in this project with their next due time, last run and whether this session made them. Pass next as offset for another page.",
     input: z.strictObject({ offset: z.int().min(0).max(100).optional() }),
     run(server, caller, { offset = 0 }) {
       const rows = server.schedules.visible(server.session(caller).data.project);
@@ -283,8 +284,8 @@ export const scheduleTools = [
     name: "schedule_delete",
     area: "schedules",
     askFirst: true,
-    title: "Delete a schedule",
-    description: "Delete a schedule made by this session. Returns whether it was deleted.",
+    title: "Delete an automation",
+    description: "Delete an automation made by this session. Returns whether it was deleted.",
     input: idInput,
     run(server, caller, { id }, _signal, _log, _started, sessions) {
       const schedule = own(server, caller, id);
@@ -297,9 +298,9 @@ export const scheduleTools = [
     name: "schedule_run_now",
     area: "schedules",
     askFirst: true,
-    title: "Run a schedule now",
+    title: "Run an automation now",
     description:
-      "Run this session’s schedule now, even if disabled, without moving its next due time. Allow 60 seconds between manual runs. Returns the run id and outcome so far.",
+      "Run this session’s automation now, even if disabled, without moving its next due time. Allow 60 seconds between manual runs. Returns the run id and outcome so far.",
     input: idInput,
     run(server, caller, { id }, _signal, _log, _started, sessions) {
       const schedule = own(server, caller, id);

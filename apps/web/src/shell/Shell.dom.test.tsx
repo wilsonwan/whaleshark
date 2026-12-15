@@ -57,10 +57,10 @@ describe("regions", () => {
   test("Schedules opens from the row below Forge", async () => {
     const { user } = renderApp();
     const sidebar = region("Sidebar")!;
-    const schedules = button("Schedules", sidebar);
+    const schedules = button("Automations", sidebar);
     expect(button("Forge", sidebar).nextElementSibling).toBe(schedules);
     await user.click(schedules);
-    expect(within(region("Main")!).getAllByText("Schedules").length).toBeGreaterThan(0);
+    expect(within(region("Main")!).getAllByText("Automations").length).toBeGreaterThan(0);
   });
 
   test("the sidebar Usage button opens the usage workspace", async () => {

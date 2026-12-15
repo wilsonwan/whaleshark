@@ -62,7 +62,7 @@ function ScheduleRow({
         <Revealed text={error.message} controls /> <Button onClick={retry}>Retry</Button>
       </p>
     ) : (
-      <Clock aria-label="Loading schedule" className="m-2 size-3.5 text-muted" />
+      <Clock aria-label="Loading automation" className="m-2 size-3.5 text-muted" />
     );
   const { name } = value;
   const edit = () => open({ kind: "edit", row, name });
@@ -228,7 +228,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
             ? "Cannot start another run yet. " + problem.message
             : problem instanceof Error
               ? problem.message
-              : "Could not change schedule.",
+              : "Could not change the automation.",
         );
     }
   }
@@ -241,11 +241,12 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
         <p>{updateAdvice}</p>
       ) : offline && status.syncFailed ? (
         <p role="alert">
-          Could not load schedules. <Button onClick={() => source.retryConnection()}>Retry</Button>
+          Could not load automations.{" "}
+          <Button onClick={() => source.retryConnection()}>Retry</Button>
         </p>
       ) : unavailable ? (
         <p role="status">
-          {offline && status.state.state === "connected" ? "Loading schedules…" : "Disconnected."}{" "}
+          {offline && status.state.state === "connected" ? "Loading automations…" : "Disconnected."}{" "}
           {notice}
         </p>
       ) : (
@@ -255,7 +256,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
               disabled={pending.has("") || rows.size >= 100}
               onClick={() => open({ kind: "new" })}
             >
-              New schedule
+              New automation
             </Button>
             {(notice || error) && (
               <p role="alert">
@@ -267,7 +268,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
             <section
               ref={list}
               tabIndex={-1}
-              aria-label="Schedules"
+              aria-label="Automations"
               className="min-w-0 flex-1 overflow-y-auto"
             >
               {[...rows.values()].map((row) => (

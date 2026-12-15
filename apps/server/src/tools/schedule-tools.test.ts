@@ -254,20 +254,20 @@ test("simultaneous schedule saves compete for the fifth place, then the twentiet
       h.logs
         .filter((line) => line.includes("schedule_create") && line.includes("limit_reached"))
         .at(-1),
-    ).toMatch(i === 3 ? /20 schedules/ : /5 schedules/);
+    ).toMatch(i === 3 ? /20 automations/ : /5 automations/);
     expect(results.filter((r) => "text" in r)).toHaveLength(1);
     expect(results).toContainEqual({
       error: expect.stringMatching(
         i === 3
-          ? /^limit_reached: .*20 schedules.*delete/i
-          : /^limit_reached: .*5 schedules.*delete/i,
+          ? /^limit_reached: .*20 automations.*delete/i
+          : /^limit_reached: .*5 automations.*delete/i,
       ),
     });
   }
   expect(await h.call("schedule_create", task, h.start())).toEqual({
-    error: expect.stringMatching(/^limit_reached: .*20 schedules/),
+    error: expect.stringMatching(/^limit_reached: .*20 automations/),
   });
-  expect(h.logs.at(-1)).toContain("20 schedules");
+  expect(h.logs.at(-1)).toContain("20 automations");
 });
 
 test("a subagent cannot save and a fourth launcher can only continue itself", async () => {
@@ -288,7 +288,9 @@ test("a check stays unapproved even in full access and is skipped until approved
     check: "exit 1",
   });
   const { id } = created;
-  expect(created.note).toBe("Its check script runs only after the user approves it in Schedules.");
+  expect(created.note).toBe(
+    "Its check script runs only after the user approves it in Automations.",
+  );
   const schedules = sessions.schedules!;
   expect(schedules.get(id).schedule.check).toMatchObject({ script: "exit 1", approved: false });
   expect(sessions.fetch({ session: caller }).items).toMatchObject([
@@ -739,7 +741,7 @@ test("schedule capacity refusals log the machine and reserved session limits", a
       target: { kind: "self", session: h.caller },
     });
   expect(await h.call("schedule_create", task)).toEqual(refusal("limit_reached"));
-  expect(h.logs.at(-1)).toMatch(/limit_reached.*100 schedules/);
+  expect(h.logs.at(-1)).toMatch(/limit_reached.*100 automations/);
 });
 
 const internalSchedule = {
