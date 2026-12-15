@@ -6,6 +6,10 @@
   --usage-copilot: light-dark(#7947bb, #b797fa);
   --usage-opencode: light-dark(#986300, #e8b74b);
   --usage-pi: light-dark(#ad3965, #ea84ac);
+  --usage-input: light-dark(#2f6fd6, #6fa5f7);
+  --usage-output: light-dark(#7a4fd0, #b093f5);
+  --usage-cache-read: light-dark(#1f8a5b, #5fcf9a);
+  --usage-cache-write: light-dark(#b9770a, #ecb44e);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -159,6 +163,7 @@
 .usage-graph svg {
   display: block;
   overflow: visible;
+  position: relative;
 }
 .usage-guide {
   position: absolute;
@@ -255,22 +260,6 @@
   }
 }
 
-.usage-ring[data-multiple] {
-  outline: 2px solid var(--bg-surface);
-  outline-offset: -2px;
-  border: 0;
-  position: relative;
-}
-.usage-ring .usage-outer {
-  position: absolute;
-  inset: -9%;
-  border-radius: 50%;
-  mask: radial-gradient(closest-side, transparent 86%, black 87%);
-}
-.usage-mix:has(.usage-outer) {
-  gap: 32px;
-  padding: 10px 8px;
-}
 @media (prefers-reduced-motion: reduce) {
   .usage-track > span {
     transition: none;
