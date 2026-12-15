@@ -220,9 +220,9 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
   expect(fableRow.classList).toContain("usage-credit");
   expect([...fableRow.children].map((child) => child.textContent)).toEqual([
     "2 Fable resets",
+    expect.stringMatching(/Expires in/),
+    expect.stringMatching(/Expires in/),
     "Reset",
-    expect.stringMatching(/Expires in/),
-    expect.stringMatching(/Expires in/),
   ]);
   await click("Reset with a Fable reset");
   expect(await screen.findByText(/Use one Claude Code Fable reset/)).toBeTruthy();

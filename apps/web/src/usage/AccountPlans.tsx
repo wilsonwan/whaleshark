@@ -207,6 +207,15 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
           {available.map(({ kind, count, batches, handle }) => (
             <div key={kind} className="usage-entry usage-credit">
               <span>{creditLabel(kind, count)}</span>
+              {batches.map(
+                ([expiry, n]) =>
+                  usable(expiry) && (
+                    <small key={expiry}>
+                      {batches.length > 1 ? n + " × " : ""}Expires in {duration(expiry - now)} ·{" "}
+                      {exact(expiry)}
+                    </small>
+                  ),
+              )}
               {plan.reading.entry.spendReset && handle && (
                 <ResetAction
                   plan={plan}
@@ -220,15 +229,6 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
                     {creditName(kind, true)} resets {count} → {count - 1}
                   </div>
                 </ResetAction>
-              )}
-              {batches.map(
-                ([expiry, n]) =>
-                  usable(expiry) && (
-                    <small key={expiry}>
-                      {batches.length > 1 ? n + " × " : ""}Expires in {duration(expiry - now)} ·{" "}
-                      {exact(expiry)}
-                    </small>
-                  ),
               )}
             </div>
           ))}
