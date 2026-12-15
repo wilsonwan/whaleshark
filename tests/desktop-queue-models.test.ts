@@ -153,15 +153,16 @@ describe("the queue, models and compaction through a real server", () => {
             { id: "medium", name: "Medium" },
             { id: "high", name: "High" },
           ],
+          defaultLevel: "medium",
         },
       ],
     });
     expect(await source.listModels("claudecode")).toMatchObject({
       ok: true,
-      value: standInModels.map((model) => ({
+      value: standInModels.slice(1).map((model) => ({
         id: model.value,
         name: model.displayName,
-        isDefault: model.value === "default",
+        isDefault: model.value === "stand-in-large",
       })),
     });
 

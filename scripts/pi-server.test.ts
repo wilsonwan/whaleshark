@@ -583,8 +583,8 @@ test("listing leaves no session, shares a cache, and restores the chosen model a
     models.map((m) => [m.id, m.default, m.thinkingLevels.length, m.defaultThinkingLevel]),
   ).toEqual([
     ["example/vision", true, 5, "medium"],
-    ["other/reason/v2", false, 5, null],
-    ["example/plain", false, 1, null],
+    ["other/reason/v2", false, 5, "medium"],
+    ["example/plain", false, 1, "off"],
   ]);
   expect((await list()).models).toEqual(models);
   expect(readdirSync(home)).toEqual(["pi-listings"]);

@@ -376,7 +376,7 @@ describe("the production server on a machine without Claude Code", () => {
           contextUsage: true,
           limits: true,
           limitStop: true,
-          spendReset: false,
+          spendReset: true,
           subagents: true,
           stopSubagent: true,
           relayedServers: true,
