@@ -294,3 +294,14 @@ test("cache savings price cache reads at the input rate less the cache rate, for
   history.stop();
   db.close();
 });
+
+test("the session count covers each session once, whatever the grouping, and follows the agent filter", async () => {
+  const { history } = setup();
+  history.record(session, { seq: 1, at: 11 }, event);
+  history.record(session, { seq: 2, at: 12 }, { ...event, model: "other" });
+  history.record({ id: "t", project: "q", agent: "other" }, { seq: 1, at: 12 }, event);
+  for (const by of ["project", "session", "model"] as const)
+    expect((await usageReport(history, { ...params, by })).sessions).toBe(2);
+  expect((await usageReport(history, { ...params, agent: "other" })).sessions).toBe(1);
+  expect((await usageReport(history, { ...params, since: 13 })).sessions).toBe(0);
+});

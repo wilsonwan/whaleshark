@@ -318,6 +318,11 @@ test("Cost shows the totals under the graph and the token mix in its own colours
   await user.click(await screen.findByRole("button", { name: "Usage" }));
   await user.click(await screen.findByRole("button", { name: "Cost" }));
   const totals = await screen.findByRole("article", { name: "Totals" });
+  expect(screen.getByText("1 session")).toBeTruthy();
+  expect(screen.queryByText(/unpriced tokens/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Tokens" }));
+  expect(await screen.findByText("1 session")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Cost" }));
   expect([...totals.children].map((item) => item.firstElementChild?.textContent)).toEqual([
     "Cache savings",
     "Output",

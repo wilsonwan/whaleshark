@@ -261,6 +261,9 @@ export function UsageCharts({
 }) {
   const shares = agentShares(reports);
   const total = combine(reports.map((r) => r.totals));
+  const sessions = reports.every((r) => r.sessions !== undefined)
+    ? reports.reduce((sum, r) => sum + (r.sessions ?? 0), 0)
+    : undefined;
   const lines = trends(reports, dates.length, showTokens).filter(
     ([, v]) => showTokens || v.some((n) => n > 0) || total.priced === "reported",
   );
@@ -281,8 +284,10 @@ export function UsageCharts({
                 : "Estimated API cost"}
         </small>
         <div className="text-[28px] font-semibold tracking-tight">{value(total, showTokens)}</div>
-        {!showTokens && BigInt(total.unpricedTokens) > 0n && (
-          <small>{compact.format(BigInt(total.unpricedTokens))} unpriced tokens</small>
+        {sessions !== undefined && (
+          <small>
+            {sessions.toLocaleString()} {sessions === 1 ? "session" : "sessions"}
+          </small>
         )}
         {lines.length > 0 && <Graph lines={lines} dates={dates} showTokens={showTokens} />}
         {reports.some((r) => !r.trend && r.totals.turns > 0) && (

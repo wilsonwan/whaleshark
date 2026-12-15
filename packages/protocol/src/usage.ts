@@ -45,6 +45,8 @@ const figures = z.object({
 
 export const usageReportResultSchema = z.object({
   totals: figures,
+  /** How many sessions the totals cover. Missing from older servers. */
+  sessions: safeCount().optional(),
   scanning: z.boolean().optional(),
   trend: z
     .array(z.object({ agent: agentIdSchema, values: z.array(z.tuple([amount, amount])).max(90) }))

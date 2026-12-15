@@ -157,6 +157,7 @@ export async function usageReport(
   const price = prices(overrides);
   let totals = new Figures();
   const groups = new Map<string, Group>();
+  const sessions = new Set<string>();
   const series = new Map<string, Figures[]>();
   const buckets = offset === 0 ? params.buckets : undefined;
   let bucket = 0;
@@ -176,6 +177,7 @@ export async function usageReport(
     const [, , session, seq, projectId, agentId, model, input, output, read, write, cost] = row;
     if ((agent && agent !== agentId) || (project && project !== projectId)) return;
     const modelKey = agentId + ":" + (model ?? "");
+    sessions.add(agentId + ":" + session);
     const key = by === "session" ? session : by === "project" ? projectId : modelKey;
     const groupId = by === "session" ? agentId + ":" + session : key;
     let group = groups.get(groupId);
@@ -228,6 +230,7 @@ export async function usageReport(
       id = 0n;
       totals = new Figures();
       groups.clear();
+      sessions.clear();
       series.clear();
       bucket = 0;
       turnsAtTime.clear();
@@ -309,6 +312,7 @@ export async function usageReport(
   const result = {
     ...(native?.scanning && { scanning: true }),
     totals: totals.result(),
+    sessions: sessions.size,
     ...(buckets && {
       trend: Array.from(series, ([agent, line]) => ({
         agent,

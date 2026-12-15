@@ -40,6 +40,7 @@ export function sampleReport(
     const overrides = prices();
     const totals = empty();
     const groups = new Map<string, Row>();
+    const sessions = new Set<string>();
     const trend = new Map<string, [number, number][]>();
     const estimates = new Map<Figures, Map<string, bigint>>();
     for (const turn of turns) {
@@ -51,6 +52,7 @@ export function sampleReport(
         (project !== undefined && project !== session.project)
       )
         continue;
+      sessions.add(session.id);
       const key = by === "model" ? model : by === "project" ? session.project : session.id;
       const identity =
         by === "model"
@@ -114,6 +116,7 @@ export function sampleReport(
     return ok({
       rows: rows.slice(offset, offset + 200),
       totals,
+      sessions: sessions.size,
       ...(buckets && { trend: Array.from(trend, ([agent, values]) => ({ agent, values })) }),
       next: null,
       pricesAsOf: "2026-10-01",
