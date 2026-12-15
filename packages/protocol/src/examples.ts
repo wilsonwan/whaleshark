@@ -3017,7 +3017,12 @@ const addHeardAs = {
 
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
-  params: [{}, { project: apiId, agent: "claudecode" }],
+  params: [
+    {},
+    { project: apiId, agent: "claudecode" },
+    { project: apiId, agent: "claudecode", engine: "local" },
+    { engine: "openai", terms: [{ term: "Whaleshark", heardAs: ["whale shark"] }] },
+  ],
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },

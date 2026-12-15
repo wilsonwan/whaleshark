@@ -4,6 +4,7 @@ import {
   type ForgeNavigation,
 } from "./forge/navigation";
 import type { Workspace } from "./machines/workspace";
+import { SpeechSourcesContext } from "./dictation/place";
 import { DictationProvider } from "./dictation/source";
 import { splitId } from "./sessions/whole-id";
 import { TerminalProvider } from "./terminals/context";
@@ -143,6 +144,10 @@ export function App({
   const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
+  const speechSources = useMemo(
+    () => (workspace ? (id: string) => workspace.tools.get(id)?.dictation : null),
+    [workspace],
+  );
   useRetainHistory(source, forge);
   useEffect(() => keepConversations(source), [source]);
   const part = desktop.server ? desktop.machines : undefined;
@@ -162,50 +167,52 @@ export function App({
   }, [source, machines, forge]);
   return (
     <CSPProvider disableStyleElements>
-      <SourceProvider source={source}>
-        <MachinesProvider store={machines}>
-          <GitProvider source={active?.git ?? git}>
-            <TooltipProvider>
-              <SetupProvider desktop={desktop}>
-                <SourceProvider source={sessionSource}>
-                  <FilesProvider source={active?.files ?? files}>
-                    <TerminalProvider source={active?.terminals ?? terminals}>
-                      <Voice source={active?.dictation}>
-                        <Shell
-                          gitFor={(machine) =>
-                            workspace
-                              ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                              : git
-                          }
-                          forge={forge}
-                          directory={source}
-                          desktopWindow={desktop.window}
-                          pages={desktop.pages}
-                        />
-                      </Voice>
-                    </TerminalProvider>
-                  </FilesProvider>
-                </SourceProvider>
-                <CommandPalette />
-                <SourceProvider source={source.forMachine?.(target) ?? source}>
-                  <CleanupOverlay />
-                </SourceProvider>
-                <SourceProvider source={settingsSource}>
-                  <Voice source={settings?.dictation}>
-                    <SettingsWindow />
-                  </Voice>
-                </SourceProvider>
-                <AddProjectDialog />
-              </SetupProvider>
-              {notice}
-              {desktop.notifications && (
-                <Notifications desktop={desktop.notifications} machines={machines} />
-              )}
-              {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
-            </TooltipProvider>
-          </GitProvider>
-        </MachinesProvider>
-      </SourceProvider>
+      <SpeechSourcesContext.Provider value={speechSources}>
+        <SourceProvider source={source}>
+          <MachinesProvider store={machines}>
+            <GitProvider source={active?.git ?? git}>
+              <TooltipProvider>
+                <SetupProvider desktop={desktop}>
+                  <SourceProvider source={sessionSource}>
+                    <FilesProvider source={active?.files ?? files}>
+                      <TerminalProvider source={active?.terminals ?? terminals}>
+                        <Voice source={active?.dictation}>
+                          <Shell
+                            gitFor={(machine) =>
+                              workspace
+                                ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                : git
+                            }
+                            forge={forge}
+                            directory={source}
+                            desktopWindow={desktop.window}
+                            pages={desktop.pages}
+                          />
+                        </Voice>
+                      </TerminalProvider>
+                    </FilesProvider>
+                  </SourceProvider>
+                  <CommandPalette />
+                  <SourceProvider source={source.forMachine?.(target) ?? source}>
+                    <CleanupOverlay />
+                  </SourceProvider>
+                  <SourceProvider source={settingsSource}>
+                    <Voice source={settings?.dictation}>
+                      <SettingsWindow />
+                    </Voice>
+                  </SourceProvider>
+                  <AddProjectDialog />
+                </SetupProvider>
+                {notice}
+                {desktop.notifications && (
+                  <Notifications desktop={desktop.notifications} machines={machines} />
+                )}
+                {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
+              </TooltipProvider>
+            </GitProvider>
+          </MachinesProvider>
+        </SourceProvider>
+      </SpeechSourcesContext.Provider>
     </CSPProvider>
   );
 }

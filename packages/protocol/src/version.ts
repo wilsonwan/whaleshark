@@ -14,11 +14,13 @@ export const supportedFeatures: readonly string[] = [
   "dictation",
   "schedule-checks",
   "project-icons",
+  "dictation-engines",
 ];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
+ * `dictation-engines`: `dictation.begin` takes `engine` and `terms`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -27,6 +29,7 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   "project-icons",
+  "dictation-engines",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

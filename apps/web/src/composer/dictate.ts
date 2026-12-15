@@ -7,7 +7,8 @@ import {
   unavailableLines,
 } from "../dictation/display";
 import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
-import type { DictationSource } from "../dictation/source";
+import { watchSpeechChoice, type SpeechTarget } from "../dictation/place";
+import type { DictationSource, WordList } from "../dictation/source";
 import type { SessionSource } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
 import { moveSpans, spanLimit, type Span } from "./spans";
@@ -19,6 +20,7 @@ interface Active {
   prepend: (text: string, spans: readonly Span[]) => Insertion | undefined;
   model: string;
   machine: string;
+  source: DictationSource;
   since: number;
   notice?: string;
   preview?: { committed: string; tentative: string };
@@ -28,7 +30,17 @@ interface Active {
 export type Bar =
   | Active
   | { kind: "downloading"; model: DictationModel; cancel: () => void; failure?: string }
-  | { kind: "error"; message: string; code?: SetupCode; cleanUp?: string }
+  | {
+      kind: "error";
+      message: string;
+      code?: SetupCode;
+      cleanUp?: string;
+      /** Connects the connection that dictation runs on. */
+      connect?: () => void;
+      /** Offers to choose another place for dictation. */
+      choose?: boolean;
+    }
+  | { kind: "missing"; message: string; download: () => void; choose: boolean }
   | { kind: "ready"; message: string };
 
 export function activeRecording(draft: Draft) {
@@ -42,20 +54,50 @@ function error(draft: Draft, message: string, code?: SetupCode) {
   draft.update({ dictation: { kind: "error", message: dictationMessage(message), code } });
 }
 
+function offerDownload(
+  draft: Draft,
+  source: DictationSource,
+  model: DictationModel,
+  machine: string,
+  choose: boolean,
+) {
+  draft.update({
+    dictation: {
+      kind: "missing",
+      message: `${model.name} is not downloaded on ${machine}.`,
+      download: () => download(draft, source, model),
+      choose,
+    },
+  });
+}
+
+/** The terms of a project's word list, or none when they cannot be read. */
+export function readTerms(list: WordList): Promise<{ term: string; heardAs: string[] }[]> {
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined;
+    let done = false;
+    const check = () => {
+      const reply = list.snapshot();
+      if (!reply || done) return;
+      done = true;
+      stop?.();
+      resolve(reply.ok ? reply.value.terms.map(({ term, heardAs }) => ({ term, heardAs })) : []);
+    };
+    stop = list.subscribe(check);
+    check();
+    if (done) stop();
+  });
+}
+
 function download(draft: Draft, source: DictationSource, model: DictationModel) {
   const { id } = model;
   let failure: string | undefined;
   let downloading = model.download.state === "downloading";
-  const unsubscribe = source.subscribe(() => {
+  const stopSource = source.subscribe(() => {
     const status = source.state();
     if (status.status === "unavailable") {
       unsubscribe();
       error(draft, unavailableLines[status.reason]);
-      return;
-    }
-    if (status.state.cloud && status.state.cloud.provider !== "local") {
-      unsubscribe();
-      draft.update({ dictation: undefined });
       return;
     }
     const current = status.state.models.find((m) => m.id === id);
@@ -75,6 +117,14 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
       draft.update({ dictation: undefined });
     }
   });
+  const stopChoice = watchSpeechChoice(() => {
+    unsubscribe();
+    if (draft.read().dictation?.kind === "downloading") draft.update({ dictation: undefined });
+  });
+  function unsubscribe() {
+    stopSource();
+    stopChoice();
+  }
   function cancel() {
     void source.cancelDownload(id).then((reply) => {
       const current = draft.read().dictation;
@@ -96,36 +146,44 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
   }
 }
 
+/**
+ * Dictates into the draft of the session `id`, whose own connection's dictation is `home`, where
+ * `target` says.
+ */
 export function dictate(
   draft: Draft,
-  source: DictationSource,
+  target: SpeechTarget,
+  home: DictationSource,
   sessions: SessionSource,
   id: string,
-  machine: string,
   field: HTMLTextAreaElement,
   newSession?: { project: string | null; agent: string | null },
 ) {
   const { text, dictation, taking } = draft.read();
   if (taking || dictation?.kind === "downloading" || activeRecording(draft)) return;
-  const status = source.state();
-  if (status.status === "unavailable") {
-    const { reason } = status;
-    error(
-      draft,
-      reason === "not-connected"
-        ? `Dictation needs a connection to ${machine}`
-        : reason === "no-dictation"
-          ? "This server has no dictation"
-          : unavailableLines[reason],
-    );
+  if (!target.ok) {
+    draft.update({
+      dictation: {
+        kind: "error",
+        message: target.message,
+        ...(target.connect && { connect: target.connect }),
+        choose: true,
+      },
+    });
     return;
   }
+  const { source, name: machine } = target;
+  const elsewhere = source !== home;
+  const status = source.state();
+  if (status.status === "unavailable") return error(draft, unavailableLines[status.reason]);
   const { models, model } = status.state;
   const chosen = models.find((m) => m.id === model);
-  const provider = status.state.cloud?.provider ?? "local";
+  const provider = target.engine ?? status.state.cloud?.provider ?? "local";
   if (provider === "local") {
     if (!chosen) return error(draft, unavailableLines.unreadable);
-    if (chosen.download.state !== "ready") return download(draft, source, chosen);
+    if (chosen.download.state === "downloading") return download(draft, source, chosen);
+    if (chosen.download.state !== "ready")
+      return offerDownload(draft, source, chosen, machine, true);
   }
   const local = chosen?.name ?? "Local model";
   const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
@@ -183,12 +241,22 @@ export function dictate(
     return insertion;
   }
 
+  const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
+  const engine = target.engine && { engine: target.engine };
   const recording = record(source, {
     machine,
-    params: {
-      ...(agent && { agent }),
-      ...(project && { project: sessions.forMachine ? splitId(project)!.id : project }),
-    },
+    params:
+      elsewhere && projectId && engine
+        ? readTerms(home.wordList(projectId)).then((terms) => ({
+            ...(agent && { agent }),
+            ...engine,
+            ...(terms.length && { terms }),
+          }))
+        : {
+            ...(agent && { agent }),
+            ...(projectId && !elsewhere && { project: projectId }),
+            ...engine,
+          },
     started: (id) => {
       const actual = cloudProviders.find((p) => id === `cloud.${p}`);
       update({
@@ -249,11 +317,10 @@ export function dictate(
       unsubscribe();
       const latest = source.state();
       if (latest.status === "unavailable") return error(draft, unavailableLines[latest.reason]);
-      if (provider !== "local" || (latest.state.cloud && latest.state.cloud.provider !== "local"))
-        return error(draft, message);
+      if (provider !== "local") return error(draft, message);
       const selected = latest.state.models.find((m) => m.id === latest.state.model);
       if (!selected) return error(draft, unavailableLines.unreadable);
-      download(draft, source, selected);
+      offerDownload(draft, source, selected, machine, true);
     },
     ended: (reason, message, code, cleanUp) => {
       finished();
@@ -282,7 +349,15 @@ export function dictate(
     },
   });
   draft.update({
-    dictation: { kind: "listening", recording, prepend, machine, model: label, since: Date.now() },
+    dictation: {
+      kind: "listening",
+      recording,
+      prepend,
+      machine,
+      source,
+      model: label,
+      since: Date.now(),
+    },
   });
 }
 

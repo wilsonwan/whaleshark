@@ -8,6 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { Call, ServerParts } from "../methods.ts";
+import type { Spelling } from "./correction.ts";
 import { inTransaction } from "../session-store.ts";
 import type { SessionClock } from "../timeline.ts";
 
@@ -99,9 +100,13 @@ export class WordLists {
   }
 
   merged(project?: string) {
+    if (project === undefined) return this.#terms(null);
+    return this.withPersonal(this.#terms(project));
+  }
+
+  /** A project's terms first, then the personal ones that they do not name or hear. */
+  withPersonal<T extends Spelling>(local: readonly T[]): (T | WordListTerm)[] {
     const personal = this.#terms(null);
-    if (project === undefined) return personal;
-    const local = this.#terms(project);
     const names = new Set(local.map((entry) => entry.term.toLowerCase()));
     const reserved = new Set([
       ...names,

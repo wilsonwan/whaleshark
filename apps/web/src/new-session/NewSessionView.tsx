@@ -1,3 +1,5 @@
+import { useSpeechTarget } from "../dictation/place";
+import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { Fish, Mic } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
@@ -311,7 +313,6 @@ export function NewSessionView() {
                   <NewDictation
                     field={field}
                     draft={inputs}
-                    machine={target.name}
                     project={project}
                     agent={agent}
                     disabled={!live || starting}
@@ -408,20 +409,19 @@ export function NewSessionView() {
 function NewDictation({
   field,
   draft,
-  machine,
   project,
   agent,
   disabled,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   draft: Draft;
-  machine: string;
   project: string | null;
   agent: string | null;
   disabled: boolean;
 }) {
   const voice = useDictationSource();
   const source = useSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
   const held = useRef<HeldShortcut | undefined>(undefined);
   const kind = draft.read().dictation?.kind;
   useLayoutEffect(() => {
@@ -431,13 +431,13 @@ function NewDictation({
       () => {
         if (!field.current || !ready(source.getConnection())) return;
         field.current.focus();
-        dictate(draft, voice, source, newSessionKey, machine, field.current, { project, agent });
+        dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });
       },
       () => draft.read().dictation?.kind === "listening",
       () => activeRecording(draft)?.recording.finish(),
       () => activeRecording(draft)?.recording.cancel(),
     );
-  }, [draft, voice, source, machine, disabled, field, project, agent]);
+  }, [draft, voice, speech, source, disabled, field, project, agent]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;

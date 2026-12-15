@@ -1612,7 +1612,7 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 
 | Method             | Params                                                                                          | Result                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `dictation.begin`  | Optional `project` and `agent` ids.                                                             | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
+| `dictation.begin`  | Optional `project` and `agent` ids, `engine` and `terms`; see below.                            | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
 | `dictation.audio`  | `dictation`. `seq`: the chunk's number, from 0, one more each time. `pcm`: the samples, base64. | An empty object, once the server holds the chunk.                                                                                 |
 | `dictation.finish` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
 | `dictation.cancel` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
@@ -1623,6 +1623,11 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 | `dictation.revised` | The same fields as `dictation.text`, with the full replacement text for that piece.                                                                                      |
 | `dictation.preview` | `dictation`. `piece`. `committed`: the stable part, 0 to 4,000 characters. `tentative`: the rest, 0 to 1,000 characters.                                                 |
 | `dictation.ended`   | `dictation`. `reason`: `finished`, `cancelled`, `limit`, `too_slow` or `failed`. `message`: for `limit`, `too_slow` and `failed`, 1 to 300 characters; otherwise `null`. |
+
+With the `dictation-engines` feature, a client chooses where each dictation's speech becomes text, whatever the server's own `provider` says, which stays what older clients use:
+
+- `engine`: `local` for the server's chosen model, or a cloud provider. With a cloud provider, consent and a key on this server are needed as above, and a failed request never falls back to the local model.
+- `terms`: up to 500 entries of `term` and `heardAs`, the word list of a project on another server, for when the speech runs on another server than the session's. They are used with this server's personal list, as a project's own list would be, and `project` then does not choose a list.
 
 A dictation is one recording that belongs to the connection that began it. The machine runs at most one: a `dictation.begin` while another runs, from any connection, is `dictation_busy`. The dictation's events go to that connection only, and a call that names a dictation that does not exist, has ended or belongs to another connection is `not_found`. When the connection ends, the dictation is cancelled, and there is no resume.
 

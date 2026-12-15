@@ -280,7 +280,14 @@ test("starting dictation reserves activity before microphone access and releases
   });
   renderApp({ desktop, source, dictation });
   const run = (id = "a") =>
-    dictate(new Draft(), dictation, source, id, "machine", document.createElement("textarea"));
+    dictate(
+      new Draft(),
+      { ok: true, source: dictation, machine: "local", name: "machine", chosen: false },
+      dictation,
+      source,
+      id,
+      document.createElement("textarea"),
+    );
   run("missing");
   expect(raw.busy).not.toHaveBeenCalled();
   expect(start).not.toHaveBeenCalled();

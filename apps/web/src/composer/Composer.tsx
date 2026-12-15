@@ -6,7 +6,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { dictationShortcut } from "../dictation/display";
 import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
+import { useSpeechTarget } from "../dictation/place";
 import { useDictationSource } from "../dictation/source";
+import { localMachine } from "../desktop/server";
 import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend } from "./dictate";
 import { DictationBar } from "./DictationBar";
@@ -51,9 +53,9 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const caretAtEnd = useRef(false);
   const id = session.id;
   const voice = useDictationSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const name = connection.source === "server" ? (connection.machine ?? fallback.name) : machine;
   const offline = !!source.forMachine && connection.source === "server" && !connection.live;
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
@@ -66,14 +68,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       () => {
         if (field.current) {
           field.current.focus();
-          dictate(draft, voice, source, id, name, field.current);
+          dictate(draft, speech(), voice, source, id, field.current);
         }
       },
       () => draft.read().dictation?.kind === "listening",
       () => activeRecording(draft)?.recording.finish(),
       () => activeRecording(draft)?.recording.cancel(),
     );
-  }, [draft, voice, source, id, name, archived, offline]);
+  }, [draft, voice, speech, source, id, archived, offline]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;

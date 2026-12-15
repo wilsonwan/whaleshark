@@ -18,7 +18,7 @@ export type SetupCode = typeof errorCode.cloudConsentNeeded | typeof errorCode.c
 
 interface Capture {
   machine: string;
-  params: Params<"dictation.begin">;
+  params: Params<"dictation.begin"> | Promise<Params<"dictation.begin">>;
   started: (model: string) => void;
   text: (piece: number, text: string, revised: boolean) => void;
   preview: (committed: string, tentative: string) => void;
@@ -215,11 +215,13 @@ export function record(source: DictationSource, capture: Capture): Recording {
       else end("error", stopped);
       return;
     }
+    const params = await capture.params;
+    if (abort.signal.aborted) return;
     let earlyEnd: DictationEvent | undefined;
     const reply = await source.begin((event) => {
       if (!remote && event.name === "dictation.ended") earlyEnd = event;
       else onEvent(event);
-    }, capture.params);
+    }, params);
     if (phase === "closed") {
       if (reply.ok && !earlyEnd) void source.cancel(reply.value.dictation);
       return;

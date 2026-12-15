@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
-import { useDictation } from "../dictation/source";
+import { useDictationOf, useDictationSource } from "../dictation/source";
 import { openSettings } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -40,10 +40,11 @@ function line(bar: Bar, loading: boolean) {
 }
 
 export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void }) {
-  const status = useDictation();
+  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
+  const own = useDictationSource();
+  const status = useDictationOf(active?.source ?? own);
   const engine = status.status === "available" && status.state.engine.state;
   const loading = engine === "starting" || engine === "loading";
-  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
   const preview = active?.preview;
   const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
   const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
@@ -65,8 +66,23 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
             >
               <Revealed text={message} />
             </span>
-            {bar.kind === "error" && bar.code && (
-              <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+            {bar.kind === "error" && bar.connect && (
+              <Button variant="primary" onClick={bar.connect}>
+                Connect
+              </Button>
+            )}
+            {bar.kind === "missing" && (
+              <Button variant="primary" onClick={bar.download}>
+                Download
+              </Button>
+            )}
+            {(bar.kind === "error" || bar.kind === "missing") && bar.choose ? (
+              <Button onClick={() => openSettings("dictation")}>Choose another</Button>
+            ) : (
+              bar.kind === "error" &&
+              bar.code && (
+                <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+              )
             )}
             {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
             {bar.kind === "listening" && (
