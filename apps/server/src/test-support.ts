@@ -11,7 +11,6 @@ import {
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -478,18 +477,19 @@ async function describeClosure(server: ServerProcess | undefined, error: unknown
     (error.failure.kind !== "ended" || error.failure.end.kind !== "closed")
   )
     throw error;
-  await nextTurn();
   const { child } = server;
-  let status = "still running";
-  if (
-    child.exitCode !== null ||
-    child.signalCode !== null ||
-    child.stderr?.readableEnded ||
-    server.stderr().includes("FATAL ERROR:")
-  ) {
-    const { code, signal } = await server.exited;
-    status = signal ? "signal " + signal : "exit code " + code;
-  }
+  let timer: NodeJS.Timeout | undefined;
+  const exit = await Promise.race([
+    server.exited,
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), shutdownGraceMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  const status = !exit
+    ? "still running"
+    : exit.signal
+      ? "signal " + exit.signal
+      : "exit code " + exit.code;
   if (!error.message.includes("\nServer process "))
     error.message +=
       "\nServer process " + child.pid + " (" + status + ")\n" + server.stderr().slice(-4096);
