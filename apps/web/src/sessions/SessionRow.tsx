@@ -102,14 +102,19 @@ const states = {
   error: [CircleAlert, "Error", "text-error"],
 } as const;
 
-function StateDisplay({ session }: { session: Session }) {
-  const [Icon, label, color] = states[session.state];
+function waitingText(session: Session) {
+  return `A subagent needs you. This session: ${stateText(session)}`;
+}
+
+function StateDisplay({ session, waiting }: { session: Session; waiting?: boolean | undefined }) {
+  const shown = waiting ? "needs-you" : session.state;
+  const [Icon, label, color] = states[shown];
   return (
     <span
-      title={stateText(session)}
+      title={waiting ? waitingText(session) : stateText(session)}
       className={cx("ml-auto flex shrink-0 items-center gap-1 text-meta font-medium", color)}
     >
-      <Icon aria-hidden data-icon={session.state} className="size-3.5" />
+      <Icon aria-hidden data-icon={shown} className="size-3.5" />
       {label}
     </span>
   );
@@ -163,14 +168,22 @@ function ProjectLine({
   );
 }
 
-function TitleLine({ session, children }: { session: Session; children: ReactNode }) {
+function TitleLine({
+  session,
+  waiting,
+  children,
+}: {
+  session: Session;
+  waiting?: boolean | undefined;
+  children: ReactNode;
+}) {
   return (
     <span className="flex w-full items-center gap-1.5">
       {session.unread && (
         <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
       )}
       {children}
-      <StateDisplay session={session} />
+      <StateDisplay session={session} waiting={waiting} />
     </span>
   );
 }
@@ -312,7 +325,7 @@ export function SessionRow({
       )}
     >
       <ProjectLine session={session} machine={machine} project={project} />
-      <TitleLine session={session}>
+      <TitleLine session={session} waiting={subagents?.waiting}>
         <span
           className={cx(
             "min-w-0 flex-1 truncate text-ui font-semibold",
@@ -331,11 +344,6 @@ export function SessionRow({
             </span>
           </Badge>
         )}
-        {subagents?.waiting && (
-          <Badge variant="approval" className="shrink-0">
-            Needs you
-          </Badge>
-        )}
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />
       {machine || session.pullRequest || tree || started || subagents ? (
@@ -345,7 +353,7 @@ export function SessionRow({
             tree,
             started,
             count,
-            subagents?.waiting && "A subagent needs you",
+            subagents?.waiting && waitingText(session),
             machine && machineDescription(machine),
           ]
             .filter(Boolean)
@@ -381,6 +389,7 @@ export function SessionRow({
 
 /** Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
+  subagents,
   machine,
   branch,
   session,
@@ -409,7 +418,7 @@ export function RenamingRow({
   return (
     <div data-row-id={session.id} className={cx(rowBase, rowLook(current))}>
       <ProjectLine session={session} machine={machine} project={project} />
-      <TitleLine session={session}>
+      <TitleLine session={session} waiting={subagents?.waiting}>
         <input
           ref={field}
           aria-label="Session title"

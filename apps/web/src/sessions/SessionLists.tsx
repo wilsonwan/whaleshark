@@ -39,6 +39,8 @@ import { RowMenuItems } from "./RowMenu";
 import { RenamingRow, SessionRow } from "./SessionRow";
 
 const minute = 60_000;
+const levelIndent = 14;
+const listInset = 8;
 
 export function useMinuteClock() {
   const [now, setNow] = useState(Date.now);
@@ -124,11 +126,11 @@ function DrawerPart({
           "data-ending-style:h-0 data-starting-style:h-0",
         )}
       >
-        <ScrollArea className="max-h-[50cqh]">
+        <ScrollArea className="-mx-2 max-h-[50cqh]">
           <ul
             ref={listRef}
             aria-label={label}
-            className="flex flex-col gap-0.5 py-0.5 [contain:inline-size]"
+            className="flex flex-col gap-0.5 px-2 py-0.5 [contain:inline-size]"
           >
             {children}
           </ul>
@@ -486,7 +488,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const rows = (list: keyof typeof lines) =>
     lines[list].map((line) => {
       const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
-      const style = { paddingInlineStart: depth * 10 };
+      const style = { paddingInlineStart: depth * levelIndent };
       if (!session)
         return (
           <li key={key} style={style} className="truncate text-small text-muted">
@@ -535,12 +537,20 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         section,
         now,
         current: session.id === openId,
+        subagents: expandable
+          ? {
+              open,
+              elsewhere,
+              count: running.length,
+              waiting: running.some((child) => child.state === "needs-you"),
+            }
+          : undefined,
       };
       return (
         <li
           key={key}
           style={style}
-          className="flex min-w-0 items-center"
+          className="relative flex min-w-0 items-center"
           data-row-item=""
           onFocus={(event) => {
             focused.current = {
@@ -566,14 +576,16 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           }}
         >
           {expandable && (
-            <Button
+            <button
+              type="button"
               aria-label={`${open ? "Hide" : "Show"} subagents of ${label}`}
               aria-expanded={open}
               onClick={() => toggle(!open)}
-              className="shrink-0 px-0.5!"
+              style={{ insetInlineStart: depth * levelIndent - listInset }}
+              className="absolute inset-y-0 z-1 grid w-4.5 place-items-center rounded-md text-muted transition-colors outline-offset-[-2px] hover:bg-hover hover:text-primary"
             >
               <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
-            </Button>
+            </button>
           )}
           <SessionActions
             enabled={actions}
@@ -592,16 +604,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             ) : (
               <SessionRow
                 {...common}
-                subagents={
-                  expandable
-                    ? {
-                        open,
-                        elsewhere,
-                        count: running.length,
-                        waiting: running.some((child) => child.state === "needs-you"),
-                      }
-                    : undefined
-                }
                 tabbable={session.id === tabbable}
                 onOpen={() => openSession(source, session)}
                 onContextMenu={({ x, y }) => openMenu(session, section, pointAnchor(x, y))}

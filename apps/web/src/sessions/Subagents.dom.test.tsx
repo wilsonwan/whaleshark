@@ -36,7 +36,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(document.activeElement).toBe(row("b"));
   await user.keyboard("{ArrowRight}{ArrowDown}");
   expect(document.activeElement).toBe(row("c"));
-  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("20px");
+  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("28px");
   fireEvent.click(button("Hide subagents of Session a"));
   expect(document.activeElement).toBe(button("Show subagents of Session a"));
   await user.keyboard(" ");
@@ -52,6 +52,48 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByText("Started by")).toBeNull();
 });
 
+test.each(["working", "done", "error"] as const)(
+  "a %s parent shows one state while a subagent needs the person, and stays folded",
+  async (state) => {
+    const text = { working: "Working", done: "Done", error: "Error" }[state];
+    const { source } = startApp({
+      sessions: [
+        session("a", { state }),
+        session("b", { parent: "a", state: "working" }),
+        needing("d", "approval", T0, { parent: "b" }),
+      ],
+    });
+    const icons = () =>
+      [...row("a").querySelectorAll<SVGElement>("[data-icon]")].map((icon) => icon.dataset.icon);
+    const oneState = () => {
+      const shown = within(row("a")).getByText("Needs you");
+      expect(shown.title).toBe(`A subagent needs you. This session: ${text}`);
+      expect(icons()).toEqual(["needs-you"]);
+      const description = document.getElementById(row("a").getAttribute("aria-describedby")!);
+      expect(description!.textContent).toContain(shown.title);
+      expect(row("a").getAttribute("aria-label")).toContain(text);
+    };
+    oneState();
+    expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
+    fireEvent.click(button("Show subagents of Session a"));
+    oneState();
+    expect(within(row("b")).getByText("Needs you")).toBeTruthy();
+    act(() => source.put({ sessions: [session("d", { parent: "b", state: "working" })] }));
+    expect(icons()).toEqual([state]);
+  },
+);
+
+test("a parent's text starts where an ordinary row's does, with the arrow beside it", () => {
+  startApp({ sessions: [session("a"), child, grand, session("plain")] });
+  fireEvent.click(button("Show subagents of Session a"));
+  const start = (id: string) => row(id).closest("li")!.style.paddingInlineStart;
+  expect(start("a")).toBe(start("plain"));
+  expect(start("b")).toBe("14px");
+  expect(button("Hide subagents of Session a").style.insetInlineStart).toBe("-8px");
+  expect(button("Show subagents of Session b").style.insetInlineStart).toBe("6px");
+});
+
 test("missing and cyclic parents leave each row reachable under muted context", async () => {
   const { source } = startApp({
     sessions: [
@@ -62,7 +104,7 @@ test("missing and cyclic parents leave each row reachable under muted context", 
   });
   expect(screen.getAllByText("Another session")).toHaveLength(2);
   for (const id of ["a", "b", "c"])
-    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("10px");
+    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("14px");
   act(() =>
     source.put({ sessions: [session("unknown", { archivedAt: T0, title: "Done\u200b" })] }),
   );
