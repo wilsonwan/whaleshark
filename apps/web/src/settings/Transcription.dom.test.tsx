@@ -124,7 +124,7 @@ test("the provider shown first is the one with a key", async () => {
   await source.setKey({ provider: "xai", key: "dummy" });
   await open(source);
   expect(viewed().textContent).toBe("xAI");
-  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.getByText("Saved on this server")).toBeTruthy();
 });
 
 test("the cloud group is absent on an older machine", async () => {
@@ -192,11 +192,11 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   fireEvent.change(next, { target: { value: "x" } });
   await user.click(button("Save"));
   expect(next.value).toBe("");
-  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.getByText(/^Saved on /)).toBeTruthy();
   await view(user, "Groq");
   expect(screen.getByText("No key")).toBeTruthy();
   await view(user, "OpenAI");
-  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.getByText(/^Saved on /)).toBeTruthy();
   await user.click(button("Remove key"));
   await dialog("Remove the OpenAI key from this server?");
   await user.keyboard("{Escape}");
@@ -409,7 +409,7 @@ test("the user can tab from the model to the key buttons and withdrawal and see 
   await user.tab();
   await user.keyboard("{Enter}");
   expect(screen.getByText("Could not remove the key.")).toBeTruthy();
-  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.getByText(/^Saved on /)).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(button("Remove key")));
   await user.tab();
   expect(document.activeElement).toBe(button("Withdraw"));
@@ -630,7 +630,7 @@ test("an accepted key is gone before the request and stays out of the page and s
   accepted.cloud!.providers.find((entry) => entry.id === "openai")!.keySet = true;
   act(() => changed(accepted));
   await reply("dictation.setKey");
-  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.getByText(/^Saved on /)).toBeTruthy();
   expect(field.value).toBe("");
   await user.click(button("Set key…"));
   expect(input("API key").value).toBe("");

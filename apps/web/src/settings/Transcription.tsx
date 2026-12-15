@@ -115,10 +115,12 @@ function useField(saved: string | null, field: CloudProvider | "address") {
 function ProviderFields({
   entry,
   cloud,
+  machine,
   show,
 }: {
   entry: Entry;
   cloud: CloudSettings;
+  machine: string;
   show: (prompt: Prompt, opener: HTMLElement) => void;
 }) {
   const source = useDictationSource();
@@ -182,7 +184,7 @@ function ProviderFields({
       />
       <SettingsRow
         name="Key"
-        description={entry.keySet ? "Key set" : "No key"}
+        description={entry.keySet ? `Saved on ${machine}` : "No key"}
         failure={error("key") ?? error("remove")}
         control={() => (
           <div className="flex gap-2">
@@ -451,7 +453,9 @@ export function Transcription({
           />
         )}
       />
-      {entry && <ProviderFields key={entry.id} entry={entry} cloud={cloud} show={show} />}
+      {entry && (
+        <ProviderFields key={entry.id} entry={entry} cloud={cloud} machine={machine} show={show} />
+      )}
       <SettingsRow
         name="Voice detection"
         control={() => <VoiceDetection download={cloud.voiceDetection} />}

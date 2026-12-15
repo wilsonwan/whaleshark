@@ -14,22 +14,22 @@ export function chipLength(chip: Chip): number | undefined {
 }
 
 export function Levels({ levels }: { levels: readonly number[] }) {
-  const width = levels.length * 3;
+  const top = Math.max(0.05, ...levels);
   return (
     <svg
       aria-hidden
       data-levels
-      viewBox={`0 0 ${width} 12`}
-      className="h-3.5 shrink-0 text-muted"
-      style={{ width: `${width / 2 + 4}px` }}
+      viewBox={`0 0 ${levels.length * 3} 16`}
+      className="h-4 shrink-0 text-muted"
+      style={{ width: `${levels.length * 3}px` }}
     >
       {levels.map((level, index) => {
-        const height = Math.max(1.5, level * 12);
+        const height = Math.max(2, (level / top) * 16);
         return (
           <rect
             key={index}
             x={index * 3}
-            y={(12 - height) / 2}
+            y={(16 - height) / 2}
             width={2}
             height={height}
             rx={1}
