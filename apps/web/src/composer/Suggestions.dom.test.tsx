@@ -109,7 +109,7 @@ test("New session uses the chosen project for files and has no commands", async 
   const { source, user } = start();
   const ask = vi.spyOn(source, "listCommands");
   const find = vi.spyOn(source, "findFiles").mockResolvedValue(files("My Notes/plan.md"));
-  await screen.findByRole("button", { name: "Attach files or images" });
+  await screen.findByRole("button", { name: "Add" });
   type("/");
   expect(ask).not.toHaveBeenCalled();
   type("@pl");
