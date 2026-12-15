@@ -44,7 +44,7 @@ test("Usage hides the account until requested, requires reset confirmation and s
   await click("Hide account");
   expect(screen.getByText("me@example.org").className).toContain("blur-xs");
   await waitFor(() => expect(screen.queryByText("me@example.org")).toBeNull());
-  expect(screen.getByText("user@example.com").className).toContain("blur-xs");
+  expect(screen.getByText("xx@xxxxxxx.xxx").className).toContain("blur-xs");
   await click("Reveal account");
   expect(screen.getByText("me@example.org").className).not.toContain("blur-xs");
   await click("Tokens");

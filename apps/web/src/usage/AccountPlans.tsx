@@ -1,7 +1,7 @@
 import { Eye, EyeOff, ChevronRight } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
 import { agentColor, agentName, planName, windowName, type Plan } from "./dashboard";
@@ -124,11 +124,28 @@ function ResetAction({
 
 const blurMs = 200;
 
+function maskAddress(address: string) {
+  return address.replace(/[^@.]/g, "x");
+}
+
+function textWidth(text: string, font: string) {
+  if (typeof OffscreenCanvas === "undefined") return undefined;
+  const context = new OffscreenCanvas(0, 0).getContext("2d");
+  if (!context) return undefined;
+  context.font = font;
+  return Math.ceil(context.measureText(text).width);
+}
+
 function AccountLabel({ account }: { account: string }) {
   const [visible, setVisible] = useState(false);
   const [masked, setMasked] = useState(true);
+  const [width, setWidth] = useState<number>();
+  const label = useRef<HTMLSpanElement>(null);
   const maskTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(maskTimer.current), []);
+  useLayoutEffect(() => {
+    if (label.current) setWidth(textWidth(account, getComputedStyle(label.current).font));
+  }, [account]);
   function toggle() {
     clearTimeout(maskTimer.current);
     if (visible) maskTimer.current = setTimeout(() => setMasked(true), blurMs);
@@ -138,19 +155,21 @@ function AccountLabel({ account }: { account: string }) {
   return (
     <button
       type="button"
-      className="mt-2 flex items-center gap-2 text-muted"
+      className="mt-2 flex max-w-full items-center gap-2 text-muted"
       aria-label={visible ? "Hide account" : "Reveal account"}
       onClick={toggle}
     >
       <span
+        ref={label}
         aria-hidden={!visible}
-        style={{ transitionDuration: blurMs + "ms" }}
+        style={{ transitionDuration: blurMs + "ms", width: masked ? width : undefined }}
         className={
-          "break-all transition-[filter] motion-reduce:transition-none " +
+          "max-w-full transition-[filter] motion-reduce:transition-none " +
+          (masked ? "inline-block overflow-hidden whitespace-nowrap " : "break-all ") +
           (visible ? "blur-none" : "blur-xs select-none")
         }
       >
-        {masked ? "user@example.com" : account}
+        {masked ? maskAddress(account) : account}
       </span>
       {visible ? <EyeOff size={15} /> : <Eye size={15} />}
     </button>
