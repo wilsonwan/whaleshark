@@ -70,7 +70,7 @@ test("capabilities follow hooks independently even without an installation", asy
   await begin("acp");
   const { client } = await connect();
   expect((await client.call("usage.limits", {})).agents).toContainEqual(
-    expect.objectContaining({ agent: "antigravity", state: "missing" }),
+    expect.objectContaining({ agent: "antigravity", state: "failed" }),
   );
 });
 

@@ -64,7 +64,7 @@ function reset(value: unknown) {
 
 export async function copilotQuery(
   run: AcpCommand,
-  method: "account.getQuota" | "models.list",
+  method: "account.getQuota" | "models.list" | "auth.getStatus",
   identity?: (login: string) => void,
 ) {
   const raw = await run(["--headless", "--stdio"], {
@@ -117,5 +117,16 @@ export const copilotLimits: NonNullable<AcpHooks["readLimits"]> = async (run) =>
         resetsAt: isObject(value) ? reset(value.resetDate) : null,
       });
     }
-  return { ...planAccount(login), plan: null, banked: null, windows };
+  const account =
+    !login && windows.length
+      ? await copilotQuery(run, "auth.getStatus").catch(() => undefined)
+      : undefined;
+  if (account?.isAuthenticated === true && typeof account.login === "string") login = account.login;
+  const host = typeof account?.host === "string" ? account.host : "github.com";
+  return {
+    ...planAccount(login, undefined, host.toLowerCase()),
+    plan: null,
+    banked: null,
+    windows,
+  };
 };

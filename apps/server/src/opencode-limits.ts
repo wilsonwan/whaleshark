@@ -28,7 +28,7 @@ const model = z.object({
 });
 const reply = z.object({
   data: z.object({
-    workspace: z.object({ id: z.string().min(1) }),
+    workspace: z.object({ id: z.string().min(1), name: z.string().optional() }),
     go: z
       .object({
         rolling: z.unknown().optional(),
@@ -116,7 +116,7 @@ function limits(value: unknown): Limits {
   if (dropped) log(`Dropped ${dropped} invalid or excess OpenCode plan windows`);
   if (!windows.size) throw new Error(failed);
   return {
-    ...planAccount(null, workspace.id),
+    ...planAccount(workspace.name, workspace.id),
     plan: go ? "OpenCode Go" : null,
     banked: null,
     windows: [...windows.values()],
