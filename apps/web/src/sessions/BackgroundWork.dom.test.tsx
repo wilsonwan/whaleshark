@@ -28,15 +28,13 @@ test("the held session shows the reason and local end, including while asking fo
   const row = screen.getByRole("button", {
     name: /Working, working in the background: Build\u202e here/,
   });
-  expect(row.textContent).toContain("In the background: " + hold.reason);
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(conversation.textContent).toContain("In the background: " + hold.reason + " until 12:01");
-  for (const element of [row, conversation])
-    expect(element.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+  expect(conversation.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
   act(() => {
     vi.advanceTimersByTime(2 * minute);
   });
-  expect(row.textContent).toContain(hold.reason);
+  expect(row.getAttribute("aria-label")).toContain(hold.reason);
   const request = secretRequest();
   const next = { reason: "Next step", until: T0 + 5 * minute };
   await act(async () => {
@@ -46,7 +44,7 @@ test("the held session shows the reason and local end, including while asking fo
   const waiting = screen.getByRole("button", {
     name: /Needs you: Secret, working in the background: Next step/,
   });
-  expect(within(waiting).getByText("Secret")).toBeTruthy();
+  expect(within(waiting).getByTitle("Needs you: Secret")).toBeTruthy();
   expect(screen.getByRole("region", { name: "Secret requested" })).toBeTruthy();
   expect(
     document.querySelector('[data-view="session"] > [aria-live="polite"]')?.textContent,
@@ -63,11 +61,12 @@ test("a held worktree keeps both the background name and branch description", as
   const worktree = { state: "ready", branch: "check-login" } as const;
   startApp({ sessions: [{ ...working(), worktree }] });
   await openSession();
-  const row = screen.getByRole("button", {
-    name: /working in the background: Build/,
-    description: "Worktree · check-login",
-  });
-  expect(row.textContent).toContain("In the background: " + hold.reason);
+  expect(
+    screen.getByRole("button", {
+      name: /working in the background: Build/,
+      description: "Worktree · check-login",
+    }),
+  ).toBeTruthy();
   expect(stop()).toBeTruthy();
 });
 

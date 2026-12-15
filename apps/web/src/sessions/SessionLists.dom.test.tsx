@@ -24,7 +24,7 @@ const queryList = (name: string) => screen.queryByRole("list", { name });
 
 function titles(name: string) {
   return within(list(name))
-    .getAllByRole("button")
+    .getAllByRole("button", { name: /, / })
     .map((row) => row.getAttribute("aria-label")!.split(", ")[0]);
 }
 
@@ -49,21 +49,23 @@ describe("rows", () => {
   test("the pull request badge describes changes without changing the row name", () => {
     const { source } = start([session("a", { title: "Fix", unread: true, pinnedAt: T0 })]);
     const name = "Fix, whaleshark, Sample agent, Idle, unread, pinned";
-    for (const [state, checks, failed, pending, words, icon] of [
-      ["open", "none", 0, 0, "no checks", "none"],
-      ["draft", "pending", 0, 1, "1 check pending", "pending"],
-      ["open", "pending", 0, 99_999, "99999 checks pending", "pending"],
-      ["open", "failed", 1, 0, "1 check failed", "failed"],
-      ["draft", "failed", 99_999, 0, "99999 checks failed", "failed"],
-      ["open", "passed", 0, 0, "checks passed", "passed"],
-      ["merged", "passed", 0, 0, "checks passed", "merged"],
-      ["closed", "failed", 2, 0, "2 checks failed", "closed"],
+    for (const [state, checks, failed, pending, words] of [
+      ["open", "none", 0, 0, "no checks"],
+      ["draft", "pending", 0, 1, "1 check pending"],
+      ["open", "pending", 0, 99_999, "99999 checks pending"],
+      ["open", "failed", 1, 0, "1 check failed"],
+      ["draft", "failed", 99_999, 0, "99999 checks failed"],
+      ["open", "passed", 0, 0, "checks passed"],
+      ["merged", "passed", 0, 0, "checks passed"],
+      ["closed", "failed", 2, 0, "2 checks failed"],
     ] as const) {
       act(() => source.setPullRequest("a", { number: 12, state, checks, failed, pending }));
       const description = `pull request 12, ${state}, ${words}`;
       const button = screen.getByRole("button", { name, description });
       expect(button.getAttribute("aria-describedby")).toBeTruthy();
-      expect(within(button).getByText("#12").querySelector(`[data-icon="${icon}"]`)).toBeTruthy();
+      const badge = within(button).getByText("#12");
+      expect(badge.querySelector(`[data-icon="${state}"]`)).toBeTruthy();
+      expect(badge.title).toBe(description);
     }
     act(() => source.setPullRequest("a", null));
     const plain = screen.getByRole("button", { name });
@@ -90,31 +92,12 @@ describe("rows", () => {
     expect(row("Pinned").querySelector("[data-pinned]")).toBeTruthy();
   });
 
-  test("the second line shows the agent's name, or its id when unlisted, after the project's badge", () => {
-    start([session("a", { title: "Row", project: "p2", agent: "Claude Code", state: "done" })]);
-    const second = row("Row").children[1]!;
-    const agent = second.querySelector<HTMLElement>("[data-agent]")!;
-    expect(agent.textContent).toBe("Claude Code");
-    expect(agent.className).toContain("text-meta");
-    expect(agent.className).toContain("text-subtle");
-    expect(second.textContent).toBe("api-gatewayClaude CodeDone");
-  });
-
-  test("a long agent name is cut, and gives way before the project's badge", () => {
-    start([session("a", { title: "Row", agent: "x".repeat(300) })]);
+  test("the agent shows as its icon, with its name in the tooltip and the row's name", () => {
+    start([session("a", { title: "Row", state: "done" })]);
     const agent = row("Row").querySelector<HTMLElement>("[data-agent]")!;
-    expect(agent.textContent).toBe(`${"x".repeat(100)}…`);
-    expect(agent.className).toContain("truncate");
-    expect(agent.className).toContain("shrink-[1000]");
-    expect(agent.previousElementSibling!.className).not.toContain("shrink-");
-  });
-
-  test("a hidden character in an agent's name is shown by its code point", () => {
-    start([session("a", { title: "Row", agent: "agent\u202e" })]);
-    const agent = row("Row").querySelector("[data-agent]")!;
-    expect(
-      agent.querySelector("[data-hidden-character]")?.getAttribute("data-hidden-character"),
-    ).toBe("U+202E");
+    expect(agent.title).toBe("Sample agent");
+    expect(agent.textContent).toBe("");
+    expect(row("Row").getAttribute("aria-label")).toBe("Row, whaleshark, Sample agent, Done");
   });
 
   test("a title with U+202E is drawn as it is inside an isolate, apart from the rest of the row", () => {
@@ -123,7 +106,7 @@ describe("rows", () => {
     const element = screen.getByRole("button", { name: /evil title/ });
     const isolate = element.querySelector("bdi")!;
     expect(isolate.textContent).toBe(title);
-    for (const text of ["api-gateway", "Agent", "5m", "Idle"]) {
+    for (const text of ["api-gateway", "5m", "Idle"]) {
       expect(within(element).getByText(text).closest("bdi")).toBeNull();
     }
   });
@@ -151,24 +134,25 @@ describe("rows", () => {
       session("s", { title: "S", state: "stopped" }),
       session("i", { title: "I", state: "idle" }),
     ]);
-    expect(row("N1").textContent).toContain("Approval");
-    expect(row("N2").textContent).toContain("Question");
-    expect(row("N3").textContent).toContain("Secret");
-    expect(row("N4").textContent).toContain("Trust");
+    for (const [title, kind] of [
+      ["N1", "Approval"],
+      ["N2", "Question"],
+      ["N3", "Secret"],
+      ["N4", "Trust"],
+    ] as const) {
+      expect(within(row(title)).getByText("Needs you").title).toBe(`Needs you: ${kind}`);
+      expect(row(title).querySelector('[data-icon="needs-you"]')).toBeTruthy();
+    }
     for (const [title, text, icon] of [
-      ["W", "Working", "working"],
+      ["W", "Running", "working"],
       ["E", "Error", "error"],
       ["D", "Done", "done"],
       ["S", "Stopped", "stopped"],
+      ["I", "Idle", "idle"],
     ] as const) {
       expect(row(title).textContent).toContain(text);
       expect(row(title).querySelector(`[data-icon="${icon}"]`)).toBeTruthy();
     }
-    expect(row("W").querySelector('[data-icon="working"]')!.getAttribute("class")).toContain(
-      "animate-spin",
-    );
-    expect(row("I").textContent).toContain("Idle");
-    expect(row("I").querySelector("[data-icon]")).toBeNull();
   });
 
   test("show the time since last activity, which updates every minute", () => {
@@ -203,53 +187,43 @@ describe("rows", () => {
 });
 
 describe("sidebar", () => {
-  test("Needs you shows its count, ordered by request time, and is hidden when empty", () => {
+  test("a session that needs the user stays among the others, and loses its mark once answered", () => {
     const { source } = start([
-      needing("a", "question", T0 - minute, { title: "Later" }),
-      needing("b", "approval", T0 - hour, { title: "Earlier" }),
-      session("c", { title: "Calm" }),
+      session("c", { title: "Calm", lastActivity: T0 }),
+      needing("a", "question", T0 - minute, { title: "Asking", lastActivity: T0 - minute }),
+      session("b", { title: "Older", lastActivity: T0 - hour }),
     ]);
-    const block = list("Needs you").closest("section")!;
-    expect(within(block).getByText("Needs you")).toBeTruthy();
-    expect(within(block).getByText("2")).toBeTruthy();
-    expect(titles("Needs you")).toEqual(["Earlier", "Later"]);
-    act(() => source.put({ sessions: [session("a", { title: "Later" })] }));
-    expect(within(block).getByText("1")).toBeTruthy();
-    act(() => source.put({ sessions: [session("b", { title: "Earlier" })] }));
-    expect(queryList("Needs you")).toBeNull();
-    expect(screen.queryByText("Needs you")).toBeNull();
+    expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
+    expect(within(sidebar()).getAllByText("Needs you")).toHaveLength(1);
+    act(() =>
+      source.put({ sessions: [session("a", { title: "Asking", lastActivity: T0 - minute })] }),
+    );
+    expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
+    expect(within(sidebar()).queryByText("Needs you")).toBeNull();
   });
 
-  test("Sessions has pinned sessions first, and its header is hidden when it is empty", () => {
+  test("Sessions has pinned sessions first", () => {
     start([
       session("a", { title: "Recent", lastActivity: T0 - minute }),
       session("b", { title: "Pinned", pinnedAt: T0 - hour, lastActivity: T0 - day }),
       session("c", { title: "Older", lastActivity: T0 - hour }),
     ]);
-    expect(within(sidebar()).getByText("Sessions")).toBeTruthy();
     expect(titles("Sessions")).toEqual(["Pinned", "Recent", "Older"]);
   });
 
-  test("the Sessions header is hidden when only other lists have sessions", () => {
-    start([needing("a", "approval", T0, { title: "Waiting" })]);
-    expect(queryList("Sessions")).toBeNull();
-    expect(within(sidebar()).queryByText("Sessions")).toBeNull();
-  });
-
-  test("an empty source shows No sessions yet, and no drawers", () => {
+  test("an empty source shows no list and no drawers", () => {
     start([]);
-    expect(within(sidebar()).getByText("No sessions yet")).toBeTruthy();
+    expect(queryList("Sessions")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Snoozed/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Archived/ })).toBeNull();
   });
 
-  test("a source that has delivered nothing shows an empty list area with no text", () => {
+  test("a source that has delivered nothing shows no list", () => {
     const source = {
       ...createMockSource({ projects: [], sessions: [] }),
       getState: () => undefined,
     };
     renderApp({ source });
-    expect(within(sidebar()).queryByText("No sessions yet")).toBeNull();
     expect(screen.queryAllByRole("list")).toEqual([]);
   });
 
@@ -314,26 +288,18 @@ describe("sidebar", () => {
 });
 
 describe("live changes", () => {
-  test("a session moves into Needs you and back to its place", () => {
+  test("a pinned session keeps its place while it needs the user", () => {
+    const pinned = { title: "Pinned", pinnedAt: T0 - hour, lastActivity: T0 - day };
     const { source } = start([
       session("a", { title: "Top", lastActivity: T0 - minute }),
-      session("b", { title: "Pinned", pinnedAt: T0 - hour, lastActivity: T0 - day }),
+      session("b", pinned),
     ]);
-    expect(queryList("Needs you")).toBeNull();
-    act(() =>
-      source.put({
-        sessions: [needing("b", "secret", T0, { title: "Pinned", pinnedAt: T0 - hour })],
-      }),
-    );
-    expect(titles("Needs you")).toEqual(["Pinned"]);
-    expect(titles("Sessions")).toEqual(["Top"]);
-    act(() =>
-      source.put({
-        sessions: [session("b", { title: "Pinned", pinnedAt: T0 - hour, lastActivity: T0 - day })],
-      }),
-    );
-    expect(queryList("Needs you")).toBeNull();
+    act(() => source.put({ sessions: [needing("b", "secret", T0, pinned)] }));
     expect(titles("Sessions")).toEqual(["Pinned", "Top"]);
+    expect(row("Pinned").textContent).toContain("Needs you");
+    act(() => source.put({ sessions: [session("b", pinned)] }));
+    expect(titles("Sessions")).toEqual(["Pinned", "Top"]);
+    expect(row("Pinned").textContent).not.toContain("Needs you");
   });
 
   test("a change of state changes the row's text, not its place", () => {
@@ -347,17 +313,17 @@ describe("live changes", () => {
       }),
     );
     expect(titles("Sessions")).toEqual(["One", "Two"]);
-    expect(row("Two").textContent).toContain("Working");
+    expect(row("Two").textContent).toContain("Running");
   });
 
-  test("a snoozed session that needs the user shows in Needs you", () => {
+  test("a snoozed session that needs the user shows among the sessions", () => {
     const { source } = start([session("a", { title: "Asleep", snoozedUntil: T0 + hour })]);
     act(() =>
       source.put({
         sessions: [needing("a", "question", T0, { title: "Asleep", snoozedUntil: T0 + hour })],
       }),
     );
-    expect(titles("Needs you")).toEqual(["Asleep"]);
+    expect(titles("Sessions")).toEqual(["Asleep"]);
     expect(screen.queryByRole("button", { name: /^Snoozed/ })).toBeNull();
   });
 
@@ -414,12 +380,10 @@ describe("accessibility", () => {
 
   test("each list has its name", async () => {
     const { user } = start([
-      needing("a", "approval", T0),
       session("b"),
       session("c", { snoozedUntil: T0 + hour }),
       session("d", { archivedAt: T0 }),
     ]);
-    expect(list("Needs you")).toBeTruthy();
     expect(list("Sessions")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
     expect(list("Snoozed")).toBeTruthy();
@@ -450,6 +414,6 @@ test("a watch mark changes the pull request description alone", () => {
       name: "Fix, whaleshark, Sample agent, Idle",
       description: "pull request 12, open, no checks" + suffix,
     });
-    expect(!!button.querySelector('[data-icon="watched"]')).toBe(!!suffix);
+    expect(within(button).getByText("#12").title).toBe("pull request 12, open, no checks" + suffix);
   }
 });

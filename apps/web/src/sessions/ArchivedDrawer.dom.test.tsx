@@ -328,9 +328,10 @@ test("a second archive page nests its child once, with a separate restore under 
   await user.keyboard("{Shift>}{F10}{/Shift}");
   await user.click(await screen.findByRole("menuitem", { name: "Unarchive" }));
   expect(restore).toHaveBeenCalledExactlyOnceWith(last.id);
-  const active = within(screen.getByRole("list", { name: "Sessions" }));
+  const list = screen.getByRole("list", { name: "Sessions" });
+  const active = within(list);
   expect(active.getByText("Old 0")).toBeTruthy();
-  expect(active.getAllByRole("button")).toHaveLength(1);
+  expect(list.querySelectorAll("[data-row-id]")).toHaveLength(1);
   expect(active.getByRole("button", { name: /^Old 20,/ })).toBeTruthy();
   expect(archivedTitles()).not.toContain("Old 20");
 });

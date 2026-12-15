@@ -1436,6 +1436,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
             { id: "low", name: "Low" },
             { id: "high", name: "High" },
           ],
+          defaultLevel: "low",
         },
       ],
     });
