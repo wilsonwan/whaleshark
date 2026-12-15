@@ -12,7 +12,6 @@ import {
   type SettingsPage,
 } from "../shell/overlays";
 import { AgentTools } from "./AgentTools";
-import { UsagePage } from "../usage/UsagePage";
 import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
@@ -22,6 +21,7 @@ import { WordListPage } from "./WordListPage";
 import { GeneralPage } from "./GeneralPage";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
+import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
 interface PageEntry {
@@ -57,12 +57,17 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
+    ],
+  },
+  {
+    title: "Agents",
+    pages: [
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
       { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
       { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
+      { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
     ],
   },
-  { title: "Activity", pages: [{ id: "usage", title: "Usage", render: () => <UsagePage /> }] },
 ];
 
 const pages = settingsCategories.flatMap((category) => category.pages);
@@ -189,4 +194,5 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   connections: "machines local remote ssh",
   dictation: "microphone speech",
   "word-list": "vocabulary",
+  sessions: "usage limit reset continue snooze",
 };

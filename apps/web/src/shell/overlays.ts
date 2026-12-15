@@ -16,7 +16,7 @@ export type SettingsPage =
   | "agent-tools"
   | "projects"
   | "dictation"
-  | "usage"
+  | "sessions"
   | "word-list"
   | "mcp"
   | "agents";

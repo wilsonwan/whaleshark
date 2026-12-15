@@ -2,7 +2,7 @@ import type { PriceRow } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource, SourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
@@ -18,6 +18,13 @@ const labels = {
   cacheRead: "Cache read",
   cacheWrite: "Cache write",
 };
+
+export function machineSettings(state: SourceState | null | undefined, machine: string) {
+  if (!state) return null;
+  return state.filter === undefined
+    ? state.settings
+    : (state.machines.find((row) => row.id === machine)?.settings ?? null);
+}
 
 export function PriceOverrides({
   source,
@@ -50,14 +57,13 @@ export function PriceOverrides({
     setMessage("");
   }
   async function save() {
-    const current = source.getState();
+    const settings = machineSettings(source.getState(), machine);
     if (
       !checked.rows ||
       pending ||
-      !current?.settings ||
-      (current.filter !== undefined && current.filter !== machine) ||
+      !settings ||
       connectionId(source.getConnection()) !== connection ||
-      JSON.stringify(current.settings.priceOverrides ?? []) !== JSON.stringify(prices)
+      JSON.stringify(settings.priceOverrides ?? []) !== JSON.stringify(prices)
     )
       return;
     setMessage("");
@@ -65,7 +71,7 @@ export function PriceOverrides({
     if (reply) setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
   }
   return (
-    <div className="flex flex-col gap-3 p-3.5">
+    <div className="flex flex-col gap-3">
       <p>
         Shipped price table {date ?? "unknown"}. Prices are in US dollars per million tokens.
         Overrides change matching estimates, including past ones, but never the cost an agent

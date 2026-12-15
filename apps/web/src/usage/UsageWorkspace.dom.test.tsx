@@ -1,6 +1,6 @@
 import { connectionId } from "./usage";
 import { createWorkspace } from "../machines/workspace";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { screen } from "@testing-library/react";
 import { createMockSource } from "../sessions/mock";
@@ -246,4 +246,68 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
   expect(spend).toHaveBeenCalledTimes(1);
   expect(await screen.findByText("Reset used.")).toBeTruthy();
   await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(1));
+});
+
+test("Price overrides opens from the icon left of Refresh and saves to the machine", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  const open = await screen.findByRole("button", { name: "Price overrides" });
+  expect(open.nextElementSibling?.getAttribute("aria-label")).toBe("Refresh usage");
+  await user.click(open);
+  const dialog = within(await screen.findByRole("dialog", { name: "Price overrides" }));
+  await user.click(await dialog.findByRole("button", { name: "Add override" }));
+  for (const [name, value] of Object.entries({
+    Model: "Atlas",
+    Input: "0",
+    Output: "10",
+    "Cache read": "1",
+    "Cache write": "3",
+  }))
+    fireEvent.change(dialog.getByRole("textbox", { name: "Row 1 " + name }), {
+      target: { value },
+    });
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  expect(save.mock.calls).toEqual([
+    [
+      {
+        priceOverrides: [
+          { agent: null, model: "Atlas", input: 0, output: 10, cacheRead: 1, cacheWrite: 3 },
+        ],
+      },
+    ],
+  ]);
+  await waitFor(() =>
+    expect(dialog.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true),
+  );
+  expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "Row 1 Model" }).value).toBe(
+    "Atlas",
+  );
+});
+
+test("with several machines the price dialog saves to the machine chosen in it", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await user.click(await screen.findByRole("button", { name: "Price overrides" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Price overrides" }));
+  await user.click(dialog.getByRole("combobox", { name: "Price overrides machine" }));
+  await user.click(await screen.findByRole("option", { name: "build-linux" }));
+  const local = vi.spyOn(workspace.source.forMachine!("local"), "updateSettings");
+  const remote = vi.spyOn(workspace.source.forMachine!("000000000001"), "updateSettings");
+  await user.click(await dialog.findByRole("button", { name: "Add override" }));
+  for (const [name, value] of Object.entries({
+    Model: "Reef",
+    Input: "0",
+    Output: "1",
+    "Cache read": "2",
+    "Cache write": "3",
+  }))
+    fireEvent.change(dialog.getByRole("textbox", { name: "Row 1 " + name }), {
+      target: { value },
+    });
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(remote).toHaveBeenCalledTimes(1));
+  expect(local).not.toHaveBeenCalled();
 });

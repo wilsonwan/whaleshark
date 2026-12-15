@@ -4,6 +4,8 @@ import { useConnection, useSource, useSourceState, type SessionSource } from "..
 import { useMinuteClock } from "../sessions/SessionLists";
 import { Select } from "../ui/SearchSelect";
 import { AccountPlans } from "./AccountPlans";
+import { PriceDialog } from "./PriceDialog";
+import { machineSettings } from "./PriceOverrides";
 import { UsageCharts } from "./UsageCharts";
 import {
   accounts,
@@ -48,6 +50,7 @@ function useDashboard(
   agent: string,
   by: Query["by"],
   refresh: number,
+  prices: string,
 ) {
   const [data, update] = useState(empty);
   useEffect(() => {
@@ -124,7 +127,7 @@ function useDashboard(
       clearTimeout(timer);
       for (const cancel of cancels) cancel();
     };
-  }, [machines, limits, days, agent, by, refresh]);
+  }, [machines, limits, days, agent, by, refresh, prices]);
   return data;
 }
 function Panel({
@@ -133,17 +136,27 @@ function Panel({
   days,
   agent,
   refresh,
+  prices,
 }: {
   machines: Machine[];
   metric: Metric;
   days: number;
   agent: string;
   refresh: number;
+  prices: string;
 }) {
   const [by, group] = useState<Query["by"]>("model");
   const now = useMinuteClock();
   const [spent, refreshAfterReset] = useState(0);
-  const data = useDashboard(machines, metric === "Limits", days, agent, by, refresh + spent);
+  const data = useDashboard(
+    machines,
+    metric === "Limits",
+    days,
+    agent,
+    by,
+    refresh + spent,
+    metric === "Limits" ? "" : prices,
+  );
   const plans = accounts(data.readings.filter((r) => !agent || r.entry.agent === agent));
   const waiting =
     data.pending ||
@@ -293,6 +306,7 @@ export function UsageWorkspace() {
               value={agent}
               onValueChange={filter}
             />
+            <PriceDialog machines={active} />
             <button
               aria-label="Refresh usage"
               className="usage-action"
@@ -309,6 +323,9 @@ export function UsageWorkspace() {
           days={days}
           agent={agent}
           refresh={refresh}
+          prices={JSON.stringify(
+            active.map((row) => machineSettings(state, row.id)?.priceOverrides ?? []),
+          )}
         />
       </div>
     </div>

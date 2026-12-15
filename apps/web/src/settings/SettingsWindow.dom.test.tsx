@@ -65,7 +65,7 @@ describe("settings window", () => {
     expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
-  test("shows the pages under App, Voice, Workspace and Activity with no empty category", async () => {
+  test("shows the pages under App, Voice, Workspace and Agents with no empty category", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
@@ -73,7 +73,7 @@ describe("settings window", () => {
       within(pages)
         .getAllByRole("heading")
         .map((heading) => heading.textContent),
-    ).toEqual(["App", "Voice", "Workspace", "Activity"]);
+    ).toEqual(["App", "Voice", "Workspace", "Agents"]);
     expect(
       within(pages)
         .getAllByRole("button")
@@ -89,7 +89,7 @@ describe("settings window", () => {
       "Agents",
       "MCP Servers",
       "Agent Tools",
-      "Usage",
+      "Sessions",
     ]);
   });
 
