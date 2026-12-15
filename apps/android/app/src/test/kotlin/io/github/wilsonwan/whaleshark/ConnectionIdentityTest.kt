@@ -70,6 +70,7 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theServersNameIsShownAndKeptWhileTheConnectionIsOff() = runTest {
         val fake = open(machine("Studio"))
+        tap("place-SETTINGS")
         tag("open-m").assert(hasAnyDescendant(hasText("Studio")) or hasText("Studio"))
         awaitFile("Studio")
         fake.change(machine("Loft", seq = 6))
@@ -93,8 +94,8 @@ class ConnectionIdentityTest : ShellFixture() {
     fun anOlderServerLeavesThePhonesOwnName() = runTest {
         open(machine("box", host = null))
         assertEquals("office", shell.machines.value!!.single().name)
-        tap("more-m")
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         compose
             .onNodeWithText("Update the server on office to change its name and icon.")
             .assertExists()
@@ -111,8 +112,8 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theNameIsSetOnTheServer() = runTest {
         val fake = open(machine("box"))
-        tag("open-m").performTouchInput { longClick() }
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         compose.onNodeWithText("Name and icon of box").assertExists()
         tag("identity-name").performTextInput("a".repeat(65))
         compose.onNodeWithText("Use at most 64 characters.").assertExists()
@@ -139,8 +140,8 @@ class ConnectionIdentityTest : ShellFixture() {
     @Config(qualifiers = "w900dp-h900dp")
     fun aWideWindowKeepsTheSheetOffTheMiddle() = runTest {
         open(machine("box"))
-        tap("more-m")
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         val name = tag("identity-name").getUnclippedBoundsInRoot()
         assertTrue("${name.left}", name.left >= 450.dp)
     }
@@ -150,8 +151,8 @@ class ConnectionIdentityTest : ShellFixture() {
         val fake = open(machine("box"))
         fake.drop()
         settle()
-        tap("more-m")
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         compose.onNodeWithText("Connect to change its name and icon.").assertExists()
     }
 
@@ -161,6 +162,7 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theIconIsTheChosenOneThenTheDetectedOneThenTheLastOne() = runTest {
         val fake = open(machine("Studio", detected = "laptop"))
+        tap("place-SETTINGS")
         assertIcon("laptop")
         fake.change(machine("Studio", seq = 6, icon = "cloud", detected = "laptop"))
         settle()
@@ -180,29 +182,28 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun aConnectionWithoutAnIconIsAServer() {
         openSavedMachine()
+        openConnection()
         assertIcon("server")
     }
 
     @Test
     fun onlyAPickedIconIsSent() = runTest {
         val fake = open(machine("box", icon = "toaster", detected = "linux"))
-        tap("more-m")
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         for (icon in MachineIcon.entries) tag("choose-${icon.wire}").assertIsNotSelected()
         tag("icon-automatic").assertIsNotSelected()
         compose.onNodeWithText("Automatic (Linux)").assertExists()
         tap("identity-save")
         settle()
-        tap("more-m")
-        tap("identify-m")
+        tap("identify")
         tag("choose-mini-pc").performScrollTo().performClick()
         compose.activityRule.scenario.recreate()
         awaitTag("identity-name")
         tag("choose-mini-pc").assertIsSelected()
         tap("identity-save")
         settle()
-        tap("more-m")
-        tap("identify-m")
+        tap("identify")
         tag("icon-automatic").performScrollTo().performClick()
         tap("identity-save")
         settle()
@@ -215,8 +216,8 @@ class ConnectionIdentityTest : ShellFixture() {
     @Test
     fun theIconChoicesAreLargeEnoughForAThumb() = runTest {
         open(machine("box"))
-        tap("more-m")
-        tap("identify-m")
+        openConnection()
+        tap("identify")
         for (icon in MachineIcon.entries) tag("choose-${icon.wire}")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)

@@ -8,20 +8,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
-import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 
 @Composable
 internal fun ArchivePane(
-    machine: MachineSessions,
-    directory: DirectorySnapshot,
-    name: String,
+    source: HomeSource,
+    several: Boolean,
     selected: String?,
+    choose: @Composable () -> Unit,
     open: (String) -> Unit,
 ) {
+    val machine = source.sessions ?: return
+    val directory = source.directory
+    val name = source.name
     val archives = machine.archives
     val state = archives.list
-    val connection = machine.link.state.collectAsState().value as? Connected
+    val connection = source.connected
     val rows = archives.rows(directory)
     val now = System.currentTimeMillis()
     LaunchedEffect(state, rows, archives.more, archives.paused, archives.failure) {
@@ -34,6 +35,7 @@ internal fun ArchivePane(
     }
     Column(Modifier.fillMaxSize()) {
         Header("Archived sessions", archives::close)
+        choose()
         RowFailure(machine.rowActions)
         OutlinedTextField(
             archives.text,
@@ -54,17 +56,7 @@ internal fun ArchivePane(
                     )
                 }
             items(rows, key = { it.id }) { row ->
-                SessionItem(
-                    row,
-                    row.agentName(machine.agents),
-                    now,
-                    selected == row.id,
-                    machine,
-                    name,
-                    directory.cursor?.epoch,
-                    connection,
-                    open,
-                )
+                SessionItem(row, source, now, selected == row.id, several, open)
             }
             item {
                 Column(Modifier.padding(16.dp)) {

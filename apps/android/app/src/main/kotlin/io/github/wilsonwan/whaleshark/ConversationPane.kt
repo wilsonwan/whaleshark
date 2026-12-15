@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -31,7 +32,12 @@ internal fun String.modeName() =
     }
 
 @Composable
-internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit, files: () -> Unit) {
+internal fun ConversationPane(
+    machine: Machine,
+    id: String,
+    back: (() -> Unit)?,
+    files: () -> Unit,
+) {
     ConversationDetails(
         machine.directory(),
         id,
@@ -49,7 +55,7 @@ internal fun ConversationDetails(
     id: String,
     machine: String,
     connected: Boolean,
-    back: () -> Unit,
+    back: (() -> Unit)?,
     sessions: MachineSessions? = null,
     files: (() -> Unit)? = null,
 ) {
@@ -71,7 +77,7 @@ private fun ConversationBody(
     id: String,
     machine: String,
     connected: Boolean,
-    back: () -> Unit,
+    back: (() -> Unit)?,
     sessions: MachineSessions?,
     files: (() -> Unit)?,
 ) {
@@ -79,9 +85,11 @@ private fun ConversationBody(
     Column(Modifier.fillMaxSize().testTag("conversation")) {
         Header(
             row?.title ?: "Session",
-            {
-                val input = sessions?.composer?.input
-                if (input?.suggestions != null) input.dismiss() else back()
+            back?.let {
+                {
+                    val input = sessions?.composer?.input
+                    if (input?.suggestions != null) input.dismiss() else it()
+                }
             },
             if (files != null && sessions != null) mapOf("Files" to files) else emptyMap(),
         )
@@ -116,7 +124,11 @@ private fun ConversationBody(
                             .format(java.util.Date(it.until))
                     Revealed("${row.background} until $time")
                 }
-                AgentLine(row.project, row.agentName(sessions?.agents))
+                Text(
+                    "${row.project} · ${row.agentName(sessions?.agents)}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(row.status.words, color = LocalWhalesharkColors.current[row.status.color])
             }
             if (!connected) Text("Not up to date")

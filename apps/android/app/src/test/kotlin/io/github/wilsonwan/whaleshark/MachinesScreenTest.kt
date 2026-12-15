@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import org.junit.Assert.assertTrue
@@ -22,24 +23,24 @@ class MachinesScreenTest {
 
     @Test
     @Config(qualifiers = "notnight")
-    fun showsTheEmptyListInLight() {
-        assertShowsEmptyList()
+    fun showsTheStartScreenInLight() {
+        assertShowsStartScreen()
         assertTrue(backgroundLuminance() > 0.5f)
     }
 
     @Test
     @Config(qualifiers = "night")
-    fun showsTheEmptyListInDark() {
-        assertShowsEmptyList()
+    fun showsTheStartScreenInDark() {
+        assertShowsStartScreen()
         assertTrue(backgroundLuminance() < 0.5f)
     }
 
-    private fun assertShowsEmptyList() {
+    private fun assertShowsStartScreen() {
         compose.waitUntil(10000) {
             (compose.activity.application as WhalesharkApp).shell.machines.value != null
         }
-        compose.onNodeWithText("Connections").assertIsDisplayed()
-        compose.onNodeWithText("No connections yet. Add one to start.").assertIsDisplayed()
+        compose.onNodeWithText("Welcome to Whaleshark").assertIsDisplayed()
+        for (tag in listOf("add", "start-scan")) compose.onNodeWithTag(tag).assertIsDisplayed()
     }
 
     private fun backgroundLuminance() =

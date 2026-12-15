@@ -22,7 +22,7 @@ internal fun MachineState?.needsServerCard() =
     this is MachineState.NotInstalled || this is MachineState.Incompatible
 
 @Composable
-internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: () -> Unit) {
+internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: (() -> Unit)?) {
     val panel = machine.server ?: return
     Column(Modifier.fillMaxSize()) {
         Header("Server · ${machine.name}", back, icon = machine.icon)

@@ -29,10 +29,8 @@ class ForgeScreenTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         testScheduler.runCurrent()
-        tap("menu-office")
-        tap("menu-Forge")
+        tap("place-FORGE")
         awaitTag("forge-project-a/b")
         tap("forge-project-a/b")
         testScheduler.runCurrent()
@@ -91,7 +89,7 @@ class ForgeScreenTest : ShellFixture() {
             sessions.newSession
                 .choices(
                     fake.directory.snapshot.value,
-                    fake.directory.snapshot.value.sessionList("p"),
+                    fake.directory.snapshot.value.projectList("p"),
                 )
                 .project
                 ?.id,
@@ -121,8 +119,8 @@ class ForgeScreenTest : ShellFixture() {
         tag("forge-row-1001").assertIsFocused()
         tap("back")
         tag("forge-project-a/b").assertTextContains("Last opened", substring = true)
-        tap("back")
-        tag("machine").assertExists()
+        systemBack()
+        tag("home").assertExists()
     }
 
     @Test
@@ -337,7 +335,7 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
-    fun machineWithoutSessionsDoesNotOfferForge() = runTest {
+    fun aConnectionWithoutSessionsSaysWhyForgeIsEmpty() = runTest {
         val saved = openSavedMachine()
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(
@@ -351,10 +349,10 @@ class ForgeScreenTest : ShellFixture() {
                 )
             )
         shell.load()
-        tap("open-m")
         assertNull(shell.machines.value!!.single().sessions)
-        tap("menu-office")
-        tag("menu-Forge").assertDoesNotExist()
+        tap("place-FORGE")
+        compose.onNodeWithText("Needs you · local network permission").assertIsDisplayed()
+        compose.onNodeWithText("Last opened").assertDoesNotExist()
     }
 
     private fun detailTag(name: String) {

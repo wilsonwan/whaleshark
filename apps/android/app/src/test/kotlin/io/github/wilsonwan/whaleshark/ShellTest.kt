@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Looper
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,7 +15,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -180,6 +178,20 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         if (setupShown) compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
+    internal fun systemBack() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    internal fun openSettings(page: String) {
+        tap("place-SETTINGS")
+        tag("settings-$page").performScrollTo().performClick()
+    }
+
+    internal fun openConnection(id: String = "m") {
+        tap("place-SETTINGS")
+        tap("open-$id")
+    }
+
     internal fun assertControls() {
         val controls = compose.onAllNodes(hasClickAction())
         assertTrue(controls.fetchSemanticsNodes().isNotEmpty())
@@ -199,7 +211,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         val current = shell
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         runBlocking { current.load() }
-        awaitTag("open-m")
+        awaitTag("filter")
         return entry
     }
 
@@ -225,7 +237,6 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         awaitTag("session-s1")
         return fake
     }
@@ -286,7 +297,7 @@ class ShellTest : ShellFixture() {
         }
         awaitTag("answer")
         tap("cancel")
-        awaitTag("machine")
+        awaitTag("home")
         tag("save").assertDoesNotExist()
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
@@ -297,6 +308,7 @@ class ShellTest : ShellFixture() {
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
         openSavedMachine()
+        tap("place-SETTINGS")
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("Connecting…").fetchSemanticsNodes().isNotEmpty()
         }
@@ -309,13 +321,13 @@ class ShellTest : ShellFixture() {
     @Test
     fun settingsAsksAboutAKeyTrustedAfterOpening() {
         val entry = openSavedMachine()
+        tap("place-SETTINGS")
         awaitTag("connect-m")
         val gate = CompletableDeferred<Unit>()
         app.handshake = gate
         tap("connect-m")
         tap("open-m")
-        tap("menu-office")
-        tap("menu-Connection settings")
+        tap("configure")
         compose.waitUntil(10000) {
             compose
                 .onAllNodes(hasTestTag("save") and isEnabled())
@@ -339,7 +351,7 @@ class ShellTest : ShellFixture() {
         tag("save").performScrollTo().performClick()
         awaitTag("confirm")
         tap("confirm")
-        awaitTag("machine")
+        awaitTag("connection")
         assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
         assertEquals("new.example", shell.machines.value!!.single().entry.addresses.single().host)
     }
@@ -347,6 +359,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun pairingChecksTheEditedUser() {
         openSavedMachine()
+        tap("place-SETTINGS")
         tap("add")
         val code =
             EXAMPLE.replace("100.101.102.103", "WORK.EXAMPLE").replace("user sam", "user joe")
@@ -360,7 +373,7 @@ class ShellTest : ShellFixture() {
         tag("save").assertIsEnabled()
         tag("user").performTextReplacement("sam")
         tap("open-saved")
-        awaitTag("machine")
+        awaitTag("connection")
         assertEquals(1, shell.machines.value!!.size)
     }
 
@@ -452,9 +465,8 @@ class ShellTest : ShellFixture() {
         compose.waitUntil(10000) {
             shell.machines.value!!.single().connection!!.state.value is MachineState.NeedsPerson
         }
-        tag("machines").assertDoesNotExist()
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        awaitTag("machines")
+        awaitTag("home")
+        tap("place-SETTINGS")
         val entry = shell.machines.value!!.single().entry
         assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
         tap("connect-${entry.id}")
@@ -476,8 +488,8 @@ class ShellTest : ShellFixture() {
         tap("cancel")
         val entry = shell.machines.value!!.single().entry
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
-        tap("menu-studio")
-        tap("menu-Connection settings")
+        openConnection(entry.id)
+        tap("configure")
         awaitTag("forget0")
         tap("forget0")
         assertEquals(2, runBlocking { shell.pins(entry) }.size)
@@ -494,8 +506,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun phoneKeyAndReplacement() {
         app.noBackupFilesDir.resolve("phone-key.sealed").writeBytes(byteArrayOf(1))
-        tap("menu-Connections")
-        tap("menu-Phone key")
+        openSettings("key")
         awaitTag("replace")
         tap("replace")
         assertEquals(0, app.discards)
@@ -576,9 +587,8 @@ class ShellTest : ShellFixture() {
         val connection = current.machines.value!!.single().connection!!
         compose.waitUntil(10000) { connection.state.value is MachineState.NeedsPerson }
         assertTrue(current.prompts.pending.value.isEmpty())
-        tap("open-m")
-        tap("menu-studio")
-        tap("menu-Connection settings")
+        openConnection()
+        tap("configure")
         awaitTag("forget0")
         tag("remove0").performScrollTo().performClick()
         tag("save").performScrollTo().performClick()
@@ -586,13 +596,13 @@ class ShellTest : ShellFixture() {
         assertEquals(2, runBlocking { current.pins(entry) }.size)
         tap("confirm")
         compose.waitUntil(10000) {
-            compose.onAllNodesWithTag("machine").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithTag("connection").fetchSemanticsNodes().isNotEmpty() ||
                 compose
                     .onAllNodesWithText("Could not save", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
-        tag("machine").assertExists()
+        tag("connection").assertExists()
         assertEquals(1, current.machines.value!!.single().entry.addresses.size)
         assertEquals("m", file.read().entries.single().id)
         assertEquals(
@@ -602,95 +612,47 @@ class ShellTest : ShellFixture() {
     }
 
     @Test
-    fun widthChangesKeepTheMachine() {
+    fun widthChangesKeepTheOpenPage() {
         addManual()
         tap("cancel")
-        tag("machines").assertDoesNotExist()
+        openConnection(shell.machines.value!!.single().entry.id)
+        tag("settings").assertDoesNotExist()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         compose.activityRule.scenario.recreate()
-        awaitTag("machine")
-        tag("machines").assertIsDisplayed()
+        awaitTag("connection")
+        tag("settings").assertIsDisplayed()
+        tag("back").assertDoesNotExist()
         RuntimeEnvironment.setQualifiers("w400dp-h900dp")
         compose.activityRule.scenario.recreate()
-        awaitTag("machine")
-        tag("machines").assertDoesNotExist()
+        awaitTag("connection")
+        tag("settings").assertDoesNotExist()
+        tap("back")
+        tag("settings").assertIsDisplayed()
+        systemBack()
+        tag("home").assertIsDisplayed()
     }
 
     @Test
-    fun sessionPaneTracksDirectoryTimeAndState() {
-        val state = mutableStateOf<MachineState>(connected)
-        val directory = mutableStateOf(snapshot())
-        var now = 60000L
-        val activity = compose.activity
-        compose.runOnUiThread {
-            activity.setContent {
-                WhalesharkTheme {
-                    SessionPane(
-                        "saved",
-                        state.value,
-                        directory.value,
-                        {},
-                        {},
-                        {},
-                        rememberLazyListState(),
-                        null,
-                        {},
-                        null,
-                        {},
-                    ) {
-                        now
-                    }
-                }
-            }
-        }
-        compose.onNodeWithText("Add a project on saved to start a session.").assertIsDisplayed()
-        compose.runOnIdle {
-            directory.value =
-                snapshot(
-                    "s" to session(SessionState.DONE, title = "Test"),
-                    "project" to EntityData.Project("app", "path", null),
-                )
-        }
-        compose
-            .onNodeWithContentDescription("\u2068Test\u2069, app, agent, Done")
-            .assertIsDisplayed()
-        compose.onNodeWithText("1m", useUnmergedTree = true).assertExists()
-        now += 60000L
-        compose.mainClock.advanceTimeBy(60000)
-        compose.onNodeWithText("2m", useUnmergedTree = true).assertExists()
-        compose.runOnIdle {
-            directory.value =
-                snapshot(
-                    "s" to
-                        session(SessionState.DONE, title = "Test").copy(snoozedUntil = now + 1000),
-                    "project" to EntityData.Project("app", "path", null),
-                )
-        }
-        compose.onNodeWithText("Snoozed").assertExists()
-        now += 1000
-        compose.mainClock.advanceTimeBy(1000)
-        compose.onNodeWithText("Snoozed").assertDoesNotExist()
-        now -= 1000
-        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
-        compose.waitForIdle()
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        compose.onNodeWithText("Snoozed").assertExists()
-        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
-        compose.waitForIdle()
-        now += 1000
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        compose.onNodeWithText("Snoozed").assertDoesNotExist()
-        compose.onNodeWithText("Sessions").assertExists()
-        compose.runOnIdle { state.value = MachineState.Reconnecting(0, "offline") }
-        compose.onNodeWithText("Not up to date · Reconnecting in 0 s · offline").assertExists()
-        compose.onNodeWithContentDescription("\u2068Test\u2069, app, agent, Done").assertExists()
-        compose.runOnIdle { state.value = MachineState.Incompatible(connected.app, 2) }
-        compose
-            .onNodeWithText(
-                "The server on saved speaks protocol 2, and this app speaks protocol 1."
-            )
-            .assertExists()
-        compose.onNodeWithText("Server version 1.2.3").assertExists()
+    fun placesKeepTheOpenSession() = runTest {
+        openList()
+        tap("session-s1")
+        tag("places").assertDoesNotExist()
+        RuntimeEnvironment.setQualifiers("w840dp-h900dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("conversation")
+        tag("home").assertIsDisplayed()
+        tap("place-FORGE")
+        tag("conversation").assertDoesNotExist()
+        tag("forge").assertIsDisplayed()
+        tap("place-SETTINGS")
+        tag("settings").assertIsDisplayed()
+        assertControls()
+        tap("place-SESSIONS")
+        tag("conversation").assertIsDisplayed()
+        tag("session-s1").assertIsSelected()
+        systemBack()
+        tag("conversation").assertDoesNotExist()
+        tag("home").assertIsDisplayed()
     }
 
     @Test
@@ -705,6 +667,8 @@ class ShellTest : ShellFixture() {
         val b = a.copy(id = "b", name = "Beta")
         file.write(listOf(b, a))
         runBlocking { current.load() }
+        awaitTag("filter")
+        tap("place-SETTINGS")
         awaitTag("connect-a")
         assertTrue(
             tag("open-a").getUnclippedBoundsInRoot().top <
@@ -718,8 +682,8 @@ class ShellTest : ShellFixture() {
         addManual()
         tap("cancel")
         compose.activityRule.scenario.recreate()
-        awaitTag("machine")
-        if (wide) tag("machines").assertIsDisplayed() else tag("machines").assertDoesNotExist()
+        openConnection(shell.machines.value!!.single().entry.id)
+        if (wide) tag("settings").assertIsDisplayed() else tag("settings").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w599dp-h900dp") fun narrow() = layout(false)
@@ -730,14 +694,14 @@ class ShellTest : ShellFixture() {
 
     private fun narrowSession() = runTest {
         val fake = openList(2000)
-        tag("sessions").performScrollToKey("s800")
+        tag("sessions").performScrollToKey("m/s800")
         val row = tag("session-s800")
         val before = row.getUnclippedBoundsInRoot().top
         row.assertContentDescriptionEquals("\u2068New session\u2069, Demo, fake, Idle")
             .assertHasClickAction()
             .performClick()
         tag("conversation").assertIsDisplayed()
-        tag("machine").assertDoesNotExist()
+        tag("home").assertDoesNotExist()
         assertControls()
         testScheduler.runCurrent()
         assertEquals(listOf("timeline.subscribe s800"), fake.timelineCalls())
@@ -757,16 +721,14 @@ class ShellTest : ShellFixture() {
 
     private fun wideSession() = runTest {
         val fake = openList()
-        tag("machines").assertIsDisplayed()
         tap("session-s1")
-        tag("machines").assertDoesNotExist()
         tag("session-s1")
             .assertIsSelected()
             .assertHasClickAction()
             .assertContentDescriptionEquals("\u2068New session\u2069, Demo, fake, Idle")
         tag("session-s2").assertIsNotSelected()
         assertTrue(
-            tag("machine").getUnclippedBoundsInRoot().right <=
+            tag("home").getUnclippedBoundsInRoot().right <=
                 tag("conversation").getUnclippedBoundsInRoot().left
         )
         assertControls()
@@ -774,9 +736,9 @@ class ShellTest : ShellFixture() {
         tap("session-s2")
         tag("session-s2").assertIsSelected()
         testScheduler.runCurrent()
-        tap("back")
-        tag("machines").assertIsDisplayed()
-        tag("machine").assertIsDisplayed()
+        tag("back").assertDoesNotExist()
+        systemBack()
+        tag("home").assertIsDisplayed()
         tag("conversation").assertDoesNotExist()
         testScheduler.runCurrent()
         assertEquals(
@@ -805,12 +767,12 @@ class ShellTest : ShellFixture() {
             compose.activityRule.scenario.recreate()
             awaitTag("conversation")
             if (width >= 600) tag("session-s1").assertIsSelected()
-            else tag("machine").assertDoesNotExist()
+            else tag("home").assertDoesNotExist()
             testScheduler.runCurrent()
             assertEquals(listOf("timeline.subscribe s1"), fake.timelineCalls())
         }
         tap("back")
-        tag("machine").assertIsDisplayed()
+        tag("home").assertIsDisplayed()
         testScheduler.runCurrent()
         assertEquals(
             listOf("timeline.subscribe s1", "timeline.unsubscribe s1"),
@@ -929,13 +891,13 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionOfflineAndReset() = runTest {
         val fake = openList()
-        tap("project")
+        tap("filter")
         tag("project-p").assertTextEquals("Demo (2)")
         tag("all-projects").assertTextEquals("All projects (2)")
         assertControls()
         tap("project-p")
         fake.drop()
-        compose.onNodeWithText("Not up to date · Not connected").assertIsDisplayed()
+        compose.onNodeWithText("office is not connected").assertIsDisplayed()
         tap("session-s2")
         compose.onNodeWithText("Not up to date").assertIsDisplayed()
         fake.restart()
@@ -945,7 +907,7 @@ class ShellTest : ShellFixture() {
         compose.onNodeWithText("Permission mode: Ask for everything").assertExists()
         assertEquals(listOf("timeline.subscribe s2"), fake.timelineCalls())
         tap("back")
-        tag("project").assertTextEquals("Project: Demo (2)")
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
     }
 
     @Test
@@ -981,10 +943,7 @@ class ShellTest : ShellFixture() {
         tag("session-s2")
             .assertContentDescriptionEquals("\u2068New session\u2069, Demo, Fake agent, Working")
         fake.play("s2", Turn.QUESTION)
-        val heading = compose.onNodeWithText("Needs you (1)")
-        heading
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        tag("waiting").assertIsDisplayed().assertContentDescriptionEquals("1 needs you")
         assertTrue(
             tag("session-s2").getUnclippedBoundsInRoot().top <
                 tag("session-s1").getUnclippedBoundsInRoot().top
@@ -1032,7 +991,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionWaitsForTheReplacementDirectoryAndKeepsTheFilterUntilReset() = runTest {
         val first = openList()
-        tap("project")
+        tap("filter")
         tap("project-p")
         tap("session-s1")
         tag("conversation").assertIsDisplayed()
@@ -1072,11 +1031,11 @@ class ShellTest : ShellFixture() {
         compose.onNodeWithText("This session is no longer on office.").assertIsDisplayed()
         assertTrue(third.timelineCalls().isEmpty())
         tap("back")
-        tag("project").assertTextEquals("Project: All projects (0)")
+        tag("chip-project").assertDoesNotExist()
         assertNull(shell.machines.value!!.single().project.value)
         replace("192.168.1.3")
         assertNull(shell.machines.value!!.single().sessions)
-        compose.onNodeWithText("Needs you · local network permission").assertIsDisplayed()
+        compose.onNodeWithText("office needs access to your local network").assertIsDisplayed()
     }
 
     @Test
@@ -1101,21 +1060,16 @@ class ShellTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(listOf(office, office.copy(id = "n", name = "other")))
         shell.load()
-        tap("open-m")
-        tap("project")
-        tag("project-empty").assertTextEquals("Demo (0)").performClick()
+        tap("filter")
+        tap("filter-m")
+        tap("filter")
+        tag("project-empty").performClick()
         compose.onNodeWithText("No sessions in Demo.").assertExists()
         tag("session-s").assertDoesNotExist()
         fake.change(project("Renamed"))
-        tag("project").assertTextEquals("Project: Renamed (0)")
-        tap("back")
-        tap("open-n")
-        tag("project").assertTextEquals("Project: All projects (1)")
-        tap("back")
-        tap("open-m")
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Renamed")
         compose.onNodeWithText("No sessions in Renamed.").assertExists()
-        tap("project")
-        tap("all-projects")
+        tap("chip-project")
         tag("session-s").assertIsDisplayed()
     }
 
@@ -1176,7 +1130,7 @@ class ShellTest : ShellFixture() {
         }
         compose.onNodeWithText("New session").assertIsDisplayed()
         compose.onNodeWithText("Permission mode:", substring = true).assertDoesNotExist()
-        compose.onNodeWithText(project).assertIsDisplayed()
+        compose.onNodeWithText("$project · agent").assertIsDisplayed()
         val long = "😀".repeat(200)
         for (state in SessionState.entries) {
             compose.runOnIdle { data.value = session(state, title = long + "more") }
@@ -1213,13 +1167,13 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionAnnouncementUsesVisibilityBeforeReordering() = runTest {
         val fake = openList(200)
+        val away = tag("session-s99")
+        away.assertDoesNotExist()
         fake.play("s99", Turn.APPROVAL)
-        tag("session-s99").assertIsDisplayed()
         compose.onNodeWithText("\u2068New session\u2069 needs you: Approval").assertDoesNotExist()
-        tag("sessions").performScrollToKey("s70")
+        tag("sessions").performScrollToKey("m/s70")
         tag("session-s70").assertIsDisplayed()
         fake.play("s70", Turn.TRUST)
-        tag("session-s70").assertDoesNotExist()
         compose.onNodeWithText("\u2068New session\u2069 needs you: Trust").assertIsDisplayed()
     }
 }

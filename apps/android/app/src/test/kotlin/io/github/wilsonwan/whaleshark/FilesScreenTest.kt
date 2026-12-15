@@ -29,7 +29,7 @@ class FilesScreenTest : ShellFixture() {
     fun browserRotationCopyAndBackKeepTheOpenTimeline() = runTest {
         val fake = openList()
         enter()
-        tag("machine").assertDoesNotExist()
+        tag("home").assertDoesNotExist()
         tag("entry-0").assertTextContains("docs").assertHeightIsAtLeast(48.dp)
         tag("entry-6").assert(hasContentDescription("ignored, 13 B, ignored"))
         tag("entry-3").assertHasNoClickAction()

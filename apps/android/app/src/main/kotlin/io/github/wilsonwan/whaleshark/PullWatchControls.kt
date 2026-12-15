@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.util.Date
 
 private const val UNKNOWN = "Watching is in a state this app does not know."
@@ -101,7 +102,7 @@ internal fun WatchFailure(actions: PullWatchActions) {
             Box(Modifier.weight(1f).heightIn(max = 88.dp).verticalScroll(rememberScrollState())) {
                 Announcement(failure)
             }
-            Action("Dismiss", "dismiss-watch", onClick = actions::dismiss)
+            IconAction(LineIcons.x, "Dismiss", "dismiss-watch", onClick = actions::dismiss)
         }
     }
 }

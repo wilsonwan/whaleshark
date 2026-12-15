@@ -56,8 +56,9 @@ internal fun MachineForm(
     shell: Shell,
     all: List<Machine>,
     machine: Machine?,
-    back: () -> Unit,
+    back: (() -> Unit)?,
     open: (MachineEntry) -> Unit,
+    scan: Boolean = false,
     onEdited: (removed: Boolean) -> Unit,
 ) {
     val old = machine?.entry
@@ -146,7 +147,7 @@ internal fun MachineForm(
         ) {
             if (full) Text(FULL)
             if (adding) {
-                Scanner(::paste)
+                Scanner(scan, ::paste)
                 OutlinedTextField(
                     text,
                     ::paste,

@@ -37,8 +37,7 @@ class AgentSetupScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         fake.agents = setupAgents()
         fake.prepare()
-        tap("menu-office")
-        tag("menu-Agents").performScrollTo().performClick()
+        openSettings("agents")
         awaitTag("agents")
         testScheduler.runCurrent()
         return fake
@@ -448,10 +447,8 @@ class AgentSetupScreenTest : ShellFixture() {
             }
             resume()
             openSavedMachine()
-            tap("open-m")
             awaitTag("session-s")
-            tap("menu-office")
-            tag("menu-Agents").performScrollTo().performClick()
+            openSettings("agents")
             awaitTag("agents")
             testScheduler.runCurrent()
             tap("setup-signIn-future7")

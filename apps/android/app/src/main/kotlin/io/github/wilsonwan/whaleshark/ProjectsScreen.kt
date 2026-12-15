@@ -56,7 +56,12 @@ internal fun DirectorySnapshot.projects() =
         )
 
 @Composable
-internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
+internal fun ProjectsScreen(
+    machine: Machine,
+    back: (() -> Unit)?,
+    leave: () -> Unit,
+    choose: @Composable () -> Unit = {},
+) {
     val state = machine.state()
     val connection = state as? Connected
     val directory = machine.directory()
@@ -65,7 +70,11 @@ internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
     val browser = projects?.browser
     val list = rememberLazyListState()
     Column(Modifier.fillMaxSize().testTag("projects")) {
-        Header(if (browser == null) "Projects" else "Add a project", back)
+        Header(
+            if (browser == null) "Projects" else "Add a project",
+            if (browser == null) back else leave,
+        )
+        if (browser == null) choose()
         if (connection == null || epoch == null) ConnectionStatus(state, epoch != null)
         if (browser != null) {
             FolderScreen(browser, projects, connection, directory)
@@ -99,10 +108,10 @@ internal fun ProjectsScreen(machine: Machine, back: () -> Unit) {
     val sheet = projects?.editor ?: return
     val data = directory.project(sheet.id) ?: return
     if (sheet.epoch == epoch)
-        Dialog(onDismissRequest = back) {
+        Dialog(onDismissRequest = leave) {
             Surface(Modifier.testTag("project-sheet")) {
                 Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    Action("Back", "sheet-back", onClick = back)
+                    Action("Back", "sheet-back", onClick = leave)
                     Text(data.name.marked(), style = MaterialTheme.typography.titleMedium)
                     Text(data.path.marked())
                     val busy = projects.busy(sheet.id)

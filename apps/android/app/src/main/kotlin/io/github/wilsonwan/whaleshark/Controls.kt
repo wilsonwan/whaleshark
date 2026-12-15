@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -20,7 +21,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.agentMarks
 
 internal val touchTarget = 48.dp
-private val iconSize = 22.dp
+internal val iconSize = 22.dp
+private val chipTextWidth = 220.dp
 private val buttonIconSize = 18.dp
 private val buttonPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
 private const val DISABLED_ALPHA = 0.38f
@@ -199,3 +201,94 @@ internal fun NavRow(
         { Icon(icon, contentDescription = null, Modifier.size(iconSize)) },
         onClick = onClick,
     )
+
+/** A small pill with a touch target of full height around it. */
+@Composable
+internal fun Chip(
+    text: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    label: String = text,
+    icon: (@Composable () -> Unit)? = null,
+    removes: Boolean = false,
+    opens: Boolean = false,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .sizeIn(touchTarget, touchTarget)
+            .clip(CircleShape)
+            .clickable(enabled, role = Role.Button, onClick = onClick)
+            .testTag(tag)
+            .semantics {
+                contentDescription = if (removes) "Remove filter: $label" else label
+                this.selected = selected
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (selected) colors.primaryContainer else Color.Transparent,
+            contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        ) {
+            Row(
+                Modifier.heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+                    icon?.invoke()
+                    Text(
+                        text,
+                        Modifier.widthIn(max = chipTextWidth),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val end = if (removes) LineIcons.x else LineIcons.chevronDown
+                if (removes || opens)
+                    Icon(
+                        end,
+                        contentDescription = null,
+                        Modifier.size(14.dp),
+                        tint = colors.onSurfaceVariant,
+                    )
+            }
+        }
+    }
+}
+
+/** One line that says what is wrong or offered, with the action for it. */
+@Composable
+internal fun SlimLine(
+    text: String,
+    action: String,
+    tag: String,
+    icon: ImageVector? = null,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    dismiss: (() -> Unit)? = null,
+    dismissTag: String = "dismiss-$tag",
+    announced: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = if (dismiss == null) 16.dp else 0.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
+        Text(
+            text,
+            Modifier.weight(1f).semantics { if (announced) liveRegion = LiveRegionMode.Polite },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Chip(action, tag, onClick = onClick)
+        if (dismiss != null) IconAction(LineIcons.x, "Dismiss", dismissTag, onClick = dismiss)
+    }
+}

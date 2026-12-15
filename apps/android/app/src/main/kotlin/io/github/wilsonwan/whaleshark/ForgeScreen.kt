@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.testTag
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -32,15 +34,39 @@ internal fun ForgeScreen(
     active: () -> Boolean,
     create: () -> Unit,
     linked: (String) -> Unit,
+    choose: @Composable () -> Unit,
+    bar: @Composable () -> Unit,
 ) {
     val sessions = machine.sessions
     val state = machine.state()
     val directory = machine.directory()
     val online = state is Connected
-    Column(Modifier.fillMaxSize().testTag("forge")) {
-        Header("Forge", back)
-        if (!online) ConnectionStatus(state, directory.cursor != null)
-        if (sessions == null) return@Column
+    val top: @Composable (Boolean) -> Unit = { within ->
+        Header("Forge", back.takeIf { within })
+        if (!within) choose()
+        if (!online)
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                ConnectionStatus(state, directory.cursor != null)
+            }
+    }
+    @Composable
+    fun Choosing(content: @Composable () -> Unit) =
+        Panes(
+            wide,
+            {
+                Column(Modifier.fillMaxSize()) {
+                    top(false)
+                    Box(Modifier.weight(1f)) { content() }
+                    bar()
+                }
+            },
+            null,
+        )
+    Box(Modifier.fillMaxSize().testTag("forge")) {
+        if (sessions == null) {
+            Choosing {}
+            return@Box
+        }
         val nav = sessions.forge
         RetainedEffect(nav) { onRetire { nav.close() } }
         var project by rememberSaveable(machine.entry.id) { mutableStateOf<String?>(null) }
@@ -49,7 +75,7 @@ internal fun ForgeScreen(
         val store = nav.store
         var restoring by remember { mutableStateOf(store == null && project != null) }
         val projects =
-            remember(directory) { directory.sessionList(null).projects.filter { it.id != null } }
+            remember(directory) { directory.projectList(null).projects.filter { it.id != null } }
         if (store == null) {
             LaunchedEffect(directory.cursor, project, online) {
                 if (!restoring) {
@@ -67,20 +93,27 @@ internal fun ForgeScreen(
                     )
                 project = null
             }
-            if (projects.isEmpty())
-                Text("No projects on ${machine.name}. Add a project to browse its forge.")
-            LazyColumn {
-                items(projects.sortedByDescending { it.id == nav.last }) { choice ->
-                    ForgeButton(
-                        choice.name + if (choice.id == nav.last) " · Last opened" else "",
-                        "forge-project-${choice.id}",
-                        online && '\u0000' !in checkNotNull(choice.id),
-                    ) {
-                        nav.open(checkNotNull(choice.id))
+            Choosing {
+                if (projects.isEmpty())
+                    Quiet(
+                        LineIcons.gitPullRequest,
+                        "No projects on ${machine.name}. Add a project to browse its forge.",
+                    )
+                LazyColumn {
+                    items(projects.sortedByDescending { it.id == nav.last }) { choice ->
+                        NavRow(
+                            choice.name,
+                            "forge-project-${choice.id}",
+                            LineIcons.folder,
+                            if (choice.id == nav.last) "Last opened" else null,
+                            online && '\u0000' !in checkNotNull(choice.id),
+                        ) {
+                            nav.open(checkNotNull(choice.id))
+                        }
                     }
                 }
             }
-            return@Column
+            return@Box
         }
         val view by key(store) { store.state.collectAsState() }
         if (view.retired || !store.current()) {
@@ -90,7 +123,7 @@ internal fun ForgeScreen(
                     nav.close()
                 }
             }
-            return@Column
+            return@Box
         }
         SideEffect {
             project = store.project
@@ -98,61 +131,111 @@ internal fun ForgeScreen(
             tab = view.tab.name
         }
         val enabled = online && Part.ACCOUNT !in view.busy && view.login != null
-        Row(Modifier.fillMaxWidth()) {
-            val name = projects.find { it.id == store.project }?.name.orEmpty()
-            Box(Modifier.weight(1f)) {
-                ForgeButton("$name · ${view.login.orEmpty()}", "forge-choose") {
-                    store.leaving {
-                        project = null
-                        nav.close()
-                    }
-                }
-            }
-            Action(
-                "Refresh",
-                "forge-refresh",
-                online && Part.ACCOUNT !in view.busy,
-                onClick = store::refresh,
-            )
-        }
-        ForgeStatus(store, view, Part.ACCOUNT, online)
-        ForgeActions(store, view) { active() && nav.store === store }
         val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
         val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
         val diffPosition = retain(store, view.selection.path) { LazyListState() }
-        if (view.form != null) return@Column
-        val list: @Composable () -> Unit = { ForgeList(nav, store, view, enabled) }
-        if (view.item == null) list()
-        else
-            Panes(wide && view.selection.path == null && view.selection.log == null, list) {
-                key(store, view.item, view.tab) {
-                    val proposal =
-                        retain(store, view.version, view.proposalRevision, state) {
-                            IssueProposal(sessions, store, active, create)
-                        }
-                    SideEffect {
-                        proposal.active = { active() && nav.store === store }
-                        proposal.opened = create
-                    }
-                    ForgeDetailPane(
-                        sessions,
-                        store,
-                        view,
-                        enabled,
-                        proposal,
-                        positions,
-                        folded,
-                        diffPosition,
+        val bars: @Composable () -> Unit = {
+            top(true)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val name = projects.find { it.id == store.project }?.name.orEmpty()
+                Box(Modifier.weight(1f)) {
+                    Chip(
+                        "$name · ${view.login.orEmpty()}".marked(),
+                        "forge-choose",
+                        icon = {
+                            Icon(
+                                LineIcons.folder,
+                                contentDescription = null,
+                                Modifier.size(14.dp),
+                            )
+                        },
+                        opens = true,
                     ) {
-                        if (
-                            active() &&
-                                nav.store === store &&
-                                store.current() &&
-                                view.version == store.state.value.version
-                        )
-                            store.leaving { linked(it) }
+                        store.leaving {
+                            project = null
+                            nav.close()
+                        }
                     }
                 }
+                IconAction(
+                    LineIcons.refreshCw,
+                    "Refresh",
+                    "forge-refresh",
+                    enabled = online && Part.ACCOUNT !in view.busy,
+                    onClick = store::refresh,
+                )
+            }
+            ForgeStatus(store, view, Part.ACCOUNT, online)
+        }
+        val actions: @Composable () -> Unit = {
+            ForgeActions(store, view) { active() && nav.store === store }
+        }
+        val detail: @Composable () -> Unit = {
+            key(store, view.item, view.tab) {
+                val proposal =
+                    retain(store, view.version, view.proposalRevision, state) {
+                        IssueProposal(sessions, store, active, create)
+                    }
+                SideEffect {
+                    proposal.active = { active() && nav.store === store }
+                    proposal.opened = create
+                }
+                ForgeDetailPane(
+                    sessions,
+                    store,
+                    view,
+                    enabled,
+                    proposal,
+                    positions,
+                    folded,
+                    diffPosition,
+                ) {
+                    if (
+                        active() &&
+                            nav.store === store &&
+                            store.current() &&
+                            view.version == store.state.value.version
+                    )
+                        store.leaving { linked(it) }
+                }
+            }
+        }
+        val whole = view.selection.path != null || view.selection.log != null
+        val open = view.item != null || view.form != null
+        if (wide && !whole)
+            Panes(
+                true,
+                {
+                    Column(Modifier.fillMaxSize()) {
+                        bars()
+                        if (!open) actions()
+                        Box(Modifier.weight(1f)) { ForgeList(nav, store, view, enabled) }
+                        bar()
+                    }
+                },
+                if (!open) null
+                else {
+                    {
+                        Column(Modifier.fillMaxSize()) {
+                            actions()
+                            if (view.form == null) detail()
+                        }
+                    }
+                },
+            )
+        else
+            Column(Modifier.fillMaxSize()) {
+                bars()
+                actions()
+                if (view.form == null)
+                    if (view.item != null) detail()
+                    else {
+                        Box(Modifier.weight(1f)) { ForgeList(nav, store, view, enabled) }
+                        bar()
+                    }
             }
     }
 }
@@ -205,24 +288,21 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
         }
     }
     Column(Modifier.fillMaxSize().testTag("forge-list").focusRequester(fallback).focusable()) {
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            for (value in ForgeTab.entries) {
-                TextButton(
-                    onClick = { store.select(value) },
-                    enabled = enabled,
-                    modifier =
-                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("forge-$value")
-                            .semantics { selected = value == tab },
-                ) {
-                    Text(
-                        when (value) {
-                            ForgeTab.PULLS -> "Pull requests"
-                            ForgeTab.ISSUES -> "Issues"
-                            ForgeTab.RUNS -> "Runs"
-                        }
-                    )
-                }
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            for (value in ForgeTab.entries) Chip(
+                when (value) {
+                    ForgeTab.PULLS -> "Pull requests"
+                    ForgeTab.ISSUES -> "Issues"
+                    ForgeTab.RUNS -> "Runs"
+                },
+                "forge-$value",
+                selected = value == tab,
+                enabled = enabled,
+            ) {
+                store.select(value)
             }
         }
         if (tab != ForgeTab.RUNS) {

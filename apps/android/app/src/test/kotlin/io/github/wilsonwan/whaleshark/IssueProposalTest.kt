@@ -22,7 +22,7 @@ class IssueProposalTest {
         get() = machine.newSession
 
     private fun choices() =
-        fake.directory.snapshot.value.let { form.choices(it, it.sessionList("p")) }
+        fake.directory.snapshot.value.let { form.choices(it, it.projectList("p")) }
 
     private suspend fun TestScope.issue(): IssueProposal {
         fake =

@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 internal fun keyQr(line: String) = QRCodeWriter().encode(line, BarcodeFormat.QR_CODE, 0, 0)
 
 @Composable
-internal fun PhoneKeyScreen(keys: PhoneKeys, back: () -> Unit) {
+internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
     val context = LocalContext.current
     var key by remember { mutableStateOf<PhoneKey?>(null) }
     var failed by remember { mutableStateOf(false) }

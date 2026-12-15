@@ -132,16 +132,15 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
+        tap("place-SETTINGS")
         return panel
     }
 
     private fun card() {
         tap("open-m")
-        awaitTag("machine")
-        if (!shell.machines.value!!.single().sessions!!.link.state.value.needsServerCard()) {
-            tap("menu-office")
-            tap("menu-Server")
-        }
+        awaitTag("connection")
+        if (!shell.machines.value!!.single().sessions!!.link.state.value.needsServerCard())
+            tap("server")
         awaitTag("server-card")
     }
 
@@ -188,8 +187,7 @@ class ServerScreenTest : ShellFixture() {
         text("Offered: SHA256:new")
         tag("trust").assertDoesNotExist()
         tap("back")
-        tap("menu-office")
-        tap("menu-Server")
+        tap("server")
         awaitTag("server-card")
         assertEquals(
             listOf(ServerCommand.OPEN, ServerCommand.CHECK, ServerCommand.OPEN),
@@ -600,10 +598,9 @@ class ServerScreenTest : ShellFixture() {
         tag("server-offer-m").assertDoesNotExist()
         tag("connect-m").assertExists()
         tap("open-m")
-        tap("menu-office")
-        tag("menu-Server").assertDoesNotExist()
-        tag("menu-Connect").assertExists()
-        tag("menu-Connection settings").assertExists()
+        tag("server").assertDoesNotExist()
+        tag("connect").assertExists()
+        tag("configure").assertExists()
         assertTrue(panel.calls.isEmpty())
     }
 
@@ -658,6 +655,7 @@ class ServerScreenTest : ShellFixture() {
     @Test
     fun aRealAutomaticProbeNeverPromptsAndThePersonCanCheckAgain() {
         openSavedMachine()
+        tap("place-SETTINGS")
         card()
         compose.waitUntil(10000) {
             shell.machines.value!!.single().setup!!.progress.value.result is Outcome.Failure

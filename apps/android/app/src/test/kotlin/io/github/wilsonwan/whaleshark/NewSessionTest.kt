@@ -48,7 +48,7 @@ internal fun settings(mode: String) = buildJsonObject {
 
 private fun MachineSessions.choices(): StartChoices {
     val snapshot = link.directory.snapshot.value
-    return newSession.choices(snapshot, snapshot.sessionList(null))
+    return newSession.choices(snapshot, snapshot.projectList(null))
 }
 
 private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) :
@@ -493,10 +493,10 @@ class NewSessionTest {
         val form = machine.newSession
         val reset = snapshot("b" to project, "a" to project)
         form.updateDirectory(reset)
-        assertEquals("a", form.choices(reset, reset.sessionList(null)).project?.id)
+        assertEquals("a", form.choices(reset, reset.projectList(null)).project?.id)
         val empty = snapshot()
         form.updateDirectory(empty)
-        val choice = form.choices(empty, empty.sessionList(null))
+        val choice = form.choices(empty, empty.projectList(null))
         assertNull(choice.project)
         assertEquals("first", choice.draft.text)
         machine.tap(choice)

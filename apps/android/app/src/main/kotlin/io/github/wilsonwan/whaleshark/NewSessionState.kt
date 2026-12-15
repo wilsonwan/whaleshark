@@ -109,7 +109,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         opened = true
         destination = null
         if (pending == null) {
-            val list = directory.sessionList(filter)
+            val list = directory.projectList(filter)
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject
             updateProjects(list.projects)
             agentId = lastAgent
@@ -165,7 +165,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
 
     fun updateDirectory(snapshot: DirectorySnapshot) {
         if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
-            updateProjects(snapshot.sessionList(null).projects)
+            updateProjects(snapshot.projectList(null).projects)
     }
 
     private fun readyAgent(list: List<Agent>) =
@@ -224,7 +224,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             ?: startingMode(offers, settings?.defaultPermissionMode)
     }
 
-    fun choices(snapshot: DirectorySnapshot, list: SessionList): StartChoices {
+    fun choices(snapshot: DirectorySnapshot, list: ProjectList): StartChoices {
         pending?.let {
             return it
         }

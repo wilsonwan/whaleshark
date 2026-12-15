@@ -17,6 +17,7 @@ export const lucideIcons = {
   check: "check",
   chevronRight: "chevron-right",
   search: "search",
+  archive: "archive",
   arrowDown: "arrow-down",
   arrowLeft: "arrow-left",
   arrowUp: "arrow-up",

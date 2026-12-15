@@ -5,8 +5,9 @@ import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,6 +17,7 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,8 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -35,9 +40,10 @@ internal fun Header(
     back: (() -> Unit)? = null,
     menu: Map<String, () -> Unit> = emptyMap(),
     icon: MachineIcon? = null,
+    trailing: @Composable () -> Unit = {},
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (back != null) IconAction(LineIcons.arrowLeft, "Back", "back", onClick = back)
@@ -52,6 +58,7 @@ internal fun Header(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        trailing()
         if (menu.isNotEmpty()) {
             var open by rememberSaveable { mutableStateOf(false) }
             Box {
@@ -83,6 +90,16 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
     )
 }
 
+private const val NARROW_WINDOW = 600
+
+private fun slide(forward: Boolean): ContentTransform {
+    fun offset(width: Int) = width / 10 * if (forward) 1 else -1
+    return (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { offset(it) }) togetherWith
+        (fadeOut(tween(120)) + slideOutHorizontally(tween(220)) { -offset(it) })
+}
+
+private val still = EnterTransition.None togetherWith ExitTransition.None
+
 @Composable
 internal fun ShellScreen(shell: Shell) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
@@ -90,24 +107,39 @@ internal fun ShellScreen(shell: Shell) {
     val window = LocalWindowInfo.current
     val machines by shell.machines.collectAsState()
     val message by shell.message.collectAsState()
+    var place by rememberSaveable { mutableStateOf(Place.SESSIONS) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
+    var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var fromHome by rememberSaveable { mutableStateOf(false) }
+    var subject by rememberSaveable { mutableStateOf<String?>(null) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var waiting by rememberSaveable { mutableStateOf(false) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
-    var management by rememberSaveable { mutableStateOf<String?>(null) }
+    val homeView = rememberHomeView()
     val watch = activity?.watch
     val opening = watch?.opening?.collectAsState()?.value
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val foreground by lifecycle.collectAsState()
     val currentMachine = machines?.find { it.entry.id == selected }
+    val working =
+        machines
+            ?.filter { key(it.entry.id) { it.state() } is MachineState.Connected }
+            ?.firstOrNull()
+    val subjectMachine =
+        machines?.find { it.entry.id == subject }
+            ?: currentMachine
+            ?: working
+            ?: machines?.firstOrNull()
     val source = currentMachine?.sessions
+    fun bare() = over == null && place == Place.SESSIONS
     val uncovered =
         window.isWindowFocused &&
             foreground == Lifecycle.State.RESUMED &&
             activity?.covers == 0 &&
             source?.page == null &&
-            over == null &&
-            management == null
+            bare()
     val screen =
         if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
@@ -119,6 +151,8 @@ internal fun ShellScreen(shell: Shell) {
     fun openSession(machine: Machine, id: String) {
         pending = null
         over = null
+        place = Place.SESSIONS
+        selected = machine.entry.id
         session = id
         machine.sessions?.let { sessions ->
             sessions.selected.value = id
@@ -130,10 +164,23 @@ internal fun ShellScreen(shell: Shell) {
                     shell.machines.value.orEmpty().any { it.sessions === sessions } &&
                     selected == machine.entry.id &&
                     session == id &&
-                    over == null &&
-                    management == null
+                    bare()
             }
         }
+    }
+    fun go(next: Place) {
+        pending = null
+        fromHome = false
+        if (next == place && next == Place.SETTINGS) pages = emptyList()
+        if (next == place && next == Place.SESSIONS) homeView.listState.requestScrollToItem(0)
+        place = next
+    }
+    fun settings(page: String, connection: String? = null) {
+        pending = null
+        if (connection != null) subject = connection
+        if (place == Place.SESSIONS) fromHome = true
+        place = Place.SETTINGS
+        pages = listOf(page)
     }
     if (watch != null) {
         NotificationPermission(activity)
@@ -148,7 +195,7 @@ internal fun ShellScreen(shell: Shell) {
             session = null
             pending = target?.session.takeIf { machine != null }
             over = null
-            management = null
+            place = Place.SESSIONS
         }
     }
     if (pending != null && source != null) {
@@ -177,18 +224,16 @@ internal fun ShellScreen(shell: Shell) {
             permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else shell.connect(entry.id)
     }
-    val open: (MachineEntry) -> Unit = {
-        pending = null
-        management = null
-        selected = it.id
-        session = null
-        over = null
-    }
     val addState by shell.addState.collectAsState()
     LaunchedEffect(addState) {
         val saved = addState as? AddState.Saved ?: return@LaunchedEffect
         if (shell.addState.compareAndSet(saved, AddState.Idle)) {
-            open(saved.entry)
+            pending = null
+            pages = emptyList()
+            place = Place.SESSIONS
+            over = null
+            session = null
+            subject = saved.entry.id
             connect(saved.entry)
         }
     }
@@ -207,24 +252,28 @@ internal fun ShellScreen(shell: Shell) {
                 watch.setup?.shown == false
         if (ready) SideEffect { over = "notification-setup" }
     }
-    val archives = machines?.find { it.entry.id == selected }?.sessions?.archives
+    val archived = machines?.find { it.sessions?.archives?.showing == true }
+    val page = if (place == Place.SETTINGS) pages.lastOrNull() else null
     val back: () -> Unit = {
         pending = null
-        when {
-            management != null -> {
-                val projects = machines?.find { it.entry.id == selected }?.sessions?.projects
-                val handled =
-                    when (management) {
-                        "projects" -> projects?.back()
-                        "forge" -> source?.forge?.back()
-                        else -> false
+        when (place) {
+            Place.FORGE ->
+                if (subjectMachine?.sessions?.forge?.back() != true) place = Place.SESSIONS
+            Place.SETTINGS ->
+                when {
+                    page == null -> place = Place.SESSIONS
+                    page == "projects" && subjectMachine?.sessions?.projects?.back() == true -> Unit
+                    else -> {
+                        pages = pages.dropLast(1)
+                        if (pages.isEmpty() && fromHome) place = Place.SESSIONS
                     }
-                if (handled != true) management = null
-            }
-            over != null -> over = null
-            session != null -> session = null
-            archives?.showing == true -> archives.close()
-            else -> selected = null
+                }
+            Place.SESSIONS ->
+                when {
+                    over != null -> over = null
+                    session != null -> session = null
+                    else -> archived?.sessions?.archives?.close()
+                }
         }
     }
     val dialogs = retain { ServerDialogs() }
@@ -233,8 +282,9 @@ internal fun ShellScreen(shell: Shell) {
     Surface(Modifier.fillMaxSize()) {
         if (all != null)
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val wide by rememberUpdatedState(maxWidth >= 600.dp)
+                val wide by rememberUpdatedState(maxWidth >= NARROW_WINDOW.dp)
                 val machine by rememberUpdatedState(all.find { it.entry.id == selected })
+                val about by rememberUpdatedState(subjectMachine)
                 val sessions = machine?.sessions
                 val opened = if (machine != null) session else null
                 if (sessions != null && opened != null) {
@@ -251,181 +301,316 @@ internal fun ShellScreen(shell: Shell) {
                         over = null
                     }
                 }
-                val panel = machine?.server
-                val inline =
-                    key(panel) { machine?.state() }.needsServerCard() &&
-                        management == null &&
-                        (opened == null || wide) &&
-                        (over == null || (over == "new" && wide))
-                if (panel != null && (over == "server" || inline)) {
+                val panel = about?.server
+                val probes =
+                    page == "server" ||
+                        page == "connection" && key(panel) { about?.state() }.needsServerCard()
+                if (panel != null && probes) {
                     RetainedEffect(panel) {
                         panel.send(ServerCommand.OPEN, panel.current())
                         onRetire {}
                     }
                 }
-                LaunchedEffect(panel, over) {
-                    if (over == "server" && panel == null) over = null
+                LaunchedEffect(panel, page) {
+                    if (page == "server" && panel == null) pages = pages.dropLast(1)
                 }
-                val listState = key(selected) { rememberLazyListState() }
+                fun create(machine: Machine) {
+                    if (selected != machine.entry.id) session = null
+                    selected = machine.entry.id
+                    machine.sessions?.newSession?.open(machine.project.value)
+                    place = Place.SESSIONS
+                    over = "new"
+                }
+                val bar: @Composable () -> Unit = {
+                    val starting = startingMachine(all, only, selected)
+                    PlaceBar(
+                        place,
+                        ::go,
+                        starting?.takeIf { over != "new" }?.let { { create(it) } },
+                    )
+                }
+                val home: @Composable () -> Unit = {
+                    val showing = archived
+                    if (all.isEmpty()) StartScreen({ settings("add") }, { settings("scan") })
+                    else if (showing?.sessions != null)
+                        key(showing.sessions) {
+                            ArchivePane(
+                                showing.source(),
+                                all.size > 1,
+                                opened.takeIf { selected == showing.entry.id },
+                                {
+                                    ConnectionChip(
+                                        all,
+                                        showing,
+                                        Modifier.padding(horizontal = 16.dp),
+                                    ) { id ->
+                                        showing.sessions.archives.close()
+                                        all.find { it.entry.id == id }?.sessions?.archives?.open()
+                                    }
+                                },
+                            ) {
+                                openSession(showing, it)
+                            }
+                        }
+                    else {
+                        val filter =
+                            HomeFilter(
+                                only?.takeIf { id -> all.any { it.entry.id == id } },
+                                all.firstNotNullOfOrNull { choice ->
+                                    key(choice.entry.id) {
+                                        choice.project.collectAsState().value?.let {
+                                            ProjectFilter(choice.entry.id, it)
+                                        }
+                                    }
+                                },
+                                waiting,
+                            )
+                        fun find(id: String) = all.find { it.entry.id == id }
+                        HomePane(
+                            all.map { key(it.entry.id) { it.source() } },
+                            filter,
+                            homeView,
+                            opened?.let { "$selected/$it" },
+                            HomeActions(
+                                open = { id, session ->
+                                    find(id)?.let { openSession(it, session) }
+                                },
+                                filter = { next ->
+                                    only = next.connection
+                                    waiting = next.waiting
+                                    for (choice in all) choice.project.value =
+                                        next.project
+                                            ?.takeIf { it.connection == choice.entry.id }
+                                            ?.project
+                                },
+                                archives = { find(it)?.sessions?.archives?.open() },
+                                fix = { id, trouble ->
+                                    if (trouble.connects) find(id)?.let { connect(it.entry) }
+                                    else settings("connection", id)
+                                },
+                                connections = {
+                                    pages = emptyList()
+                                    place = Place.SETTINGS
+                                },
+                                addProject = { settings("projects", it) },
+                            ),
+                            opening = pending != null,
+                            notice = {
+                                if (activity != null)
+                                    NotificationLine(activity) { event ->
+                                        refusal = event
+                                        settings("notifications")
+                                    }
+                            },
+                        )
+                    }
+                }
+                val settingsList: @Composable () -> Unit = {
+                    SettingsScreen(all, page, about?.entry?.id, dialogs, connect) { next, id ->
+                        refusal = null
+                        fromHome = false
+                        settings(next, id)
+                    }
+                }
                 val stack =
                     listOfNotNull(
-                        "machines",
-                        machine?.entry?.id?.let { "machine/$it" },
-                        opened?.let { "session/$it" },
+                        "home",
+                        archived?.let { "archive/${it.entry.id}" },
+                        opened?.let { "session/$selected/$it" },
                         over,
-                        management,
+                    ) +
+                        when (place) {
+                            Place.SESSIONS -> emptyList()
+                            Place.FORGE -> listOf("forge")
+                            Place.SETTINGS -> listOf("settings") + pages.map { "settings/$it" }
+                        }
+                val roots = setOf("home", "forge", "settings")
+                fun move(from: Scene<String>, to: Scene<String>, forward: Boolean) =
+                    if (
+                        wide ||
+                            from.entries.last().contentKey in roots &&
+                                to.entries.last().contentKey in roots
                     )
-                val list: @Composable () -> Unit = {
-                    MachinesList(
-                        machines.orEmpty(),
-                        selected,
-                        open,
-                        connect,
-                        { identified = it.id },
-                        {
-                            open(it)
-                            over = "settings"
-                        },
-                        { over = "add" },
-                        { over = "key" },
-                        dialogs,
-                        checkNotNull(activity),
-                    ) { event ->
-                        refusal = event
-                        over = "notifications"
+                        still
+                    else slide(forward)
+                @Composable
+                fun Half(content: @Composable () -> Unit) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { content() }
+                        if (wide || WindowInsets.ime.getBottom(LocalDensity.current) == 0) bar()
                     }
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    source?.watching?.let { if (!it.menu) WatchFailure(it) }
+                    for (choice in all) choice.sessions?.watching?.let {
+                        if (!it.menu) WatchFailure(it)
+                    }
                     message?.let { text ->
                         Row(
-                            Modifier.padding(horizontal = 16.dp),
+                            Modifier.padding(start = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                            Action("Dismiss", "dismiss") { shell.message.value = null }
+                            IconAction(LineIcons.x, "Dismiss", "dismiss") {
+                                shell.message.value = null
+                            }
                         }
                     }
-                    NavDisplay(backStack = stack, onBack = back, modifier = Modifier.weight(1f)) {
-                        route ->
-                        NavEntry(route) {
-                            val current = machine
-                            when (route) {
-                                "machines" -> list()
-                                "forge" ->
-                                    if (current != null && management == "forge")
-                                        ForgeScreen(
-                                            current,
-                                            wide,
-                                            back,
-                                            {
-                                                management == "forge" &&
-                                                    shell.machines.value.orEmpty().any {
-                                                        it.sessions === current.sessions
-                                                    } &&
-                                                    selected == current.entry.id
-                                            },
-                                            {
-                                                management = null
-                                                over = "new"
-                                            },
-                                            {
-                                                management = null
-                                                openSession(current, it)
-                                            },
-                                        )
-                                "projects" -> current?.let { ProjectsScreen(it, back) }
-                                "agents" -> current?.let { AgentsScreen(it, back) }
-                                "server" -> current?.let { ServerScreen(it, dialogs, back) }
-                                "notifications",
-                                "notification-setup" -> {
-                                    val initial = route == "notification-setup"
-                                    if (initial && watch?.setup?.shown == false)
-                                        SideEffect { watch.updateSetup { copy(shown = true) } }
-                                    NotificationScreen(
-                                        checkNotNull(activity),
-                                        initial,
-                                        refusal,
-                                        back,
-                                    )
+                    Row(Modifier.weight(1f)) {
+                        if (wide && place != Place.FORGE) {
+                            Box(Modifier.weight(1f)) {
+                                Half(if (place == Place.SETTINGS) settingsList else home)
+                            }
+                            VerticalDivider()
+                        }
+                        NavDisplay(
+                            backStack = stack,
+                            onBack = back,
+                            modifier = Modifier.weight(1f),
+                            transitionSpec = { move(initialState, targetState, true) },
+                            popTransitionSpec = { move(initialState, targetState, false) },
+                            predictivePopTransitionSpec = {
+                                move(initialState, targetState, false)
+                            },
+                        ) { route ->
+                            NavEntry(route) {
+                                val current = machine
+                                val subjected = about
+                                val choose: @Composable () -> Unit = {
+                                    if (subjected != null)
+                                        ConnectionChip(
+                                            all,
+                                            subjected,
+                                            Modifier.padding(horizontal = 16.dp),
+                                        ) {
+                                            subject = it
+                                        }
                                 }
-                                "key" -> PhoneKeyScreen(shell.keys, back)
-                                "add",
-                                "settings" -> {
-                                    val old = if (route == "settings") current else null
-                                    if (route == "add" || old != null)
-                                        MachineForm(
+                                when {
+                                    route == "home" || route.startsWith("archive/") ->
+                                        if (wide) HomeHint(all.isEmpty()) else Half(home)
+                                    route == "settings" ->
+                                        if (wide)
+                                            Quiet(
+                                                LineIcons.settings,
+                                                "Choose a setting.",
+                                                Modifier.fillMaxHeight(),
+                                            )
+                                        else Half(settingsList)
+                                    route == "forge" ->
+                                        if (subjected == null)
+                                            Panes(
+                                                wide,
+                                                {
+                                                    Half {
+                                                        Quiet(
+                                                            LineIcons.gitPullRequest,
+                                                            "Add a connection to see pull requests, issues and runs.",
+                                                            Modifier.fillMaxHeight(),
+                                                        )
+                                                    }
+                                                },
+                                                null,
+                                            )
+                                        else
+                                            key(subjected.sessions) {
+                                                ForgeScreen(
+                                                    subjected,
+                                                    wide,
+                                                    back,
+                                                    {
+                                                        place == Place.FORGE &&
+                                                            shell.machines.value.orEmpty().any {
+                                                                it.sessions === subjected.sessions
+                                                            } &&
+                                                            about?.entry?.id == subjected.entry.id
+                                                    },
+                                                    {
+                                                        if (selected != subjected.entry.id)
+                                                            session = null
+                                                        selected = subjected.entry.id
+                                                        place = Place.SESSIONS
+                                                        over = "new"
+                                                    },
+                                                    { openSession(subjected, it) },
+                                                    choose,
+                                                    bar,
+                                                )
+                                            }
+                                    route == "notification-setup" -> {
+                                        if (watch?.setup?.shown == false)
+                                            SideEffect { watch.updateSetup { copy(shown = true) } }
+                                        NotificationScreen(checkNotNull(activity), true, null, back)
+                                    }
+                                    route.startsWith("settings/") ->
+                                        SettingsPage(
+                                            route.removePrefix("settings/"),
                                             shell,
-                                            machines.orEmpty(),
-                                            old,
+                                            all,
+                                            subjected,
+                                            dialogs,
+                                            back.takeIf { !wide || pages.size > 1 },
                                             back,
-                                            open,
-                                            onEdited = { removed ->
-                                                over = null
-                                                if (removed) {
+                                            choose,
+                                            connect,
+                                            { identified = it },
+                                            { pages = pages + it },
+                                            { settings("connection", it) },
+                                            { removed ->
+                                                pages =
+                                                    if (removed) emptyList() else pages.dropLast(1)
+                                                if (removed && selected == about?.entry?.id) {
                                                     selected = null
                                                     session = null
                                                 }
                                             },
+                                            {
+                                                NotificationScreen(
+                                                    checkNotNull(activity),
+                                                    false,
+                                                    refusal,
+                                                    back.takeIf { !wide },
+                                                )
+                                            },
                                         )
-                                }
-                                else ->
-                                    if (current != null)
+                                    current?.sessions == null ->
+                                        if (current != null && opened != null)
+                                            ConversationPane(
+                                                current,
+                                                opened,
+                                                back.takeIf { !wide },
+                                            ) {
+                                                over = "files"
+                                            }
+                                    else ->
                                         key(current.sessions) {
-                                            val id =
-                                                if (route == "files") opened
-                                                else if (route.startsWith("session/"))
-                                                    route.removePrefix("session/")
-                                                else null
-                                            val creating = route == "new"
-                                            val create = {
-                                                current.sessions
-                                                    ?.newSession
-                                                    ?.open(current.project.value)
-                                                over = "new"
-                                            }
-                                            val sessionsList: @Composable () -> Unit = {
-                                                MachinePane(
-                                                    current,
-                                                    if (id == null && !creating) back else null,
-                                                    { connect(current.entry) },
-                                                    { identified = current.entry.id },
-                                                    { over = "settings" },
-                                                    listState,
-                                                    id,
-                                                    if (creating) null else create,
-                                                    dialogs,
-                                                    { over = "server" },
-                                                    { management = "projects" },
-                                                    { management = "agents" },
-                                                    { management = "forge" },
-                                                ) {
-                                                    openSession(current, it)
-                                                }
-                                            }
-                                            if (creating && current.sessions != null)
-                                                Panes(wide, sessionsList) {
-                                                    NewSessionPane(current, current.sessions, back)
-                                                }
-                                            else if (id == null) Panes(wide, list, sessionsList)
-                                            else
-                                                Panes(wide, sessionsList) {
-                                                    if (
-                                                        route == "files" && current.sessions != null
+                                            when {
+                                                route == "new" ->
+                                                    NewSessionPane(
+                                                        current,
+                                                        current.sessions,
+                                                        back,
                                                     )
+                                                route == "files" ->
+                                                    if (opened != null)
                                                         FilesRoute(
                                                             current,
                                                             current.sessions,
-                                                            id,
-                                                            over == route && management == null,
+                                                            opened,
+                                                            over == route &&
+                                                                place == Place.SESSIONS,
                                                             back,
                                                         )
-                                                    else
-                                                        ConversationPane(current, id, back) {
-                                                            over = "files"
-                                                        }
-                                                }
+                                                opened != null ->
+                                                    ConversationPane(
+                                                        current,
+                                                        opened,
+                                                        back.takeIf { !wide },
+                                                    ) {
+                                                        over = "files"
+                                                    }
+                                            }
                                         }
+                                }
                             }
                         }
                     }
@@ -438,14 +623,96 @@ internal fun ShellScreen(shell: Shell) {
 }
 
 @Composable
-internal fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composable () -> Unit) {
-    Row(Modifier.fillMaxSize()) {
-        if (wide) {
-            Box(Modifier.weight(0.42f)) { list() }
-            VerticalDivider()
-        }
-        Box(Modifier.weight(0.58f)) { detail() }
+private fun HomeHint(empty: Boolean) {
+    Quiet(
+        LineIcons.messagesSquare,
+        if (empty) "Your sessions appear here once a connection works."
+        else "Choose a session to read it here.",
+        Modifier.fillMaxHeight(),
+    )
+}
+
+@Composable
+private fun SettingsPage(
+    page: String,
+    shell: Shell,
+    machines: List<Machine>,
+    machine: Machine?,
+    dialogs: ServerDialogs,
+    back: (() -> Unit)?,
+    leave: () -> Unit,
+    choose: @Composable () -> Unit,
+    connect: (MachineEntry) -> Unit,
+    identify: (String) -> Unit,
+    open: (String) -> Unit,
+    show: (String) -> Unit,
+    edited: (removed: Boolean) -> Unit,
+    notifications: @Composable () -> Unit,
+) {
+    when (page) {
+        "notifications" -> notifications()
+        "key" -> PhoneKeyScreen(shell.keys, back)
+        "add",
+        "scan" ->
+            MachineForm(
+                shell,
+                machines,
+                null,
+                back,
+                { show(it.id) },
+                scan = page == "scan",
+                onEdited = edited,
+            )
+        else ->
+            if (machine != null)
+                key(machine.entry.id) {
+                    when (page) {
+                        "connection" ->
+                            ConnectionPage(
+                                machine,
+                                dialogs,
+                                back,
+                                { connect(machine.entry) },
+                                { identify(machine.entry.id) },
+                                open,
+                            )
+                        "edit" ->
+                            MachineForm(
+                                shell,
+                                machines,
+                                machine,
+                                back,
+                                { show(it.id) },
+                                onEdited = edited,
+                            )
+                        "server" -> ServerScreen(machine, dialogs, back)
+                        "projects" -> ProjectsScreen(machine, back, leave, choose)
+                        "agents" -> AgentsScreen(machine, back, choose)
+                    }
+                }
     }
+}
+
+/** The connection a new session starts on until the person chooses another. */
+@Composable
+private fun startingMachine(machines: List<Machine>, only: String?, selected: String?): Machine? {
+    val able = machines.mapNotNull { machine ->
+        val directory = key(machine.entry.id) { machine.directory() }
+        (machine to directory).takeIf {
+            directory.entities.values.any { it.data is EntityData.Project }
+        }
+    }
+    fun find(id: String?) = able.find { it.first.entry.id == id }
+    val chosen = able.find { it.first.project.value != null }
+    return (chosen
+            ?: find(only)
+            ?: find(selected)
+            ?: able.maxByOrNull { (_, directory) ->
+                directory.entities.values.maxOfOrNull {
+                    (it.data as? EntityData.Session)?.lastActivity ?: 0
+                } ?: 0
+            })
+        ?.first
 }
 
 @Composable

@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ internal fun NotificationScreen(
     activity: MainActivity,
     initial: Boolean,
     refusal: Refusal?,
-    back: () -> Unit,
+    back: (() -> Unit)?,
 ) {
     val watch = activity.watch
     val state = activity.notifications
@@ -162,7 +163,7 @@ internal fun NotificationScreen(
             }
             if (samsung || state.restricted)
                 Action("Open app settings", "app-settings") { open(SettingsPage.App) }
-            if (initial) {
+            if (initial && back != null) {
                 Action("Finish", "finish-setup", look = Look.FILLED, onClick = back)
                 Action("Skip", "skip-setup", onClick = back)
             }
@@ -171,22 +172,31 @@ internal fun NotificationScreen(
 }
 
 @Composable
-internal fun NotificationCards(activity: MainActivity, open: (Refusal?) -> Unit) {
+internal fun NotificationLine(activity: MainActivity, open: (Refusal?) -> Unit) {
     val watch = activity.watch
     val saved = watch.setup ?: return
     val state = activity.notifications
-    watch.unseen?.let { event ->
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Text("Android could not start background watching.", Modifier.padding(12.dp))
-            Action("Details", "refusal-details") { open(event) }
-            Action("Dismiss", "refusal-dismiss") { watch.acknowledge(event) }
+    val refusal = watch.unseen
+    if (refusal != null)
+        SlimLine(
+            "Android could not start background watching.",
+            "Details",
+            "refusal-details",
+            LineIcons.bell,
+            dismiss = { watch.acknowledge(refusal) },
+            dismissTag = "refusal-dismiss",
+        ) {
+            open(refusal)
         }
-    }
-    if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt)) {
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Text("Notifications in the background are not set up.", Modifier.padding(12.dp))
-            Action("Set up", "notification-setup") { open(null) }
-            Action("Not now", "hide-setup") { watch.updateSetup { copy(hidden = true) } }
+    else if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt))
+        SlimLine(
+            "Notifications in the background are not set up.",
+            "Set up",
+            "notification-setup",
+            LineIcons.bell,
+            dismiss = { watch.updateSetup { copy(hidden = true) } },
+            dismissTag = "hide-setup",
+        ) {
+            open(null)
         }
-    }
 }

@@ -119,11 +119,11 @@ class ConversationHistoryTest : ConversationFixture() {
                     }
                 },
             )
-        text("Fake agent").assertIsDisplayed()
+        text("Demo · Fake agent").assertIsDisplayed()
         await(hasContentDescription("Message from Fake agent"))
         machine.change(FakeMachine.session("s", agent = "other"))
         settle()
-        text("other").assertIsDisplayed()
+        text("Demo · other").assertIsDisplayed()
         await(hasContentDescription("Message from other"))
     }
 

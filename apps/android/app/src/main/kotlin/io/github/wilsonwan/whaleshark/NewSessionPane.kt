@@ -16,7 +16,11 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
 @Composable
-internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: () -> Unit) {
+internal fun NewSessionPane(
+    machine: Machine,
+    sessions: MachineSessions,
+    back: (() -> Unit)?,
+) {
     val form = sessions.newSession
     val filter by machine.project.collectAsState()
     RetainedEffect(form) {
@@ -25,7 +29,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
     }
     val connection = machine.state() as? Connected
     val directory = machine.directory()
-    val list = remember(directory, filter) { directory.sessionList(filter) }
+    val list = remember(directory, filter) { directory.projectList(filter) }
     val agents = sessions.agents
     val read = agents.current(connection)
     val choices = form.choices(directory, list)
@@ -54,7 +58,9 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
     Column(Modifier.fillMaxSize().testTag("new-session-pane")) {
         Header(
             "New session",
-            { if (form.input.suggestions != null) form.input.dismiss() else back() },
+            back?.let {
+                { if (form.input.suggestions != null) form.input.dismiss() else it() }
+            },
         )
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
             if (offline != null) {

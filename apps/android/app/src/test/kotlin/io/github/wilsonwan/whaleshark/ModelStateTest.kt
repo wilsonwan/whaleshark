@@ -64,7 +64,7 @@ class ModelStateTest {
         get() = owner.newSession
 
     private val choices
-        get() = fake.directory.snapshot.value.let { form.choices(it, it.sessionList(null)) }
+        get() = fake.directory.snapshot.value.let { form.choices(it, it.projectList(null)) }
 
     private suspend fun TestScope.open(
         link: (FakeMachine) -> MachineLink = { it },

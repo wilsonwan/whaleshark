@@ -92,7 +92,7 @@ class ArchivedSessionsTest {
         assertEquals(500, rows.distinctBy { it.id }.size)
         assertEquals(501, directory.sessions().size)
         assertTrue(archives.more)
-        assertEquals("active", directory.sessionList(null).others.single().id)
+        assertEquals("active", directory.home().rows.single().row.id)
     }
 
     @Test
@@ -258,7 +258,7 @@ class ArchivedSessionsTest {
         val composer = machine.composer!!
         composer.draft = Draft("send me")
         fun send() = composer.send(machine.connection!!, composer.draft, "fake", SendAction.SEND)
-        assertEquals(2000, directory.sessionList(null).chosen.count)
+        assertEquals(2000, directory.projectList(null).chosen.count)
         send()
         testScheduler.runCurrent()
         assertEquals("send me", composer.draft.text)
@@ -271,7 +271,7 @@ class ArchivedSessionsTest {
         testScheduler.runCurrent()
         assertEquals("", composer.draft.text)
         assertEquals("active", rows.single().id)
-        assertEquals(2000, directory.sessionList(null).chosen.count)
+        assertEquals(2000, directory.projectList(null).chosen.count)
         assertEquals(2, fake.params("sessions.send").size)
         assertTrue(fake.params("sessions.archive").isEmpty())
     }

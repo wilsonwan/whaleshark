@@ -1,24 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
-import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
-import io.github.wilsonwan.whaleshark.protocol.EntityData
-import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.*
 
 internal data class ProjectChoice(val id: String?, val name: String, val count: Int) {
     val label
         get() = "$name ($count)"
 }
 
-internal data class SessionList(
-    val projects: List<ProjectChoice>,
-    val chosen: ProjectChoice,
-    val needsYou: List<SessionRow>,
-    val others: List<SessionRow>,
-    val snoozed: List<SessionRow>,
-) {
-    fun emptyText(machine: String) =
-        if (chosen.id == null) "No sessions on $machine yet." else "No sessions in ${chosen.name}."
-}
+internal data class ProjectList(val projects: List<ProjectChoice>, val chosen: ProjectChoice)
 
 internal enum class Section {
     NEEDS_YOU,
@@ -35,13 +24,14 @@ internal fun EntityData.Session.section(now: Long) =
         else -> Section.SESSIONS
     }
 
-internal fun DirectorySnapshot.sessionList(
-    project: String?,
-    now: Long = System.currentTimeMillis(),
-): SessionList {
-    val rows = sessions().filter { it.session.archivedAt == null }
-    val counts = rows.groupingBy { it.session.project }.eachCount()
-    val all = ProjectChoice(null, "All projects", rows.size)
+internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
+    val counts =
+        entities.values
+            .mapNotNull { it.data as? EntityData.Session }
+            .filter { it.archivedAt == null }
+            .groupingBy { it.project }
+            .eachCount()
+    val all = ProjectChoice(null, "All projects", counts.values.sum())
     val projects =
         listOf(all) +
             entities.values
@@ -53,20 +43,38 @@ internal fun DirectorySnapshot.sessionList(
                     compareBy<ProjectChoice, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
                         .thenBy { it.id }
                 )
-    val chosen = projects.find { it.id == project } ?: all
-    val filtered = if (chosen.id == null) rows else rows.filter { it.session.project == chosen.id }
-    val (waiting, others) = filtered.partition { it.session.state == SessionState.NEEDS_YOU }
-    val (requests, missing) = waiting.partition { it.session.request != null }
-    val oldest = requests.sortedWith(compareBy<SessionRow> { it.at }.thenBy { it.id })
-    val (asleep, awake) = others.partition { it.session.section(now) == Section.SNOOZED }
-    val (pinned, ordinary) = awake.partition { it.session.pinnedAt != null }
-    return SessionList(
-        projects,
-        chosen,
-        oldest + missing,
-        pinned.sortedWith(
-            compareByDescending<SessionRow> { it.session.pinnedAt }.thenBy { it.id }
-        ) + ordinary,
-        asleep.sortedWith(compareBy<SessionRow> { it.session.snoozedUntil }.thenBy { it.id }),
+    return ProjectList(projects, projects.find { it.id == project } ?: all)
+}
+
+/** The id of a session is its own only within its connection. */
+internal data class HomeRow(val connection: String, val row: SessionRow) {
+    val key
+        get() = "$connection/${row.id}"
+}
+
+internal data class HomeList(
+    val rows: List<HomeRow>,
+    val snoozed: List<HomeRow>,
+    val waiting: Int,
+)
+
+private val byPlace = compareBy<HomeRow>({ it.row.id }, { it.connection })
+
+private val newest = compareByDescending<HomeRow> { it.row.session.lastActivity }.then(byPlace)
+
+private val firstPinnedThenNewest =
+    compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }.then(newest)
+
+/** Pinned sessions first, then every other one by its last activity, whatever its connection. */
+internal fun homeList(all: List<HomeRow>, waitingOnly: Boolean, now: Long): HomeList {
+    val sections = all.groupBy { it.row.session.section(now) }
+    val waiting = sections[Section.NEEDS_YOU].orEmpty()
+    if (waitingOnly) return HomeList(waiting.sortedWith(newest), emptyList(), waiting.size)
+    return HomeList(
+        (waiting + sections[Section.SESSIONS].orEmpty()).sortedWith(firstPinnedThenNewest),
+        sections[Section.SNOOZED]
+            .orEmpty()
+            .sortedWith(compareBy<HomeRow> { it.row.session.snoozedUntil }.then(byPlace)),
+        waiting.size,
     )
 }

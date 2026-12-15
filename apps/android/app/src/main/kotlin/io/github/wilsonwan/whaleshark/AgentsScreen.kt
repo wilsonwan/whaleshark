@@ -35,7 +35,11 @@ internal fun AgentState.status(): Status {
 }
 
 @Composable
-internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
+internal fun AgentsScreen(
+    machine: Machine,
+    back: (() -> Unit)?,
+    choose: @Composable () -> Unit = {},
+) {
     val connection = machine.state() as? Connected
     val agents = machine.sessions?.agents
     val name = machine.name
@@ -53,6 +57,7 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().testTag("agents")) {
         Header("Agents", back)
+        choose()
         if (connection == null || agents == null || setups == null) {
             Text("Connect to $name to see its agents.", Modifier.padding(16.dp))
             return@Column
