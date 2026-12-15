@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
@@ -25,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.listAgents
+import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
 import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
@@ -241,6 +243,9 @@ class SessionActions(
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
 
+    suspend fun bases(connection: Connected, project: String) =
+        withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
+
     suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
         withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
 
@@ -263,6 +268,7 @@ class SessionActions(
         model: String? = null,
         thinkingLevel: String? = null,
         fast: Boolean = false,
+        worktree: Base? = null,
         attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
@@ -285,7 +291,15 @@ class SessionActions(
                 when (
                     val result =
                         client.call(
-                            startSession(project, agent, mode, model, thinkingLevel, fast),
+                            startSession(
+                                project,
+                                agent,
+                                mode,
+                                model,
+                                thinkingLevel,
+                                fast,
+                                worktree,
+                            ),
                             writeOn = connection,
                         )
                 ) {

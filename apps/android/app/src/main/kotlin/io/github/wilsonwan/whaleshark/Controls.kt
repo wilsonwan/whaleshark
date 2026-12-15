@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -322,6 +323,59 @@ internal fun ChoiceChip(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                 )
+        }
+    }
+}
+
+internal class Segment(val text: String, val tag: String, val icon: ImageVector? = null)
+
+/** A few choices in one bar that fills the width, of which one holds. */
+@Composable
+internal fun Segments(
+    segments: List<Segment>,
+    selected: Int,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    choose: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(colors.surfaceContainerHighest, CircleShape)
+            .height(IntrinsicSize.Min)
+            .selectableGroup()
+            .padding(4.dp),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        segments.forEachIndexed { index, segment ->
+            val holds = index == selected
+            Surface(
+                Modifier.weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = touchTarget)
+                    .clip(CircleShape)
+                    .selectable(holds, enabled, Role.RadioButton) { choose(index) }
+                    .testTag(segment.tag),
+                CircleShape,
+                if (holds) colors.primaryContainer else Color.Transparent,
+                if (holds) colors.onSurface else colors.onSurfaceVariant,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    Alignment.CenterVertically,
+                ) {
+                    segment.icon?.let { Icon(it, contentDescription = null, Modifier.size(18.dp)) }
+                    Text(
+                        segment.text,
+                        Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
         }
     }
 }

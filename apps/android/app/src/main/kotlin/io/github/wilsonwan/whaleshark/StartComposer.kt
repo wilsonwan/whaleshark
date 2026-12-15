@@ -103,6 +103,9 @@ internal fun StartComposer(
             busy -> "Starting the session."
             offline != null -> offline
             choices.project == null -> "Choose a project."
+            !form.worktree.ready ->
+                if (form.worktree.known) "Choose where to work."
+                else "Checking where the session can work."
             read == null -> "Loading agents."
             read is SessionResult.Failure -> read.message
             agent == null -> "No agent can run"
@@ -114,6 +117,9 @@ internal fun StartComposer(
             !draft.sendable -> "Enter a message."
             else -> null
         }
+    val start = { sent: StartChoices ->
+        if (connection != null && form.start(connection, sent)) actions.started()
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus, form) { focus.requestFocus() }
     BackHandler { if (form.input.suggestions != null) form.input.dismiss() else actions.close() }
@@ -150,6 +156,11 @@ internal fun StartComposer(
             problem?.let { MessageLine(it) }
             warning?.let { MessageLine(it) }
             form.failure?.let { MessageLine(it) }
+            if (form.fetchFailed && !busy && connection != null)
+                Chip("Start without fetching", "start-unfetched", enabled = disabled == null) {
+                    form.worktree.skipFetch()
+                    start(form.choices(directory, list))
+                }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
         }
         SuggestionList(form.input)
@@ -163,6 +174,7 @@ internal fun StartComposer(
                     .find { it.entry.id == id }
                     ?.let { actions.move(it, choices.project?.name) }
             }
+            if (choices.project != null) PlaceChip(form.worktree, !held)
         }
         MessageBox(
             form,
@@ -200,7 +212,7 @@ internal fun StartComposer(
             },
         ) {
             SendButton("Start", "start", disabled) {
-                if (connection != null && form.start(connection, choices)) actions.started()
+                start(choices)
             }
         }
     }
@@ -324,7 +336,10 @@ internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () 
                 Alignment.CenterVertically,
             ) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text("Starting", color = MaterialTheme.colorScheme.primary)
+                Text(
+                    if (pending?.base != null) "Creating the worktree" else "Starting",
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

@@ -22,6 +22,7 @@ internal data class StartChoices(
     val draft: Draft,
     val choice: ModelChoice,
     val epoch: String?,
+    val base: Base?,
 ) {
     val attachmentProblem
         get() = draft.attachmentProblem(agent)
@@ -94,6 +95,19 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     override var failure by mutableStateOf<String?>(null)
 
+    val worktree = WorktreeChoice(machine)
+
+    var fetchFailed by mutableStateOf(false)
+        private set
+
+    private fun observePlaces(fresh: Boolean = false) {
+        val connection = machine.connection
+        val project = projectId
+        if (!opened && pending == null) return
+        if (fresh && connection != null && project != null) worktree.load(connection, project)
+        else worktree.observe(connection, project)
+    }
+
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)
 
     fun propose(project: String, text: String): Boolean {
@@ -137,6 +151,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             chosenMode = null
         }
         machine.connection?.let(agents::refresh)
+        observePlaces(fresh = true)
     }
 
     private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
@@ -180,6 +195,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (visit == 0) return open(filter)
         opened = true
         machine.connection?.let(agents::refresh)
+        observePlaces()
     }
 
     fun close() {
@@ -225,6 +241,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun updateDirectory(snapshot: DirectorySnapshot) {
         if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
             updateProjects(snapshot.projectList(null).projects)
+        observePlaces()
     }
 
     private fun readyAgent(list: List<Agent>) =
@@ -246,6 +263,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             proposal = null
             projectId = id
         }
+        observePlaces()
         input.validate()
     }
 
@@ -297,6 +315,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             machine.drafts[key],
             chosen,
             snapshot.cursor?.epoch,
+            worktree.base,
         )
     }
 
@@ -318,6 +337,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 agent in read.value &&
                 sent.mode == mode(agent, snapshot) &&
                 sent.epoch == snapshot.cursor?.epoch &&
+                sent.base == worktree.base &&
+                worktree.ready &&
                 sent.choice == chosen &&
                 !unavailable &&
                 sent.choice.offeredBy(machine.models.offered(connection, agent.id))
@@ -336,6 +357,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         input.focus(false)
         pending = sent
         failure = null
+        fetchFailed = false
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val start = machine.drafts.Start(key)
             try {
@@ -350,6 +372,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         model = sent.choice.model,
                         thinkingLevel = sent.choice.level,
                         fast = sent.choice.fast,
+                        worktree = sent.base,
                         onCreated = start::created,
                         projectCurrent = {
                             proposal == null || it == project && matches(directory)
@@ -359,6 +382,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 when (result) {
                     is StartResult.Refused -> {
                         failure = result.failure.displayMessage()
+                        fetchFailed = result.failure.code == ErrorCodes.FETCH_FAILED
                         machine.connection?.let(agents::refresh)
                     }
                     is StartResult.Uncertain ->

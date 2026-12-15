@@ -383,6 +383,7 @@ class StartComposerTest : ShellFixture() {
         tag("sheet-mode").assertDoesNotExist()
         dismissSheet("Agent and model")
         tag("message").performTextReplacement("go")
+        testScheduler.runCurrent()
         tap("start")
         testScheduler.runCurrent()
         awaitTag("conversation")

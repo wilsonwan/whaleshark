@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -181,6 +182,9 @@ class FakeMachine(
     }
     val files = ScriptedFiles()
     val forge by lazy { ScriptedForge() }
+    /** What each project offers to start a worktree from. Others are not in a repository. */
+    val bases = ConcurrentHashMap<String, JsonObject>()
+
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
@@ -646,6 +650,11 @@ class FakeMachine(
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
                     return refused("not_found")
                 return ok(foundFiles)
+            }
+            "worktrees.bases" -> {
+                val project = params.string("project")
+                if (EntityKey("project", project) !in entries) return refused("not_found")
+                return bases[project]?.let { ok(it) } ?: refused("not_a_repository")
             }
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")

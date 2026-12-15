@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 enum class PermissionMode(val wire: String) {
     ASK("ask"),
@@ -139,6 +140,7 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val bases = SessionMethod("worktrees.bases", ::readBases)
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
@@ -326,6 +328,7 @@ fun startSession(
     model: String? = null,
     thinkingLevel: String? = null,
     fast: Boolean = false,
+    worktree: Base? = null,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -341,6 +344,7 @@ fun startSession(
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)
+            if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
         },
     )
 

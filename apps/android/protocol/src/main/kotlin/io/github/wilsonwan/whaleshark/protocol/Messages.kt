@@ -73,6 +73,7 @@ object ErrorCodes {
     const val TOO_MANY_SESSIONS = "too_many_sessions"
     const val TOO_MANY_SUBSCRIPTIONS = "too_many_subscriptions"
     const val GIT_UNAVAILABLE = "git_unavailable"
+    const val FETCH_FAILED = "fetch_failed"
     const val NOT_A_REPOSITORY = "not_a_repository"
     const val GIT_BUSY = "git_busy"
     const val GIT_FAILED = "git_failed"
