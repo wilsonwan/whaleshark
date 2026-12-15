@@ -1,100 +1,25 @@
 import { ChevronRight } from "lucide-react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useId,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { createContext, useContext, useId, useRef, useState } from "react";
 import { Markdown } from "../markdown/Markdown";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
-import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
+import { StopSubagent } from "./StopSubagent";
 import { formatDuration } from "./tools";
 
 interface StopTarget {
   key: string;
   enabled: boolean;
   stop: (item: SubagentItem) => Promise<Outcome<void>> | undefined;
+  /** Asks before it stops one. */
+  confirm?: boolean;
 }
 
 export const SubagentStopContext = createContext<StopTarget | null>(null);
-
-function Stop({
-  target,
-  item,
-  disclosure,
-}: {
-  target: StopTarget;
-  item: SubagentItem;
-  disclosure: RefObject<HTMLButtonElement | null>;
-}) {
-  const sent = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const label = pending ? "Stopping…" : "Stop";
-
-  const button = useCallback(
-    (element: HTMLButtonElement | null) => {
-      if (!element) return;
-      return () => {
-        if (document.activeElement === element) disclosure.current?.focus();
-      };
-    },
-    [disclosure],
-  );
-
-  function press() {
-    if (sent.current) return;
-    sent.current = true;
-    const reply = target.stop(item);
-    if (!reply) {
-      sent.current = false;
-      return;
-    }
-    setPending(true);
-    setError(null);
-    void reply.then((outcome) => {
-      if (outcome.ok) return;
-      sent.current = false;
-      setPending(false);
-      setError(outcome.failure.message);
-    });
-  }
-
-  return (
-    <>
-      {target.enabled ? (
-        <Button
-          ref={button}
-          className="mr-1.5"
-          aria-label={`${label} ${item.name ?? "Subagent"}`}
-          aria-busy={pending}
-          disabled={pending}
-          focusableWhenDisabled
-          onClick={press}
-        >
-          {label}
-        </Button>
-      ) : null}
-      {error !== null ? (
-        <p
-          role="alert"
-          className="col-span-full px-1.5 text-small whitespace-pre-wrap text-error wrap-anywhere"
-        >
-          <Revealed text={error} controls />
-        </p>
-      ) : null}
-    </>
-  );
-}
 
 export function SubagentLine({ item }: { item: SubagentItem }) {
   const target = useContext(SubagentStopContext);
@@ -151,7 +76,14 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
         </span>
       </button>
       {item.status === "running" && target ? (
-        <Stop key={target.key} target={target} item={item} disclosure={disclosure} />
+        <StopSubagent
+          key={target.key}
+          name={item.name ?? "Subagent"}
+          enabled={target.enabled}
+          confirm={target.confirm}
+          stop={() => target.stop(item)}
+          fallbackFocus={disclosure}
+        />
       ) : null}
       <div id={id} hidden={!open} className="col-span-full px-1.5">
         {open ? (

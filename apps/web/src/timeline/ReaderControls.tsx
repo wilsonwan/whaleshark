@@ -41,7 +41,7 @@ export function ReaderControls({ mode, reasoning, update }: ReturnType<typeof us
       <Popover.Trigger
         title="Conversation display"
         aria-label="Conversation display"
-        className="absolute top-2 right-4 z-10 rounded-md border border-line bg-surface p-1.5 text-muted hover:bg-hover hover:text-primary"
+        className="rounded-md border border-line bg-surface p-1.5 text-muted hover:bg-hover hover:text-primary"
       >
         <SlidersHorizontal className="size-3.5" />
       </Popover.Trigger>

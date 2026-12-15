@@ -193,6 +193,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   full = false,
   reasoning = false,
   tight = false,
+  target = false,
   now,
 }: {
   item: TimelineItem;
@@ -201,6 +202,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   reasoning?: boolean;
   /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
+  /** Marked as the place the person asked to go to. */
+  target?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
@@ -257,7 +260,15 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
   }
   return (
-    <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
+    <div
+      data-seq={item.seq}
+      data-target={target ? "" : undefined}
+      className={cx(
+        "min-w-0 rounded-lg outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
+        tight && "-mt-[12px]",
+        target && "outline-accent-border",
+      )}
+    >
       {content}
     </div>
   );

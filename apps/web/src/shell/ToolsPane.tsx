@@ -13,6 +13,7 @@ import { retireGitStore, setGitCommandSource, useGitDirectory } from "../git/hol
 import { useGitSource } from "../git/source";
 import { useSourceState } from "../sessions/data";
 import { folderOwner, type Session } from "../sessions/model";
+import { SubagentsView } from "../subagents/SubagentsView";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { showToolsTab, useToolsTab, type ToolsTab } from "./tools-tab";
 
@@ -49,6 +50,16 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     value: "browser",
     label: "Browser",
     panel: (session) => <Browser key={session?.id} session={session} />,
+  },
+  {
+    value: "subagents",
+    label: "Subagents",
+    panel: (session) =>
+      session ? (
+        <SubagentsView key={session.id} session={session} />
+      ) : (
+        <div className="m-auto p-4 text-muted">Open a session to see its subagents</div>
+      ),
   },
 ];
 

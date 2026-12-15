@@ -36,6 +36,8 @@ import {
 import { arrange, orders, folderOwner, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
+import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
+import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { RenamingRow, SessionRow } from "./SessionRow";
 
 const minute = 60_000;
@@ -138,6 +140,34 @@ function DrawerPart({
       </Collapsible.Panel>
     </Collapsible.Root>
   );
+}
+
+const noSelection: ReadonlySet<string> = new Set();
+
+function undoText(action: "archive" | "snooze", count: number, left: number) {
+  const what = action === "archive" ? "archived" : "snoozed";
+  const done = count === 1 ? `Session ${what}` : `${countSessions(count)} ${what}`;
+  return left ? `${done}, ${left} left as ${left === 1 ? "it was" : "they were"}` : done;
+}
+
+function archiveQuestion(
+  going: ReadonlyArray<{ session: Session; live: ReturnType<typeof families> }>,
+) {
+  const along = new Set(
+    going.flatMap(({ session, live }) =>
+      (live.descendants.get(session.id) ?? []).flatMap((row) =>
+        row.archivedAt === null ? [row.id] : [],
+      ),
+    ),
+  );
+  const only = going.length === 1 ? going[0]!.session : undefined;
+  const lost = going.some(({ session, live }) => live.unresolved.has(session.machine));
+  return {
+    title: only
+      ? "Archive this session and its subagents?"
+      : "Archive these sessions and their subagents?",
+    description: `Archiving ${only ? sessionTitle(only) : countSessions(going.length)} also archives all ${only ? "its" : "their"} unarchived subagents. Known unarchived subagents: ${along.size}.${lost ? " Some parent sessions could not be found." : ""}`,
+  };
 }
 
 function ParentReference({ id, source }: { id: string; source: SessionSource }) {
@@ -374,6 +404,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
+    null,
+  );
   const [rename, setRename] = useState<RenameState | null>(null);
   const renameRef = useRef(rename);
   renameRef.current = rename;
@@ -411,9 +444,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const openMenu = (session: Session, section: Section, anchor: Anchor) => {
     setRename(null);
+    if (!selection.has(session.id)) clearSelection();
     setMenu(menuTarget(session, section, anchor));
   };
-  const [undo, setUndo] = useState<{ target: MenuState; action: "archive" | "snooze" }>();
+  const [undo, setUndo] = useState<{
+    targets: readonly MenuState[];
+    action: "archive" | "snooze";
+    /** How many of the chosen sessions the action left alone. */
+    left: number;
+  }>();
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 8000);
@@ -426,19 +465,106 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       const result = await (until === undefined
         ? target.source.archive(target.id)
         : target.source.snooze(target.id, until));
-      if (result.ok) setUndo({ target, action });
+      if (result.ok) setUndo({ targets: [target], action, left: 0 });
       return result;
     });
   }
-  const archiveSession = (target: MenuState) => {
-    if (!currentRoute(target)) return;
-    const live = archiveTree(target);
-    if (!live) return;
-    if (live.descendants.has(target.id) || live.unresolved.has(target.session.machine)) {
-      setArchive(target);
+  async function undoLast({ targets, action }: NonNullable<typeof undo>) {
+    setUndo(undefined);
+    for (const target of targets) {
+      if (!currentRoute(target)) continue;
+      const { source: owner, session, id } = target;
+      if (action === "archive") await run(session, "unarchive", () => owner.unarchive(id));
+      else await run(session, "wake", () => owner.wake(id));
+    }
+  }
+
+  const [selection, setSelection] = useState<ReadonlySet<string>>(noSelection);
+  const [acting, setActing] = useState(false);
+  const selectionAnchor = useRef<string | null>(null);
+  const chosen = visible.flatMap((id) => (selection.has(id) ? [sessions.get(id)!] : []));
+  const offered: Record<SelectionAction, Session[]> = {
+    pin: applicable("pin", chosen, tree, now),
+    unpin: applicable("unpin", chosen, tree, now),
+    "mark as read": applicable("mark as read", chosen, tree, now),
+    snooze: applicable("snooze", chosen, tree, now),
+    archive: applicable("archive", chosen, tree, now),
+  };
+  const clearSelection = () => {
+    selectionAnchor.current = null;
+    setSelection(noSelection);
+  };
+  const toggleSelected = (id: string) => {
+    selectionAnchor.current = id;
+    const next = new Set(chosen.map((session) => session.id));
+    if (!next.delete(id)) next.add(id);
+    setSelection(next);
+  };
+  const selectTo = (from: string, to: string) => {
+    selectionAnchor.current ??= from;
+    setSelection(new Set(rowsBetween(visible, selectionAnchor.current, to)));
+  };
+  const leaveSelection = () => {
+    const first = chosen[0];
+    const element = document.activeElement;
+    if (first && element instanceof HTMLElement && element.closest("[role=toolbar], [role=menu]"))
+      focused.current = { id: first.id, element, index: visible.indexOf(first.id) };
+    clearSelection();
+  };
+  async function actOnAll(
+    action: SelectionAction,
+    targets: readonly MenuState[],
+    left: number,
+    until: number,
+  ) {
+    setActing(true);
+    leaveSelection();
+    const done: MenuState[] = [];
+    for (const target of targets) {
+      if (!currentRoute(target)) continue;
+      const { source: owner, session, id } = target;
+      await run(session, action, async () => {
+        const result = await {
+          pin: () => owner.pin(id),
+          unpin: () => owner.unpin(id),
+          "mark as read": () => owner.markRead(id),
+          snooze: () => owner.snooze(id, until),
+          archive: () => owner.archive(id),
+        }[action]();
+        if (result.ok) done.push(target);
+        return result;
+      });
+    }
+    setActing(false);
+    if (done.length && (action === "archive" || action === "snooze"))
+      setUndo({ targets: done, action, left });
+  }
+  const actOnSelection = (action: SelectionAction, until = 0) => {
+    const targets = offered[action].map((session) =>
+      menuTarget(session, sectionOf(session, now), pointAnchor(0, 0)),
+    );
+    if (action === "pin") targets.reverse();
+    if (action !== "archive") {
+      void actOnAll(action, targets, chosen.length - targets.length, until);
       return;
     }
-    perform(target);
+    const along = new Set(targets.flatMap(({ id }) => tree.descendants.get(id) ?? []));
+    const left = chosen.filter(
+      (session) => !along.has(session) && !targets.some((target) => target.id === session.id),
+    ).length;
+    if (targets.some(takesOthersAlong)) setArchive({ targets, left });
+    else void actOnAll(action, targets, left, until);
+  };
+  const takesOthersAlong = (target: MenuState) => {
+    const live = archiveTree(target);
+    return (
+      !!live && (live.descendants.has(target.id) || live.unresolved.has(target.session.machine))
+    );
+  };
+  const archiveSession = (target: MenuState) => {
+    if (!currentRoute(target) || !archiveTree(target)) return;
+    if (takesOthersAlong(target)) setArchive({ targets: [target], left: 0 });
+    else perform(target);
   };
 
   const startRename = (id: string, section: Section) => {
@@ -588,7 +714,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             </button>
           )}
           <SessionActions
-            enabled={actions}
+            enabled={actions && !chosen.length}
             active={common.current}
             busy={busy.has(session.id)}
             canArchive={session.state !== "working" && !session.hold && !running.length}
@@ -604,14 +730,40 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             ) : (
               <SessionRow
                 {...common}
+                selected={selection.has(session.id)}
                 tabbable={session.id === tabbable}
-                onOpen={() => openSession(source, session)}
+                onOpen={() => {
+                  clearSelection();
+                  openSession(source, session);
+                }}
+                onSelect={(how) =>
+                  how === "toggle"
+                    ? toggleSelected(session.id)
+                    : selectTo(openId ?? session.id, session.id)
+                }
                 onContextMenu={({ x, y }) => openMenu(session, section, pointAnchor(x, y))}
                 keys={{
                   ...(expandable && { onExpand: toggle }),
                   onNavigate: (key) => navigate(session.id, key),
                   onRename: () => startRename(session.id, section),
                   onMenuKey: (row) => openMenu(session, section, row),
+                  onToggleSelected: () => toggleSelected(session.id),
+                  onExtendSelection: (key) => {
+                    const next =
+                      visible[visible.indexOf(session.id) + (key === "ArrowUp" ? -1 : 1)];
+                    if (next === undefined) return;
+                    selectTo(session.id, next);
+                    rowElement(next)?.focus();
+                  },
+                  onSelectAll: () =>
+                    setSelection(
+                      new Set(lines[list].flatMap((line) => (line.row ? [line.row.id] : []))),
+                    ),
+                  onClearSelection: () => {
+                    if (!chosen.length) return false;
+                    clearSelection();
+                    return true;
+                  },
                 }}
               />
             )}
@@ -625,14 +777,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const { tabbable: row } = latest.current;
     ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
   };
-  const [archive, setArchive] = useState<MenuState | null>(null);
-  const confirming = archive && archiveTree(archive);
-  const chosen = archive && confirming?.directory.get(archive.id);
-  const count =
-    chosen && confirming
-      ? (confirming.descendants.get(chosen.id)?.filter((row) => row.archivedAt === null).length ??
-        0)
-      : 0;
+  const confirming = archive?.targets.flatMap((target) => {
+    const live = archiveTree(target);
+    const session = live?.directory.get(target.id);
+    return live && session ? [{ target, live, session }] : [];
+  });
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
@@ -652,24 +801,22 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ) : null}
         </div>
       </ScrollArea>
-      {undo && currentRoute(undo.target) && (
+      {chosen.length > 0 && (
+        <SelectionBar
+          count={chosen.length}
+          applicable={offered}
+          busy={acting}
+          act={actOnSelection}
+          onClear={leaveSelection}
+        />
+      )}
+      {undo?.targets.some(currentRoute) && (
         <div
           role="status"
           className="mx-2 flex items-center justify-between rounded-md bg-elevated px-2 py-1 text-small"
         >
-          {undo.action === "archive" ? "Session archived" : "Session snoozed"}
-          <Button
-            onClick={() => {
-              const { target, action } = undo;
-              setUndo(undefined);
-              if (!currentRoute(target)) return;
-              if (action === "archive")
-                void run(target.session, "unarchive", () => target.source.unarchive(target.id));
-              else void run(target.session, "wake", () => target.source.wake(target.id));
-            }}
-          >
-            Undo
-          </Button>
+          <span className="min-w-0">{undoText(undo.action, undo.targets.length, undo.left)}</span>
+          <Button onClick={() => void undoLast(undo)}>Undo</Button>
         </div>
       )}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
@@ -711,14 +858,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       {Array.from(projectRuns, ([project, running]) => (
         <ProjectBranch key={project} project={project} running={running} report={report} />
       ))}
-      {archive && chosen && confirming && (
+      {archive && confirming && confirming.length > 0 && (
         <Dialog
           open
           onOpenChange={(open) => {
             if (!open) setArchive(null);
           }}
-          title="Archive this session and its subagents?"
-          description={`Archiving ${sessionTitle(chosen)} also archives all its unarchived subagents. Known unarchived subagents: ${count}.${confirming.unresolved.has(chosen.machine) ? " Some parent sessions could not be found." : ""}`}
+          {...archiveQuestion(confirming)}
           footer={
             <>
               <Button onClick={() => setArchive(null)}>Cancel</Button>
@@ -726,8 +872,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 variant="primary"
                 onClick={() => {
                   setArchive(null);
-                  if (!archiveTree(archive)) return;
-                  perform(archive);
+                  const targets = confirming.map(({ target }) => target);
+                  if (archive.targets.length > 1 || selection.has(targets[0]!.id))
+                    void actOnAll("archive", targets, archive.left, 0);
+                  else perform(targets[0]!);
                 }}
               >
                 Archive
@@ -743,22 +891,27 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           onClose={() => setMenu((current) => (current ? { ...current, open: false } : null))}
           finalFocus={() => (menu.renaming ? false : (focusTarget(menu.id, menu.index) ?? true))}
         >
-          <RowMenuItems
-            session={menuSession}
-            section={menu.section}
-            source={menu.source}
-            busy={busy.has(menuSession.id)}
-            invoker={() => focusTarget(menu.id, menu.index)}
-            run={(action, call) => {
-              if (!currentRoute(menu)) return;
-              if (action === "archive") return archiveSession(menu);
-              void run(menuSession, action, call);
-            }}
-            onRename={() => {
-              setMenu({ ...menu, open: false, renaming: true });
-              startRename(menu.id, menu.section);
-            }}
-          />
+          {chosen.length > 1 && selection.has(menu.id) ? (
+            <SelectionMenuItems applicable={offered} busy={acting} act={actOnSelection} />
+          ) : (
+            <RowMenuItems
+              session={menuSession}
+              section={menu.section}
+              source={menu.source}
+              busy={busy.has(menuSession.id)}
+              invoker={() => focusTarget(menu.id, menu.index)}
+              snooze={(until) => perform(menu, until)}
+              run={(action, call) => {
+                if (!currentRoute(menu)) return;
+                if (action === "archive") return archiveSession(menu);
+                void run(menuSession, action, call);
+              }}
+              onRename={() => {
+                setMenu({ ...menu, open: false, renaming: true });
+                startRename(menu.id, menu.section);
+              }}
+            />
+          )}
         </AnchoredMenu>
       ) : null}
     </div>
