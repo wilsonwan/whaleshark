@@ -148,6 +148,12 @@ class ScriptedApp : WhalesharkApp() {
     }
 }
 
+internal fun SemanticsNodeInteractionsProvider.openDetails() {
+    onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+        .performClick()
+    onNodeWithTag("menu-Details").performClick()
+}
+
 internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
     onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
         .performSemanticsAction(SemanticsActions.Dismiss)
@@ -911,7 +917,9 @@ class ShellTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("conversation").assertIsDisplayed()
         compose.onNodeWithText("Not up to date").assertDoesNotExist()
-        compose.onNodeWithText("Permission mode: Ask for everything").assertExists()
+        compose.openDetails()
+        compose.onNodeWithText("Ask for everything").assertExists()
+        dismissSheet("Details")
         assertEquals(listOf("timeline.subscribe s2"), fake.timelineCalls())
         tap("back")
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
@@ -1100,6 +1108,7 @@ class ShellTest : ShellFixture() {
                 }
             }
         }
+        compose.openDetails()
         for (character in hiddenCharacters) {
             val code = "U+%04X".format(character.code)
             compose
@@ -1136,14 +1145,24 @@ class ShellTest : ShellFixture() {
             }
         }
         compose.onNodeWithText("New session").assertIsDisplayed()
-        compose.onNodeWithText("Permission mode:", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("$project · agent").assertIsDisplayed()
+        compose.onNodeWithText("$project · office").assertIsDisplayed()
         val long = "😀".repeat(200)
         for (state in SessionState.entries) {
             compose.runOnIdle { data.value = session(state, title = long + "more") }
             compose.onNodeWithText(long).assertIsDisplayed()
-            compose.onNodeWithText(data.value.status().words).assertIsDisplayed()
+            compose
+                .onNodeWithText("$project · office")
+                .assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.StateDescription,
+                        data.value.status().words,
+                    )
+                )
         }
+        compose.openDetails()
+        compose.onNodeWithText(project).assertIsDisplayed()
+        compose.onNodeWithText("office").assertIsDisplayed()
+        compose.onNodeWithText("agent").assertIsDisplayed()
         val date =
             DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
                 .withZone(ZoneId.systemDefault())
@@ -1161,14 +1180,10 @@ class ShellTest : ShellFixture() {
                         .copy(mode = id, created = 12000)
             }
             compose.onNodeWithText("Needs you: Request").assertIsDisplayed()
-            compose.onNodeWithText("Permission mode: $label").assertIsDisplayed()
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
-        compose
-            .onNodeWithText("Created: ${date.format(Instant.ofEpochSecond(12))}")
-            .assertIsDisplayed()
-        compose
-            .onNodeWithText("Last activity: ${date.format(Instant.ofEpochSecond(89))}")
-            .assertIsDisplayed()
+        compose.onNodeWithText("${date.format(Instant.ofEpochSecond(12))}").assertIsDisplayed()
+        compose.onNodeWithText("${date.format(Instant.ofEpochSecond(89))}").assertIsDisplayed()
     }
 
     @Test

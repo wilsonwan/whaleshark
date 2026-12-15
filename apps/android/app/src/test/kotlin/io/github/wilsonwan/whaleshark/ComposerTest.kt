@@ -78,7 +78,7 @@ class ComposerTest : ConversationFixture() {
         val label = text("In the background: ${revealHidden(reason).text} until $time")
         label.assertIsDisplayed()
         val before = label.getUnclippedBoundsInRoot().bottom
-        text("Working").performScrollTo().assertIsDisplayed()
+        label.performTouchInput { swipeUp() }
         label.assertIsDisplayed()
         assertTrue(label.getUnclippedBoundsInRoot().bottom < before)
         stop.assertIsDisplayed().performClick()

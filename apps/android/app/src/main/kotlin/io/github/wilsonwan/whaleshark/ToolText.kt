@@ -26,7 +26,12 @@ internal fun Tool.subject(display: (String) -> String = { it }): String =
         is Tool.Other -> display(summary.orEmpty())
     }
 
-internal data class ToolLine(val title: String, val status: String, val end: String) {
+internal data class ToolLine(
+    val title: String,
+    val status: String,
+    val end: String,
+    val problem: Boolean = false,
+) {
     val name
         get() = listOf(title, status, end).filter(String::isNotEmpty).joinToString(", ")
 }
@@ -65,7 +70,12 @@ internal fun ItemContent.ToolRun.line(): ToolLine {
         listOf(word, tool.subject { it.substringBefore('\n').removeSuffix("\r") })
             .filter(String::isNotEmpty)
             .joinToString(" ")
-    return ToolLine(title, status.name.lowercase(), end.joinToString(", "))
+    return ToolLine(
+        title,
+        status.name.lowercase(),
+        end.joinToString(", "),
+        status == ToolStatus.FAILED,
+    )
 }
 
 internal data class OutputLines(val text: String, val hidden: Int)

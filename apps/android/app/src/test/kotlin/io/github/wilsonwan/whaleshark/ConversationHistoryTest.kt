@@ -97,6 +97,11 @@ abstract class ConversationFixture {
 
     internal fun text(value: String) = compose.onNodeWithText(value)
 
+    internal fun jump(fresh: Int = 0) =
+        compose.onNodeWithContentDescription(
+            if (fresh == 0) "Jump to latest" else "Jump to latest, $fresh new"
+        )
+
     internal fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
 
     internal fun TestScope.settle() {
@@ -119,12 +124,13 @@ class ConversationHistoryTest : ConversationFixture() {
                     }
                 },
             )
-        text("Demo · Fake agent").assertIsDisplayed()
+        text("Demo · test").assertIsDisplayed()
         await(hasContentDescription("Message from Fake agent"))
         machine.change(FakeMachine.session("s", agent = "other"))
         settle()
-        text("Demo · other").assertIsDisplayed()
         await(hasContentDescription("Message from other"))
+        compose.openDetails()
+        text("other").assertIsDisplayed()
     }
 
     @Test
@@ -189,13 +195,13 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         await(hasText("message 41"))
         up(49)
-        text("Jump to latest (0)").assertIsDisplayed()
+        jump().assertIsDisplayed()
         val before = text("message 39").getUnclippedBoundsInRoot().top
         machine.publish("s", row(41, 42), row(43))
         settle()
-        await(hasText("Jump to latest (1)"))
+        await(hasContentDescription("Jump to latest, 1 new"))
         assertEquals(before, text("message 39").getUnclippedBoundsInRoot().top)
-        text("Jump to latest (1)").performClick()
+        jump(1).performClick()
         text("message 43").assertIsDisplayed()
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
     }
@@ -216,7 +222,7 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         compose.awaitNodes(hasText("Try again"), count = 0)
         text("message 21").assertIsDisplayed()
-        text("Jump to latest (0)").assertExists()
+        jump().assertExists()
         assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
         assertEquals(2, machine.calls.count { it.method == "timeline.fetch" })
         timeline.performScrollToKey("u1")
@@ -235,13 +241,13 @@ class ConversationHistoryTest : ConversationFixture() {
             testScheduler.runCurrent()
         }
         assertTrue(store.snapshot.value.detached)
-        await(hasText("Jump to latest"))
+        await(hasContentDescription("Jump to latest"))
         machine.drop()
         machine.connect()
         settle()
         text("Not up to date").assertDoesNotExist()
         timeline.performScrollToKey("u1000")
-        text("Jump to latest").performClick()
+        jump().performClick()
         settle()
         await(hasText("message 1050"))
         assertFalse(store.snapshot.value.detached)
@@ -278,9 +284,9 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         await(hasText("more"))
         compose.onNodeWithTag("streaming-caret").assertDoesNotExist()
-        text("Jump to latest (0)").assertIsDisplayed()
+        jump().assertIsDisplayed()
         assertEquals(before, text("paragraph 1").getUnclippedBoundsInRoot().top)
-        text("Jump to latest (0)").performClick()
+        jump().performClick()
         text("more").assertIsDisplayed()
     }
 
@@ -321,7 +327,7 @@ class ConversationHistoryTest : ConversationFixture() {
         text("message 22").assertIsDisplayed()
         await(hasText("first second"))
         text("first second").assertIsDisplayed()
-        text("Jump to latest (0)").assertIsDisplayed()
+        jump().assertIsDisplayed()
     }
 
     @Test
@@ -355,7 +361,7 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText(output))
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
         timeline.performScrollToKey("cmd")
-        text("Jump to latest (0)").assertIsDisplayed()
+        jump().assertIsDisplayed()
         machine.publish("s", command(3, "$output\n101"))
         settle()
         await(hasText("$output\n101"))
@@ -384,13 +390,13 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         await(hasText("message 38"))
         timeline.performScrollToKey("u5")
-        text("Jump to latest (0)").assertIsDisplayed()
+        jump().assertIsDisplayed()
         machine.restart()
         settle()
         assertEquals("epoch-2", sessions.timeline.value!!.snapshot.value.cursor?.epoch)
         machine.publish("s", row(39), row(40), row(41), row(42))
         settle()
-        await(hasText("Jump to latest (4)"))
+        await(hasContentDescription("Jump to latest, 4 new"))
         text("message 5").assertIsDisplayed()
     }
 
@@ -406,5 +412,58 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText("message 5") or hasText("message 45"))
         assertEquals(top, text("message 5").getUnclippedBoundsInRoot().top)
         assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
+    }
+
+    private fun command(index: Int, status: String = "done") = buildJsonObject {
+        put("id", "c$index")
+        put("seq", index)
+        put("rev", index)
+        put("time", 1)
+        put("kind", "tool")
+        put("status", status)
+        put("duration", JsonNull)
+        putJsonObject("tool") {
+            put("kind", "command")
+            put("command", "step $index")
+            put("output", "")
+            put("outputTruncated", false)
+            put("exitCode", JsonNull)
+        }
+    }
+
+    @Test
+    fun aLongRunOfFinishedStepsIsOneLineThatOpens() = runTest {
+        val machine = open(6, rowAt = { if (it == 1 || it == 6) row(it) else command(it) })
+        val steps = compose.onNodeWithTag("steps")
+        await(hasTestTag("steps"))
+        steps.assertContentDescriptionEquals("Ran 4 commands").assertHeightIsAtLeast(48.dp)
+        text("Ran step 2").assertDoesNotExist()
+        steps.performClick()
+        text("Ran step 2").assertIsDisplayed()
+        text("Ran step 5").assertIsDisplayed()
+        machine.publish("s", command(7, "running"))
+        settle()
+        await(hasText("Running step 7"))
+        text("Ran step 5").assertIsDisplayed()
+        steps.performClick()
+        text("Ran step 2").assertDoesNotExist()
+        text("Running step 7").assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpenGroupStaysOpenWhenAnOlderPageExtendsIt() = runTest {
+        val machine = open(70, rowAt = { if (it in 15..26) command(it) else row(it) })
+        await(hasText("message 70"))
+        val gate = machine.hold("timeline.fetch")
+        timeline.performScrollToKey("steps-c21")
+        settle()
+        compose.onNodeWithTag("steps").performClick()
+        text("Ran step 24").assertIsDisplayed()
+        gate.complete(Unit)
+        settle()
+        timeline.performScrollToKey("c24")
+        text("Ran step 24").assertIsDisplayed()
+        timeline.performScrollToKey("c15")
+        text("Ran step 15").assertIsDisplayed()
     }
 }

@@ -5,17 +5,23 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.Instant
 import java.time.ZoneId
@@ -82,6 +88,7 @@ private fun ConversationBody(
     files: (() -> Unit)?,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
+    var details by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().testTag("conversation")) {
         Header(
             row?.title ?: "Session",
@@ -91,48 +98,46 @@ private fun ConversationBody(
                     if (input?.suggestions != null) input.dismiss() else it()
                 }
             },
-            if (files != null && sessions != null) mapOf("Files" to files) else emptyMap(),
+            buildMap {
+                if (files != null && sessions != null) put("Files", files)
+                if (row != null) put("Details") { details = true }
+            },
+            detail = row?.let { { Place(it, machine, connected) } },
         )
         if (row?.session?.archivedAt != null && sessions != null) {
             val connection = sessions.link.state.collectAsState().value as? MachineState.Connected
             val epoch = directory.cursor?.epoch
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Archived", Modifier.padding(horizontal = 16.dp))
-                Action(
-                    "Unarchive",
-                    "unarchive",
-                    connected && connection != null && !sessions.rowActions.busy(id),
-                ) {
-                    if (connection != null && epoch != null)
-                        sessions.rowActions.choose(
-                            RowTarget(sessions, connection, epoch, row, Section.ARCHIVED),
-                            RowAction.UNARCHIVE,
-                        )
-                }
+            SlimLine(
+                "This session is archived.",
+                "Unarchive",
+                "unarchive",
+                LineIcons.archive,
+                enabled = connected && connection != null && !sessions.rowActions.busy(id),
+            ) {
+                if (connection != null && epoch != null)
+                    sessions.rowActions.choose(
+                        RowTarget(sessions, connection, epoch, row, Section.ARCHIVED),
+                        RowAction.UNARCHIVE,
+                    )
             }
             RowFailure(sessions.rowActions)
         }
-        Column(
-            Modifier.heightIn(max = 96.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-        ) {
-            if (row != null) {
-                row.session.hold?.let {
-                    val time =
-                        android.text.format.DateFormat.getTimeFormat(LocalContext.current)
-                            .format(java.util.Date(it.until))
+        row?.session?.hold?.let {
+            val time =
+                android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+                    .format(java.util.Date(it.until))
+            Column(
+                Modifier.heightIn(max = 96.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodySmall) {
                     Revealed("${row.background} until $time")
                 }
-                Text(
-                    "${row.project} · ${row.agentName(sessions?.agents)}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(row.status.words, color = LocalWhalesharkColors.current[row.status.color])
             }
-            if (!connected) Text("Not up to date")
         }
+        if (details && row != null)
+            DetailsSheet(row, machine, row.agentName(sessions?.agents)) { details = false }
         BoxWithConstraints(Modifier.weight(1f)) {
             val controls =
                 sessions?.composer?.takeIf { it.id == id && it.epoch == directory.cursor?.epoch }
@@ -178,6 +183,59 @@ private fun ConversationBody(
 }
 
 @Composable
+private fun Place(row: SessionRow, machine: String, connected: Boolean) {
+    val color = LocalWhalesharkColors.current[row.status.color]
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
+        Arrangement.spacedBy(6.dp),
+        Alignment.CenterVertically,
+    ) {
+        StateMark(row.session.state, if (connected) color else muted)
+        Text(
+            "${row.project} · $machine",
+            Modifier.weight(1f, fill = false),
+            color = muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (!connected)
+            Text(
+                "Not up to date",
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+    }
+}
+
+@Composable
+private fun DetailsSheet(row: SessionRow, machine: String, agent: String, close: () -> Unit) {
+    val session = row.session
+    val date = remember {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
+    }
+    Sheet("Details", close) {
+        Column(
+            Modifier.weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp)
+                .testTag("details")
+        ) {
+            Detail("State", row.status.words)
+            Detail("Project", row.project)
+            Detail("Connection", machine)
+            Detail("Agent", agent)
+            row.folder?.let { Folder(it) }
+            session.mode?.let { Detail("Permission mode", it.modeName()) }
+            Detail("Created", date.format(Instant.ofEpochMilli(session.created)))
+            Detail("Last activity", date.format(Instant.ofEpochMilli(session.lastActivity)))
+        }
+    }
+}
+
+@Composable
 private fun ColumnScope.ConversationHistory(
     row: SessionRow?,
     directory: DirectorySnapshot,
@@ -187,61 +245,41 @@ private fun ColumnScope.ConversationHistory(
     sessions: MachineSessions?,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
-    BoxWithConstraints(Modifier.weight(1f)) {
-        val limit = if (store != null) maxHeight * 0.4f else maxHeight
-        Column {
-            Column(
-                Modifier.heightIn(max = limit).verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (row == null) {
-                    val archives = sessions?.archives
-                    when {
-                        archives?.missing == id -> Text("This session is no longer on $machine.")
-                        archives?.lookupFailure != null -> {
-                            Text(archives.lookupFailure.orEmpty())
-                            Action(
-                                "Try again",
-                                "retry-session",
-                                connected,
-                                onClick = archives::retryLookup,
-                            )
-                        }
-                        connected -> Text("Loading session…")
-                    }
-                } else {
-                    val session = row.session
-                    row.folder?.let {
-                        Text("Folder", style = MaterialTheme.typography.labelMedium)
-                        Folder(it)
-                    }
-                    val date =
-                        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                            .withZone(ZoneId.systemDefault())
-                    Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
-                    Text(
-                        "Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}"
+    Column(Modifier.weight(1f)) {
+        if (row == null) {
+            val archives = sessions?.archives
+            when {
+                archives?.missing == id ->
+                    Quiet(LineIcons.circleAlert, "This session is no longer on $machine.")
+                archives?.lookupFailure != null -> {
+                    Quiet(LineIcons.circleAlert, archives.lookupFailure.orEmpty())
+                    Action(
+                        "Try again",
+                        "retry-session",
+                        connected,
+                        icon = LineIcons.refreshCw,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        onClick = archives::retryLookup,
                     )
-                    session.mode?.let { Text("Permission mode: ${it.modeName()}") }
                 }
+                connected -> Quiet(LineIcons.clock, "Loading session…")
             }
-            if (row != null && sessions != null) {
-                if (store != null)
-                    key(store) {
-                        Conversation(
-                            store,
-                            row.session,
-                            row.agentName(sessions.agents),
-                            connected,
-                            directory.cursor?.epoch,
-                            { sessions.openPage(store, it.page, it.title) },
-                            sessions,
-                        ) {
-                            sessions.reopen(store)
-                        }
+        } else if (sessions != null) {
+            if (store != null)
+                key(store) {
+                    Conversation(
+                        store,
+                        row.session,
+                        row.agentName(sessions.agents),
+                        connected,
+                        directory.cursor?.epoch,
+                        { sessions.openPage(store, it.page, it.title) },
+                        sessions,
+                    ) {
+                        sessions.reopen(store)
                     }
-                else if (connected) LoadingPage()
-            }
+                }
+            else if (connected) LoadingPage()
         }
     }
 }

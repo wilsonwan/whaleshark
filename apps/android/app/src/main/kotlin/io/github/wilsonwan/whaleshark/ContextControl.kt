@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -122,17 +123,33 @@ internal fun CompactionRecord(content: ItemContent.Compaction) {
             "${before.grouped()} → ${after.grouped()} tokens"
         else null
     val error = content.error
-    if (error != null) Disclosure(label) { Revealed(error.oneLine()) }
+    if (error != null)
+        Disclosure(label, LineIcons.shrink, ToolLine(label, "", "", problem = true)) {
+            Revealed(error.oneLine())
+        }
     else {
-        Column(
-            Modifier.clearAndSetSemantics {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            Modifier.heightIn(min = 32.dp).clearAndSetSemantics {
                 contentDescription = listOfNotNull(label, change).joinToString(", ")
-            }
+            },
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
         ) {
-            Text(label)
-            if (change != null) Text(change)
             if (content.status == CompactionStatus.RUNNING)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else
+                Icon(
+                    LineIcons.shrink,
+                    contentDescription = null,
+                    Modifier.size(18.dp),
+                    tint = muted,
+                )
+            Column {
+                Text(label, color = muted, style = MaterialTheme.typography.bodyMedium)
+                if (change != null)
+                    Text(change, color = muted, style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

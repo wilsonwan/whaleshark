@@ -337,6 +337,7 @@ internal fun SlimLine(
     dismiss: (() -> Unit)? = null,
     dismissTag: String = "dismiss-$tag",
     announced: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
@@ -352,7 +353,7 @@ internal fun SlimLine(
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
-        Chip(action, tag, onClick = onClick)
+        Chip(action, tag, enabled = enabled, onClick = onClick)
         if (dismiss != null) IconAction(LineIcons.x, "Dismiss", dismissTag, onClick = dismiss)
     }
 }

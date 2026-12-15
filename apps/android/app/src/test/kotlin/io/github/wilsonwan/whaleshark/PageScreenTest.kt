@@ -163,7 +163,7 @@ class PageScreenTest : ConversationFixture() {
         }
         assertTrue(store.snapshot.value.detached)
         assertEquals(1, fake.params("timeline.unsubscribe").size)
-        await(hasText("Jump to latest"))
+        await(hasContentDescription("Jump to latest"))
         timeline.performScrollToKey("item-1")
         tap("open-page-chart")
         val first = view()
@@ -187,7 +187,7 @@ class PageScreenTest : ConversationFixture() {
         assertTrue(store.snapshot.value.detached)
         assertEquals((1L..1000L).toList(), store.snapshot.value.items.map { it.seq })
         assertEquals(2, fake.params("timeline.unsubscribe").size)
-        await(hasText("Jump to latest"))
+        await(hasContentDescription("Jump to latest"))
         timeline.performScrollToKey("item-1")
         await(hasText(PAGE_REMOVED))
         tag("open-page-chart").assertDoesNotExist()

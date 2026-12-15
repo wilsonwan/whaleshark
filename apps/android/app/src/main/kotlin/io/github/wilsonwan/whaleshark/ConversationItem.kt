@@ -3,14 +3,19 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -20,13 +25,22 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class ConversationRow(val item: TimelineItem, val markdown: MarkdownSource? = null)
+/** [named] is whether the reply's author or model differs from the reply before it. */
+internal class ConversationRow(
+    val item: TimelineItem,
+    val markdown: MarkdownSource? = null,
+    val key: String = item.id,
+    val steps: List<ConversationRow> = emptyList(),
+    val named: Boolean = true,
+    val nested: Boolean = false,
+)
 
 internal fun conversationRows(
     items: List<TimelineItem>,
     previousKeys: Set<String> = emptySet(),
 ): List<ConversationRow> = buildList {
     var index = 0
+    var before: ItemContent.Agent? = null
     while (index < items.size) {
         val item = items[index++]
         when (val body = item.content) {
@@ -51,8 +65,10 @@ internal fun conversationRows(
                             text,
                             (parts.last().content as ItemContent.Agent).streaming,
                         ),
+                        named = before?.author != body.author || before.model != body.model,
                     )
                 )
+                before = body
             }
             is ItemContent.Notice ->
                 add(
@@ -72,14 +88,23 @@ internal fun ConversationItem(
     agent: String,
     cache: MarkdownCache,
     openPage: (ItemContent.Page) -> Unit = {},
+    open: Boolean = false,
+    toggle: () -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
+    if (row.steps.isNotEmpty()) {
+        val line = remember(row) { stepsLine(row.steps) }
+        DisclosureRow(line.name, LineIcons.wrench, line, open, "steps", toggle)
+        return
+    }
+    val step = item.content is ItemContent.ToolRun || item.content is ItemContent.Thinking
     Column(
         Modifier.fillMaxWidth()
             .heightIn(min = 49.dp)
             .testTag("item-${item.id}")
-            .padding(vertical = 6.dp)
+            .padding(vertical = if (step) 0.dp else 8.dp)
+            .padding(start = if (row.nested) 28.dp else 0.dp)
     ) {
         when (val content = item.content) {
             is ItemContent.User -> UserText(content)
@@ -88,33 +113,35 @@ internal fun ConversationItem(
                 val source = checkNotNull(row.markdown)
                 Copyable(source.text, markdown = true) {
                     Column {
-                        val name = "${content.author}: ${content.model.orEmpty()}".trimEnd()
-                        Text(
-                            name,
-                            Modifier.semantics { contentDescription = name },
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        if (row.named) {
+                            val name = "${content.author}: ${content.model.orEmpty()}".trimEnd()
+                            Text(
+                                listOfNotNull(content.author, content.model).joinToString(" · "),
+                                Modifier.padding(bottom = 4.dp).semantics {
+                                    contentDescription = name
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                         Markdown(source, cache, onParsed)
                     }
                 }
             }
             is ItemContent.Notice ->
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(10.dp)
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    MaterialTheme.shapes.medium,
+                    MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    val label = "Message from $agent"
-                    Text(
-                        "ⓘ $label",
-                        Modifier.clearAndSetSemantics { contentDescription = label },
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Markdown(checkNotNull(row.markdown), cache, onParsed)
+                    Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {
+                        Mark(LineIcons.info, "Message from $agent")
+                        Markdown(checkNotNull(row.markdown), cache, onParsed)
+                    }
                 }
             is ItemContent.Thinking -> {
                 val label = if (content.streaming) "Thinking…" else "Thinking"
-                Disclosure(label) {
+                Disclosure(label, LineIcons.lightbulb, ToolLine(label, "", "")) {
                     Text(content.text, color = LocalWhalesharkColors.current[ColorTokens.textMuted])
                 }
             }
@@ -124,14 +151,41 @@ internal fun ConversationItem(
                 val words =
                     content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
                         (content.error?.let { "\n$it" } ?: "")
-                Text(words, Modifier.semantics { contentDescription = words })
+                val failed = content.outcome == TurnOutcome.FAILED
+                Mark(
+                    if (failed) LineIcons.circleAlert else LineIcons.square,
+                    words,
+                    if (failed) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             is ItemContent.Request -> RequestRecord(content)
             ItemContent.Unknown -> {
-                val words = "This item needs a newer version of the app."
-                Text(words, Modifier.semantics { contentDescription = words })
+                Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
             }
         }
+    }
+}
+
+/** A short fact in the conversation, read out as it is written. */
+@Composable
+internal fun Mark(
+    icon: ImageVector,
+    words: String,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    hidden: Boolean = true,
+) {
+    val text =
+        remember(words, hidden) { if (hidden) revealHidden(words) else AnnotatedString(words) }
+    Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
+        Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
+        Text(
+            text,
+            Modifier.semantics { contentDescription = text.text },
+            color = color,
+            inlineContent = marks,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 
@@ -142,34 +196,47 @@ private fun PageCard(
     time: Long,
     open: (ItemContent.Page) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            val label = "Page from $agent"
-            Text(
-                label,
-                Modifier.semantics { contentDescription = label },
-                style = MaterialTheme.typography.labelLarge,
-            )
-            ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(page.title) }
-            Text(
-                android.text.format.DateFormat.getTimeFormat(LocalContext.current)
-                    .format(java.util.Date(time)),
-                style = MaterialTheme.typography.labelMedium,
-                color = LocalWhalesharkColors.current[ColorTokens.textMuted],
-            )
-            if (page.removed) Text(PAGE_REMOVED)
-            else {
-                val name = "Open page ${revealHidden(page.title).text}"
-                TextButton(
-                    onClick = { open(page) },
-                    modifier =
-                        Modifier.testTag("open-page-${page.page}").semantics {
-                            contentDescription = name
-                        },
-                ) {
-                    Text("Open")
-                }
+    val name = "Open page ${revealHidden(page.title).text}"
+    Surface(
+        Modifier.fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .then(
+                if (page.removed) Modifier
+                else
+                    Modifier.clickable(role = Role.Button) { open(page) }
+                        .testTag("open-page-${page.page}")
+                        .semantics { contentDescription = name }
+            ),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            Modifier.padding(16.dp),
+            Arrangement.spacedBy(16.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(LineIcons.file, contentDescription = null, Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                val label = "Page from $agent"
+                ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(page.title) }
+                val at =
+                    android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+                        .format(java.util.Date(time))
+                Text(
+                    "$label · $at",
+                    Modifier.semantics { contentDescription = label },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (page.removed) Text(PAGE_REMOVED, style = MaterialTheme.typography.bodyMedium)
             }
+            if (!page.removed)
+                Icon(
+                    LineIcons.chevronRight,
+                    contentDescription = null,
+                    Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
         }
     }
 }
@@ -204,7 +271,13 @@ private fun UserText(message: ItemContent.User) {
     var overflow by remember { mutableStateOf(false) }
     @Composable
     fun Body() {
-        Column(Modifier.background(MaterialTheme.colorScheme.secondaryContainer).padding(10.dp)) {
+        Column(
+            Modifier.background(
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
             if (author != null)
                 Text(
                     author,
@@ -234,63 +307,104 @@ private fun UserText(message: ItemContent.User) {
             if (!expanded && overflow) Action("Show more", "show-more") { expanded = true }
         }
     }
-    if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
+    Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
+        if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
+    }
 }
 
 @Composable
-internal fun Disclosure(label: String, line: ToolLine? = null, detail: @Composable () -> Unit) {
+internal fun Disclosure(
+    label: String,
+    icon: ImageVector,
+    line: ToolLine,
+    detail: @Composable () -> Unit,
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    DisclosureRow(label, icon, line, expanded, "disclosure") { expanded = !expanded }
+    if (expanded)
+        Surface(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            MaterialTheme.shapes.medium,
+            MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) { detail() }
+            }
+        }
+}
+
+@Composable
+private fun DisclosureRow(
+    label: String,
+    icon: ImageVector,
+    line: ToolLine,
+    expanded: Boolean,
+    tag: String,
+    toggle: () -> Unit,
+) {
     val name = remember(label) { revealHidden(label).text }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("disclosure")
-            .clickable(role = Role.Button) { expanded = !expanded }
+            .heightIn(min = 49.dp)
+            .clip(MaterialTheme.shapes.small)
+            .testTag(tag)
+            .clickable(role = Role.Button, onClick = toggle)
             .semantics {
                 contentDescription = name
                 stateDescription = if (expanded) "Expanded" else "Collapsed"
             },
-        verticalAlignment = Alignment.CenterVertically,
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
     ) {
+        val error = LocalWhalesharkColors.current[ColorTokens.statusError]
+        if (line.status == "running")
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else
+            Icon(
+                icon,
+                contentDescription = null,
+                Modifier.size(18.dp),
+                tint = if (line.problem) error else muted,
+            )
+        Text(
+            remember(line.title) { revealHidden(line.title) },
+            Modifier.weight(1f),
+            color = muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            inlineContent = marks,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val end =
+            listOf(
+                    line.status
+                        .takeUnless { it == "running" || it == "done" }
+                        .orEmpty()
+                        .replaceFirstChar(Char::uppercase),
+                    line.end,
+                )
+                .filter(String::isNotEmpty)
+                .joinToString(" · ")
+        if (end.isNotEmpty())
+            Text(
+                end,
+                color = if (line.problem) error else muted,
+                style = MaterialTheme.typography.labelMedium,
+            )
         Icon(
             if (expanded) LineIcons.chevronDown else LineIcons.chevronRight,
             contentDescription = null,
-            Modifier.size(20.dp).padding(end = 4.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            Modifier.size(16.dp),
+            tint = muted,
         )
-        if (line == null) Revealed(label)
-        else {
-            Text(
-                remember(line.title) { revealHidden(line.title) },
-                Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                inlineContent = marks,
-            )
-            if (line.status == "running") {
-                if (line.end.isNotEmpty())
-                    Text(line.end, style = MaterialTheme.typography.labelMedium)
-                CircularProgressIndicator(Modifier.size(18.dp))
-            } else
-                Text(
-                    listOf(line.status.replaceFirstChar(Char::uppercase), line.end)
-                        .filter(String::isNotEmpty)
-                        .joinToString(" · "),
-                    color =
-                        if (line.status == "failed")
-                            LocalWhalesharkColors.current[ColorTokens.statusError]
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-        }
     }
-    if (expanded) detail()
 }
 
 @Composable
 private fun ToolRecord(run: ItemContent.ToolRun, onParsed: () -> Unit) {
     val line = remember(run) { run.line() }
-    Disclosure(line.name, line) {
+    Disclosure(line.name, run.tool.icon, line) {
         when (val tool = run.tool) {
             is Tool.Edit -> ConversationDiff(tool)
             is Tool.Read -> Revealed(tool.subject())
@@ -387,17 +501,20 @@ internal fun ItemContent.Request.words(): String {
 @Composable
 private fun RequestRecord(record: ItemContent.Request) {
     val words = record.words()
-    when (val details = record.details) {
-        is RequestDetails.Approval ->
-            Disclosure(words) {
-                RequestSubject(details.subject)
-            }
-        is RequestDetails.Secret,
-        is RequestDetails.Trust -> {
-            val text = remember(words) { revealHidden(words) }
-            Text(text, Modifier.semantics { contentDescription = text.text }, inlineContent = marks)
+    val details = record.details
+    val icon =
+        when {
+            details is RequestDetails.Secret -> LineIcons.keyRound
+            details is RequestDetails.Questions -> LineIcons.messagesSquare
+            record.outcome == RequestOutcome.OPEN -> LineIcons.shieldQuestion
+            record.choice?.allows == true || record.trusted == true -> LineIcons.shieldCheck
+            else -> LineIcons.shieldOff
         }
-        is RequestDetails.Questions ->
-            Text(words, Modifier.semantics { contentDescription = words })
-    }
+    if (details is RequestDetails.Approval) {
+        val result = words.substringAfter('\n').substringBefore(':')
+        Disclosure(words, icon, ToolLine(details.heading(), "", result)) {
+            RequestSubject(details.subject)
+        }
+    } else if (details is RequestDetails.Questions) Mark(icon, words, hidden = false)
+    else Mark(icon, words)
 }

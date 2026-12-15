@@ -1,8 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -11,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -18,6 +24,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -30,10 +37,20 @@ import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 
 private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = emptySet()) {
-    val rows = conversationRows(snapshot.items, previousKeys)
-    val keys = rows.mapTo(hashSetOf()) { it.item.id }
+    private val groups = groupSteps(conversationRows(snapshot.items, previousKeys), previousKeys)
+    val keys = buildSet {
+        for (row in groups) {
+            add(row.key)
+            row.steps.mapTo(this) { it.key }
+        }
+    }
     val showStart = snapshot.cursor != null && !snapshot.older
-    val end = rows.size + if (showStart) 1 else 0
+
+    fun rows(open: Collection<String>) =
+        if (open.isEmpty()) groups
+        else groups.flatMap { if (it.key in open) listOf(it) + it.steps else listOf(it) }
+
+    fun end(open: Collection<String>) = rows(open).size + if (showStart) 1 else 0
 }
 
 @Composable
@@ -64,6 +81,7 @@ internal fun Conversation(
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
+    var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by
         remember(list, threshold) {
@@ -91,13 +109,15 @@ internal fun Conversation(
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
                 ) {
-                    list.requestScrollToItem(next.end)
+                    list.requestScrollToItem(next.end(open))
                     returning = false
                 }
             }
     }
     val displayed = page
     val state = displayed.snapshot
+    val rows = remember(displayed, open) { displayed.rows(open) }
+    val end = rows.size + if (displayed.showStart) 1 else 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val window = LocalWindowInfo.current
     val activity = LocalActivity.current as? MainActivity
@@ -105,7 +125,7 @@ internal fun Conversation(
     val phase by lifecycle.collectAsState()
     val source = machine.link.state.collectAsState().value as? Connected
     val cursor = state.cursor
-    val expectedItems = displayed.end + 1
+    val expectedItems = end + 1
     val latest by
         remember(list, expectedItems) {
             derivedStateOf {
@@ -140,10 +160,10 @@ internal fun Conversation(
             state.older &&
             (state.current || state.detached) &&
             state.cursor?.epoch == epoch
-    LaunchedEffect(canFetch, state.problem, state.loadingOlder, displayed.end) {
+    LaunchedEffect(canFetch, state.problem, state.loadingOlder, end) {
         if (canFetch && state.problem == null && !state.loadingOlder) {
             snapshotFlow {
-                list.layoutInfo.totalItemsCount == displayed.end + 1 && !list.canScrollBackward
+                list.layoutInfo.totalItemsCount == end + 1 && !list.canScrollBackward
             }
                 .collect { if (it) store.loadOlder() }
         }
@@ -174,7 +194,7 @@ internal fun Conversation(
         snapshotFlow { list.layoutInfo.viewportSize.height to near }
             .collect { (next, atEnd) ->
                 if (next < height && following && !page.snapshot.detached)
-                    list.requestScrollToItem(page.end)
+                    list.requestScrollToItem(page.end(open))
                 else following = atEnd
                 height = next
             }
@@ -194,28 +214,71 @@ internal fun Conversation(
                             .withZone(ZoneId.systemDefault())
                     Text(
                         "Started ${date.format(Instant.ofEpochMilli(session.created))}",
+                        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelMedium,
                     )
-                    if (state.current && displayed.rows.isEmpty()) Text("No messages yet.")
+                    if (state.current && rows.isEmpty())
+                        Quiet(LineIcons.messagesSquare, "No messages yet.")
                 }
-            items(displayed.rows, key = { it.item.id }) { row ->
-                ConversationItem(row, agent, cache, openPage) {
-                    if (near && !page.snapshot.detached) list.requestScrollToItem(page.end)
+            items(rows, key = { it.key }, contentType = { it.item.content::class }) { row ->
+                ConversationItem(
+                    row,
+                    agent,
+                    cache,
+                    openPage,
+                    row.key in open,
+                    { open = if (row.key in open) open - row.key else open + row.key },
+                ) {
+                    if (near && !page.snapshot.detached) list.requestScrollToItem(page.end(open))
                 }
             }
             item { Spacer(Modifier.height(0.dp)) }
         }
         if (state.detached || !near && !returning) {
-            Surface(Modifier.align(Alignment.BottomCenter), shape = MaterialTheme.shapes.large) {
-                val label =
-                    if (state.detached) "Jump to latest"
-                    else "Jump to latest (${(state.appended - seen).coerceAtLeast(0)})"
-                Action(label, "jump-latest", !state.detached || connected) {
-                    if (state.detached) {
-                        returning = true
-                        scope.launch { store.returnToLatest() }
-                    } else list.requestScrollToItem(page.end)
+            val fresh = if (state.detached) 0 else (state.appended - seen).coerceAtLeast(0)
+            JumpButton(
+                fresh,
+                !state.detached || connected,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+            ) {
+                if (state.detached) {
+                    returning = true
+                    scope.launch { store.returnToLatest() }
+                } else list.requestScrollToItem(page.end(open))
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpButton(fresh: Long, enabled: Boolean, modifier: Modifier, jump: () -> Unit) {
+    val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
+    BadgedBox(
+        badge = {
+            if (fresh > 0)
+                Badge(
+                    Modifier.clearAndSetSemantics {},
+                    MaterialTheme.colorScheme.primary,
+                    MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Text(if (fresh > 99) "99+" else "$fresh")
                 }
+        },
+        modifier,
+    ) {
+        Surface(
+            jump,
+            Modifier.size(48.dp).testTag("jump-latest").semantics { contentDescription = name },
+            enabled,
+            CircleShape,
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 3.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(LineIcons.arrowDown, contentDescription = null, Modifier.size(22.dp))
             }
         }
     }

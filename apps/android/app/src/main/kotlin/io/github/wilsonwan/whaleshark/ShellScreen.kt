@@ -40,6 +40,7 @@ internal fun Header(
     back: (() -> Unit)? = null,
     menu: Map<String, () -> Unit> = emptyMap(),
     icon: MachineIcon? = null,
+    detail: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
@@ -51,13 +52,17 @@ internal fun Header(
             ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                 ConnectionIcon(icon, Modifier.padding(start = 8.dp))
             }
-        Text(
-            title,
-            Modifier.weight(1f).padding(horizontal = 8.dp),
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(
+                title,
+                style =
+                    if (detail == null) MaterialTheme.typography.titleLarge
+                    else MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            detail?.invoke()
+        }
         trailing()
         if (menu.isNotEmpty()) {
             var open by rememberSaveable { mutableStateOf(false) }

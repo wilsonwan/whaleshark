@@ -162,10 +162,10 @@ class ReadMarksTest : ConversationFixture() {
             }
         marks(machine)
         hide()
-        await(hasText("Jump to latest"))
+        await(hasContentDescription("Jump to latest"))
         machine.publish("s", row(1051))
         marks(machine)
-        text("Jump to latest").performClick()
+        compose.onNodeWithContentDescription("Jump to latest").performClick()
         settle()
         await(hasText("message 1051"))
         marks(machine, 1051)

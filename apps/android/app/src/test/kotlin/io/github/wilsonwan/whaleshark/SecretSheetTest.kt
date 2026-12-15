@@ -108,7 +108,7 @@ class SecretSheetTest : ConversationFixture() {
     @Test
     fun protectedSheetIsExcludedFromState() = runTest {
         val machine = start()
-        text("Needs you: Secret").assertExists()
+        compose.onNode(hasStateDescription("Needs you: Secret")).assertExists()
         text("Secret requested")
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)

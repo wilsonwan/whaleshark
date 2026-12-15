@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private fun Context.copyText(text: String) {
     getSystemService(ClipboardManager::class.java)
@@ -82,6 +84,7 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
             remember(value, reveal) { if (reveal) revealHidden(value) else AnnotatedString(value) },
             fontFamily = FontFamily.Monospace,
             softWrap = false,
+            style = MaterialTheme.typography.bodySmall,
             inlineContent = marks,
         )
     }
@@ -114,7 +117,7 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
             }
     }
     var address by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MarkdownBlocks(blocks, source.reveal) { address = it }
         if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
     }
@@ -167,14 +170,35 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, reveal: Boolean, open: (
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Code -> {
             val context = LocalContext.current
-            Row {
-                block.language?.let {
-                    if (reveal) Revealed(it)
-                    else Text(it, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+            Surface(
+                Modifier.fillMaxWidth(),
+                MaterialTheme.shapes.medium,
+                MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column {
+                    Row(
+                        Modifier.padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                                block.language?.let { if (reveal) Revealed(it) else Text(it) }
+                            }
+                        }
+                        IconAction(
+                            LineIcons.copy,
+                            "Copy code",
+                            "copy-code",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            context.copyText(block.text)
+                        }
+                    }
+                    Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                        Monospace(block.text, reveal = reveal)
+                    }
                 }
-                Action("Copy", "copy-code") { context.copyText(block.text) }
             }
-            Monospace(block.text, reveal = reveal)
         }
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
