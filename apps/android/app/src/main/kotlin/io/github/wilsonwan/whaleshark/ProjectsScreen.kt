@@ -82,7 +82,7 @@ internal fun ProjectsScreen(
             Action(
                 "Add a project",
                 "add-project",
-                connection != null && epoch != null,
+                enabled = connection != null && epoch != null,
                 look = Look.FILLED,
             ) {
                 projects?.browse()
@@ -135,7 +135,7 @@ internal fun ProjectsScreen(
                             connection?.let { projects.change(sheet, it) }
                         }
                     } else {
-                        Action("Rename", "rename-project", enabled) {
+                        Action("Rename", "rename-project", enabled = enabled) {
                             sheet.error = null
                             sheet.rename = Draft(data.name)
                         }
@@ -237,5 +237,5 @@ internal fun ProjectField(
     }
     if (draft.text.any { it.isISOControl() || it in hiddenCharacters }) Text(draft.text.marked())
     if (problem != null) MessageLine(problem)
-    Action(action, "$tag-submit", canSubmit, Look.FILLED, onClick = submit)
+    Action(action, "$tag-submit", enabled = canSubmit, look = Look.FILLED, onClick = submit)
 }

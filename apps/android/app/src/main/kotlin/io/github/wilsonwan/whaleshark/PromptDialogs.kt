@@ -86,7 +86,7 @@ internal fun PromptDialogs(queue: PromptQueue) {
                         }
                     },
                     confirmButton = {
-                        Action("Continue", "continue", !refused, look = Look.FILLED) {
+                        Action("Continue", "continue", enabled = !refused, look = Look.FILLED) {
                             finish(answer.text.toString())
                         }
                     },

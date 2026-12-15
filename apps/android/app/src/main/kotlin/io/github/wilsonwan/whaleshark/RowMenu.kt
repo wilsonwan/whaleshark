@@ -65,7 +65,7 @@ internal fun RowMenu(
                     }
                     RowAction.SNOOZE ->
                         for (choice in Snooze.entries) {
-                            Action(choice.label, "snooze-${choice.name}", enabled) {
+                            Action(choice.label, "snooze-${choice.name}", enabled = enabled) {
                                 submit(RowAction.SNOOZE, choice.until())
                             }
                         }
@@ -74,7 +74,9 @@ internal fun RowMenu(
                             Action(
                                 action.label,
                                 "row-${action.name}",
-                                enabled && (action != RowAction.ARCHIVE || !row.session.running),
+                                enabled =
+                                    enabled &&
+                                        (action != RowAction.ARCHIVE || !row.session.running),
                             ) {
                                 if (action == RowAction.RENAME || action == RowAction.SNOOZE)
                                     step = action
@@ -89,7 +91,7 @@ internal fun RowMenu(
                 Action(
                     "Save",
                     "save-title",
-                    enabled && !oversized && sessionTitle(title) != null,
+                    enabled = enabled && !oversized && sessionTitle(title) != null,
                     look = Look.FILLED,
                 ) {
                     submit(RowAction.RENAME)

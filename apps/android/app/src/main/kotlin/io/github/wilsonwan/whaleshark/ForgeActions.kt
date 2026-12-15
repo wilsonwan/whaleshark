@@ -89,7 +89,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             title = { Text("Discard pending review and leave?") },
             text = { Text("Leaving will discard the review and its pending comments.") },
             confirmButton = {
-                Action("Discard and leave", "discard-leave", !busy, look = Look.DANGER) {
+                Action("Discard and leave", "discard-leave", enabled = !busy, look = Look.DANGER) {
                     store.answerLeave(true)
                 }
             },
@@ -108,7 +108,11 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                     returnTo = null
                 }
             Box(Modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
-                Action(if (child == null) action.label else "Remove #$child", tag, enabled) {
+                Action(
+                    if (child == null) action.label else "Remove #$child",
+                    tag,
+                    enabled = enabled,
+                ) {
                     store.begin(action, view, child)
                     if (action.question || action.draft) returnTo = tag
                 }
@@ -151,7 +155,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             Action(
                 "Load again",
                 "write-refresh",
-                !busy && Part.ACCOUNT !in view.busy,
+                enabled = !busy && Part.ACCOUNT !in view.busy,
                 onClick = store::refresh,
             )
     }
@@ -175,7 +179,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             "${form.place.destination.project} · ${form.place.destination.label()} · ${form.action.label} ${form.place.item.orEmpty()}"
                                 .forgePlain()
                         )
-                        Action("Discard draft", "discard-$i", form.place !in pending) {
+                        Action("Discard draft", "discard-$i", enabled = form.place !in pending) {
                             store.work.discard(form)
                             store.cancelForm()
                         }
@@ -226,13 +230,18 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             Action(
                                 if (started) "Add to review" else "Start a review",
                                 "pend-line",
-                                enabled && problem == null,
+                                enabled = enabled && problem == null,
                             ) {
                                 store.pend(form)
                             }
                         }
                         if (problem != null) Announcement(problem)
-                        Action("Discard draft", "write-discard", !busy, look = Look.DANGER) {
+                        Action(
+                            "Discard draft",
+                            "write-discard",
+                            enabled = !busy,
+                            look = Look.DANGER,
+                        ) {
                             store.cancelForm(true)
                         }
                     }
@@ -242,10 +251,12 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             Action(
                                 submit,
                                 "write-submit",
-                                view.question == null &&
-                                    enabled &&
-                                    problem == null &&
-                                    (form.place.tab == ForgeTab.PULLS || view.offers(form.action)),
+                                enabled =
+                                    view.question == null &&
+                                        enabled &&
+                                        problem == null &&
+                                        (form.place.tab == ForgeTab.PULLS ||
+                                            view.offers(form.action)),
                             ) {
                                 store.submit(form, view)
                             }
@@ -301,7 +312,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 }
             },
             confirmButton = {
-                Action(form.action.label, "confirm", enabled, look = Look.FILLED) {
+                Action(form.action.label, "confirm", enabled = enabled, look = Look.FILLED) {
                     store.confirm(request)
                 }
             },
@@ -409,7 +420,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         Action(
             "Apply edits to this version",
             "write-compare",
-            enabled && !(latest.cut && form.body != form.original?.body.orEmpty()),
+            enabled = enabled && !(latest.cut && form.body != form.original?.body.orEmpty()),
         ) {
             edit(form.compare(latest))
         }
@@ -427,7 +438,8 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 Action(
                     "Use this head",
                     "use-head",
-                    enabled && (action != ForgeOperation.REVIEW || view.inspected == head),
+                    enabled =
+                        enabled && (action != ForgeOperation.REVIEW || view.inspected == head),
                 ) {
                     edit(form.copy(commit = head, method = ""))
                 }
@@ -438,7 +450,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 (view.anchor != form.anchor || moved)
         ) {
             Revealed(checkNotNull(view.anchor).label().forgePlain())
-            Action("Use selected line", "use-line", enabled) {
+            Action("Use selected line", "use-line", enabled = enabled) {
                 edit(form.copy(anchor = view.anchor, commit = head))
             }
         }
@@ -448,7 +460,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 (if (form.method == method) "✓ " else "") +
                     method.replaceFirstChar(Char::uppercase),
                 "method-$method",
-                !moved,
+                enabled = !moved,
             ) {
                 edit(form.copy(method = method))
             }
@@ -505,7 +517,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                     }
                 if (view.anchor != null && !moved) {
                     Revealed(checkNotNull(view.anchor).label().forgePlain())
-                    Action("Use selected line", "anchor-$i", enabled) {
+                    Action("Use selected line", "anchor-$i", enabled = enabled) {
                         edit(
                             form.copy(
                                 lines =
@@ -521,7 +533,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                         )
                     }
                 }
-                Action("Discard comment ${i+1}", "discard-line-$i", enabled) {
+                Action("Discard comment ${i+1}", "discard-line-$i", enabled = enabled) {
                     edit(
                         form.copy(
                             lines = form.lines.filterIndexed { j, _ -> i != j },
@@ -640,7 +652,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         WriteField(input, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
             copy(searches = searches + ("issue" to it))
         }
-        Action("Search issues", "find-issue", enabled) { store.related(form) }
+        Action("Search issues", "find-issue", enabled = enabled) { store.related(form) }
         ForgeStatus(store, view, Part.RELATED, enabled)
         view.related?.let { page ->
             for (row in page.items) ForgeButton("#${row.key} ${row.title}", "choose-${row.key}") {
@@ -711,7 +723,11 @@ private fun Choices(
                 ForgeButton(name, "choose-$field-$i", valid(name)) { set(selected + name) }
             }
         }
-        Action(if (people) "Add exact login" else "Add exact label", "exact-$field", valid(query)) {
+        Action(
+            if (people) "Add exact login" else "Add exact label",
+            "exact-$field",
+            enabled = valid(query),
+        ) {
             set(selected + query)
         }
         if (query.isNotEmpty() && !valid(query))
@@ -720,7 +736,10 @@ private fun Choices(
                 else "Use at most 50 distinct non-blank labels."
             )
         val login = form.place.destination.login
-        if (people) Action("Assign yourself", "write-self", valid(login)) { set(selected + login) }
+        if (people)
+            Action("Assign yourself", "write-self", enabled = valid(login)) {
+                set(selected + login)
+            }
     }
     if (
         when {

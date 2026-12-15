@@ -175,7 +175,7 @@ internal class ServerDialogs {
                 !view.signIn &&
                 view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE)
         ) {
-            Action("Try again", "server-retry", !view.busy) {
+            Action("Try again", "server-retry", enabled = !view.busy) {
                 if (view.offer?.install == true || view.offer?.update == true) confirm(panel, view)
                 else back()
             }
@@ -225,11 +225,11 @@ private fun InstallConfirmation(
     CancelFirst(back)
     val enabled = !needsIdle || offer.idle == Idle.IDLE
     if (install)
-        Action("Install", "server-install", enabled, look = Look.FILLED) {
+        Action("Install", "server-install", enabled = enabled, look = Look.FILLED) {
             start(ServerCommand.INSTALL)
         }
     else {
-        Action("Update now", "server-update", enabled, look = Look.FILLED) {
+        Action("Update now", "server-update", enabled = enabled, look = Look.FILLED) {
             if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
         }
         if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }
@@ -259,7 +259,7 @@ private fun RollbackConfirmation(
     Action(
         "Roll back",
         "server-rollback",
-        offer.canRollback && offer.idle == Idle.IDLE,
+        enabled = offer.canRollback && offer.idle == Idle.IDLE,
         onClick = rollback,
     )
 }

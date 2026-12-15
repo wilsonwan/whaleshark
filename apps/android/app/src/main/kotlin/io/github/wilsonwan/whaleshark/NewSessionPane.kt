@@ -126,7 +126,7 @@ internal fun NewSessionPane(
                 }
                 MessageBox(
                     form.input,
-                    "Describe a task or ask a question",
+                    "Describe a task",
                     room,
                     enabled = !busy,
                     attachable = agent?.files == true || agent?.images == true,

@@ -51,7 +51,7 @@ internal fun ArchivePane(
                     Action(
                         "Load newer",
                         "newer",
-                        connection != null && !archives.loading,
+                        enabled = connection != null && !archives.loading,
                         onClick = archives::newer,
                     )
                 }

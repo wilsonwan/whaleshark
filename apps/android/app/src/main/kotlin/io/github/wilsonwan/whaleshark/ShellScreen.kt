@@ -716,7 +716,9 @@ private fun startingMachine(machines: List<Machine>, only: String?, selected: St
         }
     }
     fun find(id: String?) = able.find { it.first.entry.id == id }
-    val chosen = able.find { it.first.project.value != null }
+    val chosen = able.find { (machine) ->
+        key(machine.entry.id) { machine.project.collectAsState().value } != null
+    }
     return (chosen
             ?: find(only)
             ?: find(selected)

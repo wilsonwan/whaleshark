@@ -145,7 +145,7 @@ internal fun SessionItem(
                     .padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
                 Arrangement.spacedBy(12.dp),
             ) {
-                AgentIcon(row.session.agent, 22.dp, Modifier.padding(top = 1.dp))
+                AgentIcon(row.session.agent, Modifier.padding(top = 1.dp), 22.dp)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     Headline(row, now)
                     Facts(row, source, showConnection, stale)

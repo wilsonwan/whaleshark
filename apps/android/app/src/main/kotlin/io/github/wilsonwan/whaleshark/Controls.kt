@@ -39,10 +39,10 @@ internal enum class Look {
 internal fun Action(
     text: String,
     tag: String,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     look: Look = Look.OUTLINED,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) =
     Action(tag, enabled, look, modifier, onClick) {
@@ -130,7 +130,7 @@ internal fun Disc(
 }
 
 @Composable
-internal fun AgentIcon(agent: String, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+internal fun AgentIcon(agent: String, modifier: Modifier = Modifier, size: Dp = 20.dp) {
     val mark = agentMarks[agent]
     Icon(
         mark?.image ?: LineIcons.bot,

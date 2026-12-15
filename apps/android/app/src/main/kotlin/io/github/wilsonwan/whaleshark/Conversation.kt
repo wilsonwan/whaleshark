@@ -176,7 +176,7 @@ internal fun Conversation(
             Action(
                 "Try again",
                 "retry-timeline",
-                if (failure.retry == TimelineRetry.PAGE) canFetch else connected,
+                enabled = if (failure.retry == TimelineRetry.PAGE) canFetch else connected,
             ) {
                 when (failure.retry) {
                     TimelineRetry.PAGE -> scope.launch { store.loadOlder() }

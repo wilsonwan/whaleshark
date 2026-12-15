@@ -67,7 +67,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             Action(if (view.running) "Show progress" else "Show result", "server-progress") {
                 dialogs.progress(panel)
             }
-        Action("Check again", "server-check", !view.busy) {
+        Action("Check again", "server-check", enabled = !view.busy) {
             panel.sendIfCurrent(ServerCommand.CHECK, view)
         }
         val facts = offer?.facts ?: return@Column
@@ -75,7 +75,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             Action(
                 "Roll back to ${previous.text}…",
                 "server-preview",
-                !view.busy && offer.canRollback && offer.confirmation == null,
+                enabled = !view.busy && offer.canRollback && offer.confirmation == null,
             ) {
                 dialogs.preview(panel, view)
             }
@@ -87,7 +87,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
                         "The server stops when you log out of $name. To keep it running, turn on lingering."
                     )
                     var sent by remember(panel, view) { mutableStateOf(false) }
-                    Action("Turn on lingering", "server-linger", !view.busy && !sent) {
+                    Action("Turn on lingering", "server-linger", enabled = !view.busy && !sent) {
                         if (!sent) sent = panel.sendIfCurrent(ServerCommand.LINGER, view)
                     }
                 }
@@ -147,7 +147,7 @@ private fun OfferButton(
     Action(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
-        !missing,
+        enabled = !missing,
     ) {
         dialogs.confirm(panel, view)
     }
@@ -192,7 +192,7 @@ internal fun WaitingActions(
         Action(
             if (row) "Update now on $name" else "Update now",
             "server-now$suffix",
-            offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
+            enabled = offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
         ) {
             if (!sent && panel.sendIfCurrent(ServerCommand.NOW, view)) {
                 sent = true

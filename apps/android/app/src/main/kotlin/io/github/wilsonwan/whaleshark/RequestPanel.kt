@@ -166,10 +166,16 @@ private fun RequestButtons(
     fun submit(answer: Answer) = request.answer(connection, answer)
     when (details) {
         is RequestDetails.Secret -> {
-            Action("Give the secret", "give-secret", enabled, Look.FILLED, modifier = wide) {
+            Action(
+                "Give the secret",
+                "give-secret",
+                enabled = enabled,
+                look = Look.FILLED,
+                modifier = wide,
+            ) {
                 request.show(connection, details)
             }
-            Action("Decline", "decline-secret", enabled, modifier = wide) {
+            Action("Decline", "decline-secret", enabled = enabled, modifier = wide) {
                 request.secret(connection, details, dispatch, null)
             }
         }
@@ -183,22 +189,24 @@ private fun RequestButtons(
                     }
                 Action(
                     "choice-$index",
-                    enabled,
-                    when {
-                        index == first -> Look.FILLED
-                        choice.allows -> Look.OUTLINED
-                        else -> Look.DANGER
-                    },
-                    wide.semantics {
-                        contentDescription =
-                            when {
-                                !ambiguous -> text.text
-                                choice.allows -> "${text.text}, allows"
-                                else -> "${text.text}, denies"
-                            }
-                        if (!choice.allows) traversalIndex = 1f
-                    },
-                    { submit(Answer.Approval(choice.id)) },
+                    enabled = enabled,
+                    look =
+                        when {
+                            index == first -> Look.FILLED
+                            choice.allows -> Look.OUTLINED
+                            else -> Look.DANGER
+                        },
+                    modifier =
+                        wide.semantics {
+                            contentDescription =
+                                when {
+                                    !ambiguous -> text.text
+                                    choice.allows -> "${text.text}, allows"
+                                    else -> "${text.text}, denies"
+                                }
+                            if (!choice.allows) traversalIndex = 1f
+                        },
+                    onClick = { submit(Answer.Approval(choice.id)) },
                 ) {
                     Text(
                         text,
@@ -209,10 +217,22 @@ private fun RequestButtons(
             }
         }
         is RequestDetails.Trust -> {
-            Action("Trust", "trust-folder", enabled, Look.FILLED, modifier = wide) {
+            Action(
+                "Trust",
+                "trust-folder",
+                enabled = enabled,
+                look = Look.FILLED,
+                modifier = wide,
+            ) {
                 submit(Answer.Trust(true))
             }
-            Action("Don't trust", "refuse-folder", enabled, Look.DANGER, modifier = wide) {
+            Action(
+                "Don't trust",
+                "refuse-folder",
+                enabled = enabled,
+                look = Look.DANGER,
+                modifier = wide,
+            ) {
                 submit(Answer.Trust(false))
             }
         }
@@ -228,14 +248,19 @@ private fun RequestButtons(
                     else -> null
                 }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Dismiss", "dismiss-request", enabled, modifier = Modifier.weight(1f)) {
+                Action(
+                    "Dismiss",
+                    "dismiss-request",
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                ) {
                     submit(Answer.Dismiss)
                 }
                 Action(
                     "Send answer",
                     "send-answer",
-                    disabled == null,
-                    Look.FILLED,
+                    enabled = disabled == null,
+                    look = Look.FILLED,
                     modifier =
                         Modifier.weight(1f).semantics {
                             if (disabled != null) stateDescription = disabled

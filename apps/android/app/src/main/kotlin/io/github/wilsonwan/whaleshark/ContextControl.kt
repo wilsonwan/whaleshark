@@ -92,7 +92,13 @@ internal fun ContextControl(
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 controls.compactFailure?.let { MessageLine(it) }
-                Action("Compact", "compact", enabled, Look.FILLED, LineIcons.shrink) {
+                Action(
+                    "Compact",
+                    "compact",
+                    enabled = enabled,
+                    look = Look.FILLED,
+                    icon = LineIcons.shrink,
+                ) {
                     controls.compact(connection, agent.id)
                 }
             }

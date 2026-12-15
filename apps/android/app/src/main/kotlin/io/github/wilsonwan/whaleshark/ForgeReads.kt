@@ -41,7 +41,7 @@ internal fun LazyListScope.checkItems(store: ForgeStore, pull: PullDetail, enabl
     itemsIndexed(pull.checks.sortedBy { it.state != "failed" }) { i, c ->
         Revealed("${c.name} · ${c.state}".forgePlain())
         if (c.run != null && c.job != null)
-            Action("Open run and job", "check-$i", enabled) { store.check(c) }
+            Action("Open run and job", "check-$i", enabled = enabled) { store.check(c) }
         else GitHub(c.url, "check-url-$i")
     }
 }
@@ -66,7 +66,7 @@ internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: 
                 Action(
                     "Load more files",
                     "more-files",
-                    enabled && Part.FILES !in view.busy,
+                    enabled = enabled && Part.FILES !in view.busy,
                     onClick = store::moreFiles,
                 )
         }
@@ -168,7 +168,7 @@ internal fun DiffPane(
                     for ((side, n) in sides) Action(
                         "Select $side line $n",
                         "side-$side-$index",
-                        selectable,
+                        enabled = selectable,
                     ) {
                         store.choose(view, side, n)
                     }
@@ -256,13 +256,13 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
         Action(
             "Load earlier",
             "log-earlier",
-            ready && lines.first().line > 1,
+            enabled = ready && lines.first().line > 1,
             onClick = store::earlier,
         )
         Action(
             "Load later",
             "log-later",
-            ready && lines.last().line < page.total,
+            enabled = ready && lines.last().line < page.total,
             onClick = store::later,
         )
         Action("Copy lines", "log-copy") {
@@ -287,7 +287,12 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
             singleLine = true,
             enabled = enabled,
         )
-        Action("Search", "log-search", enabled && log.query.isNotEmpty(), onClick = store::find)
+        Action(
+            "Search",
+            "log-search",
+            enabled = enabled && log.query.isNotEmpty(),
+            onClick = store::find,
+        )
     }
     ForgeStatus(store, view, Part.MATCHES, enabled)
     if (hits != null) {
@@ -298,17 +303,17 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
         )
         LazyRow {
             item {
-                Action("Previous", "log-previous", enabled && log.index > 0) {
+                Action("Previous", "log-previous", enabled = enabled && log.index > 0) {
                     store.jump(log.index - 1)
                 }
             }
             item {
-                Action("Next", "log-next", enabled && log.index + 1 < hits.matches.size) {
+                Action("Next", "log-next", enabled = enabled && log.index + 1 < hits.matches.size) {
                     store.jump(log.index + 1)
                 }
             }
             itemsIndexed(hits.matches) { i, n ->
-                Action("Line $n", "hit-$i", enabled) { store.jump(i) }
+                Action("Line $n", "hit-$i", enabled = enabled) { store.jump(i) }
             }
         }
     }

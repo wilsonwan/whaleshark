@@ -256,7 +256,7 @@ private fun ColumnScope.ConversationHistory(
                     Action(
                         "Try again",
                         "retry-session",
-                        connected,
+                        enabled = connected,
                         icon = LineIcons.refreshCw,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                         onClick = archives::retryLookup,

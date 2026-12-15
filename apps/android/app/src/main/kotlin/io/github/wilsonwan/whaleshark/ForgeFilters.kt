@@ -198,7 +198,7 @@ internal fun ForgeFilters(store: ForgeStore, view: Browser, enabled: Boolean, cl
         },
         confirmButton = {
             if (!valid) Text("Check the filter values.", color = MaterialTheme.colorScheme.error)
-            Action("Apply", "apply-filters", valid && enabled, look = Look.FILLED) {
+            Action("Apply", "apply-filters", enabled = valid && enabled, look = Look.FILLED) {
                 store.filter(filter)
                 close()
             }

@@ -195,12 +195,22 @@ internal fun MachineForm(
                             }
                         if (pair != null) {
                             Text("${pair.value.type} ${pair.value.fingerprint}")
-                            Action("Forget host key", "forget$index", !busy, look = Look.DANGER) {
+                            Action(
+                                "Forget host key",
+                                "forget$index",
+                                enabled = !busy,
+                                look = Look.DANGER,
+                            ) {
                                 dialog = pair.key.toString()
                             }
                         }
                         if (form.endpoints.size > 1)
-                            Action("Remove address", "remove$index", !busy, look = Look.DANGER) {
+                            Action(
+                                "Remove address",
+                                "remove$index",
+                                enabled = !busy,
+                                look = Look.DANGER,
+                            ) {
                                 form =
                                     form.copy(
                                         endpoints =
@@ -223,7 +233,7 @@ internal fun MachineForm(
                 Text(if (adding) "Add" else "Save")
             }
             if (old != null)
-                Action("Remove connection", "remove", !busy, look = Look.DANGER) {
+                Action("Remove connection", "remove", enabled = !busy, look = Look.DANGER) {
                     dialog = "remove"
                 }
         }

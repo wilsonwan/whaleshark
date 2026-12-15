@@ -177,7 +177,7 @@ private fun AgentButton(choices: AgentChoices) {
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
-        choices.agentId?.let { AgentIcon(it, 18.dp) }
+        choices.agentId?.let { AgentIcon(it, size = 18.dp) }
         ProvideTextStyle(MaterialTheme.typography.labelLarge) {
             Text(
                 revealHidden(name),
@@ -280,7 +280,9 @@ private fun AgentColumn(choices: AgentChoices, blocked: String?, pick: (Agent) -
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.alpha(if (ready) 1f else BLOCKED_ALPHA)) { AgentIcon(agent.id, 24.dp) }
+                Box(Modifier.alpha(if (ready) 1f else BLOCKED_ALPHA)) {
+                    AgentIcon(agent.id, size = 24.dp)
+                }
             }
         }
     }

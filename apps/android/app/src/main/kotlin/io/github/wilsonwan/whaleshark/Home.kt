@@ -197,7 +197,7 @@ internal fun HomePane(
 /** The list holds on to its first visible row, which would hide one that comes above it. */
 @Composable
 private fun StayAtTop(state: LazyListState, first: String?) {
-    remember(state, first) {
+    SideEffect(state, first) {
         Snapshot.withoutReadObservation {
             if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0)
                 state.requestScrollToItem(0)

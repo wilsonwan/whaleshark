@@ -257,7 +257,7 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
     view.errors[part]?.let { failure ->
         val update = if (failure.code == "unknown_method") " Update the server." else ""
         Text(fileLabel(failure.message + update), inlineContent = marks)
-        Action("Try again", "retry-$part", enabled) { store.retry(part) }
+        Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
     }
 }
 
@@ -325,7 +325,7 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
                     ),
             )
         }
-        Action("Filters", "forge-filters", enabled) {
+        Action("Filters", "forge-filters", enabled = enabled) {
             filters = true
             store.choices()
         }
@@ -379,7 +379,7 @@ private fun ForgeList(nav: ForgeNavigation, store: ForgeStore, view: Browser, en
                             Action(
                                 "Load more",
                                 "forge-more",
-                                enabled && Part.LIST !in view.busy,
+                                enabled = enabled && Part.LIST !in view.busy,
                                 onClick = store::more,
                             )
                     }

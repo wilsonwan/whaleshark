@@ -83,7 +83,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
             Action(
                 if (action == INSTALL) agent.installLabel else "Sign in",
                 tag,
-                reason == null,
+                enabled = reason == null,
                 onClick = review,
             )
         if (reason != null) Text(reason)
@@ -237,7 +237,7 @@ private fun RunDetails(
             Action(
                 if (setups.stopping(run.id)) "Stopping…" else "Stop",
                 "setup-stop",
-                !setups.stopping(run.id),
+                enabled = !setups.stopping(run.id),
             ) {
                 setups.stop(target, run.id)
             }
@@ -293,7 +293,7 @@ private fun ReviewCommand(
     review.docs?.let {
         SetupLink(it, "Open documentation", "setup-docs") { setups.view === target && review.valid }
     }
-    Action("Start", "setup-start", review.accepts(provider), look = Look.FILLED) {
+    Action("Start", "setup-start", enabled = review.accepts(provider), look = Look.FILLED) {
         setups.start(target, provider) { input.text.toString() == provider }
     }
     Action("Cancel", "setup-cancel", onClick = setups::back)
@@ -334,7 +334,7 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
     Action(
         "Send",
         "setup-send",
-        !setups.sending(id) && validSetupInput(input.text.toString()),
+        enabled = !setups.sending(id) && validSetupInput(input.text.toString()),
         look = Look.FILLED,
     ) {
         val line = input.text.toString()
@@ -348,7 +348,7 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
             Action(
                 key.wire.replaceFirstChar { it.uppercase() },
                 "setup-${key.wire}",
-                !setups.sending(id),
+                enabled = !setups.sending(id),
             ) {
                 setups.send(target, id, key)
             }
@@ -414,7 +414,7 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
                     !machine.setups.unsupported
             ) {
                 val reason = machine.setups.blocked(agent.id, SIGN_IN)
-                Action("Sign in", "setup-again", reason == null, look = Look.FILLED) {
+                Action("Sign in", "setup-again", enabled = reason == null, look = Look.FILLED) {
                     machine.setups.review(connection, agent, SIGN_IN)
                 }
                 if (reason != null) Text(reason)

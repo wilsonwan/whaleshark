@@ -73,9 +73,7 @@ class NewSessionPaneTest : ShellFixture() {
         assertControls()
         val message = tag("message")
         message.performClick()
-        compose
-            .onNodeWithText("Describe a task or ask a question", useUnmergedTree = true)
-            .assertExists()
+        compose.onNodeWithText("Describe a task", useUnmergedTree = true).assertExists()
         message.performTextReplacement("\ufeff\u00a0")
         tag("start").assertIsNotEnabled()
         val long = (1..30).joinToString("\n")

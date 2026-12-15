@@ -123,7 +123,7 @@ internal fun ForgeDetailPane(
                     Action(
                         "Show the whole comment",
                         "expand-${note.id}",
-                        interactive && Part.EXPAND !in view.busy,
+                        enabled = interactive && Part.EXPAND !in view.busy,
                     ) {
                         store.expand(note.id)
                     }
@@ -164,7 +164,11 @@ internal fun ForgeDetailPane(
                             canFocus = enabledAction
                         }
                     ) {
-                        Action(action.label, "write-$action-${thread.id}", enabledAction) {
+                        Action(
+                            action.label,
+                            "write-$action-${thread.id}",
+                            enabled = enabledAction,
+                        ) {
                             store.begin(action, view, thread = thread.id)
                         }
                     }
@@ -214,7 +218,7 @@ internal fun ForgeDetailPane(
                     Action(
                         if (it == ForgeTab.PULLS) "Open pull request" else "Open issue",
                         "forge-kind",
-                        enabled,
+                        enabled = enabled,
                         onClick = store::switchKind,
                     )
                 }
@@ -259,7 +263,7 @@ internal fun ForgeDetailPane(
                             Action(
                                 "Linked to a session ${index+1}",
                                 if (index == 0) "forge-linked" else "forge-linked-$index",
-                                enabled,
+                                enabled = enabled,
                             ) {
                                 linked(id)
                             }
@@ -280,7 +284,7 @@ internal fun ForgeDetailPane(
                     Action(
                         "Start session",
                         "forge-start",
-                        interactive && Part.START !in view.busy,
+                        enabled = interactive && Part.START !in view.busy,
                     ) {
                         store.leaving { proposal.prepare() }
                     }
@@ -334,7 +338,7 @@ internal fun ForgeDetailPane(
                     Action(
                         "Start session",
                         "forge-start",
-                        enabled && Part.DETAIL !in view.busy && Part.START !in view.busy,
+                        enabled = enabled && Part.DETAIL !in view.busy && Part.START !in view.busy,
                     ) {
                         store.leaving { proposal.prepare() }
                     }
@@ -363,7 +367,7 @@ internal fun ForgeDetailPane(
                         Action(
                             "Load more",
                             "more-comments",
-                            enabled && Part.COMMENTS !in view.busy,
+                            enabled = enabled && Part.COMMENTS !in view.busy,
                             onClick = store::comments,
                         )
                     else if (comments.next != null || view.overflow)

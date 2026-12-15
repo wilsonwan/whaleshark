@@ -34,8 +34,12 @@ internal fun FolderScreen(
             if (listing != null)
                 Text(listing.path.marked(), style = MaterialTheme.typography.titleMedium)
             Row {
-                Action("Up", "folder-up", enabled && parent != null) { parent?.let(view::navigate) }
-                Action("Home", "folder-home", enabled && home != null) { home?.let(view::navigate) }
+                Action("Up", "folder-up", enabled = enabled && parent != null) {
+                    parent?.let(view::navigate)
+                }
+                Action("Home", "folder-home", enabled = enabled && home != null) {
+                    home?.let(view::navigate)
+                }
             }
             ProjectField(
                 view.field,
@@ -66,8 +70,9 @@ internal fun FolderScreen(
             Action(
                 "Add this folder",
                 "folder-add",
-                enabled && listing != null && view.canAdd(connection, directory, listing.path),
-                Look.FILLED,
+                enabled =
+                    enabled && listing != null && view.canAdd(connection, directory, listing.path),
+                look = Look.FILLED,
             ) {
                 if (listing != null && connection != null)
                     projects.add(view, connection, listing.path)
@@ -81,7 +86,7 @@ internal fun FolderScreen(
             }
             view.error?.let {
                 MessageLine(it)
-                Action("Try again", "folder-retry", enabled, onClick = view::retry)
+                Action("Try again", "folder-retry", enabled = enabled, onClick = view::retry)
             }
             val existing =
                 listing?.takeIf { view.alreadyAdded(it, directory) }?.path ?: view.duplicate
@@ -89,7 +94,9 @@ internal fun FolderScreen(
                 Text("${existing.marked()} is already a project.")
                 val epoch = directory.cursor?.epoch
                 if (directory.projectAt(existing) != null && epoch != null)
-                    Action("Open", "folder-open", enabled) { projects.openFolder(existing, epoch) }
+                    Action("Open", "folder-open", enabled = enabled) {
+                        projects.openFolder(existing, epoch)
+                    }
             }
         }
         if (listing != null) {

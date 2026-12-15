@@ -97,10 +97,14 @@ internal fun SecretSheet(
                 )
                 field.feedback?.let { MessageLine(it) }
                 Row {
-                    Action(if (field.visible) "Hide" else "Show", "show-secret", !request.busy) {
+                    Action(
+                        if (field.visible) "Hide" else "Show",
+                        "show-secret",
+                        enabled = !request.busy,
+                    ) {
                         field.display(!field.visible)
                     }
-                    Action("Paste", "paste-secret", !request.busy) {
+                    Action("Paste", "paste-secret", enabled = !request.busy) {
                         field.onTextContextMenuItem(android.R.id.paste)
                     }
                 }
@@ -110,8 +114,8 @@ internal fun SecretSheet(
                 Action(
                     "Provide",
                     "provide-secret",
-                    ready && field.valid,
-                    Look.FILLED,
+                    enabled = ready && field.valid,
+                    look = Look.FILLED,
                     onClick = ::provide,
                 )
                 Action("Cancel", "cancel-secret", onClick = ::cancel)
