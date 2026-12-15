@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 private const val MOST_FIXED_BUTTONS = 4
 private val roomForFixedButtons = 300.dp
+private val roomForLargerText = 100.dp
 
 private val RequestDetails.buttons
     get() = if (this is RequestDetails.Approval) choices.size else 2
@@ -46,7 +47,7 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
     val fixed =
         details != null &&
             details.buttons <= MOST_FIXED_BUTTONS &&
-            room >= roomForFixedButtons * LocalDensity.current.fontScale
+            room >= roomForFixedButtons + roomForLargerText * (LocalDensity.current.fontScale - 1)
     @Composable
     fun Buttons() {
         if (request != null && live != null && details != null)

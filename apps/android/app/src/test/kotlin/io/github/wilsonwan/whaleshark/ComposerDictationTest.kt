@@ -712,4 +712,40 @@ class ComposerDictationTest {
             assertEquals(1, mic.releases)
         }
     }
+
+    @Test
+    fun aNewSessionTakesDictatedTextAndWaitsToStart() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            run()
+            form.input.change(TextFieldValue("fix  now", TextRange(4)))
+            val connection = checkNotNull(machine.connection)
+            controller.toggle(form, connection, mic) { true }
+            run()
+            assertTrue(form.dictating)
+            assertEquals(
+                beginDictation("p", "fake").params,
+                fake.params("dictation.begin").single(),
+            )
+            form.edit("ignored")
+            fake.piece("the search")
+            run()
+            assertEquals("fix the search now", form.draft.text)
+            val snapshot = fake.directory.snapshot.value
+            fun choices() = form.choices(snapshot, snapshot.projectList(null))
+            form.start(connection, choices())
+            run()
+            assertTrue(fake.params("sessions.start").isEmpty())
+            controller.stop(form)
+            run()
+            fake.ended()
+            run()
+            assertFalse(form.dictating)
+            form.start(connection, choices())
+            run()
+            assertEquals("fix the search now", sent.single().getValue("text").jsonPrimitive.content)
+        }
+    }
 }

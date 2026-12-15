@@ -42,6 +42,7 @@ internal fun NewSessionPane(
     val read = agents.current(connection)
     val choices = form.choices(directory, list)
     val busy = form.pending != null
+    val held = busy || form.dictating
     val draft = choices.draft
     val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
@@ -50,6 +51,7 @@ internal fun NewSessionPane(
     val disabled =
         when {
             busy -> "Starting the session."
+            form.dictating -> "Stop the dictation first."
             offline != null -> offline
             choices.project == null -> "Choose a project."
             read == null -> "Loading agents."
@@ -83,6 +85,7 @@ internal fun NewSessionPane(
                     else Quiet(LineIcons.squarePen, "What should be done in ${project.name}?")
                 }
                 Notices(room) {
+                    DictationBar(form)
                     offline?.let { MessageLine(it) }
                     if (connection != null && read == null)
                         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
@@ -116,8 +119,8 @@ internal fun NewSessionPane(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     Arrangement.spacedBy(8.dp),
                 ) {
-                    ProjectChip(list, choices.project, !busy, form::chooseProject)
-                    ConnectionChip(connections, machine, enabled = !busy) { id ->
+                    ProjectChip(list, choices.project, !held, form::chooseProject)
+                    ConnectionChip(connections, machine, enabled = !held) { id ->
                         connections.find { it.entry.id == id }?.let(choose)
                     }
                 }
@@ -127,8 +130,11 @@ internal fun NewSessionPane(
                     room,
                     enabled = !busy,
                     attachable = agent?.files == true || agent?.images == true,
-                    busy = busy,
+                    readOnly = form.dictating,
+                    busy = held,
                 ) {
+                    if (connection != null && "dictation" in connection.features)
+                        Dictate(form, connection)
                     SendButton("Start", "start", disabled) {
                         if (connection != null) form.start(connection, choices)
                     }
@@ -141,8 +147,8 @@ internal fun NewSessionPane(
                         agent?.id,
                         choices.choice,
                         choices.mode?.wire,
-                        busy = busy,
-                        modeBusy = busy,
+                        busy = held,
+                        modeBusy = held,
                         failure = null,
                         chooseModel = {
                             if (connection != null && agent != null)

@@ -143,8 +143,8 @@ class SessionExamplesTest {
                                     fields["shown"]?.takeUnless { shown ->
                                         shown == JsonPrimitive(true)
                                     }
-                                value is AgentModel && it.name == "fast" ->
-                                    fields["fast"] ?: JsonPrimitive(false)
+                                (value is AgentModel || value is EntityData.Session) &&
+                                    it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
                                 else -> fields[it.name]
                             }
                         compareFields(source, field)

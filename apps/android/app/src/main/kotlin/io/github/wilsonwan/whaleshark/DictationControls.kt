@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
 private const val MUTED_MIC = 0.38f
 
 @Composable
-internal fun Dictate(owner: ComposerState, connection: Connected) {
+internal fun Dictate(owner: Dictated, connection: Connected) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val power =
@@ -80,7 +80,7 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
     val enabled =
         !permissionPending &&
             !owner.reserved &&
-            !owner.busy(Operation.SEND) &&
+            !owner.sending &&
             owner.draft.attempted == null &&
             (!controller.busy || owner.dictating) &&
             attempt?.finishing != true
@@ -166,7 +166,7 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
 }
 
 @Composable
-internal fun DictationBar(owner: ComposerState) {
+internal fun DictationBar(owner: Dictated) {
     val controller = owner.machine.dictation
     val attempt = controller.current(owner)
     if (owner.dictating) {

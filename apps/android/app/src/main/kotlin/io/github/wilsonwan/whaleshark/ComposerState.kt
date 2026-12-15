@@ -51,25 +51,26 @@ internal enum class Operation {
     COMPACT,
 }
 
-internal class ComposerState(val machine: MachineSessions, val id: String, val epoch: String) {
+internal class ComposerState(
+    override val machine: MachineSessions,
+    val id: String,
+    val epoch: String,
+) : Dictated {
     private val key = DraftKey(machine.machineId, id)
-    var cleanUpFailure by mutableStateOf<String?>(null)
-    val dictating
-        get() = machine.dictation.locked(this)
-
-    val reserved
+    override var cleanUpFailure by mutableStateOf<String?>(null)
+    override val reserved
         get() = machine.drafts.reserved(key)
 
     val canRecover
         get() = !dictating && machine.drafts.canReserve(key)
 
-    var draft: Draft
+    override var draft: Draft
         get() = machine.drafts[key]
         set(value) {
             machine.drafts[key] = value
         }
 
-    val input =
+    override val input: MessageInput =
         MessageInput(machine, key, { !reserved && !dictating }, { session()?.agent }) { connection
             ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
@@ -77,11 +78,14 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     private var pending by mutableStateOf(emptySet<Operation>())
 
+    override val sending
+        get() = busy(Operation.SEND)
+
     fun busy(operation: Operation) =
         if (operation == Operation.SEND) machine.drafts.sending(key) else operation in pending
 
     private var error by mutableStateOf<String?>(null)
-    var failure: String?
+    override var failure: String?
         get() = error ?: machine.drafts.warnings[key]
         set(value) {
             if (value == null) machine.drafts.warnings.remove(key)
@@ -94,15 +98,17 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     var request by mutableStateOf<PendingRequest?>(null)
 
-    fun live(connection: Connected): EntityData.Session? {
-        if (
-            machine.composer !== this ||
-                machine.selected.value != id ||
-                machine.connection !== connection
-        )
-            return null
-        return session()
-    }
+    override val shown
+        get() = machine.composer === this && machine.selected.value == id
+
+    override val place
+        get() =
+            session()
+                ?.takeIf { it.archivedAt == null }
+                ?.let { DictationPlace(it.project, it.agent) }
+
+    fun live(connection: Connected): EntityData.Session? =
+        if (shown && machine.connection === connection) session() else null
 
     fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
@@ -112,9 +118,16 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     @Volatile private var visit = 0L
 
-    fun leftComposer() {
+    override fun left() {
         visit++
     }
+
+    override fun sendDictated(
+        connection: Connected,
+        sent: Draft,
+        agent: String,
+        action: SendAction,
+    ) = send(connection, sent, agent, action, dictated = true)
 
     fun send(
         connection: Connected,

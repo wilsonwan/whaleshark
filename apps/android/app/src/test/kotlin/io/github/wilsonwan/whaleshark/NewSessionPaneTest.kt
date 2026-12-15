@@ -406,4 +406,19 @@ class NewSessionPaneTest : ShellFixture() {
         assertEquals(1, fake.params("sessions.start").size)
         assertEquals(1, fake.params("sessions.send").size)
     }
+
+    @Test
+    fun theMicrophoneIsInTheBoxWhereTheServerOffersDictation() = runTest {
+        val fake = openList()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("dictate").assertDoesNotExist()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        testScheduler.runCurrent()
+        tag("dictate").assertContentDescriptionEquals("Dictate").assertIsEnabled()
+        tag("message").performTextReplacement("typed")
+        tag("start").assertIsEnabled()
+    }
 }

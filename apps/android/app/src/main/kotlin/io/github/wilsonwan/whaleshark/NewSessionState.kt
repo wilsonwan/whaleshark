@@ -27,7 +27,7 @@ internal data class StartChoices(
         get() = draft.attachmentProblem(agent)
 }
 
-internal class NewSessionState(private val machine: MachineSessions) {
+internal class NewSessionState(override val machine: MachineSessions) : Dictated {
     private val key = DraftKey(machine.machineId, null)
     private val directory
         get() = machine.link.directory.snapshot.value
@@ -35,8 +35,8 @@ internal class NewSessionState(private val machine: MachineSessions) {
     private val agents
         get() = machine.agents
 
-    val input =
-        MessageInput(machine, key, { pending == null }, { agentId }) {
+    override val input: MessageInput =
+        MessageInput(machine, key, { pending == null && !dictating }, { agentId }) {
             val project = projectId
             val snapshot = directory
             val epoch = snapshot.cursor?.epoch
@@ -57,6 +57,26 @@ internal class NewSessionState(private val machine: MachineSessions) {
     var unavailable by mutableStateOf(false)
         private set
 
+    override var draft: Draft
+        get() = machine.drafts[key]
+        set(value) {
+            machine.drafts[key] = value
+        }
+
+    override var cleanUpFailure by mutableStateOf<String?>(null)
+    override val sending = false
+    override val reserved
+        get() = pending != null
+
+    override val shown
+        get() = opened
+
+    override val place
+        get() =
+            projectId
+                ?.takeIf { EntityKey("project", it) in directory.entities }
+                ?.let { DictationPlace(it, agentId) }
+
     private var opened = false
     val modelAgent
         get() = agentId.takeIf { opened || pending != null }
@@ -72,8 +92,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
     var destination by mutableStateOf<String?>(null)
         private set
 
-    var failure by mutableStateOf<String?>(null)
-        private set
+    override var failure by mutableStateOf<String?>(null)
 
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)
 
@@ -130,7 +149,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
      * attachments stay, as they were uploaded to their connection.
      */
     fun exchangeText(other: NewSessionState, name: String) {
-        if (pending != null || other.pending != null) return
+        if (pending != null || other.pending != null || other.dictating) return
         val typed = other.input.draft
         val own = input.draft.text
         edit(typed.text)
@@ -284,6 +303,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         }
         if (
             pending != null ||
+                dictating ||
                 sent.draft !== machine.drafts[key] ||
                 !sent.draft.sendable ||
                 !eligible()
