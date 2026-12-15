@@ -917,6 +917,13 @@ test.each(["exit", "signal"])(
     ]);
     await server.waitForLog(/ready/);
     const client = await connectProtocolClient(path);
+    const signal = AbortSignal.abort();
+    await expect(client.client.call("ping", undefined, { signal })).rejects.toBe(signal.reason);
+    const reason = new Error("cancelled by caller");
+    await expect(
+      client.client.call("ping", undefined, { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
+    expect(reason.message).toBe("cancelled by caller");
     await expect(client.client.call("ping")).rejects.toThrow(
       how === "exit"
         ? /exit code 23[\s\S]*last diagnostic/

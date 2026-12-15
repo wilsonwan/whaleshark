@@ -912,7 +912,7 @@ class CodexSession implements AdapterSession {
     }
     this.#report({ type: "exited", ...exit });
     this.#tools?.end();
-    this.#tools?.output?.end(this.#open.rawLog);
+    this.#tools?.output?.end(this.#open.rawLog, this.#open.report);
     this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;

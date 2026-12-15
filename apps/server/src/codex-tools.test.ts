@@ -6,6 +6,7 @@ import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { codexAdapter } from "./codex.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { CodexRpc, type Fields } from "./codex-rpc.ts";
+import { GivenSecrets } from "./given-secrets.ts";
 import { CodexOutput } from "./codex-output.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
@@ -845,3 +846,46 @@ test.each([true, false])(
     if (matching) expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
   },
 );
+
+test("a decided boundary adds no held bytes to the next large message", () => {
+  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
+  const send = vi.fn();
+  const report = (key: string, text: string) =>
+    output.report(
+      { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
+      send,
+    );
+  report("a", "before y");
+  const scrub = vi.spyOn(GivenSecrets.prototype, "scrub");
+  try {
+    const size = 8 * 1024 * 1024;
+    report("b", ".".repeat(size));
+    expect(scrub.mock.calls.map(([text]) => Buffer.byteLength(text))).toEqual([size]);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ key: "a", content: { text: "before y" } });
+  } finally {
+    scrub.mockRestore();
+  }
+});
+
+test("ending without a turn end closes the published prefix and discards the undecided suffix", () => {
+  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
+  const events: AdapterEvent[] = [];
+  const send = (event: AdapterEvent) => events.push(event);
+  output.report(
+    {
+      type: "item-added",
+      key: "a",
+      content: { kind: "agent", streaming: false, text: "y".repeat(2 * 1024 * 1024) },
+    },
+    send,
+  );
+  expect(events[0]).toMatchObject({ key: "a", content: { streaming: true } });
+  output.end(vi.fn(), send);
+  expect(events[1]).toMatchObject({
+    type: "item-changed",
+    key: "a",
+    appendText: true,
+    content: { streaming: false, text: "" },
+  });
+  expect(events).toHaveLength(2);
+});

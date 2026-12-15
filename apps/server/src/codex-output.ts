@@ -194,7 +194,10 @@ export class CodexOutput {
     send(event);
   }
 
-  end(write: AdapterOpenOptions["rawLog"]) {
+  end(write: AdapterOpenOptions["rawLog"], send: Send) {
+    for (const { event } of this.#waiting) {
+      if (event.type === "item-changed" && event.appendText) send(withText(event, ""));
+    }
     if (this.#stderr) write("stderr: " + this.#stderr.prefix + this.#stderr.escape);
     this.#stderr = undefined;
     this.#tails.clear();
