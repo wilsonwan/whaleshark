@@ -179,6 +179,7 @@ const registry = new MachineRegistry({
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
+  check: links.check,
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
   log,

@@ -1,3 +1,4 @@
+import { ConnectionHelp } from "../connection/ConnectionHelp";
 import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
@@ -107,6 +108,7 @@ function MachineRow({
   onDisconnect,
   onTryAgain,
   onIdentity,
+  onCheck,
   onEdit,
   onRemove,
 }: {
@@ -115,6 +117,7 @@ function MachineRow({
   onDisconnect: () => void;
   onTryAgain: () => void;
   onIdentity: () => void;
+  onCheck?: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -159,6 +162,7 @@ function MachineRow({
           }
         >
           <MenuItem onClick={onIdentity}>Name and icon…</MenuItem>
+          {onCheck ? <MenuItem onClick={onCheck}>Check the connection…</MenuItem> : null}
           {entry ? (
             <>
               <MenuItem onClick={onEdit}>Edit…</MenuItem>
@@ -206,7 +210,7 @@ function MachineRow({
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity"; id: string };
+type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity" | "check"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -296,6 +300,8 @@ export function ConnectionsPage() {
             onDisconnect={() => store?.desktop.disconnect(row.id)}
             onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
             onIdentity={() => setDialog({ kind: "identity", id: row.id })}
+            {...(store &&
+              !store.sample && { onCheck: () => setDialog({ kind: "check", id: row.id }) })}
             onEdit={() => setDialog({ kind: "edit", id: row.id })}
             onRemove={() => setDialog({ kind: "remove", id: row.id })}
           />
@@ -307,6 +313,9 @@ export function ConnectionsPage() {
           <PairAndroid />
         </SettingsGroup>
       )}
+      {dialog?.kind === "check" ? (
+        <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
+      ) : null}
       {dialog?.kind === "add" ? (
         <ConnectionDialog others={entries.length} onClose={() => setDialog(null)} />
       ) : null}

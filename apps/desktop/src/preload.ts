@@ -186,6 +186,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     choose: (id: unknown) => ipcRenderer.send(machinesChannels.choose, id),
     chosen: () => ipcRenderer.invoke(machinesChannels.chosen),
     describe: (id: unknown) => ipcRenderer.invoke(machinesChannels.describe, id),
+    check: (id: unknown, step: unknown) => ipcRenderer.invoke(machinesChannels.check, id, step),
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },
   server: {
