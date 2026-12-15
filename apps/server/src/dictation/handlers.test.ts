@@ -30,6 +30,7 @@ describe("the dictation methods", () => {
         "schedule-checks",
         "clientRequests",
         "browserActions",
+        "project-icons",
         "favorites",
       ],
     });

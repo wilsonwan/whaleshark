@@ -10,12 +10,17 @@ export const protocolMajor = 1;
  * The feature flags this version supports and announces in its hello. A feature is used on a
  * connection only when both sides announced it.
  */
-export const supportedFeatures: readonly string[] = ["dictation", "schedule-checks", "favorites"];
+export const supportedFeatures: readonly string[] = [
+  "dictation",
+  "schedule-checks",
+  "project-icons",
+  "favorites",
+];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
- * `dictation.*` methods. `favorites`: it keeps the starred models, with the `favorites.*` methods and
- * the directory entity of that kind.
+ * `dictation.*` methods. `project-icons`: it answers `projects.icon`. `favorites`: it keeps the
+ * starred models, with the `favorites.*` methods and the directory entity of that kind.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -23,6 +28,7 @@ export const serverFeatures: readonly string[] = [
   "schedule-checks",
   "clientRequests",
   "browserActions",
+  "project-icons",
   "favorites",
 ];
 

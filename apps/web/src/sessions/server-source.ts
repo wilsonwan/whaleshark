@@ -1,4 +1,5 @@
 import { createForgeServerSource } from "../forge/server-source";
+import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
 import { createSchedules } from "../schedules/source";
 import {
@@ -353,6 +354,7 @@ export function createServerSource(
   }
 
   const schedules = createSchedules(ask);
+  const icons = createProjectIcons((params) => ask("projects.icon", params));
   const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
@@ -380,6 +382,7 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    icons.sync(next);
     favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
@@ -667,6 +670,7 @@ export function createServerSource(
   function startOver() {
     clones.disconnect(true);
     notifications.reset();
+    icons.clear();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -1399,6 +1403,7 @@ export function createServerSource(
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      icons.close();
       favorites.sync(status);
       for (const lose of unanswered) lose();
       unanswered.clear();
@@ -1414,6 +1419,8 @@ export function createServerSource(
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
+    projectIcon: icons.read,
+    watchProjectIcon: icons.watch,
     ...clones.actions,
     subscribe: (listener) => {
       dataListeners.add(listener);

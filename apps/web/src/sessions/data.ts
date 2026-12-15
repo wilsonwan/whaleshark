@@ -380,6 +380,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
+  /** The project's icon as a `data:` URL, or null when none is known. */
+  projectIcon: (project: string) => string | null;
+  /** Keeps the icon current while it is shown, and calls the listener after each change. */
+  watchProjectIcon: (project: string, listener: () => void) => () => void;
   getConnection: () => ConnectionStatus;
   /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
   subscribeConnection: (listener: () => void) => () => void;

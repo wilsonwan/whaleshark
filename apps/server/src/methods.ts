@@ -47,6 +47,7 @@ import type { Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
+import { ProjectIcons } from "./project-icons.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
@@ -252,6 +253,11 @@ function serverHandlers(
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
+  });
+  const projectIcons = new ProjectIcons({
+    projects,
+    dataDir: parts.dataDir,
+    clock: options.sessionClock ?? systemSessionClock,
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
@@ -767,6 +773,7 @@ function serverHandlers(
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
+    "projects.icon": (params) => projectIcons.read(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};

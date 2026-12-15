@@ -207,7 +207,8 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
 }
 
 const searchTerms: Partial<Record<SettingsPage, string>> = {
-  general: "appearance theme colour color mode light dark font ui scale sidebar group sessions",
+  general:
+    "appearance theme colour color mode light dark font ui scale sidebar group sessions icon lists project agent",
   notifications: "alert sound badge icon approval question finished failed test",
   shortcuts: "keyboard hotkeys keys",
   dictation: "microphone speech input shortcut mode engine transcription models",

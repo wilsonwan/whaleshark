@@ -8,15 +8,20 @@ import {
 } from "./version.ts";
 
 describe("compatibility", () => {
-  test("a version 1 client announces dictation, schedule checks and favorites", () => {
+  test("a version 1 client announces dictation, schedule checks, project icons and favorites", () => {
     expect(protocolMajor).toBe(1);
-    expect(supportedFeatures).toEqual(["dictation", "schedule-checks", "favorites"]);
+    expect(supportedFeatures).toEqual([
+      "dictation",
+      "schedule-checks",
+      "project-icons",
+      "favorites",
+    ]);
   });
 
-  test("a current client and server negotiate schedule checks", () => {
+  test("a current client and server negotiate schedule checks and project icons", () => {
     expect(
       featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
-    ).toEqual(["dictation", "schedule-checks", "favorites"]);
+    ).toEqual(["dictation", "schedule-checks", "project-icons", "favorites"]);
   });
 
   test("an older server cannot negotiate schedule checks", () => {
@@ -35,6 +40,7 @@ describe("compatibility", () => {
       "schedule-checks",
       "clientRequests",
       "browserActions",
+      "project-icons",
       "favorites",
     ]);
   });

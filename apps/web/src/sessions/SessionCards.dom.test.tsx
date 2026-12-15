@@ -8,6 +8,7 @@ import type { SourceMachine } from "./data";
 import { createMockSource } from "./mock";
 import { linkIssue, rememberIssue } from "./issue-link";
 import { setSidebarGrouping } from "./sidebar-grouping";
+import { setRowIcon } from "./row-icon";
 
 const studio: SourceMachine = {
   id: "local",
@@ -63,7 +64,7 @@ test("session cards keep pinned rows first and show project, branch, machine and
   ).toEqual(["pinned", "plain", "waiting"]);
   const pinned = card("Pinned work");
   expect(pinned.querySelector("[data-pinned]")).toBeTruthy();
-  expect(pinned.querySelector("[data-agent] img")?.getAttribute("src")).toBe(claude);
+  expect(pinned.querySelector("[data-project-icon]")).toBeTruthy();
   expect(pinned.textContent).toContain("whalesharkstudio");
   expect(pinned.textContent).toContain("ui/cards");
   expect(pinned.querySelector('[data-icon="merged"]')).toBeTruthy();
@@ -95,4 +96,22 @@ test("session card actions snooze and archive without opening the session", asyn
   await user.click(within(pinned.parentElement!).getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledWith("pinned"));
   expect(screen.queryByRole("button", { name: /^Pinned work,/ })).toBeNull();
+});
+
+test("the setting puts the project's or the agent's icon in front of each row, and only one", () => {
+  start();
+  const icons = () => {
+    const row = card("Pinned work");
+    return [row.querySelector("[data-project-icon]"), row.querySelector("[data-agent]")];
+  };
+  const named = card("Pinned work").getAttribute("aria-label");
+  expect(icons().map(Boolean)).toEqual([true, false]);
+  act(() => setRowIcon("agent"));
+  expect(icons().map(Boolean)).toEqual([false, true]);
+  expect(icons()[1]?.querySelector("img")?.getAttribute("src")).toBe(claude);
+  expect(card("Pinned work").textContent).toContain("whaleshark");
+  expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
+  expect(card("Pinned work").getAttribute("aria-label")).toBe(named);
+  act(() => setRowIcon("project"));
+  expect(icons().map(Boolean)).toEqual([true, false]);
 });

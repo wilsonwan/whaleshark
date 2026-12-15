@@ -87,6 +87,8 @@ import {
 import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
+  projectsIconParamsSchema,
+  projectsIconResultSchema,
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
@@ -216,6 +218,7 @@ export const methods = {
   "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
+  "projects.icon": { params: projectsIconParamsSchema, result: projectsIconResultSchema },
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
   /** Changes whether a project's folder may run its own agent settings. */
   "projects.setTrust": {

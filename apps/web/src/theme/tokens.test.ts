@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
+import { projectColours } from "../projects/tile";
 
 const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -31,6 +32,19 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--usage-cache-write": ["#b9770a", "#ecb44e"],
   "--qr-light": ["#ffffff", "#ffffff"],
   "--qr-dark": ["#000000", "#000000"],
+  "--project-1": ["#cb3530", "#cb3530"],
+  "--project-2": ["#b25119", "#b25119"],
+  "--project-3": ["#8e670b", "#8e670b"],
+  "--project-4": ["#5c771d", "#5c771d"],
+  "--project-5": ["#1f7d41", "#1f7d41"],
+  "--project-6": ["#117b71", "#117b71"],
+  "--project-7": ["#1472b4", "#1472b4"],
+  "--project-8": ["#5163d6", "#5163d6"],
+  "--project-9": ["#8653c7", "#8653c7"],
+  "--project-10": ["#ab41ab", "#ab41ab"],
+  "--project-11": ["#c82f6e", "#c82f6e"],
+  "--project-12": ["#5d6f87", "#5d6f87"],
+  "--project-fg": ["#ffffff", "#ffffff"],
   "--bg-canvas": ["#ffffff", "#101216"],
   "--bg-surface": ["#f5f6f8", "#16191f"],
   "--bg-surface-2": ["#edeff3", "#1d222b"],
@@ -245,6 +259,8 @@ const thumbPairs = [
   ["--accent-fg", "--accent"],
 ] as const;
 
+const projectTiles = Array.from({ length: projectColours }, (_, index) => `--project-${index + 1}`);
+
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
     expect(contrast(hexChannels("#000000"), hexChannels("#ffffff"))).toBeCloseTo(21, 5);
@@ -277,6 +293,13 @@ describe("contrast", () => {
       expect(contrast(colour(foreground, mode), colour(background, mode))).toBeGreaterThanOrEqual(
         4.5,
       );
+    });
+
+    test.each(projectTiles)(`${mode}: the letter on %s reads, and the tile stands out`, (tile) => {
+      const fill = colour(tile, mode);
+      expect(contrast(colour("--project-fg", mode), fill)).toBeGreaterThanOrEqual(4.5);
+      for (const ground of ["--bg-surface", "--bg-active", "--bg-hover", "--bg-canvas"])
+        expect(contrast(fill, colour(ground, mode))).toBeGreaterThanOrEqual(3);
     });
 
     test.each(thumbPairs)(

@@ -88,6 +88,9 @@ export function Select<Value extends string>({
           <Check className="size-3.5" strokeWidth={2} />
         </BaseSelect.ItemIndicator>
       </span>
+      {item.icon ? (
+        <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{item.icon}</span>
+      ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
         <BaseSelect.ItemText className="min-w-0 truncate">
           <Label label={item.label} note={item.note} />

@@ -142,7 +142,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `project-icons` answers [`projects.icon`](#a-projects-icon).
 
 ## Methods and events
 
@@ -156,6 +156,7 @@ The server also treats any message of a known type other than `hello` before the
 | `clones.subscribe`      | None.                                                                                             | `clones`, the running and recently ended clones.                                                                                  |
 | `clones.cancel`         | `clone`, the job's UUID.                                                                          | Empty object.                                                                                                                     |
 | `projects.rename`       | `id`: a project's id. `name`: the new name.                                                       | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
+| `projects.icon`         | `project`: a project's id. Optional `types` and `version`.                                        | `icon`: the project's icon, or null. See [A project's icon](#a-projects-icon).                                                    |
 | `projects.setTrust`     | `project`: a project's id. `trust`: `ask`, `trusted` or `untrusted`.                              | An empty object. See [Project trust](#project-trust).                                                                             |
 | `settings.update`       | One or more machine settings.                                                                     | An empty object. See [Settings](#settings).                                                                                       |
 | `favorites.add`         | `agent`, `model`, `name` and an optional `provider`.                                              | An empty object. See [Favorite models](#favorite-models).                                                                         |
@@ -359,6 +360,18 @@ A project is a folder on the server's machine, stored by its real path. The serv
 `projects.rename` changes a project's name. The name is trimmed, and must then be 1 to 100 characters with no control character, or the request fails with `invalid_params`. An unknown id fails with `not_found`. A name equal to the current one changes nothing: there is no new `seq`, and the reply is the same as for a change.
 
 Adding a project, and renaming one to a different name, are each one change to the directory. The change is made before the reply is sent, so a subscriber on the same connection receives `directory.changed` before the reply.
+
+### A project's icon
+
+`projects.icon` takes `{ project, types?, version? }` and returns `{ icon }`. A server that has it announces `project-icons`. With an older server, a client draws its own mark instead.
+
+- `icon` is null when the project's files hold none the client can draw, or when its folder cannot be read. An unknown project gives `not_found`.
+- `types` lists the image types the client can draw, out of `image/svg+xml`, `image/png`, `image/webp`, `image/jpeg` and `image/x-icon`. The server gives the best icon of those types. Without `types` it can give any of them.
+- `icon.version` is equal for equal bytes. `icon.data` is the image in base64, at most 512 KiB once decoded. It is absent when the request's `version` is already the icon's, and the client keeps the bytes it has.
+- The server does not watch the project and sends no event. Each request looks again, so a client asks now and then, for example on connecting and when its window gets the focus.
+- A client shows an icon only as an image. It never puts an SVG into a page as markup, because the project's files are not trusted.
+
+The server looks in the project's folder first, then in folders with names such as `web`, `site`, `client` and `app`, then in up to 12 folders each of `apps` and `packages`. In each it takes what an index page or a web manifest names, and files named as an app icon, a favicon or a logo in the usual folders, such as `public`, `static`, `app`, `assets` and `src`. An image more than twice as long as it is wide, or the reverse, is left out. One that is not square comes after every square one. Within a folder, a square of at least 64 pixels or an SVG comes before a smaller one, then an app icon before a favicon before a logo. The server never looks in dependencies or build output, follows no link out of the project, and tells an image by its bytes, not by its name.
 
 ### Cloning a project
 
