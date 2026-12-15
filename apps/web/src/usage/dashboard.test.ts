@@ -106,3 +106,32 @@ test("agent colors stay distinct and token shares combine machines regardless of
   expect(agentShares([b])).toEqual([{ id: "claudecode", percent: 100 }]);
   expect(agentShares([a, {}])).toEqual([]);
 });
+
+test("plan windows keep model groups together and show shorter limits first", () => {
+  const reading = read("local", "a", 5, "antigravity");
+  const window = (scope: string, label: string, lengthMs: number | null) => ({
+    id: scope + label,
+    scope,
+    label,
+    lengthMs,
+    resetsAt: null,
+    percentUsed: 10,
+  });
+  const windows = [
+    window("Gemini", "Weekly", 604800000),
+    window("Claude & GPT", "Monthly", null),
+    window("Gemini", "5h", 18000000),
+    window("Claude & GPT", "Weekly", 604800000),
+    window("Gemini", "Monthly", null),
+  ];
+  reading.entry.limits!.windows = windows;
+  const [plan] = accounts([reading]);
+  expect(plan!.limits.windows.map((w) => windowName(plan!.agent, w))).toEqual([
+    "Gemini · 5h",
+    "Gemini · Weekly",
+    "Gemini · Monthly",
+    "Claude & GPT · Weekly",
+    "Claude & GPT · Monthly",
+  ]);
+  expect(windows[0]!.label).toBe("Weekly");
+});

@@ -39,6 +39,18 @@ export interface Plan {
   at: number;
   current: boolean;
 }
+function orderedWindows(windows: LimitWindow[]) {
+  const groups = new Map<LimitWindow["scope"], LimitWindow[]>();
+  for (const window of windows) {
+    const group = groups.get(window.scope);
+    if (group) group.push(window);
+    else groups.set(window.scope, [window]);
+  }
+  return [...groups.values()].flatMap((group) =>
+    group.sort((a, b) => (a.lengthMs ?? Infinity) - (b.lengthMs ?? Infinity)),
+  );
+}
+
 export function accounts(readings: Reading[]) {
   const plans = new Map<string, Plan>();
   for (const { machine, name, entry } of readings) {
@@ -55,7 +67,14 @@ export function accounts(readings: Reading[]) {
     const at = entry.readAt ?? 0,
       current = entry.state === "ok";
     if (!prior || (current !== prior.current ? current : at > prior.at))
-      plans.set(key, { agent, key, names, limits, at, current });
+      plans.set(key, {
+        agent,
+        key,
+        names,
+        limits: { ...limits, windows: orderedWindows(limits.windows) },
+        at,
+        current,
+      });
   }
   return [...plans.values()].sort((a, b) => agentName(a.agent).localeCompare(agentName(b.agent)));
 }
