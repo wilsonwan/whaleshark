@@ -14,6 +14,7 @@ import { openPalette, closePalette } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp, newSessionView } from "../test/app";
 import { project, session } from "../test/sessions";
+import { createMockDictationSource } from "../dictation/mock-source";
 import { createMockForgeSource } from "./mock-source";
 import { filterFor } from "./Filters";
 import { accumulate } from "./List";
@@ -688,6 +689,7 @@ test("editing and both dictation phases block preparation", async () => {
         recording: { cancel: vi.fn(), finish: vi.fn() },
         model: "model",
         machine: "local",
+        source: createMockDictationSource({ ticker: () => () => {} }),
         since: 0,
         prepend: () => undefined,
       },

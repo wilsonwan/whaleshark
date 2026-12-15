@@ -4,22 +4,7 @@ import { dictationMessage } from "./display";
 import type { CloudSettings, DictationSource } from "./source";
 
 type Provider = CloudSettings["provider"];
-type Action = "choice" | "remove" | "key" | "consent" | "fallback";
-
-export function watchCloudTarget(
-  source: DictationSource,
-  changed: (target: "provider" | "address") => void,
-) {
-  let previous = source.state();
-  return source.subscribe(() => {
-    const status = source.state();
-    const before = previous.status === "available" ? previous.state.cloud : undefined;
-    const next = status.status === "available" ? status.state.cloud : undefined;
-    previous = status;
-    if (!next || next.provider !== before?.provider) changed("provider");
-    else if (next.customAddress !== before.customAddress) changed("address");
-  });
-}
+type Action = "remove" | "key" | "consent";
 
 function requests(source: DictationSource) {
   let request: { provider: Provider } | null = null;
@@ -30,41 +15,35 @@ function requests(source: DictationSource) {
     version++;
     for (const listener of listeners) listener();
   };
-  let stop: (() => void) | undefined;
+  let unwatch: (() => void) | undefined;
   function watch() {
-    stop ??= watchCloudTarget(source, (target) => {
-      if (target === "provider" || request?.provider === "custom") {
-        request = null;
-        failure = undefined;
-        publish();
-        release();
-      }
+    unwatch ??= source.subscribe(() => {
+      const status = source.state();
+      if (status.status === "available" && status.state.cloud) return;
+      request = null;
+      failure = undefined;
+      publish();
+      release();
     });
   }
   function release() {
-    if (!listeners.size && !request) {
-      stop?.();
-      stop = undefined;
-    }
+    if (listeners.size || request) return;
+    unwatch?.();
+    unwatch = undefined;
   }
   async function run(
     place: Action,
     provider: Provider,
     action: () => Promise<Outcome<void>>,
-    selectAfterSuccess?: Provider,
-  ) {
-    if (request) return;
+  ): Promise<boolean> {
+    if (request) return false;
     watch();
     const token = { provider };
     request = token;
     failure = undefined;
     publish();
-    let reply = await action();
-    if (request !== token) return;
-    if (reply.ok && selectAfterSuccess) {
-      reply = await source.configure({ provider: selectAfterSuccess });
-      if (request !== token) return;
-    }
+    const reply = await action();
+    if (request !== token) return false;
     request = null;
     if (!reply.ok)
       failure = {
@@ -78,13 +57,14 @@ function requests(source: DictationSource) {
       };
     publish();
     release();
+    return reply.ok;
   }
 
   return {
     stop() {
       request = null;
-      stop?.();
-      stop = undefined;
+      unwatch?.();
+      unwatch = undefined;
     },
     run,
     subscribe: (listener: () => void) => {

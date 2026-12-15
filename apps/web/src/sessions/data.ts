@@ -210,6 +210,8 @@ export interface AgentCapabilities {
   commands: boolean;
   images: boolean;
   files: boolean;
+  /** Recordings with every model. A model of the agent may take them where this is false. */
+  audio: boolean;
   limits: boolean;
   limitStop: boolean;
   spendReset: boolean;
@@ -226,6 +228,7 @@ export const noCapabilities: AgentCapabilities = {
   commands: false,
   images: false,
   files: false,
+  audio: false,
   limits: false,
   limitStop: false,
   spendReset: false,
@@ -301,6 +304,8 @@ export interface Model {
   isDefault: boolean;
   defaultLevel?: string;
   fast?: boolean;
+  /** It takes recordings. */
+  audio?: boolean;
   /** From the least thinking to the most. */
   levels: readonly ThinkingLevel[];
 }
@@ -437,6 +442,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   upload: (
     ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
   ) => Promise<Outcome<Attachment>>;
+  /** Uploads a WAV recording as an attachment of the kind `audio`. */
+  uploadRecording: (
+    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+  ) => Promise<Outcome<Attachment>>;
+  /** The bytes of a stored recording. */
+  readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
   send: (
     session: string,
     text: string,

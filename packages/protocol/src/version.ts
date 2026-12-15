@@ -14,15 +14,20 @@ export const supportedFeatures: readonly string[] = [
   "dictation",
   "schedule-checks",
   "project-icons",
+  "dictation-engines",
+  "audio-attachments",
   "favorites",
   "read-aloud",
 ];
 
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
- * `dictation.*` methods. `project-icons`: it answers `projects.icon`. `favorites`: it keeps the
- * starred models, with the `favorites.*` methods and the directory entity of that kind. `read-aloud`: it reads text aloud with
- * the `readAloud.*` methods.
+ * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
+ * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
+ * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
+ * use, it shows a recording to the client as a `file`. `favorites`: it keeps
+ * the starred models, with the `favorites.*` methods and the directory entity of that kind.
+ * `read-aloud`: it reads text aloud with the `readAloud.*` methods.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -31,6 +36,8 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   "project-icons",
+  "dictation-engines",
+  "audio-attachments",
   "favorites",
   "read-aloud",
 ];

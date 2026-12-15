@@ -45,8 +45,24 @@ describe("subscribing", () => {
     expect(source.state()).toEqual({
       status: "available",
       state: { ...machineState(), dictating: false },
+      engines: false,
     });
     expect(source.sample).toBe(false);
+  });
+
+  test("says whether the server takes an engine and terms on begin", async () => {
+    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation", "dictation-engines"]));
+    const source = createDictationServerSource(fake.server);
+    await flush();
+    fake.replyTo("dictation.subscribe", {
+      outcome: "result",
+      connection: 1,
+      result: machineState(),
+    });
+    await flush();
+    expect(source.state()).toMatchObject({ status: "available", engines: true });
+    fake.emit({ kind: "event", connection: 1, name: "dictation.changed", data: machineState() });
+    expect(source.state()).toMatchObject({ status: "available", engines: true });
   });
 
   test("does not subscribe when the hello does not list dictation", async () => {

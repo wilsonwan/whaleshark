@@ -469,7 +469,11 @@ describe("the heading", () => {
       const { page } = await openPage(dictation);
       expect(within(page).getByRole("status").textContent).toBe(line);
       expect(within(page).queryByRole("radiogroup")).toBeNull();
-      expect(within(page).queryByRole("group")).toBeNull();
+      expect(
+        within(page)
+          .getAllByRole("region")
+          .map((region) => region.textContent),
+      ).toEqual([expect.stringMatching(/^Options/)]);
       expect(within(page).queryByRole("button", { name: /Download|Delete/ })).toBeNull();
     },
   );
@@ -481,15 +485,14 @@ describe("the heading", () => {
     ).toBeTruthy();
   });
 
-  test("the page says once which machine keeps it, and Input that the app does", async () => {
+  test("the page names its connection once, in the heading of how it turns speech into text", async () => {
     const { page } = await openPage();
-    const caption = (name: string) =>
-      document.getElementById(
-        within(page).getByRole("region", { name }).getAttribute("aria-describedby")!,
-      )?.textContent;
-    expect(within(page).getAllByText(/^Applies to this server/)).toHaveLength(1);
-    expect(caption("Input")).toBe("Applies to this app");
-    expect(within(page).getByRole("heading", { name: "Engine" }).textContent).toBe("Engine");
+    const titles = within(page)
+      .getAllByRole("heading", { level: 3 })
+      .map((title) => title.textContent);
+    expect(titles).toEqual(["On this server, use", "Models", "Options"]);
+    expect(within(page).queryByText(/Applies to/)).toBeNull();
+    expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
   });
 
   test("a server without dictation shows the update line", async () => {
@@ -510,6 +513,19 @@ describe("the heading", () => {
     dictation.close();
     source.close();
   });
+});
+
+test("Send recordings as they are is off at first, says which models it is for, and is kept by this app", async () => {
+  const source = createMockDictationSource({ ticker: () => () => {} });
+  const { user } = await openPage(source);
+  const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("on");
+  await user.click(toggle());
+  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
 });
 
 describe("Clean-up by model", () => {

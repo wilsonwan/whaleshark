@@ -114,6 +114,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     tools: "http",

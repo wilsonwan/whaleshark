@@ -127,8 +127,8 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-export function begin(client: Client, project?: string, agent?: string) {
-  const reply = client.call("dictation.begin", { project, agent });
+export function begin(client: Client, project?: string, agent?: string, more: object = {}) {
+  const reply = client.call("dictation.begin", { project, agent, ...more });
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);
   const result = reply.result as { dictation: string; model: string; liveText: boolean };
   const id = result.dictation;

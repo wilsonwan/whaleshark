@@ -33,6 +33,7 @@ import {
   maxArchivedPageSessions,
   type PermissionMode,
 } from "@whaleshark/protocol";
+import { takenKinds } from "../adapter.ts";
 import { z } from "zod";
 import { SettingsError, type Settings, type SettingsResult } from "../settings.ts";
 import { chooseMode } from "../agent-modes.ts";
@@ -438,7 +439,7 @@ async function withFiles<T extends object>(
   signal.addEventListener("abort", discard, { once: true });
   try {
     check();
-    server.attachments.check(ids, agent, server.adapter(agent).capabilities);
+    server.attachments.check(ids, agent, takenKinds(server.adapter(agent)));
     const result = await run(ids, (session) => {
       target = session;
       sending = true;

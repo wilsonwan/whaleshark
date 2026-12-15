@@ -15,6 +15,8 @@ export interface SelectItem<Value extends string> {
   note?: string;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
+  /** A small icon at the end of the option in the list, named by its label. */
+  mark?: { icon: ReactNode; label: string };
 }
 
 function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {
@@ -101,6 +103,16 @@ export function Select<Value extends string>({
           </span>
         ) : null}
       </span>
+      {item.mark ? (
+        <span
+          role="img"
+          aria-label={item.mark.label}
+          title={item.mark.label}
+          className={cx("flex shrink-0 text-muted", inlineIcon)}
+        >
+          {item.mark.icon}
+        </span>
+      ) : null}
     </BaseSelect.Item>
   );
   const groups = new Map<string | undefined, SelectItem<Value>[]>();

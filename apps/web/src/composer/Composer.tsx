@@ -6,9 +6,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { dictationShortcut } from "../dictation/display";
 import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
+import { useSpeechTarget } from "../dictation/place";
 import { useDictationSource } from "../dictation/source";
+import { localMachine } from "../desktop/server";
 import { useNoticeMachine } from "../machines/name";
-import { activeRecording, dictate, finishBeforeSend } from "./dictate";
+import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
+import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
+import { useHearing } from "./hearing";
+import { DeafNotice } from "./DeafNotice";
+import { recordClip, stopRecording, turnIntoText } from "./recording";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
@@ -51,39 +57,48 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const caretAtEnd = useRef(false);
   const id = session.id;
   const voice = useDictationSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const name = connection.source === "server" ? (connection.machine ?? fallback.name) : machine;
   const offline = !!source.forMachine && connection.source === "server" && !connection.live;
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
   const sending = !!active?.send;
   const held = useRef<HeldShortcut | undefined>(undefined);
+  const agentCapabilities = useCapabilities(source, session.agent);
+  const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
+  const capabilities = { ...agentCapabilities, audio: hearing.hears };
+  const recordsAsIs = useSendRecordings() && hearing.hears;
+  const hears = useRef(hearing.hears);
+  hears.current = hearing.hears;
   useLayoutEffect(() => {
     if (archived || offline) return;
     return registerDictation(
       held,
       () => {
+        if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
-          dictate(draft, voice, source, id, name, field.current);
+          dictate(draft, speech(), voice, source, id, field.current);
         }
       },
-      () => draft.read().dictation?.kind === "listening",
-      () => activeRecording(draft)?.recording.finish(),
-      () => activeRecording(draft)?.recording.cancel(),
+      () => {
+        const kind = draft.read().dictation?.kind;
+        return kind === "listening" || kind === "recording";
+      },
+      () => stopRecording(draft, "finish"),
+      () => stopRecording(draft, "cancel"),
     );
-  }, [draft, voice, source, id, name, archived, offline]);
+  }, [draft, voice, speech, source, id, archived, offline]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;
-      activeRecording(draft)?.recording.finish();
+      stopRecording(draft, "finish");
     },
     [draft],
   );
   const running = agentRunning(session);
   const children = runningBelow(families(useSourceState()?.sessions), id);
-  const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
   const tree = session.worktree?.state;
   const blocked =
@@ -103,7 +118,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
   const reason = offline
     ? fallback.name + " is not connected"
-    : (blocked ?? blockedBy(chips, capabilities));
+    : (blocked ??
+      (dictation?.kind === "recording"
+        ? "Stop the recording to attach it."
+        : blockedBy(chips, capabilities)));
+  const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -224,7 +243,10 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const submit = (delivery: Delivery) =>
-    !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
+    !offline &&
+    !blocked &&
+    draft.read().dictation?.kind !== "recording" &&
+    finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
     const opened = openedSession();
@@ -308,6 +330,16 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         </p>
       )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
+      {deafChip && (
+        <DeafNotice
+          model={hearing.model}
+          busy={micBusy(dictation)}
+          turn={() =>
+            field.current &&
+            void turnIntoText(draft, deafChip, source, voice, speech(), id, field.current)
+          }
+        />
+      )}
       <Suggestion key={JSON.stringify([machine, id])} session={id} machine={machine} />
       <MessageField
         compact
@@ -327,10 +359,10 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         action={
           <>
             <IconButton
-              label="Dictate"
+              label={recordsAsIs ? "Record" : "Dictate"}
               shortcut={dictationShortcut}
               icon={<Mic />}
-              pressed={dictation?.kind === "listening"}
+              pressed={dictation?.kind === "listening" || dictation?.kind === "recording"}
               disabled={
                 offline ||
                 archived ||

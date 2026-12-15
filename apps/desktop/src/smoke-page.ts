@@ -439,12 +439,12 @@ function dictationModels(root: ParentNode): string[] {
   });
 }
 
-function transcriptionShown(root: ParentNode): boolean {
+function engineShown(root: ParentNode): boolean {
   const page = dialogTitled(root, "Dictation");
   return (
     !!page &&
-    [...page.querySelectorAll("section h3")].some(
-      (heading) => heading.textContent === "Transcription",
+    [...page.querySelectorAll("section h3")].some((heading) =>
+      /^On .+, use$/.test(heading.textContent ?? ""),
     )
   );
 }
@@ -456,8 +456,8 @@ async function checkDictation() {
   );
   settingsPageButton(document, "Dictation")!.click();
   await until(
-    () => transcriptionShown(document) && dictationModels(document).length > 0,
-    "the Dictation page to show Transcription and the server's models",
+    () => engineShown(document) && dictationModels(document).length > 0,
+    "the Dictation page to show how the server turns speech into text, and its models",
   );
 }
 

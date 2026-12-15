@@ -52,6 +52,8 @@ export interface CodexModel {
   fastTier?: string;
   effort: string | null;
   images: boolean | undefined;
+  /** Whether it takes recordings, from its `inputModalities`. */
+  audio: boolean;
 }
 
 function label(value: unknown, limit: number): string {
@@ -83,10 +85,12 @@ export function readModel(value: unknown): CodexModel | undefined {
       : Array.isArray(value.additionalSpeedTiers) && value.additionalSpeedTiers.includes("fast")
         ? "fast"
         : undefined;
+  const audio = Array.isArray(value.inputModalities) && value.inputModalities.includes("audio");
   return structuredClone({
     ...(fastTier && { fastTier }),
     listed: {
       ...(fastTier && { fast: true }),
+      ...(audio && { audio }),
       id: id.data,
       name: label(value.displayName, maxModelNameLength) || id.data,
       description: label(value.description, maxModelDescriptionLength) || null,
@@ -98,6 +102,7 @@ export function readModel(value: unknown): CodexModel | undefined {
     images: Array.isArray(value.inputModalities)
       ? value.inputModalities.includes("image")
       : undefined,
+    audio,
   });
 }
 

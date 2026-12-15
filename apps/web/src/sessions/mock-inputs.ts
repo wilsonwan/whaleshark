@@ -2,6 +2,7 @@ import {
   attachmentsUploadParamsSchema,
   describeIssue,
   errorCode,
+  maxAudioBytes,
   maxConnectionUploads,
   maxImageBytes,
   maxMessageAttachmentBytes,
@@ -10,6 +11,7 @@ import {
   type Attachment,
   type ImageMediaType,
 } from "@whaleshark/protocol";
+import { decodeWav, durationOf } from "../dictation/wav";
 import type { AgentCapabilities, SessionSource } from "./data";
 import {
   alreadySentText,
@@ -131,6 +133,31 @@ export function mockUploads(limit: number) {
     return ok(attachment);
   };
 
+  const recordings = new Map<string, Uint8Array>();
+  const uploadRecording: SessionSource["uploadRecording"] = async (name, bytes, signal) => {
+    if (bytes.byteLength > maxAudioBytes)
+      return failed(`A recording is at most ${mebibytes(maxAudioBytes)}`, errorCode.invalidParams);
+    const samples = decodeWav(bytes);
+    if (!samples) return failed("A recording is a WAV file", errorCode.invalidParams);
+    const stored = await upload(name, bytes, signal);
+    if (!stored.ok) return stored;
+    const attachment: Attachment = {
+      ...stored.value,
+      kind: "audio",
+      mediaType: "audio/wav",
+      durationMs: durationOf([samples]),
+    };
+    mark([attachment], "pending");
+    recordings.set(attachment.id, bytes);
+    return ok(attachment);
+  };
+  const readRecording: SessionSource["readRecording"] = async (id) => {
+    const bytes = recordings.get(id);
+    return bytes
+      ? ok(bytes)
+      : failed(`No recording has the id ${JSON.stringify(id)}`, errorCode.notFound);
+  };
+
   function check(ids: string[], takes: AgentCapabilities): Outcome<Attachment[]> {
     const files: Attachment[] = [];
     let used = false;
@@ -158,11 +185,15 @@ export function mockUploads(limit: number) {
         errorCode.invalidParams,
       );
     }
-    if (files.some((file) => (file.kind === "image" ? !takes.images : !takes.files))) {
+    if (
+      files.some((file) =>
+        file.kind === "image" ? !takes.images : file.kind === "audio" ? !takes.audio : !takes.files,
+      )
+    ) {
       return failed(unsupportedText, errorCode.unsupported);
     }
     return ok(files);
   }
 
-  return { upload, check, mark };
+  return { upload, uploadRecording, readRecording, check, mark };
 }

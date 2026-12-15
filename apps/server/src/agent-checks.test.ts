@@ -30,6 +30,7 @@ const noCapabilities = {
   steer: false,
   images: false,
   files: false,
+  audio: false,
   commands: false,
 };
 

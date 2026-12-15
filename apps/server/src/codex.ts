@@ -145,8 +145,10 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
+    modelAudio: true,
     ...codexAccount(options.locate, clock),
     async listModels(check) {
       const program = options.locate(check.env);
@@ -218,7 +220,7 @@ type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
 
 interface Turn {
   steers?: CodexSteers;
-  images?: boolean;
+  model?: CodexModel;
   starting?: Promise<void>;
   compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
@@ -334,7 +336,7 @@ class CodexSession implements AdapterSession {
         },
         receipt: (id) => this.#turn?.steers?.receipt(id),
         rerouted: (model) => {
-          if (this.#turn) this.#turn.images = this.#find(model)?.images;
+          if (this.#turn) this.#turn.model = this.#find(model);
         },
         drop,
       },
@@ -362,7 +364,7 @@ class CodexSession implements AdapterSession {
       interrupt: "none",
     };
     turn.steers = new CodexSteers({
-      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.images),
+      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.model),
       send: (expectedTurnId, clientUserMessageId, input) =>
         this.#request("turn/steer", {
           threadId: this.#thread,
@@ -550,7 +552,7 @@ class CodexSession implements AdapterSession {
             requestTimeoutMs,
             (answer) => {
               if (isFields(answer) && answer.status === "applied" && turn === this.#turn) {
-                turn.images = this.#find(pair.model)?.images;
+                turn.model = this.#find(pair.model);
                 this.#mapping.setModel(pair.model);
               }
             },
@@ -628,11 +630,11 @@ class CodexSession implements AdapterSession {
         return;
       }
       const pair = this.#selection(this.#choice);
-      turn.images = this.#find(pair.model)?.images;
+      turn.model = this.#find(pair.model);
       this.#mapping.setModel(pair.model);
       let input: Fields[];
       try {
-        input = await codexInput(text, attachments, this.#paths, turn.images);
+        input = await codexInput(text, attachments, this.#paths, turn.model);
       } catch (error) {
         throw new CodexAnswerError(
           error instanceof Error ? error.message : "The attachment could not be read",

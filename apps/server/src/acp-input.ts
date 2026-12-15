@@ -7,7 +7,9 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import {
   commandNameSchema,
   modelIdSchema,
+  audioMediaTypes,
   imageMediaTypes,
+  maxAudioBytes,
   maxAttachmentNameLength,
   maxFileBytes,
   maxImageBytes,
@@ -201,7 +203,7 @@ function tooLong(text: string, limit: number) {
 
 export async function acpInput(
   hooks: AcpHooks,
-  image: boolean,
+  prompt: { image: boolean; audio?: boolean },
   sessionId: string,
   nextId: () => number,
   text: string,
@@ -212,8 +214,8 @@ export async function acpInput(
   if (command && hidden(hooks, command)) throw new Error(acpTexts.hidden(hooks.name));
   const invalid = new Error(acpTexts.attachment(hooks.name));
   if (attachments.length > maxMessageAttachments || tooLong(text, maxMessageLength)) throw invalid;
-  const prompt: ContentBlock[] = text ? [{ type: "text", text }] : [];
-  const params = { sessionId, prompt, ...(metadata && { _meta: metadata }) };
+  const blocks: ContentBlock[] = text ? [{ type: "text", text }] : [];
+  const params = { sessionId, prompt: blocks, ...(metadata && { _meta: metadata }) };
   let total = 0;
   let encoded = 0;
   for (const { kind, path, name, size, mediaType } of attachments) {
@@ -229,21 +231,27 @@ export async function acpInput(
     )
       throw invalid;
     if (kind === "file" && hooks.files && mediaType === null && size <= maxFileBytes) {
-      prompt.push({ type: "resource_link", uri: pathToFileURL(path).href, name, size });
+      blocks.push({ type: "resource_link", uri: pathToFileURL(path).href, name, size });
     } else if (kind === "image" && size <= maxImageBytes) {
       const mimeType = imageMediaTypes.find((allowed) => allowed === mediaType);
       if (!mimeType) throw invalid;
-      if (!hooks.images || !image) throw new Error(acpTexts.noImage(hooks.name));
+      if (!hooks.images || !prompt.image) throw new Error(acpTexts.noImage(hooks.name));
       encoded += 4 * Math.ceil(size / 3);
-      prompt.push({ type: "image", mimeType, data: "" });
+      blocks.push({ type: "image", mimeType, data: "" });
+    } else if (kind === "audio" && size <= maxAudioBytes) {
+      const mimeType = audioMediaTypes.find((allowed) => allowed === mediaType);
+      if (!mimeType) throw invalid;
+      if (!prompt.audio) throw new Error(acpTexts.noAudio(hooks.name));
+      encoded += 4 * Math.ceil(size / 3);
+      blocks.push({ type: "audio", mimeType, data: "" });
     } else throw invalid;
   }
   if (promptBytes(nextId(), params) + encoded > maxLineBytes) throw new Error(acpTexts.tooLarge);
   try {
     for (const [index, attachment] of attachments.entries()) {
-      const block = prompt[index + (text ? 1 : 0)];
+      const block = blocks[index + (text ? 1 : 0)];
       const data = await checkedData(attachment);
-      if (block?.type === "image") block.data = data;
+      if (block?.type === "image" || block?.type === "audio") block.data = data;
     }
   } catch {
     throw invalid;

@@ -14,10 +14,18 @@ import { appFailures, expiredAttachmentText, type Failure } from "../sessions/pr
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
 
+/** A recording made in this app, kept to play it and to turn it into text. */
+export interface Clip {
+  durationMs: number;
+  /** The loudness of equal parts of it, from 0 to 1. */
+  levels: readonly number[];
+  wav: Uint8Array;
+}
+
 export type Chip =
-  | { state: "uploading"; file: FileInfo; controller: AbortController }
-  | { state: "ready"; file: Attachment; announcement?: number }
-  | { state: "failed"; file: FileInfo; message: string; announcement?: number };
+  | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
+  | { state: "ready"; file: Attachment; announcement?: number; clip?: Clip }
+  | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip };
 
 export interface FileInfo {
   name: string;
@@ -72,6 +80,7 @@ export class Draft {
     return (
       kind === "listening" ||
       kind === "transcribing" ||
+      kind === "recording" ||
       !!this.#state.text ||
       !!this.#state.quote ||
       this.#state.chips.length > 0 ||

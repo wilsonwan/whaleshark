@@ -1,10 +1,20 @@
 import { bestEffort } from "../best-effort.ts";
 import { randomUUID } from "node:crypto";
-import { closeSync, lstatSync, readdirSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  maxAudioBytes,
   maxConnectionUploads,
   maxAttachmentNameLength,
   maxFileBytes,
@@ -38,6 +48,7 @@ import {
 import type { SessionClock } from "../timeline.ts";
 import { CopyError, checkCopy, readSource, type CopyOptions } from "./copy.ts";
 import { kindOf, signatureLength } from "./kinds.ts";
+import { isWav, wavDurationMs, wavHeaderBytes } from "./wav.ts";
 import { attachmentName, fileNameOf } from "./names.ts";
 import { AttachmentStore, publicAttachment, type StoredAttachment } from "./store.ts";
 
@@ -52,6 +63,7 @@ export const sentKeepMs = 30 * 24 * 60 * 60_000;
 export interface AttachmentLimits {
   fileBytes: number;
   imageBytes: number;
+  audioBytes: number;
   messageBytes: number;
   connectionUploads: number;
   serverUploads: number;
@@ -62,6 +74,7 @@ export interface AttachmentLimits {
 export const attachmentLimits: AttachmentLimits = {
   fileBytes: maxFileBytes,
   imageBytes: maxImageBytes,
+  audioBytes: maxAudioBytes,
   messageBytes: maxMessageAttachmentBytes,
   connectionUploads: maxConnectionUploads,
   serverUploads: maxServerUploads,
@@ -97,6 +110,8 @@ export interface SessionAttachments {
   queue(ids: readonly string[], sessionId: string, entryId: string, now: number): void;
   /** Marks attachments sent. Run it in the caller's transaction. */
   send(ids: readonly string[], now: number): void;
+  /** The bytes of a stored recording, in base64. Fails with `not_found` for any other id. */
+  read(id: string): Result<"attachments.read">;
   /** The attachments of a queue entry, in its order. */
   ofEntry(sessionId: string, entryId: string): StoredAttachment[];
   /** The attachments of a session's queue entries, by entry. */
@@ -115,6 +130,7 @@ interface Upload {
   id: string;
   name: string;
   size: number;
+  audio: boolean;
   transfer: number;
   transfers: Transfers;
   partial: string;
@@ -131,6 +147,12 @@ interface Upload {
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const partialSuffix = ".part";
 const mebibyte = 1024 * 1024;
+
+const notWav = () =>
+  new MethodError(
+    errorCode.invalidParams,
+    "A recording is a WAV file with its format and its sound in its first 4 KiB",
+  );
 
 function mebibytes(bytes: number): string {
   return `${bytes / mebibyte} MiB`;
@@ -266,6 +288,13 @@ export class Attachments implements SessionAttachments {
     transfers: Transfers,
   ): Promise<Result<"attachments.upload">> {
     const limits = this.#limits;
+    const audio = params.audio === true;
+    if (audio && params.size > limits.audioBytes) {
+      throw new MethodError(
+        errorCode.invalidParams,
+        `A recording is at most ${mebibytes(limits.audioBytes)}`,
+      );
+    }
     if ((this.#perConnection.get(transfers) ?? 0) >= limits.connectionUploads) {
       throw new MethodError(
         errorCode.tooManyUploads,
@@ -282,6 +311,7 @@ export class Attachments implements SessionAttachments {
       id,
       name: attachmentName(params.name),
       size: params.size,
+      audio,
       transfer: params.transfer,
       transfers,
       partial: join(this.#folder, `${id}${partialSuffix}`),
@@ -362,6 +392,7 @@ export class Attachments implements SessionAttachments {
     for (const [kind, taken, plural] of [
       ["image", takes.images, "images"],
       ["file", takes.files, "files"],
+      ["audio", takes.audio, "recordings"],
     ] as const) {
       if (!taken && found.some((attachment) => attachment.kind === kind)) {
         throw new MethodError(
@@ -370,7 +401,44 @@ export class Attachments implements SessionAttachments {
         );
       }
     }
-    return found;
+    return found.map((attachment) => this.#described(attachment));
+  }
+
+  read(id: string): Result<"attachments.read"> {
+    const attachment = this.#store.get(id);
+    const missing = new MethodError(errorCode.notFound, `No recording has the id ${quote(id, 64)}`);
+    if (attachment?.kind !== "audio" || attachment.mediaType !== "audio/wav") throw missing;
+    try {
+      const bytes = readFileSync(join(this.#folder, attachment.id, attachment.file));
+      return { mediaType: attachment.mediaType, data: bytes.toString("base64") };
+    } catch {
+      throw missing;
+    }
+  }
+
+  #described(attachment: StoredAttachment): StoredAttachment {
+    if (attachment.kind !== "audio") return attachment;
+    let fd: number | undefined;
+    try {
+      fd = openSync(join(this.#folder, attachment.id, attachment.file), "r");
+      const durationMs = this.#durationOf(fd, attachment.size);
+      return durationMs === undefined ? attachment : { ...attachment, durationMs };
+    } catch {
+      return attachment;
+    } finally {
+      if (fd !== undefined) {
+        const descriptor = fd;
+        bestEffort(() => {
+          closeSync(descriptor);
+        });
+      }
+    }
+  }
+
+  #durationOf(fd: number, size: number): number | undefined {
+    const header = new Uint8Array(Math.min(wavHeaderBytes, size));
+    const read = readSync(fd, header, 0, header.length, 0);
+    return wavDurationMs(header.subarray(0, read), size);
   }
 
   queue(ids: readonly string[], sessionId: string, entryId: string, now: number): void {
@@ -382,11 +450,17 @@ export class Attachments implements SessionAttachments {
   }
 
   ofEntry(sessionId: string, entryId: string): StoredAttachment[] {
-    return this.#store.ofEntry(sessionId, entryId);
+    return this.#store.ofEntry(sessionId, entryId).map((row) => this.#described(row));
   }
 
   ofSession(sessionId: string): Map<string, StoredAttachment[]> {
-    return this.#store.ofSession(sessionId);
+    const entries = this.#store.ofSession(sessionId);
+    for (const [entry, rows] of entries)
+      entries.set(
+        entry,
+        rows.map((row) => this.#described(row)),
+      );
+    return entries;
   }
 
   returnEntry(sessionId: string, entryId: string, now: number): void {
@@ -564,20 +638,29 @@ export class Attachments implements SessionAttachments {
         this.#writeError(error),
       );
     }
-    if (upload.head.length < signatureLength) {
-      const head = new Uint8Array(Math.min(signatureLength, upload.head.length + data.length));
+    const kept = upload.audio ? wavHeaderBytes : signatureLength;
+    if (upload.head.length < kept) {
+      const head = new Uint8Array(Math.min(kept, upload.head.length + data.length));
       head.set(upload.head);
       head.set(data.subarray(0, head.length - upload.head.length), upload.head.length);
       upload.head = head;
     }
     upload.written += data.length;
-    if (upload.kind === undefined && upload.head.length === signatureLength) {
+    if (upload.kind === undefined && upload.head.length >= signatureLength) {
       if (!this.#decideKind(upload)) return;
     }
     if (upload.written === upload.size) this.#finish(upload);
   }
 
   #decideKind(upload: Upload): boolean {
+    if (upload.audio) {
+      if (isWav(upload.head)) {
+        upload.kind = { kind: "audio", mediaType: "audio/wav" };
+        return true;
+      }
+      this.#fail(upload, "it is not a WAV recording", notWav());
+      return false;
+    }
     upload.kind = kindOf(upload.head);
     if (upload.kind.kind !== "image" || upload.size <= this.#limits.imageBytes) return true;
     this.#fail(
@@ -614,12 +697,16 @@ export class Attachments implements SessionAttachments {
   #finish(upload: Upload): void {
     if (upload.kind === undefined && !this.#decideKind(upload)) return;
     const kind = upload.kind ?? kindOf(upload.head);
+    const durationMs = kind.kind === "audio" ? wavDurationMs(upload.head, upload.size) : undefined;
+    if (kind.kind === "audio" && durationMs === undefined)
+      return this.#fail(upload, "it is not a WAV recording", notWav());
     const attachment: Attachment = {
       id: upload.id,
       kind: kind.kind,
       name: upload.name,
       size: upload.size,
       mediaType: kind.mediaType,
+      ...(durationMs !== undefined && { durationMs }),
     };
     try {
       const fd = upload.fd as number;
