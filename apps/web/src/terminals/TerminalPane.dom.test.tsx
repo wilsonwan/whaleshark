@@ -98,7 +98,7 @@ test("explicit open starts once, attaches, keeps shell keys, confirms close and 
   fireEvent.keyDown(button("Cancel"), { key: "`", ctrlKey: true });
   expect(getLayout().state.bottom).toBe(true);
   await user.click(within(dialog).getByText("Close"));
-  expect(await screen.findByText("No terminals")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
 });
 test("hidden New, cycling, session switches, selection and Files are independent", async () => {
   await start();
@@ -114,7 +114,7 @@ test("hidden New, cycling, session switches, selection and Files are independent
   fireEvent.keyDown(input(), { key: "e", shiftKey: true, ctrlKey: true });
   expect(tab("Files").getAttribute("aria-selected")).toBe("true");
   await openSession("s2");
-  expect(await screen.findByText("No terminals")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
   await openSession("s1");
   await ready("Terminal 2");
   expect(tab("Files").getAttribute("aria-selected")).toBe("true");
@@ -124,7 +124,7 @@ test("hidden New, cycling, session switches, selection and Files are independent
 test("restoring a pane, list and create errors, retry, attach failure and loss", async () => {
   localStorage.setItem(layoutStorageKey, JSON.stringify({ bottom: true }));
   const { terminals, user } = await start();
-  expect(await screen.findByText("No terminals")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
   terminals.fail("create", { message: "No more shells", code: "too_many_terminals" });
   await user.click(button("New terminal"));
   expect(screen.getByText("No more shells")).toBeTruthy();
@@ -188,7 +188,7 @@ test("agent marker, title, exit and immediate close", async () => {
     runCommand(commandById("terminal.close"));
   });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByText("No terminals")).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
 });
 
 async function serverPane() {
@@ -332,7 +332,7 @@ test("disconnect keeps the drawing inert, reconnect lists afresh, and a machine 
   );
   expect(input()).toBeNull();
   await act(async () => f.replyTo("terminals.list", result({ terminals: [] }, 3)));
-  expect(screen.getByText("No terminals")).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
   expect(f.params("terminals.create")).toEqual([]);
 });
 test("focus refits and remote size changes do not echo; exit and hiding stop input", async () => {

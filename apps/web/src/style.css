@@ -296,3 +296,9 @@
     transition: none;
   }
 }
+
+@media (hover: hover) and (pointer: fine) {
+  [role="tab"]:not(:hover, :focus) + .terminal-close:not(:hover, :focus) {
+    opacity: 0;
+  }
+}
