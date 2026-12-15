@@ -1452,6 +1452,8 @@ const settingsUpdate = {
     { branchPrefix: "" },
     { displayName: "Studio" },
     { displayName: "" },
+    { displayName: "Studio", displayIcon: "laptop" },
+    { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { priceOverrides },

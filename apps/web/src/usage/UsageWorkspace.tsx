@@ -1,3 +1,4 @@
+import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useEffect, useMemo, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
@@ -286,6 +287,7 @@ export function UsageWorkspace() {
                   ...machines.map((row) => ({
                     value: row.id,
                     label: row.name,
+                    icon: <ConnectionIcon machine={row.id} />,
                     disabled: !row.active,
                   })),
                 ]}

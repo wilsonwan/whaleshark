@@ -273,7 +273,7 @@ describe("a connection's actions", () => {
     expect(forge.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
-  test("this computer has Try again unless it is connected, Rename, and no other action", async () => {
+  test("this computer has Try again unless it is connected, and only a name and icon to change", async () => {
     const { user, machines, fake } = await renderDesktop([
       localSummary(sshState("local", { state: "not-running", connectedBefore: false })),
       sshSummary(forgeId, "Forge", forgeConnected),
@@ -282,8 +282,11 @@ describe("a connection's actions", () => {
     const local = row(await openPage(user), "This computer");
     expect(local.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(local.queryByRole("button", { name: "Disconnect" })).toBeNull();
-    expect(local.queryByRole("button", { name: /^Actions/ })).toBeNull();
-    expect(local.getByRole("button", { name: "Rename…" })).toBeTruthy();
+    await user.click(local.getByRole("button", { name: "Actions for This computer" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Name and icon…",
+    ]);
+    await user.keyboard("{Escape}");
     await user.click(local.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith("local");
   });

@@ -303,7 +303,7 @@ export function ComposerPicker({
         title={provider ? `${title} · ${provider}` : undefined}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
       >
-        {agent && <AgentMark agent={agent.id} />}
+        {agent && <AgentMark agent={agent.id} size="size-3.5" />}
         <span className="truncate">
           <Revealed text={title} />
         </span>

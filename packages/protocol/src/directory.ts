@@ -15,6 +15,33 @@ export const maxEpochLength = 100;
 /** The longest machine name, in characters. */
 export const maxMachineNameLength = 255;
 export const maxDisplayNameLength = 64;
+export const maxMachineIconLength = 32;
+
+/** The pictures a machine can have. A later version may add some. */
+export const machineIcons = [
+  "server",
+  "cloud",
+  "desktop",
+  "laptop",
+  "mini-pc",
+  "workstation",
+  "linux",
+  "board",
+  "container",
+] as const;
+export type MachineIcon = (typeof machineIcons)[number];
+
+export function isMachineIcon(value: unknown): value is MachineIcon {
+  return (machineIcons as readonly unknown[]).includes(value);
+}
+
+/** The chosen icon, or else the detected one. Undefined when this version knows neither. */
+export function machineIconOf(machine: {
+  icon?: string;
+  detectedIcon?: string;
+}): MachineIcon | undefined {
+  return [machine.icon, machine.detectedIcon].find(isMachineIcon);
+}
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
@@ -213,6 +240,13 @@ export const entityKinds = {
       name: boundedText(maxMachineNameLength),
       /** Absent from older servers, which have no `displayName` setting either. */
       hostName: boundedText(maxMachineNameLength).optional(),
+      /**
+       * The chosen icon, and empty while none is. An open string. Absent from older servers, which
+       * have no `displayIcon` setting either.
+       */
+      icon: z.string().max(maxMachineIconLength).optional(),
+      /** What the server found its machine to be. Absent when it cannot tell. An open string. */
+      detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
     }),
@@ -304,6 +338,8 @@ export const entityKinds = {
       branchPrefix: z.string().max(maxPathLength).optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
+      /** Absent or empty while the machine has its detected icon. */
+      displayIcon: z.string().max(maxMachineIconLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
       subagentDepth: subagentSettings.subagentDepth.optional(),
       subagentsRunning: subagentSettings.subagentsRunning.optional(),

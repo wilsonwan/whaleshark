@@ -105,7 +105,7 @@ export function mergedSource(
     cancel();
     if (closed) return;
     const before = state;
-    const machines: SourceMachine[] = rows.map(({ id, name, active, kind, state }) => {
+    const machines: SourceMachine[] = rows.map(({ id, name, icon, active, kind, state }) => {
       const part = parts.get(id);
       const data = part?.source.getState();
       const connection = part?.source.getConnection() ?? {
@@ -118,6 +118,7 @@ export function mergedSource(
       return {
         id,
         name,
+        ...(icon && { icon }),
         kind,
         active,
         connection,

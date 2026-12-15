@@ -4,18 +4,19 @@ import { useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
+import { ConnectionIcon } from "./ConnectionIcon";
 import { useMachines, useMachinesStore } from "./context";
+
+const icon = (id: string) => <ConnectionIcon machine={id} />;
 
 export function MachineChoice({
   compact = false,
   disabled,
   onChoose,
-  icon,
 }: {
   compact?: boolean;
   disabled?: boolean;
   onChoose: (id: string) => void;
-  icon?: React.ReactNode;
 }) {
   const store = useMachinesStore();
   const source = useSource();
@@ -23,8 +24,8 @@ export function MachineChoice({
   const machines = useSourceState()?.machines ?? [];
   const option = (id: string, name: string, summary: Summary) =>
     compact
-      ? { value: id, label: name, disabled: summary.tone !== "connected" }
-      : { value: id, label: name, detail: summary.text };
+      ? { value: id, label: name, icon: icon(id), disabled: summary.tone !== "connected" }
+      : { value: id, label: name, icon: icon(id), detail: summary.text };
   const options = saved.loaded
     ? saved.machines.map((row) => {
         const current = machines.find((machine) => machine.id === row.id);
@@ -39,7 +40,7 @@ export function MachineChoice({
     <div className="flex flex-col gap-2">
       <Select
         aria-label="Connection"
-        icon={icon}
+        icon={compact && <ConnectionIcon machine={selected?.value ?? null} />}
         className={selected?.disabled ? "opacity-45" : undefined}
         value={selected?.value ?? null}
         placeholder="Choose a connection"

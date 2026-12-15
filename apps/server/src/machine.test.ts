@@ -99,7 +99,7 @@ describe("the machine entity", () => {
       kind: "machine",
       id: machine.id,
       seq: 1,
-      data: { name: "workstation", hostName: "workstation" },
+      data: { name: "workstation", hostName: "workstation", icon: "" },
     });
     expect(machine.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(setup("x").machine.id).not.toBe(machine.id);
@@ -113,6 +113,7 @@ describe("the machine entity", () => {
     expect(held()?.data).toEqual({
       name: "workstation",
       hostName: "workstation",
+      icon: "",
       archivedSessions: 3,
     });
     setHostName("laptop");
@@ -120,6 +121,7 @@ describe("the machine entity", () => {
     expect(held()?.data).toEqual({
       name: "laptop",
       hostName: "laptop",
+      icon: "",
       archivedSessions: 3,
     });
   });
@@ -141,33 +143,75 @@ describe("the machine entity", () => {
   test("a display name shows in place of the host name, which stays beside it", () => {
     const { directory, machine, held, logs } = setup("workstation");
     machine.start(3);
-    machine.setDisplayName("Studio");
+    machine.setDisplay({ name: "Studio" });
     expect(machine.name).toBe("Studio");
     expect(held()).toMatchObject({
       seq: 2,
-      data: { name: "Studio", hostName: "workstation", archivedSessions: 3 },
+      data: { name: "Studio", hostName: "workstation", icon: "", archivedSessions: 3 },
     });
-    machine.setDisplayName("Studio");
+    machine.setDisplay({ name: "Studio" });
     expect(directory.seq).toBe(2);
-    machine.setDisplayName("");
+    machine.setDisplay({ name: "" });
     expect(held()).toMatchObject({
       seq: 3,
-      data: { name: "workstation", hostName: "workstation" },
+      data: { name: "workstation", hostName: "workstation", icon: "" },
     });
     expect(logs).toEqual([]);
+  });
+
+  test("a chosen icon stands beside the detected one, and is put with the name at once", () => {
+    const directory = new Directory();
+    const machine = new Machine({
+      directory,
+      log: () => {},
+      readHostName: () => "box",
+      detectIcon: () => "desktop",
+    });
+    machine.start();
+    const data = () => directory.get("machine", machine.id)?.data;
+    expect(data()).toEqual({ name: "box", hostName: "box", icon: "", detectedIcon: "desktop" });
+    machine.setDisplay({ name: "Studio", icon: "laptop" });
+    expect(directory.seq).toBe(2);
+    machine.setDisplay({ name: "Desk" });
+    expect(data()).toMatchObject({ name: "Desk", icon: "laptop", detectedIcon: "desktop" });
+    machine.setDisplay({ icon: "" });
+    expect(data()).toMatchObject({ name: "Desk", icon: "" });
+  });
+
+  test("a detection that fails leaves the detected icon out", () => {
+    const directory = new Directory();
+    const machine = new Machine({
+      directory,
+      log: () => {},
+      readHostName: () => "box",
+      detectIcon: () => {
+        throw new Error("no");
+      },
+    });
+    machine.start();
+    expect(directory.get("machine", machine.id)?.data).toEqual({
+      name: "box",
+      hostName: "box",
+      icon: "",
+    });
   });
 
   test("a check with a display name set changes only the host name", () => {
     const { machine, held, setHostName } = setup("workstation");
     machine.start();
-    machine.setDisplayName("Studio");
+    machine.setDisplay({ name: "Studio" });
     expect(machine.check()).toBe(false);
     setHostName("laptop");
     expect(machine.check()).toBe(true);
-    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop" });
+    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop", icon: "" });
     machine.setArchivedSessions(1);
-    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop", archivedSessions: 1 });
-    machine.setDisplayName("");
+    expect(held()?.data).toEqual({
+      name: "Studio",
+      hostName: "laptop",
+      icon: "",
+      archivedSessions: 1,
+    });
+    machine.setDisplay({ name: "" });
     expect(held()?.data.name).toBe("laptop");
   });
 

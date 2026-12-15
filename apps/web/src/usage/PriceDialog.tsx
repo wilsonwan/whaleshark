@@ -1,3 +1,4 @@
+import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { CircleDollarSign } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSourceState, type MachineSettings, type SessionSource } from "../sessions/data";
@@ -57,7 +58,11 @@ function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
       {machines.length > 1 && (
         <Select
           aria-label="Price overrides connection"
-          items={machines.map((row) => ({ value: row.id, label: row.name }))}
+          items={machines.map((row) => ({
+            value: row.id,
+            label: row.name,
+            icon: <ConnectionIcon machine={row.id} />,
+          }))}
           value={machine.id}
           onValueChange={choose}
         />

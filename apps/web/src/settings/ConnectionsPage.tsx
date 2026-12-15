@@ -9,7 +9,8 @@ import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useMachineName } from "../machines/name";
 import type { MachineSummary, MachineView } from "../machines/interface";
-import { RenameDialog } from "../machines/RenameDialog";
+import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { subscribeAddRequest, takeAddRequest } from "../machines/request";
@@ -106,7 +107,7 @@ function MachineRow({
   onConnect,
   onDisconnect,
   onTryAgain,
-  onRename,
+  onIdentity,
   onEdit,
   onRemove,
 }: {
@@ -114,7 +115,7 @@ function MachineRow({
   onConnect: () => void;
   onDisconnect: () => void;
   onTryAgain: () => void;
-  onRename: () => void;
+  onIdentity: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -129,36 +130,18 @@ function MachineRow({
       className="action-row flex flex-col gap-1 px-3.5 py-1.5"
     >
       <div className="flex flex-wrap items-center gap-2">
+        <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
         <span className="min-w-0 flex-1 text-ui font-medium [overflow-wrap:anywhere]">
           {row.name}
           {row.local && <Badge className="ml-1.5 font-normal">Local</Badge>}
         </span>
         {entry ? (
-          <>
-            <Menu
-              align="end"
-              trigger={
-                <Button className="row-action" aria-label={`Actions for ${row.name}`}>
-                  <Ellipsis className="size-4" />
-                </Button>
-              }
-            >
-              <MenuItem onClick={onRename}>Rename…</MenuItem>
-              <MenuItem onClick={onEdit}>Edit…</MenuItem>
-              <MenuSeparator />
-              <MenuItem onClick={onRemove}>Remove…</MenuItem>
-            </Menu>
-            {row.active ? (
-              <Button onClick={onDisconnect}>Disconnect</Button>
-            ) : (
-              <Button onClick={onConnect}>Connect</Button>
-            )}
-          </>
-        ) : (
-          <Button className="row-action" onClick={onRename}>
-            Rename…
-          </Button>
-        )}
+          row.active ? (
+            <Button onClick={onDisconnect}>Disconnect</Button>
+          ) : (
+            <Button onClick={onConnect}>Connect</Button>
+          )
+        ) : null}
         {(entry ? row.active && tryAgainStates.has(state.state) : state.state !== "connected") ? (
           state.state === "needs-person" ? (
             <Button variant="primary" onClick={onTryAgain}>
@@ -168,6 +151,23 @@ function MachineRow({
             <Button onClick={onTryAgain}>Try again</Button>
           )
         ) : null}
+        <Menu
+          align="end"
+          trigger={
+            <Button aria-label={`Actions for ${row.name}`}>
+              <Ellipsis className="size-4" />
+            </Button>
+          }
+        >
+          <MenuItem onClick={onIdentity}>Name and icon…</MenuItem>
+          {entry ? (
+            <>
+              <MenuItem onClick={onEdit}>Edit…</MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={onRemove}>Remove…</MenuItem>
+            </>
+          ) : null}
+        </Menu>
       </div>
       <details className="text-small text-muted">
         <summary className="flex items-center gap-2">
@@ -207,7 +207,7 @@ function MachineRow({
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "rename"; id: string };
+type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -277,7 +277,8 @@ export function ConnectionsPage() {
             },
           ];
   const entries = machines.filter((machine) => machine.kind === "ssh");
-  const renamed = dialog?.kind === "rename" ? rows.find((row) => row.id === dialog.id) : undefined;
+  const identified =
+    dialog?.kind === "identity" ? rows.find((row) => row.id === dialog.id) : undefined;
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
   return (
@@ -302,7 +303,7 @@ export function ConnectionsPage() {
             onConnect={() => store?.desktop.connect(row.id)}
             onDisconnect={() => store?.desktop.disconnect(row.id)}
             onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
-            onRename={() => setDialog({ kind: "rename", id: row.id })}
+            onIdentity={() => setDialog({ kind: "identity", id: row.id })}
             onEdit={() => setDialog({ kind: "edit", id: row.id })}
             onRemove={() => setDialog({ kind: "remove", id: row.id })}
           />
@@ -325,11 +326,18 @@ export function ConnectionsPage() {
           onClose={() => setDialog(null)}
         />
       ) : null}
-      {renamed ? (
+      {identified ? (
         <SourceProvider
-          source={validMachine(renamed.id) ? (source.forMachine?.(renamed.id) ?? source) : source}
+          source={
+            validMachine(identified.id) ? (source.forMachine?.(identified.id) ?? source) : source
+          }
         >
-          <RenameDialog key={renamed.id} name={renamed.name} onClose={() => setDialog(null)} />
+          <IdentityDialog
+            key={identified.id}
+            machine={identified.id}
+            name={identified.name}
+            onClose={() => setDialog(null)}
+          />
         </SourceProvider>
       ) : null}
       {dialog?.kind === "remove" && edited ? (

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   cursorSchema,
+  machineIconOf,
   maxModelIdLength,
   maxThinkingLevelIdLength,
   modelIdSchema,
@@ -120,6 +121,16 @@ describe("entities", () => {
     const data = { name: "Studio", hostName: "workstation" };
     expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
     expect(entityListSchema.safeParse([machine({ data: { name: "w" } })]).success).toBe(true);
+  });
+
+  test("a machine's icons are open strings, and the first known one is its icon", () => {
+    const data = { name: "w", hostName: "w", icon: "toaster", detectedIcon: "laptop" };
+    expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
+    expect(machineIconOf(data)).toBe("laptop");
+    expect(machineIconOf({ icon: "board", detectedIcon: "laptop" })).toBe("board");
+    expect(machineIconOf({ icon: "", detectedIcon: "laptop" })).toBe("laptop");
+    expect(machineIconOf({ icon: "toaster" })).toBeUndefined();
+    expect(machineIconOf({})).toBeUndefined();
   });
 
   test("a machine's name has 1 to 255 characters", () => {

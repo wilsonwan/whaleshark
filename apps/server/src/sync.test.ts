@@ -11,6 +11,7 @@ import { serverApp } from "./app.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { ConnectionPool } from "./connections.ts";
 import { Directory } from "./directory.ts";
+import { detectMachineIcon } from "./machine-icon.ts";
 import { machineName, readMachineName } from "./machine.ts";
 import { directoryHandlers } from "./methods.ts";
 import { listen } from "./socket.ts";
@@ -100,6 +101,8 @@ describe("on the real server", () => {
         data: {
           name: machineName(readMachineName()),
           hostName: machineName(readMachineName()),
+          icon: "",
+          ...(detectMachineIcon() && { detectedIcon: detectMachineIcon() }),
           archivedSessions: 0,
         },
       },
@@ -204,7 +207,7 @@ describe("a changed host name", () => {
             kind: "machine",
             id: machine?.id,
             seq: watching.result.seq + 1,
-            data: { name: "second-name", hostName: "second-name", archivedSessions: 0 },
+            data: { name: "second-name", hostName: "second-name", icon: "", archivedSessions: 0 },
           },
         ],
       },
@@ -223,7 +226,7 @@ describe("a changed host name", () => {
           kind: "machine",
           id: machine?.id,
           seq: away.result.seq + 1,
-          data: { name: "second-name", hostName: "second-name", archivedSessions: 0 },
+          data: { name: "second-name", hostName: "second-name", icon: "", archivedSessions: 0 },
         },
       ],
     });
@@ -269,6 +272,40 @@ describe("a display name", () => {
     await again.client.client.call("settings.update", { displayName: "" });
     expect(await again.client.waitForEvent(isChange, 2000)).toMatchObject({
       data: { entities: [named("second-box", "second-box")] },
+    });
+  });
+
+  test("an icon goes with it in one change, outlives a restart, and clears", async () => {
+    writeFileSync(hostNameFile(dataDir), "box");
+    const start = async () => {
+      const server = startTestServer("host-name-file", ["run", "--data-dir", dataDir]);
+      await server.waitForLog(/^Listening on /m);
+      return server;
+    };
+    const server = await start();
+    const person = await subscribe();
+    const other = await subscribe();
+    const before = machineOf(person.result);
+    expect(before).toMatchObject({ data: { icon: "" } });
+    await person.client.client.call("settings.update", {
+      displayName: "Studio",
+      displayIcon: "laptop",
+    });
+    expect(await other.client.waitForEvent(isChange, 2000)).toMatchObject({
+      data: { entities: [{ kind: "machine", data: { name: "Studio", icon: "laptop" } }] },
+    });
+    const refused = await person.client.client
+      .call("settings.update", { displayIcon: "toaster" } as never)
+      .catch((error: unknown) => error);
+    expect(refused).toMatchObject({ failure: { code: "invalid_params" } });
+    await stop(server);
+
+    await start();
+    const again = await subscribe();
+    expect(machineOf(again.result)).toMatchObject({ data: { name: "Studio", icon: "laptop" } });
+    await again.client.client.call("settings.update", { displayIcon: "" });
+    expect(await again.client.waitForEvent(isChange, 2000)).toMatchObject({
+      data: { entities: [{ kind: "machine", data: { name: "Studio", icon: "" } }] },
     });
   });
 

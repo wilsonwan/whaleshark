@@ -3,15 +3,18 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { maxMachineNameLength, type MachineEntity } from "@whaleshark/protocol";
+import { maxMachineNameLength, type MachineEntity, type MachineIcon } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
+import { detectMachineIcon } from "./machine-icon.ts";
 
 export interface HostNameSetup {
   /** Reads the name people know the machine by. It is given the server's data folder. */
   read(dataDir: string): string;
   /** How long the server waits between two reads, in milliseconds. */
   checkIntervalMs: number;
+  /** Finds what kind of computer the machine is. It is given the server's data folder. */
+  detectIcon?(dataDir: string): MachineIcon | undefined;
 }
 
 export interface NameSources {
@@ -71,6 +74,7 @@ export function readMachineName(sources: NameSources = systemSources): string {
 export const systemHostName: HostNameSetup = {
   read: () => readMachineName(),
   checkIntervalMs: 30_000,
+  detectIcon: () => detectMachineIcon(),
 };
 
 export const unknownMachineName = "unknown";
@@ -93,6 +97,8 @@ export interface MachineOptions {
   directory: Directory;
   /** Reads the host name. A read that throws gives no name. */
   readHostName: () => string;
+  /** Called once, at start. One that throws finds nothing. */
+  detectIcon?: () => MachineIcon | undefined;
   log: (line: string) => void;
   /** The machine's id. A random one, made at start, unless a test gives its own. */
   id?: string;
@@ -107,6 +113,8 @@ export class Machine {
   #options: MachineOptions;
   #hostName: string | undefined;
   #displayName = "";
+  #icon: MachineIcon | "" = "";
+  #detectedIcon: MachineIcon | undefined;
   #archivedSessions: number | undefined;
 
   constructor(options: MachineOptions) {
@@ -125,15 +133,26 @@ export class Machine {
    */
   start(archivedSessions?: number): MachineEntity {
     this.#hostName = machineName(this.#read() ?? "");
+    this.#detectedIcon = this.#detect();
     this.#archivedSessions = archivedSessions;
     return this.#put(this.#hostName);
   }
 
-  /** Names the machine for people. An empty name restores the host name. */
-  setDisplayName(displayName: string): void {
+  /**
+   * How the machine shows to people. An absent part stays as it is, an empty name restores the host
+   * name, and an empty icon the detected one.
+   */
+  setDisplay({
+    name = this.#displayName,
+    icon = this.#icon,
+  }: {
+    name?: string;
+    icon?: MachineIcon | "";
+  }): void {
     if (this.#hostName === undefined) throw new Error("Start the machine before naming it");
-    if (displayName === this.#displayName) return;
-    this.#displayName = displayName;
+    if (name === this.#displayName && icon === this.#icon) return;
+    this.#displayName = name;
+    this.#icon = icon;
     this.#put(this.#hostName);
   }
 
@@ -176,15 +195,25 @@ export class Machine {
     }
   }
 
+  #detect(): MachineIcon | undefined {
+    try {
+      return this.#options.detectIcon?.();
+    } catch {
+      return undefined;
+    }
+  }
+
   #put(hostName: string): MachineEntity {
-    const name = this.#displayName || hostName;
     return this.#options.directory.put({
       kind: "machine",
       id: this.id,
-      data:
-        this.#archivedSessions === undefined
-          ? { name, hostName }
-          : { name, hostName, archivedSessions: this.#archivedSessions },
+      data: {
+        name: this.#displayName || hostName,
+        hostName,
+        icon: this.#icon,
+        ...(this.#detectedIcon && { detectedIcon: this.#detectedIcon }),
+        ...(this.#archivedSessions !== undefined && { archivedSessions: this.#archivedSessions }),
+      },
     }) as MachineEntity;
   }
 }

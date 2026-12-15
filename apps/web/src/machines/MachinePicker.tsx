@@ -6,6 +6,7 @@ import { useConnection, useSourceState } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { AnchoredMenu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { ConnectionIcon } from "./ConnectionIcon";
 import { useMachines, useMachinesStore } from "./context";
 import type { MachineSummary } from "./interface";
 import { setPickerOpen, usePickerOpen } from "./picker";
@@ -58,9 +59,10 @@ export function MachinePicker({ anchor }: { anchor: HTMLElement | null }) {
             <MenuItem
               aria-label={`Connection: ${machine.name}, ${summary.text}${waiting ? ", Update waiting for idle" : ""}`}
               aria-current={current ? "true" : undefined}
-              icon={<StateDot tone={summary.tone} />}
+              icon={<ConnectionIcon machine={machine.id} />}
               onClick={() => store.desktop.choose(machine.id)}
             >
+              <StateDot tone={summary.tone} className="mr-2 inline-block align-[0.05em]" />
               <span className={cx(current && "font-medium")}>{machine.name}</span>
               <span className="text-muted"> · {summary.text}</span>
               {waiting ? " · Update waiting for idle" : null}

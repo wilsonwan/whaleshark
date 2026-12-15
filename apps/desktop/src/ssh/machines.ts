@@ -1,3 +1,4 @@
+import type { MachineIcon } from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine } from "../server-state";
@@ -16,6 +17,8 @@ import { storeProblemMessage, type MachineStore } from "./store";
 export interface MachineSummary {
   id: string;
   name: string;
+  /** The last icon the server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -78,13 +81,13 @@ interface Link {
   off: () => void;
 }
 
-/** A name stays through an edit, except the host's own, which follows the host. */
-function named(input: unknown, saved: MachineEntry | undefined): unknown {
+/** What the server gave stays through an edit. A name taken from the host follows the host. */
+function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   if (typeof input !== "object" || input === null) return input;
   const { host } = input as { host?: unknown };
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
-  return { ...input, name: keeps ? saved.name : fromHost };
+  return { ...input, name: keeps ? saved.name : fromHost, icon: saved?.icon };
 }
 
 export class MachineRegistry {
@@ -114,7 +117,7 @@ export class MachineRegistry {
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
     const offState = link.connection.onStateChange(() => this.#changed());
     const offActivity = link.connection.directory.onChange(() => {
-      this.#keepName(full);
+      this.#keepIdentity(full);
       this.#changed();
     });
     const full: Link = {
@@ -222,21 +225,25 @@ export class MachineRegistry {
     return connectionName(reported);
   }
 
-  #keepName(link: Link): void {
-    const { machineName, renamable } = link.connection.directory;
-    if (!link.entry || !renamable || !machineName) return;
-    const name = connectionName(machineName);
-    if (name === link.entry.name) return;
-    link.entry = { ...link.entry, name };
+  #keepIdentity(link: Link): void {
+    const { machineName, renamable, machineIcon, hasIcon } = link.connection.directory;
+    if (!link.entry) return;
+    const name = renamable && machineName ? connectionName(machineName) : link.entry.name;
+    const icon = hasIcon ? machineIcon : link.entry.icon;
+    if (name === link.entry.name && icon === link.entry.icon) return;
+    const { icon: _before, ...entry } = link.entry;
+    link.entry = { ...entry, name, ...(icon && { icon }) };
     this.#persist(this.#entries(), this.#current?.id);
   }
 
   list(): MachineSummary[] {
     return [...this.#links.values()].map((link) => {
       const { entry } = link;
+      const icon = entry ? entry.icon : link.connection.directory.machineIcon;
       const summary: MachineSummary = {
         id: link.id,
         name: this.#name(link),
+        ...(icon && { icon }),
         kind: entry ? "ssh" : "local",
         active: link.active,
         route: link.routeNumber,
@@ -262,7 +269,7 @@ export class MachineRegistry {
     if (given !== undefined && !editing?.entry) return { ok: false, message: gone };
     const others = this.#entries().filter((entry) => entry.id !== editing?.id);
     const checked = checkEntry(
-      named(input, editing?.entry),
+      identified(input, editing?.entry),
       others,
       undefined,
       this.#options.store.platform,

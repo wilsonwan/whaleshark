@@ -1,9 +1,10 @@
-import { Cloud, GitBranch } from "lucide-react";
+import { GitBranch } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { gitStoreFor } from "../git/holder";
 import { branchLine } from "../git/model";
 import { PathText } from "../git/PathText";
 import { useGitConnection, useGitSource } from "../git/source";
+import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useMachineName } from "../machines/name";
 import { agentRunning } from "../sessions/current";
 import { useSourceState } from "../sessions/data";
@@ -37,7 +38,7 @@ export function AgentLine({ session }: { session: Session }) {
   return (
     <div className="flex items-center gap-1 pt-1">
       <div className="flex min-w-0 max-w-[55%] items-center gap-1.5 pl-2 text-small text-muted">
-        <Cloud aria-hidden className="size-3.5 shrink-0" />
+        <ConnectionIcon className="size-3.5 shrink-0" />
         <span className="truncate" title={machine}>
           {machine}
         </span>

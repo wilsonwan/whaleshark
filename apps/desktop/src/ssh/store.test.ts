@@ -89,6 +89,12 @@ describe("the machines file", () => {
     expect(store().read()).toMatchObject({ problem: false, data: { machines } });
   });
 
+  test("an icon of an unknown name is left out, and the entry is kept", () => {
+    const entry = { ...machine(1), icon: "toaster" };
+    writeFileSync(join(folder, storeFileName), JSON.stringify({ machines: [entry] }));
+    expect(store().read()).toEqual({ problem: false, data: { machines: [machine(1)] } });
+  });
+
   test("a file over 64 KiB is set aside, and the app starts empty", () => {
     const path = join(folder, storeFileName);
     const text = serializeStore({ machines: [machine(1)] });

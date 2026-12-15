@@ -1,3 +1,4 @@
+import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
 import { callable } from "../desktop/callable";
 import { maxEntries, maxNameCharacters } from "./fields";
 import {
@@ -13,6 +14,8 @@ export interface MachineSummary {
   id: string;
   /** With the address after it when another connection has the same name. */
   name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -113,6 +116,7 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const checked = record(summary.state)?.machine === id ? readState(summary.state) : undefined;
   const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
+  if (isMachineIcon(summary.icon)) read.icon = summary.icon;
   if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
     read.route = summary.route;
   if (

@@ -1,16 +1,15 @@
+import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
 import {
   Check,
   CircleAlert,
   CirclePlay,
   Circle,
-  Cloud,
   Folder,
   GitMerge,
   GitPullRequest,
   GitPullRequestDraft,
   GitPullRequestClosed,
-  Monitor,
   Square,
   CircleDot,
   CircleCheck,
@@ -140,7 +139,6 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
-  const Machine = machine?.kind === "local" ? Monitor : Cloud;
   return (
     <span className="flex w-full items-center gap-1 text-meta text-muted">
       {session.pinnedAt !== null ? (
@@ -155,7 +153,7 @@ function ProjectLine({
       </span>
       {machine && (
         <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
-          <Machine className="size-3 shrink-0" aria-hidden />
+          <ConnectionIcon machine={machine.id} className="size-3 shrink-0" />
           <span className="truncate">
             <Revealed text={machine.name} />
           </span>

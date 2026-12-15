@@ -4,6 +4,7 @@ import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
   KnownEvent,
+  MachineIcon,
   Notification,
   PriceRow,
   Params,
@@ -43,6 +44,7 @@ export interface MachineSettings {
   branchPrefix?: string;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
+  displayIcon?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
   priceOverrides?: PriceRow[];
@@ -77,7 +79,7 @@ export type SettingsChange =
   | { worktreeSweep: boolean }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
-  | { displayName: string }
+  | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
@@ -111,6 +113,8 @@ export interface SourceMachine {
   mcp?: Directory;
   id: string;
   name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   active: boolean;
   connection: ConnectionStatus;
@@ -170,6 +174,9 @@ export type ConnectionStatus =
       machine: string | null;
       /** Absent until the directory has given it, and from a server too old to be renamed. */
       hostName?: string;
+      /** The icon chosen on the server, and empty while none is. Absent as `hostName` is. */
+      icon?: string;
+      detectedIcon?: string;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
       syncFailed?: boolean;

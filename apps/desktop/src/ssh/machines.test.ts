@@ -375,6 +375,34 @@ describe("the name of a connection", () => {
     expect(savedNames()).toEqual(["Machine 1"]);
   });
 
+  test("comes with its icon, which is saved and stays while the connection is off", async () => {
+    const t = setup({ entries: [machine(1), machine(2, { icon: "cloud" })] });
+    const icons = () => t.machines.list().map((item) => item.icon);
+    expect(icons()).toEqual([undefined, undefined, "cloud"]);
+    await connected(t, "local");
+    reports(t, "local", 1, { name: "here", hostName: "here", icon: "", detectedIcon: "desktop" });
+    await connected(t, id(1));
+    reports(t, id(1), 1, { name: "a", hostName: "a", icon: "laptop", detectedIcon: "server" });
+    expect(icons()).toEqual(["desktop", "laptop", "cloud"]);
+    await connected(t, id(2));
+    reports(t, id(2), 1, { name: "Machine 2" });
+    expect(icons()[2]).toBe("cloud");
+    t.machines.disconnect(id(1));
+    expect(t.machines.save({ ...machine(1), host: "moved.test" }).ok).toBe(true);
+    expect(icons()[1]).toBe("laptop");
+    t.registry.close();
+    const next = setup();
+    expect(next.machines.list().map((item) => item.icon)).toEqual([undefined, "laptop", "cloud"]);
+    next.registry.close();
+  });
+
+  test("loses its icon when the server gives one this app does not know, and no other", async () => {
+    const t = setup({ entries: [machine(1, { icon: "cloud" })] });
+    await connected(t, id(1));
+    reports(t, id(1), 1, { name: "a", hostName: "a", icon: "toaster" });
+    expect(t.machines.list()[1]).not.toHaveProperty("icon");
+  });
+
   test("may equal another's", async () => {
     const t = setup({ entries: [machine(1), machine(2)] });
     for (const index of [1, 2]) {

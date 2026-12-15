@@ -2,7 +2,9 @@ import { z } from "zod";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  machineIcons,
   maxDisplayNameLength,
+  type MachineIcon,
   subagentSettings,
   priceOverridesSchema,
   type PriceRow,
@@ -16,6 +18,9 @@ export const displayNameSchema = codePointsUpTo(maxDisplayNameLength)
   .refine((name) => !controlCharacter.test(name), "expected no control character")
   .refine((name) => name === name.trim(), "expected no white space at either end");
 
+/** Empty is no choice. */
+export const displayIconSchema = z.enum(["", ...machineIcons]);
+
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
   defaultProjectTrust: ProjectTrust;
@@ -24,6 +29,8 @@ export type SettingsValues = {
   branchPrefix: string;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
+  /** Absent or empty while the machine has its detected icon. */
+  displayIcon?: MachineIcon | "";
   subagentDepth?: number;
   subagentsRunning?: number;
   subagentFailures?: number;
@@ -47,6 +54,8 @@ export const settingsUpdateParamsSchema = z
     branchPrefix: branchPrefixSchema.optional(),
     /** Empty restores the host name. */
     displayName: displayNameSchema.optional(),
+    /** Empty restores the detected icon. */
+    displayIcon: displayIconSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
     subagentDepth: subagentSettings.subagentDepth.optional(),
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
@@ -74,6 +83,7 @@ export const settingsUpdateParamsSchema = z
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined ||
       params.displayName !== undefined ||
+      params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined,

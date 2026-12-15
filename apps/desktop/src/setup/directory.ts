@@ -1,5 +1,10 @@
-import { settingsEntityId } from "@whaleshark/protocol";
-import type { DirectoryChanged, DirectorySubscribeResult, Entity } from "@whaleshark/protocol";
+import { machineIconOf, settingsEntityId } from "@whaleshark/protocol";
+import type {
+  DirectoryChanged,
+  DirectorySubscribeResult,
+  Entity,
+  MachineIcon,
+} from "@whaleshark/protocol";
 import type { RequestOutcome } from "../server-connection";
 
 export type Activity = "idle" | "busy" | "unknown";
@@ -85,6 +90,8 @@ export class Directory {
   #revision = 0;
   #machineName?: string;
   #renamable = false;
+  #machineIcon?: MachineIcon;
+  #hasIcon = false;
 
   constructor(request: () => Promise<RequestOutcome>, limits: { events: number; bytes: number }) {
     this.#request = request;
@@ -116,13 +123,22 @@ export class Directory {
   get renamable() {
     return this.#renamable;
   }
-  #readName(entities: Entity[]) {
+  /** The last icon the server gave its machine, kept while it is not connected. */
+  get machineIcon() {
+    return this.#machineIcon;
+  }
+  /** Whether the server gives an icon at all, which older servers do not. */
+  get hasIcon() {
+    return this.#hasIcon;
+  }
+  #readMachine(entities: Entity[]) {
     for (const entity of entities) {
       if (entity.kind !== "machine") continue;
       this.#renamable = entity.data.hostName !== undefined;
+      this.#hasIcon = entity.data.icon !== undefined;
+      this.#machineIcon = machineIconOf(entity.data);
       const name = entity.data.name.replace(/\p{Cc}/gu, " ").trim();
-      if (!name || name === unknownName) continue;
-      this.#machineName = name;
+      if (name && name !== unknownName) this.#machineName = name;
       for (const listener of this.#listeners) listener();
     }
   }
@@ -213,7 +229,7 @@ export class Directory {
       this.#pending = undefined;
       if (reply.outcome === "result" && reply.connection === this.#connection && !this.#overflow) {
         const { epoch, seq, reset, entities } = reply.result as DirectorySubscribeResult;
-        this.#readName(entities);
+        this.#readMachine(entities);
         if (reset) {
           const previous = this.#view;
           if (previous && previous.epoch === epoch) {
@@ -297,7 +313,7 @@ export class Directory {
     return true;
   }
   change(change: DirectoryChanged) {
-    this.#readName(change.entities);
+    this.#readMachine(change.entities);
     if (!this.#known || (this.#known.epoch === change.epoch && this.#known.seq < change.seq))
       this.#known = { epoch: change.epoch, seq: change.seq };
     if (this.#pending) {

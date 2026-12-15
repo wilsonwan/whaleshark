@@ -1,3 +1,4 @@
+import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
@@ -11,6 +12,8 @@ export interface MachineEntry {
   port?: number;
   identityFile?: string;
   connectAtStart: boolean;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
 }
 
 export const maxEntries = 32;
@@ -77,7 +80,7 @@ export function checkEntry(
   const given = input as Record<string, unknown>;
   if (otherEntries.length >= maxEntries) return { ok: false, message: messages.tooMany };
 
-  const { name, host, user, port, identityFile, connectAtStart, id } = given;
+  const { name, host, user, port, identityFile, connectAtStart, id, icon } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
   }
@@ -138,6 +141,7 @@ export function checkEntry(
   if (!unset(user)) entry.user = user as string;
   if (port !== undefined) entry.port = port as number;
   if (!unset(identityFile)) entry.identityFile = identityFile as string;
+  if (isMachineIcon(icon)) entry.icon = icon;
   return { ok: true, entry };
 }
 

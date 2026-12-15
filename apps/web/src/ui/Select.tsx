@@ -1,13 +1,14 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
-import { cx, disabledLook } from "./classes";
+import { cx, disabledLook, inlineIcon } from "./classes";
 import { Revealed } from "./Revealed";
 
 export interface SelectItem<Value extends string> {
   value: Value;
   label: string;
   group?: string;
+  icon?: ReactNode;
   accessibleName?: string;
   disabled?: boolean;
   /** Muted text after the label, in the list and in the closed control. */
@@ -129,7 +130,7 @@ export function Select<Value extends string>({
         )}
       >
         {icon ? (
-          <span className="flex shrink-0 text-muted @max-[6rem]:hidden [&_svg]:size-3.5">
+          <span className={cx("flex shrink-0 text-muted @max-[6rem]:hidden", inlineIcon)}>
             {icon}
           </span>
         ) : null}

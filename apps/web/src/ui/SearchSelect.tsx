@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, Search } from "lucide-react";
-import { cx, disabledLook } from "./classes";
+import { cx, disabledLook, inlineIcon } from "./classes";
 import { Revealed } from "./Revealed";
 import type { SelectProps } from "./Select";
 export type { SelectItem } from "./Select";
+
+function LeadIcon({ icon }: { icon: ReactNode }) {
+  return icon ? <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{icon}</span> : null;
+}
 
 export function Select<Value extends string>({
   items,
@@ -47,13 +51,13 @@ export function Select<Value extends string>({
           className,
         )}
       >
-        {icon}
+        <LeadIcon icon={icon} />
         <span className="min-w-0 flex-1 truncate">
           <Combobox.Value placeholder={placeholder}>
             {(key: Value | null) => (key === null ? placeholder : <Revealed text={label(key)} />)}
           </Combobox.Value>
         </span>
-        <ChevronDown className="size-3.5 shrink-0 text-muted" />
+        <ChevronDown className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner align="start" sideOffset={4} className="z-50">
@@ -91,6 +95,7 @@ export function Select<Value extends string>({
                       disabledLook,
                     )}
                   >
+                    <LeadIcon icon={item?.icon} />
                     <span className="min-w-0 flex-1 truncate">
                       <Revealed text={label(key)} />
                     </span>

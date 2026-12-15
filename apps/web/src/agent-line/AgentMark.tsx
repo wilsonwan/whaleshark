@@ -11,9 +11,9 @@ const marks = new Map(
   Object.entries({ antigravity, claudecode, codex, copilot, grok, opencode, pi }),
 );
 
-export function AgentMark({ agent }: { agent: string }) {
+export function AgentMark({ agent, size = "size-4" }: { agent: string; size?: string }) {
   const src = marks.get(agent);
-  const className = "size-4 shrink-0";
+  const className = cx(size, "shrink-0");
   if (!src) return <Bot aria-hidden className={className} />;
   if (src === pi) return <img alt="" className={cx(className, "scale-[1.7]")} src={src} />;
   if (src === antigravity || src === claudecode)

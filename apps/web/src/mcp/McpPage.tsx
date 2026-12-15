@@ -1,3 +1,4 @@
+import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
@@ -45,7 +46,11 @@ export function McpPage() {
         Connection{" "}
         <Select
           aria-label="MCP connection"
-          items={machines.map((row) => ({ value: row.id, label: row.name }))}
+          items={machines.map((row) => ({
+            value: row.id,
+            label: row.name,
+            icon: <ConnectionIcon machine={row.id} />,
+          }))}
           value={machine?.id ?? null}
           onValueChange={choose}
         />

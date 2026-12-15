@@ -1,4 +1,4 @@
-import { Cloud, Fish, Folder, Mic } from "lucide-react";
+import { Fish, Folder, Mic } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
@@ -334,7 +334,7 @@ export function NewSessionView() {
             <p className="px-3 text-small text-muted">{unavailable}</p>
           ) : null}
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
-            <MachineChoice compact icon={<Cloud aria-hidden />} onChoose={chooseTarget} />
+            <MachineChoice compact onChoose={chooseTarget} />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
             ) : !live ? null : projects.length === 0 ? (

@@ -225,6 +225,13 @@ describe("the settings update", () => {
     },
   );
 
+  test("takes a known display icon or none, and refuses any other", () => {
+    for (const displayIcon of ["", "mini-pc", "board"])
+      expect(settingsUpdateParamsSchema.safeParse({ displayIcon }).success).toBe(true);
+    for (const displayIcon of ["toaster", "Server", null, 3])
+      expect(settingsUpdateParamsSchema.safeParse({ displayIcon }).success).toBe(false);
+  });
+
   test.each(["x".repeat(65), "a\u0007b", "a\nb", " a", "a ", "  ", null, 3])(
     "refuses the display name %j",
     (displayName) => {

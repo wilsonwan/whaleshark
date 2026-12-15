@@ -137,6 +137,7 @@ async function start(
   const machine = new Machine({
     directory,
     readHostName: () => hostName.read(realDataDir),
+    detectIcon: () => hostName.detectIcon?.(realDataDir),
     log,
   });
   const stopWork: (() => Promise<void>)[] = [];

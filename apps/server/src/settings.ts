@@ -8,6 +8,7 @@ import {
   type Approval,
   subagentSettings,
   branchPrefixSchema,
+  displayIconSchema,
   displayNameSchema,
   defaultBranchPrefix,
   maxSettingsBytes,
@@ -55,6 +56,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   displayName: displayNameSchema,
+  displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
@@ -70,6 +72,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
   "displayName",
+  "displayIcon",
   "priceOverrides",
 ]);
 
@@ -86,6 +89,7 @@ type Rule =
 const settingAccess: Record<Name, Rule> = {
   branchPrefix: { access: "agent", confirm: false },
   displayName: { access: "agent", confirm: true },
+  displayIcon: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
@@ -227,7 +231,7 @@ export class Settings {
 
   #value(name: Name) {
     if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
-    if (name === "displayName") return this.#values.displayName ?? "";
+    if (name === "displayName" || name === "displayIcon") return this.#values[name] ?? "";
     return this.#values[name];
   }
 

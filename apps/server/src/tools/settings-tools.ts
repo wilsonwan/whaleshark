@@ -1,7 +1,9 @@
 import {
   branchPrefixSchema,
+  displayIconSchema,
   displayNameSchema,
   maxDisplayNameLength,
+  maxMachineIconLength,
   errorCode,
   maxBranchPrefixBytes,
   maxModeIdLength,
@@ -74,6 +76,7 @@ const values = z
     defaultProjectTrust: projectTrustSchema.meta({ maxLength: 9 }).optional(),
     branchPrefix: branchPrefixSchema.meta({ maxLength: maxBranchPrefixBytes }).optional(),
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
+    displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
     worktreeFolder: worktreeFolderSchema.meta({ maxLength: maxPathLength }).nullable().optional(),
     priceOverrides: z
       .array(

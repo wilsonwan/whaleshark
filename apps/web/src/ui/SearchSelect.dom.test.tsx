@@ -26,3 +26,14 @@ test("search uses display names and returns the id, keeping unavailable options 
   await user.click(screen.getByRole("option", { name: "Provider 11" }));
   expect(choose).toHaveBeenCalledWith("id-11");
 });
+
+test("any icon gets the standard size, in the closed control and in the list", async () => {
+  const user = userEvent.setup();
+  const icon = <svg data-testid="icon" width={24} height={24} />;
+  render(<Select aria-label="Place" icon={icon} items={[{ label: "One", value: "1", icon }]} />);
+  await user.click(screen.getByRole("combobox", { name: "Place" }));
+  await screen.findByRole("option", { name: "One" });
+  const icons = screen.getAllByTestId("icon");
+  expect(icons).toHaveLength(2);
+  for (const each of icons) expect(each.parentElement!.className).toContain("[&_svg]:size-3.5");
+});
