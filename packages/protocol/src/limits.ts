@@ -58,7 +58,10 @@ export const agentLimitsSchema = z.object({
 });
 export type AgentLimits = z.output<typeof agentLimitsSchema>;
 
-export const usageLimitsParamsSchema = z.object({ refresh: z.boolean().optional() });
+export const usageLimitsParamsSchema = z.object({
+  refresh: z.boolean().optional(),
+  includeScopedCredits: z.boolean().optional(),
+});
 export const usageLimitsResultSchema = z.object({
   agents: z.array(agentLimitsSchema).max(maxAgents),
 });

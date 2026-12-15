@@ -25,3 +25,17 @@ export function withRecordedResets(entry: AgentLimits, dataDir: string, now: num
     return entry;
   }
 }
+
+export function planForClient(
+  entry: AgentLimits,
+  dataDir: string,
+  now: number,
+  includeScopedCredits = false,
+): AgentLimits {
+  if (includeScopedCredits) return withRecordedResets(entry, dataDir, now);
+  if (!entry.limits?.credits?.some((c) => c.kind === "fable")) return entry;
+  const limits = { ...entry.limits };
+  delete limits.credits;
+  delete limits.creditsRecordedAt;
+  return { ...entry, limits };
+}

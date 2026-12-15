@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { withRecordedResets } from "./reset-record.ts";
+import { withRecordedResets, planForClient } from "./reset-record.ts";
 test("dated Claude reset records are account specific, expire individually and yield to live balances", () => {
   const dir = mkdtempSync(join(tmpdir(), "reset-record-"));
   try {
@@ -24,7 +24,21 @@ test("dated Claude reset records are account specific, expire individually and y
       readAt: 20,
       message: null,
     };
-    expect(withRecordedResets(entry, dir, 20).limits).toMatchObject({
+    expect(planForClient(entry, dir, 20)).toBe(entry);
+    const live = {
+      ...entry,
+      limits: {
+        ...limits,
+        banked: 3,
+        credits: [
+          { kind: "weekly" as const, count: 1, expiresAt: 30 },
+          { kind: "fable" as const, count: 2, expiresAt: 50 },
+        ],
+      },
+    };
+    expect(planForClient(live, dir, 20).limits).toEqual({ ...limits, banked: 3 });
+    expect(planForClient(live, dir, 20, true).limits?.credits).toEqual(credits);
+    expect(planForClient(entry, dir, 20, true).limits).toMatchObject({
       credits,
       creditsRecordedAt: 10,
       banked: null,

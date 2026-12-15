@@ -83,14 +83,16 @@ function useDashboard(
       }
       for (const { source, name, id } of machines) {
         if (limits) {
-          void source.usageLimits(force ? { refresh: true } : {}).then((result) => {
-            if (!live) return;
-            if (result.ok)
-              for (const entry of result.value.agents)
-                next.readings.push({ entry, name, machine: id });
-            else next.errors.push(name + " · " + result.failure.message);
-            finish();
-          });
+          void source
+            .usageLimits({ includeScopedCredits: true, ...(force && { refresh: true }) })
+            .then((result) => {
+              if (!live) return;
+              if (result.ok)
+                for (const entry of result.value.agents)
+                  next.readings.push({ entry, name, machine: id });
+              else next.errors.push(name + " · " + result.failure.message);
+              finish();
+            });
         } else {
           function load(page: Page, params: Query) {
             cancels.push(

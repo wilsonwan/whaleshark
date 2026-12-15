@@ -180,6 +180,7 @@ test("Claude shows only unexpired credits and cancels a reset on Escape", async 
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
   expect(await screen.findAllByText("2 weekly resets")).toHaveLength(2);
+  expect(mock).toHaveBeenCalledWith({ includeScopedCredits: true });
   expect(screen.queryByText(/Fable reset/)).toBeNull();
   expect(screen.getByText(/Expires in/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Reset" }));
