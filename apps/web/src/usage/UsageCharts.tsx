@@ -1,25 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Select } from "../ui/SearchSelect";
-import { agentName, trends } from "./dashboard";
+import { agentColor, agentShares, agentName, trends } from "./dashboard";
 import { combine, counts, dollars, tokens, type Query, type Report, type Figures } from "./report";
 
 type Line = [string, number[]];
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
-const palette = [
-  "--ultracode-4",
-  "--ultracode-6",
-  "--ultracode-5",
-  "--ultracode-3",
-  "--ultracode-1",
-  "--ultracode-2",
-  "--text-muted",
-];
-function color(i: number) {
-  return "var(" + palette[i % palette.length] + ")";
-}
-function dot(i: number) {
-  return <span className="inline-block size-2 rounded-full" style={{ background: color(i) }} />;
+function dot(background: string) {
+  return <span className="inline-block size-2 rounded-full" style={{ background }} />;
 }
 function value(f: Figures, showTokens: boolean) {
   return showTokens
@@ -98,9 +86,9 @@ function Graph({
   return (
     <>
       <div className="usage-legend mt-2 flex flex-wrap gap-x-5 gap-y-1 text-small">
-        {lines.map(([id, row], i) => (
+        {lines.map(([id, row]) => (
           <span className="flex items-center gap-2" key={id}>
-            {dot(i)} <span>{agentName(id)}</span>
+            {dot(agentColor(id))} <span>{agentName(id)}</span>
             <small>
               {axis(
                 row.reduce((a, b) => a + b, 0),
@@ -137,12 +125,12 @@ function Graph({
           role="img"
           aria-label={showTokens ? "Tokens by agent" : "Cost by agent"}
         >
-          {lines.map(([id], i) => (
+          {lines.map(([id]) => (
             <g key={id}>
-              <path fill={color(i)} opacity=".055" />
+              <path fill={agentColor(id)} opacity=".055" />
               <path
                 fill="none"
-                stroke={color(i)}
+                stroke={agentColor(id)}
                 strokeWidth="1.8"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -159,9 +147,9 @@ function Graph({
           <div className="usage-cursor" style={{ left: (cursor / last) * 100 + "%" }}>
             <div style={cursor > last / 2 ? { right: 6 } : { left: 6 }}>
               {label(cursor)}
-              {lines.map(([id, v], i) => (
+              {lines.map(([id, v]) => (
                 <div key={id}>
-                  {dot(i)} {agentName(id)} · {axis(v[cursor]!, showTokens)}
+                  {dot(agentColor(id))} {agentName(id)} · {axis(v[cursor]!, showTokens)}
                 </div>
               ))}
             </div>
@@ -171,7 +159,15 @@ function Graph({
     </>
   );
 }
-function TokenMix({ total }: { total: Figures }) {
+function TokenMix({ total, shares }: { total: Figures; shares: ReturnType<typeof agentShares> }) {
+  const base = shares.length === 1 ? agentColor(shares[0]!.id) : "var(--text-primary)";
+  const shades = [68, 43, 85, 100].map(
+    (amount) => "color-mix(in srgb," + base + " " + amount + "%,var(--bg-surface))",
+  );
+  if (shares.length === 1) shades[2] = "color-mix(in srgb," + base + " 52%,var(--text-primary))";
+  const outer = useRef<HTMLDivElement>(null);
+  const lastShares = useRef(new Map<string, number>());
+
   const size = tokens(total);
   const ring = useRef<HTMLDivElement>(null);
   const previous = useRef<number[]>([]);
@@ -182,6 +178,7 @@ function TokenMix({ total }: { total: Figures }) {
     const node = ring.current;
     if (!node) return;
     const from = previous.current;
+    const initial = lastShares.current;
     let id = 0;
     const start = performance.now();
     function paint(time: number) {
@@ -190,20 +187,43 @@ function TokenMix({ total }: { total: Figures }) {
       let angle = 0;
       previous.current = parts.map((p, i) => u * p + (1 - u) * (from[i] ?? 0));
       const stops = previous.current.map(
-        (p, i) => color(i) + " " + angle + "% " + (angle += p) + "%",
+        (p, i) => shades[i] + " " + angle + "% " + (angle += p) + "%",
       );
       node!.style.background =
         "conic-gradient(" + stops.join(",") + ",var(--bg-hover) " + angle + "% 100%)";
+      if (outer.current) {
+        let offset = 0;
+        const next = new Map<string, number>();
+        const segments = shares.map(({ id, percent }) => {
+          const width = percent * u + (initial.get(id) ?? 0) * (1 - u);
+          next.set(id, width);
+          return agentColor(id) + " " + offset + "% " + (offset += width) + "%";
+        });
+        lastShares.current = next;
+        outer.current.style.background =
+          "conic-gradient(" + segments.join(",") + ",transparent " + offset + "% 100%)";
+      } else lastShares.current = new Map();
       if (t < 1) id = requestAnimationFrame(paint);
     }
     paint(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? start + 500 : start);
     return () => cancelAnimationFrame(id);
-  }, [parts]);
+  }, [parts, shares, shades]);
   return (
     <article>
       <h3>Token mix</h3>
       <div className="usage-mix">
-        <div ref={ring} className="usage-ring">
+        <div ref={ring} className="usage-ring" data-multiple={shares.length > 1 ? true : undefined}>
+          {shares.length > 1 && (
+            <div
+              className="usage-outer"
+              ref={outer}
+              role="img"
+              aria-label="Token share by agent"
+              title={shares
+                .map(({ id, percent }) => agentName(id) + " · " + percent.toFixed(1) + "%")
+                .join("\n")}
+            />
+          )}
           <span>{compact.format(size)}</span>
         </div>
         <div className="grow">
@@ -214,7 +234,7 @@ function TokenMix({ total }: { total: Figures }) {
               title={BigInt(total[counts[i]!]).toLocaleString()}
             >
               <span>
-                {dot(i)} {label}
+                {dot(shades[i]!)} {label}
               </span>
               {parts[i]!.toFixed(1)}%
             </div>
@@ -237,6 +257,7 @@ export function UsageCharts({
   by: Query["by"];
   group: (by: Query["by"]) => void;
 }) {
+  const shares = agentShares(reports);
   const total = combine(reports.map((r) => r.totals));
   const lines = trends(reports, dates.length, showTokens).filter(
     ([, v]) => showTokens || v.some((n) => n > 0) || total.priced === "reported",
@@ -267,7 +288,7 @@ export function UsageCharts({
         )}
       </article>
       <div className="usage-lower">
-        <TokenMix total={total} />
+        <TokenMix total={total} shares={shares} />
         <article>
           <div className="flex items-center justify-between">
             <h3>Breakdown</h3>
@@ -303,7 +324,17 @@ export function UsageCharts({
                     {value(row, showTokens)}
                   </div>
                   <div className="usage-track">
-                    <span style={{ width: (amount(row) / max) * 100 + "%" }} />
+                    <span
+                      style={{
+                        width: (amount(row) / max) * 100 + "%",
+                        background:
+                          "agent" in row
+                            ? agentColor(row.agent)
+                            : shares.length === 1
+                              ? agentColor(shares[0]!.id)
+                              : undefined,
+                      }}
+                    />
                   </div>
                 </div>
               );

@@ -1,5 +1,14 @@
+import type { Report } from "./report";
 import { expect, test } from "vite-plus/test";
-import { accounts, range, windowName, type Reading } from "./dashboard";
+import {
+  agentColor,
+  agentShares,
+  providers,
+  accounts,
+  range,
+  windowName,
+  type Reading,
+} from "./dashboard";
 function read(machine: string, key?: string, at = 5, agent = "codex"): Reading {
   return {
     machine,
@@ -54,4 +63,46 @@ test("weekly scopes are distinct", () => {
   };
   expect(windowName("claudecode", row)).toBe("Weekly · All models");
   expect(windowName("claudecode", { ...row, scope: "Fable" })).toBe("Weekly · Fable");
+});
+
+test("agent colors stay distinct and token shares combine machines regardless of ordering", () => {
+  expect(new Set([...providers.keys()].map(agentColor)).size).toBe(providers.size);
+  expect(agentColor("claudecode")).toBe("var(--usage-claudecode)");
+  expect(agentColor("custom")).toBe("var(--text-muted)");
+  const a = {
+    trend: [
+      {
+        agent: "codex",
+        values: [
+          [10, 99],
+          [5, 0],
+        ],
+      },
+      {
+        agent: "claudecode",
+        values: [
+          [5, 0],
+          [0, 0],
+        ],
+      },
+    ],
+  } satisfies Pick<Report, "trend">;
+  const b = {
+    trend: [
+      {
+        agent: "claudecode",
+        values: [
+          [10, 5],
+          [0, 0],
+        ],
+      },
+    ],
+  } satisfies Pick<Report, "trend">;
+  expect(agentShares([a, b])).toEqual([
+    { id: "claudecode", percent: 50 },
+    { id: "codex", percent: 50 },
+  ]);
+  expect(agentShares([a, b])).toEqual(agentShares([b, a]));
+  expect(agentShares([b])).toEqual([{ id: "claudecode", percent: 100 }]);
+  expect(agentShares([a, {}])).toEqual([]);
 });

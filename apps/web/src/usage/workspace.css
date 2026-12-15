@@ -1,4 +1,11 @@
 .usage-workspace {
+  --usage-claudecode: light-dark(#b84d23, #ef895d);
+  --usage-codex: light-dark(#60646c, #b7bdc6);
+  --usage-antigravity: light-dark(#2165bc, #67aaff);
+  --usage-grok: light-dark(#08796d, #47cbbb);
+  --usage-copilot: light-dark(#7947bb, #b797fa);
+  --usage-opencode: light-dark(#986300, #e8b74b);
+  --usage-pi: light-dark(#ad3965, #ea84ac);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -83,7 +90,9 @@
   border-radius: 6px;
   transform-origin: left;
   animation: usage-fill 0.43s ease-out;
-  transition: width 0.44s ease;
+  transition:
+    width 0.44s ease,
+    background-color 0.3s ease;
 }
 @keyframes usage-fill {
   from {
@@ -232,5 +241,27 @@
 @media (prefers-reduced-motion: reduce) {
   .usage-body .usage-detail {
     animation: none;
+  }
+}
+
+.usage-ring[data-multiple] {
+  outline: 2px solid var(--bg-surface);
+  outline-offset: -2px;
+  border: 0;
+  position: relative;
+}
+.usage-ring .usage-outer {
+  position: absolute;
+  inset: -9%;
+  border-radius: 50%;
+  mask: radial-gradient(closest-side, transparent 86%, black 87%);
+}
+.usage-mix:has(.usage-outer) {
+  gap: 32px;
+  padding: 10px 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-track > span {
+    transition: none;
   }
 }

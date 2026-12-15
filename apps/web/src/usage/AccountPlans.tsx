@@ -2,7 +2,7 @@ import { Eye, EyeOff, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { duration, usable } from "./LimitStop";
-import { agentName, windowName, type Plan } from "./dashboard";
+import { agentColor, agentName, windowName, type Plan } from "./dashboard";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
@@ -155,14 +155,20 @@ export function AccountPlans({ plans, now }: { plans: Plan[]; now: number }) {
                           ? "↻ " + duration(w.resetsAt - now)
                           : null}
                       </small>
-                      {left !== null && <span>{left}% left</span>}
+                      {left !== null && (
+                        <span
+                          style={{ color: left < 15 ? "var(--status-appr-badge-fg)" : undefined }}
+                        >
+                          {left}% left
+                        </span>
+                      )}
                     </span>
                     {left !== null && (
                       <span className="usage-track">
                         <span
                           style={{
                             width: left + "%",
-                            background: left < 15 ? "var(--status-appr-badge-fg)" : undefined,
+                            background: agentColor(agent),
                           }}
                         />
                       </span>

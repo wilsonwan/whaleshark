@@ -79,3 +79,22 @@ export function trends(reports: Report[], size: number, tokens: boolean) {
     }
   return [...values].sort(([a], [b]) => a.localeCompare(b));
 }
+
+export function agentColor(id: string) {
+  return providers.has(id) ? "var(--usage-" + id + ")" : "var(--text-muted)";
+}
+
+export function agentShares(reports: Pick<Report, "trend">[]) {
+  const totals = new Map<string, number>();
+  for (const report of reports) {
+    if (!report.trend) return [];
+    for (const { agent, values } of report.trend) {
+      const count = values.reduce((sum, [n]) => sum + Number(n), 0);
+      if (count > 0) totals.set(agent, (totals.get(agent) ?? 0) + count);
+    }
+  }
+  const size = [...totals.values()].reduce((sum, n) => sum + n, 0);
+  return [...totals]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, n]) => ({ id, percent: (100 * n) / size }));
+}
