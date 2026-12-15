@@ -12,6 +12,7 @@ data class AgentModel(
     val default: Boolean,
     val thinkingLevels: List<ThinkingLevel>,
     val defaultThinkingLevel: String?,
+    val provider: String? = null,
 )
 
 private fun printable(id: String, max: Int) =
@@ -59,6 +60,9 @@ internal fun readModels(result: Fields): List<AgentModel> {
                 model.boolean("default"),
                 levels,
                 level,
+                model.optional("provider") { v, path ->
+                    readText(v, path, Limits.MAX_MODEL_NAME_LENGTH)
+                },
             )
         }
     if (models.distinctBy { it.id }.size != models.size)

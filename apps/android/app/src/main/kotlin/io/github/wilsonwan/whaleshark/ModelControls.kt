@@ -10,8 +10,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
-private const val AGENT_DEFAULT = "Agent's default"
-private const val DEFAULT_MARK = "Default"
+internal const val AGENT_DEFAULT = "Agent's default"
+internal const val DEFAULT_MARK = "Default"
 private const val UNSET_LEVEL = "Not set"
 
 @Composable
@@ -33,27 +33,16 @@ internal fun ModelControls(
     val value = if (levels.isEmpty() && choice.level != null) "$name · ${choice.level}" else name
     val enabled = !busy && result is SessionResult.Success
     key(connection, agent.id, choice, result) {
-        Choice("Model", "model", value, enabled, busy || result == null) { close ->
-            if (models.none { it.default })
-                item {
-                    Option(AGENT_DEFAULT, "model-default", selected = choice.model == null) {
-                        close()
-                        choose(ModelChoice())
+        ChoiceSheet("Model", "model", value, enabled, busy || result == null) { close ->
+            ModelOptions(models, choice) {
+                close()
+                choose(
+                    when {
+                        it == null -> ModelChoice()
+                        starting -> ModelChoice(it.id)
+                        else -> choice.switchTo(it)
                     }
-                }
-            if (choice.model != null && model == null)
-                item { Option(choice.model, "model-gone", selected = true, enabled = false) }
-            items(models, key = { it.id }) { item ->
-                Option(
-                    item.name.oneLine(),
-                    "model-id-${item.id}",
-                    selected = item.id == model?.id,
-                    mark = DEFAULT_MARK.takeIf { item.default },
-                    detail = item.description?.oneLine(),
-                ) {
-                    close()
-                    choose(if (starting) ModelChoice(item.id) else choice.switchTo(item))
-                }
+                )
             }
         }
         if (model != null && levels.isNotEmpty()) {

@@ -87,7 +87,7 @@ class ModelRulesTest {
 
     @Test
     fun modelsAndLevelsAreUniqueWithConsistentDefaults() {
-        for (key in model.keys) broken { read(JsonObject(model - key)) }
+        for (key in model.keys - "provider") broken { read(JsonObject(model - key)) }
         for (key in level.keys) broken { read(levels(JsonObject(level - key))) }
         broken { read(model.with("default", "true")) }
         broken { read(model.with("defaultThinkingLevel", "other")) }
@@ -96,6 +96,8 @@ class ModelRulesTest {
         broken { read(model, model.with("id", "another")) }
         assertEquals("medium", read(model.with("later", "unknown")).single().defaultThinkingLevel)
         assertNull(read(levels()).single().defaultThinkingLevel)
+        assertEquals("Moon", read(model.with("provider", "Moon")).single().provider)
+        assertNull(read(JsonObject(model - "provider")).single().provider)
     }
 
     @Test
@@ -105,6 +107,7 @@ class ModelRulesTest {
             for (n in listOf(0, max + 1)) broken { read(field("🐋".repeat(n))) }
         }
         bound(200) { model.with("name", it) }
+        bound(200) { model.with("provider", it) }
         bound(1000) { model.with("description", it) }
         bound(100) { levels(level.with("name", it)) }
     }

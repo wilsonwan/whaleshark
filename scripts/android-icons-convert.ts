@@ -15,6 +15,8 @@ export const lucideIcons = {
   circuitBoard: "circuit-board",
   container: "container",
   check: "check",
+  chevronRight: "chevron-right",
+  search: "search",
 };
 
 /** The icons `ConnectionIcon.tsx` in the web app draws itself, as Lucide has none like them. */

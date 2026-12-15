@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -24,13 +25,13 @@ private const val DISABLED_ALPHA = 0.5f
 
 /** A button that shows the chosen value and opens the options in a sheet. */
 @Composable
-internal fun Choice(
+internal fun ChoiceSheet(
     label: String,
     tag: String,
     value: String?,
     enabled: Boolean,
     busy: Boolean = false,
-    options: LazyListScope.(() -> Unit) -> Unit,
+    options: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     var open by rememberSaveable(enabled) { mutableStateOf(false) }
     TextButton(
@@ -53,13 +54,25 @@ internal fun Choice(
     }
     if (open) {
         val close = { open = false }
-        Sheet(label, close) {
-            LazyColumn(
-                Modifier.weight(1f, fill = false).selectableGroup().testTag("$tag-options"),
-                contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                options(close)
-            }
+        Sheet(label, close) { options(close) }
+    }
+}
+
+@Composable
+internal fun Choice(
+    label: String,
+    tag: String,
+    value: String?,
+    enabled: Boolean,
+    busy: Boolean = false,
+    options: LazyListScope.(close: () -> Unit) -> Unit,
+) {
+    ChoiceSheet(label, tag, value, enabled, busy) { close ->
+        LazyColumn(
+            Modifier.weight(1f, fill = false).selectableGroup().testTag("$tag-options"),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            options(close)
         }
     }
 }
@@ -73,6 +86,7 @@ internal fun Option(
     enabled: Boolean = true,
     mark: String? = null,
     detail: String? = null,
+    inset: Dp = 0.dp,
     choose: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -84,7 +98,7 @@ internal fun Option(
     ) {
         Row(
             Modifier.heightIn(min = 56.dp)
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(start = 24.dp + inset, top = 8.dp, end = 24.dp, bottom = 8.dp)
                 .alpha(if (enabled) 1f else DISABLED_ALPHA),
             Arrangement.spacedBy(16.dp),
             Alignment.CenterVertically,

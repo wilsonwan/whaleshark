@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -435,5 +436,57 @@ class ModelControlsTest : ConversationFixture() {
         }
         tag("model").assert(state("Name a"))
         tag("thinking").assert(state("Think low"))
+    }
+
+    private fun provided(id: String, provider: String, default: Boolean = false) =
+        model(id, default = default).changed { put("provider", provider) }
+
+    private suspend fun TestScope.openProviders(vararg models: JsonObject) {
+        val fake = openNewSession()
+        fake.drop()
+        fake.models["fake"] = listing(*models)
+        fake.connect()
+        settle()
+        tap("model")
+    }
+
+    @Test
+    fun aFewModelsShowEverySectionOpenWithoutASearch() = runTest {
+        openProviders(provided("a", "Alpha", default = true), provided("b", "Beta"))
+        tag("model-search").assertDoesNotExist()
+        tag("provider-Alpha").assertContentDescriptionEquals("Alpha, 1 model")
+        tag("model-id-a").assertTextEquals("Name a", "Default").assertIsSelected()
+        tag("model-id-b").assertTextEquals("Name b")
+        tap("provider-Beta")
+        tag("model-id-b").assertDoesNotExist()
+    }
+
+    @Test
+    fun manyModelsOpenTheSectionOfTheSelectedOneAndSearchNamesTheProvider() = runTest {
+        openProviders(
+            *Array(5) { provided("a$it", "Alpha") },
+            *Array(5) { provided("b$it", "Beta", default = it == 1) },
+        )
+        tag("provider-Alpha")
+            .assertContentDescriptionEquals("Alpha, 5 models")
+            .assert(state("Closed"))
+        tag("provider-Beta").assert(state("Open")).assertHeightIsAtLeast(48.dp)
+        tag("model-id-a0").assertDoesNotExist()
+        tag("model-id-b1").assertTextEquals("Name b1", "Default").assertIsSelected()
+        tap("provider-Alpha")
+        tag("model-id-a0").assertExists()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("provider-Alpha"))
+        tag("provider-Alpha").assert(state("Open"))
+        tag("model-search").performTextInput("a3 alpha")
+        tag("model-id-a3").assertTextEquals("Name a3", "Alpha")
+        tag("model-id-b1").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("model-id-a3"))
+        tag("model-search").performTextReplacement("nothing")
+        text("No matching models").assertExists()
+        tag("model-search").performTextReplacement("a3")
+        tap("model-id-a3")
+        tag("model").assert(state("Name a3"))
     }
 }
