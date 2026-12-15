@@ -214,7 +214,7 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   "word-list": "vocabulary terms",
   projects: "trust default project trust new projects folders",
   worktrees:
-    "worktree fetch folder branch prefix branch name cleanup clean up remove merged unused",
+    "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
   connections:
     "machines computers rename name local remote ssh access port forwarding windows android pair",
   agents: "install sign in",

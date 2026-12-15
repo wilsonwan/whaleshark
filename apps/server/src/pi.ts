@@ -1,5 +1,5 @@
 import { piProviders } from "./agent-setup/pi-providers.ts";
-import { piTitle } from "./pi-title.ts";
+import { piBranchName, piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
@@ -52,6 +52,11 @@ export function piAdapter(
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piTitle(checked.program, options, clock);
+    },
+    async branchName(options) {
+      const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
+      if (checked.state !== "ready") throw new Error(checked.message);
+      return piBranchName(checked.program, options, clock);
     },
     async listModels(options) {
       const program = locate(options.env);

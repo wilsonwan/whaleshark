@@ -1,10 +1,13 @@
 import {
+  branchInstructionsSchema,
+  branchNamingSchema,
   branchPrefixSchema,
   displayIconSchema,
   displayNameSchema,
   maxDisplayNameLength,
   maxMachineIconLength,
   errorCode,
+  maxBranchInstructionsBytes,
   maxBranchPrefixBytes,
   maxModeIdLength,
   maxModelIdLength,
@@ -78,6 +81,10 @@ const values = z
     defaultPermissionMode: permissionModeSchema.meta({ maxLength: maxModeIdLength }).optional(),
     defaultProjectTrust: projectTrustSchema.meta({ maxLength: 9 }).optional(),
     branchPrefix: branchPrefixSchema.meta({ maxLength: maxBranchPrefixBytes }).optional(),
+    branchNaming: branchNamingSchema.meta({ maxLength: 8 }).optional(),
+    branchInstructions: branchInstructionsSchema
+      .meta({ maxLength: maxBranchInstructionsBytes })
+      .optional(),
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
     displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
     newSessionAgent: z

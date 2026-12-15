@@ -4062,6 +4062,19 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
+  async branchName(agent: string, hint: string, instructions: string, signal: AbortSignal) {
+    const adapter = this.#adapters.get(agent);
+    const write = adapter?.branchName?.bind(adapter);
+    if (!write) return undefined;
+    return this.#titles.branchName(
+      hint,
+      this.#clock.now(),
+      (options) => write({ ...options, instructions }),
+      signal,
+    );
+  }
+
   givenBase(session: string) {
     const worktree = this.#get(session).record.worktree;
     return worktree && this.#store.worktree(worktree.id)?.base;

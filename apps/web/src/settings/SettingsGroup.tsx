@@ -61,6 +61,7 @@ export function SettingsRow({
   description,
   lines,
   control,
+  below,
   failure,
 }: {
   name: string;
@@ -69,6 +70,8 @@ export function SettingsRow({
   lines?: readonly string[];
   /** Receives the id of the name, to label the control with. */
   control: (nameId: string) => ReactNode;
+  /** A control that takes the width of the row, under its name. It receives the same id. */
+  below?: (nameId: string) => ReactNode;
   failure?: string | null;
 }) {
   const id = useId();
@@ -90,6 +93,7 @@ export function SettingsRow({
         </div>
         <div className="flex shrink-0 items-center">{control(id)}</div>
       </div>
+      {below ? <div className="px-3.5 pb-2">{below(id)}</div> : null}
       {failure ? (
         <p
           role="alert"

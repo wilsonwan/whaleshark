@@ -42,12 +42,17 @@ interface CleanUpRequest {
 }
 
 interface TitleJob {
-  result: { session: string } | { resolve: (answer: string | undefined) => void } | CleanUpRequest;
+  result:
+    | { session: string }
+    | { resolve: (answer: string | undefined) => void; urgent?: true }
+    | CleanUpRequest;
   text: string;
   write: NonNullable<AgentAdapter["title"]>;
   deadline: number;
   controller: AbortController;
 }
+
+const urgent = ({ result }: TitleJob) => "urgent" in result && result.urgent === true;
 
 interface TitleQueueOptions {
   clock: SessionClock;
@@ -83,6 +88,20 @@ export class TitleQueue {
     return new Promise((resolve) => this.#enqueue({ resolve }, text, startedAt, write));
   }
 
+  /** Runs at once beside the other jobs, because a start waits for it. */
+  branchName(
+    text: string,
+    startedAt: number,
+    write: TitleJob["write"],
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const job = this.#enqueue({ resolve, urgent: true }, prefix(text, 2000), startedAt, write);
+      if (signal.aborted) job.abort();
+      else signal.addEventListener("abort", () => job.abort(), { once: true });
+    });
+  }
+
   cleanUp(text: string, sent: number, write: TitleJob["write"], request: CleanUpRequest) {
     if (request.signal.aborted || !request.safe(text)) return request.complete("skipped");
     this.#enqueue(request, text, sent, write);
@@ -114,7 +133,7 @@ export class TitleQueue {
     }
     if (this.#closed) {
       controller.abort();
-      return;
+      return controller;
     }
     this.#expireDue();
     if (this.#waiting.size >= maxWaiting && !this.#eligible(job)) {
@@ -123,11 +142,12 @@ export class TitleQueue {
           `Skipped the title of session ${result.session} because 50 jobs are waiting`,
         );
       controller.abort();
-      return;
+      return controller;
     }
-    if (!this.#current(job)) return;
+    if (!this.#current(job)) return controller;
     this.#waiting.add(job);
     this.#startNext();
+    return controller;
   }
 
   async close(): Promise<void> {
@@ -173,10 +193,11 @@ export class TitleQueue {
   }
 
   #eligible(job: TitleJob) {
+    if (urgent(job)) return true;
+    const running = [...this.#running.keys()].filter((active) => !urgent(active));
     return (
-      this.#running.size < maxRunning &&
-      (!("complete" in job.result) ||
-        ![...this.#running.keys()].some((active) => "complete" in active.result))
+      running.length < maxRunning &&
+      (!("complete" in job.result) || !running.some((active) => "complete" in active.result))
     );
   }
 

@@ -116,6 +116,8 @@ describe("on the real server", () => {
           newSessionAgent: null,
           worktreeFolder: null,
           branchPrefix: "ws/",
+          branchNaming: "prefix",
+          branchInstructions: "",
           subagentDepth: 4,
           subagentsRunning: 4,
           subagentFailures: 3,

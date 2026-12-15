@@ -18,10 +18,12 @@ export function SettingRow<Value>({
   state,
   error = null,
   control,
+  below,
 }: Names & {
   state: SettingState<Value>;
   error?: string | null;
-  control: (nameId: string) => ReactNode;
+  control?: (nameId: string) => ReactNode;
+  below?: (nameId: string) => ReactNode;
 }) {
   return (
     <SettingsRow
@@ -36,9 +38,10 @@ export function SettingRow<Value>({
               Saving…
             </span>
           )}
-          {control(id)}
+          {control?.(id)}
         </div>
       )}
+      below={below}
     />
   );
 }

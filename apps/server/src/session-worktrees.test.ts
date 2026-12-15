@@ -30,6 +30,7 @@ import {
   type WorktreeBase,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AgentAdapter } from "./adapter.ts";
 import { Directory } from "./directory.ts";
 import { Sessions } from "./sessions.ts";
 import {
@@ -50,12 +51,14 @@ import { TokenStore } from "./tools/tokens.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
 import {
+  branchNameGraceMs,
   fingerprintKeptMs,
   maxKeptFingerprints,
   SessionWorktrees,
   uncheckedRemovalMessage,
   worktreeStartsBusyMessage,
 } from "./session-worktrees.ts";
+import { defaultSettings } from "./settings.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
 import { sessionTools } from "./tools/session-tools.ts";
@@ -104,6 +107,7 @@ afterEach(() => {
 });
 
 interface SceneOptions {
+  branchName?: AgentAdapter["branchName"];
   grant?: boolean;
   db?: DatabaseSync;
   environment?: GitEnvironment;
@@ -129,7 +133,13 @@ async function open(options: SceneOptions = {}) {
     directory,
     dataDir,
     home: join(root, "home"),
-    adapters: [options.grant ? { ...agent.adapter, tools: "http" } : agent.adapter],
+    adapters: [
+      {
+        ...agent.adapter,
+        ...(options.grant && { tools: "http" }),
+        ...(options.branchName && { branchName: options.branchName }),
+      },
+    ],
     grant: options.grant
       ? () => ({
           tools: {
@@ -1482,6 +1492,155 @@ describe("checking and removing a session's worktree", () => {
   });
 });
 
+describe("the name of an automatic branch", () => {
+  beforeEach(() => mkdirSync(dataDir));
+
+  const hint = "Please add a search box to the settings page";
+  const firstWords = "please-add-a-search-box-to";
+
+  test.each([
+    ["a static prefix", {}, "Add search.", "ws/add-search"],
+    ["another static prefix", { branchPrefix: "me/" }, "`add-search`", "me/add-search"],
+    ["a semantic prefix", { branchNaming: "semantic" }, "feat/add-search", "feat/add-search"],
+    [
+      "custom instructions",
+      { branchNaming: "custom", branchInstructions: "Start with the issue number." },
+      "#12_Add.Search",
+      "#12_Add.Search",
+    ],
+    [
+      "custom without instructions",
+      { branchNaming: "custom", branchInstructions: " \n" },
+      "add-search",
+      "add-search",
+    ],
+  ] as const)(
+    "with %s comes from the model before the session starts, everywhere",
+    async (_, settings, answer, branch) => {
+      const asked: { text: string; instructions: string }[] = [];
+      const scene = await open({
+        branchName: async ({ text, instructions }) => {
+          asked.push({ text, instructions });
+          return answer;
+        },
+      });
+      if (Object.keys(settings).length > 0) await scene.call("settings.update", settings);
+      const { session, copied } = await scene.call("sessions.start", {
+        project: scene.project,
+        agent: "test",
+        worktree: { base: { kind: "current" }, hint },
+      });
+      expect(copied).toBeDefined();
+      expect(session.data.worktree).toEqual({ branch, state: "ready" });
+      expect(scene.agent.opened).toHaveLength(0);
+      expect(asked).toEqual([{ text: hint, instructions: expect.any(String) }]);
+      expect(asked[0]!.instructions.includes("Start with the issue number.")).toBe(
+        "branchInstructions" in settings && settings.branchInstructions.trim() !== "",
+      );
+      const details = await scene.details(session.id);
+      expect(details.branch).toBe(branch);
+      expect(basename(details.folder)).toContain(firstWords);
+      expect(git(env, details.folder, "symbolic-ref", "--short", "HEAD").trim()).toBe(branch);
+      expect(branches()).toEqual([branch, "main"].sort());
+      const restarted = await open({ db: scene.db });
+      expect((await restarted.data(session.id)).worktree).toEqual({ branch, state: "ready" });
+      expect(await restarted.checkThenRemove(session.id)).toEqual({ removed: true });
+      expect(branches()).toEqual(["main"]);
+      expect([...scene.failed, ...restarted.failed]).toEqual([]);
+    },
+  );
+
+  test("gets a suffix when it is taken, and keeps its own name when the model gives the same", async () => {
+    let answer = "add-search";
+    const scene = await open({ branchName: async () => answer });
+    git(env, repo, "branch", "ws/add-search");
+    const first = await scene.start({ hint });
+    expect((await scene.details(first)).branch).toBe("ws/add-search-2");
+    const second = await scene.start({ hint });
+    expect((await scene.details(second)).branch).toBe("ws/add-search-3");
+    answer = firstWords;
+    const third = await scene.start({ hint });
+    expect((await scene.details(third)).branch).toBe(`ws/${firstWords}`);
+    const fourth = await scene.start({ hint });
+    expect((await scene.details(fourth)).branch).toBe(`ws/${firstWords}-2`);
+  });
+
+  test.each([
+    ["an error", async () => Promise.reject(new Error("no"))],
+    ["an empty answer", async () => " "],
+    ["a reply instead of a name", async () => "Sure, here is a name:\nadd-search"],
+    ["a name Git refuses", async () => "two words..lock"],
+    ["a name that starts with a dash", async () => "-d"],
+  ])("falls back to the first words without the prefix after %s", async (_, branchName) => {
+    const scene = await open({ branchName });
+    await scene.call("settings.update", {
+      branchNaming: "custom",
+      branchInstructions: "Anything",
+    });
+    const id = await scene.start({ hint });
+    expect((await scene.data(id)).worktree).toEqual({ branch: firstWords, state: "ready" });
+    expect(branches()).toEqual(["main", firstWords]);
+    expect(scene.failed).toEqual([]);
+  });
+
+  test("falls back when Git cannot rename, and the records agree", async () => {
+    const scene = await open({ branchName: async () => "main/search" });
+    await scene.call("settings.update", { branchNaming: "custom", branchInstructions: "Any" });
+    const id = await scene.start({ hint });
+    expect((await scene.details(id)).branch).toBe(firstWords);
+    expect(rows(scene, "worktrees")).toMatchObject([{ branch: firstWords }]);
+    expect(branches()).toEqual(["main", firstWords]);
+  });
+
+  test("falls back with the prefix once the model has had its time", async () => {
+    const clock = new TestClock();
+    let signal: AbortSignal | undefined;
+    const scene = await open({
+      clock,
+      branchName: (options) => {
+        signal = options.signal;
+        return new Promise(() => {});
+      },
+    });
+    const started = scene.start({ hint });
+    await vi.waitFor(() => expect(worktreeList()).toHaveLength(2));
+    await vi.waitFor(() => {
+      clock.advance(1000);
+      expect(signal?.aborted).toBe(true);
+    });
+    const id = await started;
+    expect((await scene.details(id)).branch).toBe(`ws/${firstWords}`);
+    expect(scene.logs).toContain(
+      `Waited ${branchNameGraceMs} ms for the name of a new worktree's branch, and none came`,
+    );
+  });
+
+  test("is not asked for with a typed name or without a hint", async () => {
+    const branchName = vi.fn(async () => "add-search");
+    const scene = await open({ branchName });
+    const typed = await scene.start({ branch: "mine", hint });
+    const bare = await scene.start();
+    expect((await scene.details(typed)).branch).toBe("mine");
+    expect((await scene.details(bare)).branch).toBe("ws/session");
+    expect(branchName).not.toHaveBeenCalled();
+  });
+
+  test("is not waited for when the worktree cannot be made", async () => {
+    let signal: AbortSignal | undefined;
+    const scene = await open({
+      branchName: (options) => {
+        signal = options.signal;
+        return new Promise(() => {});
+      },
+    });
+    await expect(
+      scene.start({ base: { kind: "local", branch: "gone" }, hint }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(signal?.aborted ?? true).toBe(true);
+    expectNothingLeft(scene, ["main"]);
+  });
+});
+
 describe("the fingerprints a removal takes", () => {
   function fakes() {
     const clock = new TestClock();
@@ -1496,8 +1655,10 @@ describe("the fingerprints a removal takes", () => {
         throw error;
       },
       files: { forget: () => {} },
+      settings: () => defaultSettings,
       sessions: {
         reserve: () => () => {},
+        branchName: () => Promise.resolve(undefined),
         start: () => {
           throw new Error("No start in these tests");
         },
@@ -1529,6 +1690,7 @@ describe("the fingerprints a removal takes", () => {
       },
       worktrees: {
         create: () => Promise.reject(new Error("No creation in these tests")),
+        rename: () => Promise.reject(new Error("No rename in these tests")),
         rollBack: () => Promise.resolve(),
         check: async (_project, worktree) => {
           const fingerprint = (made++).toString(16).padStart(64, "0");

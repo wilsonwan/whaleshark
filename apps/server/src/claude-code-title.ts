@@ -54,6 +54,14 @@ export async function claudeCodeTitle(
   return readClaudeTitle(await shortText(program, request, instructions, clock));
 }
 
+export function claudeCodeBranchName(
+  program: ClaudeCodeProgram,
+  request: TitleOptions & { instructions: string },
+  clock?: SessionClock,
+) {
+  return shortText(program, request, request.instructions, clock);
+}
+
 export function claudeCodeCleanUp(
   program: ClaudeCodeProgram,
   request: TitleOptions,

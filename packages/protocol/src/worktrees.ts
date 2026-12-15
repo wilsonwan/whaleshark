@@ -13,6 +13,7 @@ export const maxBranchNameBytes = 200;
 export const maxBranchHintCharacters = 500;
 export const maxBranchPrefixBytes = 50;
 export const defaultBranchPrefix = "ws/";
+export const maxBranchInstructionsBytes = 480;
 export const defaultCopyIgnored: readonly string[] = [".env", ".env.*"];
 
 const encoder = new TextEncoder();
@@ -179,6 +180,11 @@ export const worktreeFolderSchema = bytesBetween(1, maxPathLength)
 export const branchPrefixSchema = z
   .string()
   .refine(isBranchPrefix, "expected at most 50 bytes that form a valid branch name with a slug");
+
+export const branchInstructionsSchema = bytesBetween(0, maxBranchInstructionsBytes).refine(
+  (text) => !controlCharacter.test(text.replace(/[\n\t]/g, "")),
+  "expected no control character except line feeds and tabs",
+);
 
 export function codePointsUpTo(max: number) {
   return z.string().refine((text) => {

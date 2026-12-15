@@ -3,6 +3,7 @@ import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
+  BranchNamingChoice,
   KnownEvent,
   MachineIcon,
   NewSessionAgent,
@@ -44,6 +45,8 @@ export interface MachineSettings {
   newSessionAgent?: NewSessionAgent | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
@@ -82,6 +85,8 @@ export type SettingsChange =
   | { newSessionAgent: NewSessionAgent | null }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
+  | { branchNaming: BranchNamingChoice }
+  | { branchInstructions: string }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };

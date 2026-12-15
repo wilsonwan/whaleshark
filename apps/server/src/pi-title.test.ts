@@ -87,6 +87,19 @@ test.each(["early", "unicode"])(
   },
 );
 
+test("a branch name is asked for like a title", async () => {
+  const name = await adapter("early").branchName!({
+    text: "Add search",
+    instructions: "Name a branch for the message.",
+    env: { HOME: home },
+    folder: root,
+    signal: AbortSignal.timeout(5000),
+    processes: { add() {}, remove() {} },
+  });
+  expect(name).toBe("Task Add search");
+  expect(calls()).toHaveLength(1);
+});
+
 test.each([
   "unconfirmed",
   "level-change",

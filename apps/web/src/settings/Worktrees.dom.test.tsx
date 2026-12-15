@@ -157,6 +157,45 @@ test("Worktrees uses the folder browser without adding a project, and keeps refu
   expect(save).toHaveBeenLastCalledWith({ worktreeFolder: null });
   expect(await screen.findByText("worktrees in the data folder")).toBeTruthy();
 });
+test("each way to name branches shows its own field and keeps what the others saved", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  await open("worktrees");
+  const naming = () => screen.getByRole("combobox", { name: "Branch names" });
+  const choose = async (name: string) => {
+    await user.click(naming());
+    await user.click(await screen.findByRole("option", { name }));
+    await waitFor(() => expect(naming().textContent).toBe(name));
+  };
+  const field = (name: string) => screen.queryByRole<HTMLInputElement>("textbox", { name });
+  const fields = () => [field("Branch name prefix"), field("Branch name instructions")];
+  expect(naming().textContent).toBe("Static prefix");
+  expect(fields().map((each) => each?.value)).toEqual(["ws/", undefined]);
+
+  await choose("Semantic prefix");
+  expect(fields()).toEqual([null, null]);
+  expect(screen.getByText(/such as feat\/add-search or fix\/login-timeout/)).toBeTruthy();
+
+  await choose("Custom instructions");
+  expect(fields().map((each) => each?.value)).toEqual([undefined, ""]);
+  const text = "Start with the issue number.\nThen a description.";
+  await user.type(field("Branch name instructions")!, text);
+  await user.tab();
+  expect(save).toHaveBeenLastCalledWith({ branchInstructions: text });
+  const saves = save.mock.calls.length;
+  fireEvent.change(field("Branch name instructions")!, { target: { value: "é".repeat(241) } });
+  fireEvent.blur(field("Branch name instructions")!);
+  expect(await screen.findByText(/Use at most 480/)).toBeTruthy();
+  expect(save).toHaveBeenCalledTimes(saves);
+  fireEvent.change(field("Branch name instructions")!, { target: { value: text } });
+  fireEvent.blur(field("Branch name instructions")!);
+
+  await choose("Static prefix");
+  expect(field("Branch name prefix")!.value).toBe("ws/");
+  await choose("Custom instructions");
+  expect(field("Branch name instructions")!.value).toBe(text);
+});
 test("older servers explain all unavailable settings", async () => {
   renderApp({
     source: createMockSource({

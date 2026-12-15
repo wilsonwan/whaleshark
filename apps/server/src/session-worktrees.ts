@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { Files } from "./files-methods.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -8,11 +9,13 @@ import { inTransaction, SessionStore, type StoredWorktree } from "./session-stor
 import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import type { RemovalOptions, Worktrees } from "./worktrees.ts";
+import type { CreatedWorktree, RemovalOptions, Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
 export const worktreeStartsBusyMessage =
   "Four worktrees are being made already. Try again when one is ready.";
+/** How long a start waits for the branch's name once its worktree is made. */
+export const branchNameGraceMs = 10_000;
 export const maxKeptFingerprints = 100;
 export const fingerprintKeptMs = 10 * 60_000;
 export const uncheckedRemovalMessage = "Check the worktree again before removing it";
@@ -21,15 +24,21 @@ export interface SessionWorktreesOptions {
   db: DatabaseSync;
   sessions: Pick<
     Sessions,
-    "reserve" | "start" | "worktreeOf" | "removeWorktree" | "checkWorktrees"
+    "reserve" | "start" | "branchName" | "worktreeOf" | "removeWorktree" | "checkWorktrees"
   >;
-  worktrees: Pick<Worktrees, "create" | "rollBack" | "check" | "remove">;
+  worktrees: Pick<Worktrees, "create" | "rename" | "rollBack" | "check" | "remove">;
   files: Pick<Files, "forget">;
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
+  settings: () => BranchNamingSettings;
   moves?: import("./git-move.ts").SessionMoves;
   recovered?: () => void;
+}
+
+interface AskedName {
+  name: Promise<string | undefined>;
+  cancel: () => void;
 }
 
 type StartParams = ParsedParams<"sessions.start">;
@@ -189,7 +198,8 @@ export class SessionWorktrees {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
     activeSender(params);
-    const made = await worktrees.create({
+    const naming = wanted.branch === undefined && this.#askName(params.agent, wanted.hint ?? "");
+    const creation = worktrees.create({
       id,
       check: () => activeSender(params),
       project: params.project,
@@ -218,7 +228,13 @@ export class SessionWorktrees {
       },
       undone: () => this.#forget(id),
     });
+    let made = await creation.catch((error: unknown) => {
+      if (naming) naming.cancel();
+      throw error;
+    });
     try {
+      if (naming) made = { ...made, branch: await this.#nameBranch(params.project, made, naming) };
+      activeSender(params);
       const delivery = scheduled(params);
       if (delivery?.validateFolder) await delivery.validateFolder();
       release();
@@ -240,6 +256,40 @@ export class SessionWorktrees {
       await this.#rollBack(params.project, made);
       if (!(error instanceof MethodError)) this.#options.fail(error);
       throw error;
+    }
+  }
+
+  #askName(agent: string, hint: string): AskedName | undefined {
+    if (hint.trim() === "") return undefined;
+    const { sessions, settings } = this.#options;
+    const { instructions, read } = branchNaming(settings());
+    const controller = new AbortController();
+    const answer = sessions.branchName(agent, hint, instructions, controller.signal);
+    return {
+      name: answer.then((text) => (text === undefined ? undefined : read(text))),
+      cancel: () => controller.abort(),
+    };
+  }
+
+  /** The worktree's branch once it has the asked name, or its own when there is none to use. */
+  async #nameBranch(project: string, made: CreatedWorktree, asked: AskedName): Promise<string> {
+    const { clock, log, worktrees } = this.#options;
+    const madeAt = clock.now();
+    const timer = clock.setTimeout(asked.cancel, branchNameGraceMs);
+    const name = await asked.name;
+    clock.clearTimeout(timer);
+    log(
+      `Waited ${clock.now() - madeAt} ms for the name of a new worktree's branch, ${name === undefined ? "and none came" : "and it came"}`,
+    );
+    if (name === undefined) return made.branch;
+    try {
+      return await worktrees.rename(project, made, name, (branch) =>
+        inTransaction(this.#options.db, () => this.#store.setWorktreeBranch(made.id, branch)),
+      );
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      log(`Kept the first name of a new worktree's branch: ${error.code}`);
+      return made.branch;
     }
   }
 

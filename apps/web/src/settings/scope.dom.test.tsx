@@ -160,6 +160,42 @@ test("values that differ show as mixed with each value named", async () => {
   ]);
 });
 
+const naming = () => screen.getByRole("combobox", { name: "Branch names" });
+
+async function chooseNaming(user: User, name: string) {
+  await user.click(naming());
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+test("branch names that differ show as mixed without a field, and one choice goes to each server", async () => {
+  const { user, a, b } = await start({ harbor: { branchNaming: "semantic" } });
+  const worktrees = await page("worktrees", "Worktrees");
+  expect(naming().textContent).toBe("Mixed");
+  expect(worktrees.getByText("desk: Static prefix · harbor: Semantic prefix")).toBeTruthy();
+  expect(worktrees.queryByRole("textbox", { name: /Branch name/ })).toBeNull();
+  await chooseNaming(user, "Custom instructions");
+  expect([updates(a), updates(b)]).toEqual([
+    [{ branchNaming: "custom" }],
+    [{ branchNaming: "custom" }],
+  ]);
+});
+
+test("a server without the choice of branch names keeps only its prefix", async () => {
+  const { user } = await start({
+    harbor: { branchNaming: undefined, branchInstructions: undefined, branchPrefix: "hb/" },
+  });
+  const worktrees = await page("worktrees", "Worktrees");
+  expect(naming().textContent).toBe("Static prefix");
+  expect(
+    worktrees.getByText("The server on harbor is too old for this setting, so it is left out."),
+  ).toBeTruthy();
+  await choose(user, "harbor");
+  expect(screen.queryByRole("combobox", { name: "Branch names" })).toBeNull();
+  expect(
+    worktrees.getByRole<HTMLInputElement>("textbox", { name: "Branch name prefix" }).value,
+  ).toBe("hb/");
+});
+
 test("one refusal is named, the other server keeps the change, and nothing is sent again", async () => {
   const { user, a, b } = await start();
   await page("sessions", "Sessions");

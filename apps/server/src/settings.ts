@@ -7,6 +7,8 @@ import {
   settingsUpdateParamsSchema,
   type Approval,
   subagentSettings,
+  branchInstructionsSchema,
+  branchNamingSchema,
   branchPrefixSchema,
   displayIconSchema,
   displayNameSchema,
@@ -43,6 +45,8 @@ export const defaultSettings: SettingsValues = {
   newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
+  branchNaming: "prefix",
+  branchInstructions: "",
   allowPortForwardStreams: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
@@ -58,6 +62,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
+  branchNaming: branchNamingSchema,
+  branchInstructions: branchInstructionsSchema,
   displayName: displayNameSchema,
   displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
@@ -74,6 +80,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
+  "branchInstructions",
   "displayName",
   "displayIcon",
   "priceOverrides",
@@ -91,6 +98,8 @@ type Rule =
 
 const settingAccess: Record<Name, Rule> = {
   branchPrefix: { access: "agent", confirm: false },
+  branchNaming: { access: "agent", confirm: false },
+  branchInstructions: { access: "agent", confirm: true },
   displayName: { access: "agent", confirm: true },
   displayIcon: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },

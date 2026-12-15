@@ -5,15 +5,24 @@ import { FolderDialog } from "../projects/AddProjectDialog";
 import { useConnection, useSource } from "../sessions/data";
 import { machineSettingsError } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
+import { cx, disabledLook } from "../ui/classes";
 import { Switch } from "../ui/Switch";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
-import { branchPrefix, worktreeFolder, worktreeIdleDays, worktreeSweep } from "./machine-settings";
+import {
+  branchInstructions,
+  branchNaming,
+  branchNamingItems,
+  branchPrefix,
+  worktreeFolder,
+  worktreeIdleDays,
+  worktreeSweep,
+} from "./machine-settings";
 import { appScope, MachineCaption } from "./MachineCaption";
 import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
-import { NumberSetting, SettingRow, SwitchSetting } from "./SettingRows";
+import { NumberSetting, SelectSetting, SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const parsePrefix = (text: string) => {
@@ -27,7 +36,7 @@ function BranchPrefix() {
   return (
     <SettingRow
       name="Branch name prefix"
-      description="Applies only to automatic branch names. Leave empty for no prefix."
+      description="Leave empty for no prefix."
       state={state}
       error={draft.error}
       control={(id) => (
@@ -42,6 +51,72 @@ function BranchPrefix() {
         />
       )}
     />
+  );
+}
+
+const parseInstructions = (text: string) => {
+  const error = machineSettingsError({ branchInstructions: text });
+  return error ? { error } : { value: text };
+};
+
+function BranchInstructions() {
+  const state = useSetting(branchInstructions);
+  const draft = useDraft<string>(branchInstructions, state, {
+    keepRefused: true,
+    parse: parseInstructions,
+  });
+  return (
+    <SettingRow
+      name="Branch name instructions"
+      description="A model follows these for the whole name. Leave empty for a short description without a prefix."
+      state={{ ...state, lines: state.mixed ? state.lines : [] }}
+      error={draft.error}
+      below={(id) => (
+        <textarea
+          aria-labelledby={id}
+          rows={3}
+          className={cx(
+            "block w-full resize-y rounded-md border border-line bg-elevated px-2 py-1.5 text-small text-primary transition-colors",
+            "placeholder:text-subtle focus:border-line-strong",
+            disabledLook,
+          )}
+          disabled={state.disabled && !state.saving}
+          readOnly={state.saving}
+          placeholder={
+            state.mixed
+              ? "Mixed"
+              : "For example: Start with the issue number, then a short description."
+          }
+          value={draft.text}
+          onChange={(event) => draft.type(event.currentTarget.value)}
+          onBlur={() => void draft.commit()}
+        />
+      )}
+    />
+  );
+}
+
+const namingText = {
+  prefix: "Your prefix, then a short description, such as ws/add-search.",
+  semantic:
+    "A prefix for the kind of work, then a short description, such as feat/add-search or fix/login-timeout.",
+  custom: "Your own instructions for the whole name.",
+};
+
+function BranchNames() {
+  const { known, value } = useSetting(branchNaming);
+  if (!known) return <BranchPrefix />;
+  return (
+    <>
+      <SelectSetting
+        setting={branchNaming}
+        items={branchNamingItems}
+        name="Branch names"
+        description={value ? namingText[value] : "How automatic branch names are made."}
+      />
+      {value === "prefix" && <BranchPrefix />}
+      {value === "custom" && <BranchInstructions />}
+    </>
   );
 }
 
@@ -138,7 +213,7 @@ export function WorktreesPage() {
       <MachineCaption />
       <SettingsGroup title="New worktrees">
         <WorktreeFolder />
-        <BranchPrefix />
+        <BranchNames />
       </SettingsGroup>
       <SettingsGroup title="Fetching" caption={appScope}>
         <SettingsRow

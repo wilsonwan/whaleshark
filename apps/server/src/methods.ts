@@ -483,6 +483,7 @@ function serverHandlers(
     sessions,
     worktrees,
     files,
+    settings: () => settings.values,
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,

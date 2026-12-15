@@ -92,6 +92,8 @@ test("the largest override list fits alongside the other settings", () => {
       fast: true,
     },
     branchPrefix: "x".repeat(50),
+    branchNaming: "semantic",
+    branchInstructions: '"'.repeat(480),
     worktreeFolder: "/" + '"'.repeat(4095),
     allowPortForwardStreams: false,
     agentSettingsAccess: "widened",

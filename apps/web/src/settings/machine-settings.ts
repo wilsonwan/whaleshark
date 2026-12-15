@@ -6,7 +6,7 @@ import {
   type PermissionMode,
   type ProjectTrust,
 } from "../permissions/modes";
-import type { NewSessionAgent } from "@whaleshark/protocol";
+import type { BranchNamingChoice, NewSessionAgent } from "@whaleshark/protocol";
 import type { MachineSettings, SettingsChange } from "../sessions/data";
 import type { Setting } from "./setting";
 
@@ -90,6 +90,28 @@ export const branchPrefix: Setting<string> = {
   read: (settings) => settings.branchPrefix,
   change: (value) => ({ branchPrefix: value }),
   show: (value) => value || "No prefix",
+};
+
+export const branchNamingItems: readonly { value: BranchNamingChoice; label: string }[] = [
+  { value: "prefix", label: "Static prefix" },
+  { value: "semantic", label: "Semantic prefix" },
+  { value: "custom", label: "Custom instructions" },
+];
+
+export const branchNaming: Setting<BranchNamingChoice> = {
+  id: "branchNaming",
+  group: worktrees,
+  read: (settings) => settings.branchNaming,
+  change: (value) => ({ branchNaming: value }),
+  show: (value) => branchNamingItems.find((item) => item.value === value)?.label ?? value,
+};
+
+export const branchInstructions: Setting<string> = {
+  id: "branchInstructions",
+  group: worktrees,
+  read: (settings) => settings.branchInstructions,
+  change: (value) => ({ branchInstructions: value }),
+  show: (value) => value || "No instructions",
 };
 
 export const worktreeFolder: Setting<string | null> = {

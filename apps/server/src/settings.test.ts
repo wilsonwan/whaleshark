@@ -42,6 +42,8 @@ describe("the defaults", () => {
       newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -82,6 +84,8 @@ describe("an update", () => {
       newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -109,6 +113,8 @@ describe("an update", () => {
           newSessionAgent: null,
           worktreeFolder: null,
           branchPrefix: "ws/",
+          branchNaming: "prefix",
+          branchInstructions: "",
           subagentDepth: 4,
           subagentsRunning: 4,
           subagentFailures: 3,
@@ -138,6 +144,8 @@ describe("an update", () => {
       newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -186,6 +194,8 @@ describe("an update", () => {
       newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -250,8 +260,29 @@ describe("the agent and model of new sessions", () => {
   });
 });
 
+describe("how branches are named", () => {
+  test("is stored with the instructions, and each change keeps the others", () => {
+    const { settings, db, logs } = setup();
+    settings.load();
+    const branchInstructions = "Start with the issue number.\n\tThen a description.";
+    settings.update("person", { branchNaming: "custom", branchInstructions });
+    settings.update("person", { branchNaming: "semantic" });
+    const next = setup(db);
+    next.settings.load();
+    expect(next.settings.values).toMatchObject({
+      branchPrefix: "ws/",
+      branchNaming: "semantic",
+      branchInstructions,
+    });
+    expect(logs.join()).not.toContain("issue number");
+  });
+});
+
 describe("a call with a bad value", () => {
   test.each([
+    ["an unknown way to name branches", { branchNaming: "random" }],
+    ["branch instructions over 480 bytes", { branchInstructions: "é".repeat(241) }],
+    ["branch instructions with a control character", { branchInstructions: "a\u001bb" }],
     ["a mode off the ladder", { defaultPermissionMode: "plan" }],
     ["a trust it does not know", { defaultProjectTrust: "sometimes" }],
     ["a name it does not know", { defaultPermissionMode: "ask", defaultColour: "blue" }],

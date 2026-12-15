@@ -233,6 +233,8 @@ export const sampleSettings: MachineSettings = {
   newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
+  branchNaming: "prefix",
+  branchInstructions: "",
   worktreeIdleDays: 14,
   worktreeSweep: false,
   continueAfterLimit: false,

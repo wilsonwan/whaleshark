@@ -49,6 +49,8 @@ export interface AgentAdapter {
   readonly capabilities: AgentCapabilities;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
+  /** The same for a branch's name. `instructions` say what to write about the text. */
+  branchName?(options: TitleOptions & { instructions: string }): Promise<string>;
   pullRequestText?: IsolatedTextOperation;
   cleanUp?: IsolatedTextOperation;
   /**

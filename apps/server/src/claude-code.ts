@@ -54,7 +54,12 @@ import {
   isCompactCommand,
   type InitDetails,
 } from "./claude-code-mapping.ts";
-import { claudeCodeCleanUp, claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
+import {
+  claudeCodeBranchName,
+  claudeCodeCleanUp,
+  claudeCodePullRequest,
+  claudeCodeTitle,
+} from "./claude-code-title.ts";
 import {
   defaultModelValue,
   listClaudeCodeModels,
@@ -246,6 +251,11 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
       return claudeCodeTitle(program, request, clock);
+    },
+    async branchName(request) {
+      const program = options.locate(request.env);
+      if (!program) throw new Error(notInstalledText);
+      return claudeCodeBranchName(program, request, clock);
     },
     defaultModelAlias: defaultModelValue,
     async listModels({ env, signal }) {

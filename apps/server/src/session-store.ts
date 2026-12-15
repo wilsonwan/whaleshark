@@ -671,6 +671,10 @@ export class SessionStore {
       .run(sessionId, worktreeId);
   }
 
+  setWorktreeBranch(id: string, branch: string): void {
+    this.db.prepare("UPDATE worktrees SET branch = ? WHERE id = ?").run(branch, id);
+  }
+
   setWorktreeState(id: string, state: WorktreeState, removed: number | null): void {
     this.db
       .prepare("UPDATE worktrees SET state = ?, removed = ? WHERE id = ?")

@@ -108,6 +108,9 @@ function printableId(max: number) {
 export const modelIdSchema = printableId(maxModelIdLength);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
+export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
+export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
+
 /** The agent and model that new sessions start with, as a client keeps them for the machine. */
 export const newSessionAgentSchema = z.object({
   agent: agentIdSchema,
@@ -349,6 +352,10 @@ export const entityKinds = {
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
+      /** How the server forms branch names. Absent from older servers. */
+      branchNaming: branchNamingSchema.optional(),
+      /** What a name follows while `branchNaming` is `custom`. Absent from older servers. */
+      branchInstructions: z.string().max(maxPathLength).optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */

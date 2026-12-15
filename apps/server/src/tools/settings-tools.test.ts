@@ -23,8 +23,9 @@ type Page = {
   next: number | null;
 };
 const refusal = (code: string) => ({ error: expect.stringMatching(new RegExp("^" + code + ": ")) });
-const direct = ["branchPrefix", "priceOverrides", "worktreeIdleDays"];
+const direct = ["branchNaming", "branchPrefix", "priceOverrides", "worktreeIdleDays"];
 const confirm = [
+  "branchInstructions",
   "displayName",
   "displayIcon",
   "newSessionAgent",
@@ -110,6 +111,8 @@ test("strict bounded listings and the grant distinguish reading from changing se
               },
             },
             branchPrefix: { maxLength: 50 },
+            branchNaming: { maxLength: 8 },
+            branchInstructions: { maxLength: 480 },
             displayName: { maxLength: 64 },
             displayIcon: { maxLength: 32 },
             newSessionAgent: {
@@ -165,7 +168,7 @@ test("unknown names, forged authority and invalid nested values fail without ech
     ["branchPrefix", "unknown"],
   ])
     expect(await h.call("settings_read", { names })).toEqual(invalid);
-  for (const offset of [-1, 0.5, 11, 257])
+  for (const offset of [-1, 0.5, 13, 257])
     expect(await h.call("settings_read", { offset })).toEqual(invalid);
   for (const key of [
     "session",
@@ -280,6 +283,7 @@ test.each(["default", "widened"])(
     ).toEqual({ text: '{"updated":[]}' });
     expect(h.items()).toHaveLength(1);
     const proposed: Record<string, unknown> = {
+      branchInstructions: "Start with the issue number.",
       displayName: "Studio",
       displayIcon: "laptop",
       newSessionAgent: { agent: "fake", model: null, thinkingLevel: null, fast: false },
@@ -742,7 +746,7 @@ test("reads stay out of the directory, project settings and MCP credentials", as
   using directory = vi.spyOn(Directory.prototype, "subscribe").mockImplementation(unexpected);
   using project = vi.spyOn(Projects.prototype, "worktreeSettings").mockImplementation(unexpected);
   using secrets = vi.spyOn(Secrets.prototype, "values").mockImplementation(unexpected);
-  expect((await h.read()).entries).toHaveLength(10);
+  expect((await h.read()).entries).toHaveLength(12);
   for (const name of [
     "projectTrust",
     "dictation",

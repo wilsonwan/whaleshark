@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  branchNamingSchema,
+  type BranchNamingChoice,
   machineIcons,
   maxDisplayNameLength,
   newSessionAgentSchema,
@@ -14,7 +16,12 @@ import {
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 import { controlCharacter } from "./projects.ts";
-import { branchPrefixSchema, codePointsUpTo, worktreeFolderSchema } from "./worktrees.ts";
+import {
+  branchInstructionsSchema,
+  branchPrefixSchema,
+  codePointsUpTo,
+  worktreeFolderSchema,
+} from "./worktrees.ts";
 
 export const displayNameSchema = codePointsUpTo(maxDisplayNameLength)
   .refine((name) => !controlCharacter.test(name), "expected no control character")
@@ -39,6 +46,8 @@ export type SettingsValues = {
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   /** Absent or empty while the machine has its detected icon. */
@@ -66,6 +75,8 @@ export const settingsUpdateParamsSchema = z
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
+    branchNaming: branchNamingSchema.optional(),
+    branchInstructions: branchInstructionsSchema.optional(),
     /** Empty restores the host name. */
     displayName: displayNameSchema.optional(),
     /** Empty restores the detected icon. */
@@ -97,6 +108,8 @@ export const settingsUpdateParamsSchema = z
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined ||
+      params.branchNaming !== undefined ||
+      params.branchInstructions !== undefined ||
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
