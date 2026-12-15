@@ -130,17 +130,27 @@ export function createPlayer(options: PlayerOptions) {
         starts.push(at);
         at += unit.text.length + 1;
       }
-      const opened = await source.start({
-        text: group.map((unit) => unit.text).join("\n"),
-        voice,
-        speed: state.speed,
-      });
-      if (token !== run) return;
-      if (!opened.ok) return finish(token, opened.failure.message);
-      const { reading, pieces } = opened.value;
-      stopReading = () => source.stop(reading);
+      const text = group.map((unit) => unit.text).join("\n");
+      let from = 0;
+      let reading = "";
+      let pieces: readonly { start: number; end: number }[] = [];
+      const open = async (at: number) => {
+        const opened = await source.start({ text: text.slice(at), voice, speed: state.speed });
+        if (token !== run) return false;
+        if (!opened.ok) {
+          finish(token, opened.failure.message);
+          return false;
+        }
+        from = at;
+        ({ reading, pieces } = opened.value);
+        const id = reading;
+        stopReading = () => source.stop(id);
+        return true;
+      };
+      if (!(await open(0))) return;
       let speed = state.speed;
-      for (let made = 0; made < pieces.length; made++) {
+      let reopened = false;
+      for (let made = 0; made < pieces.length;) {
         while (queued - heard > piecesAhead) {
           await new Promise<void>((resolve) => (wake = resolve));
           if (token !== run) return;
@@ -149,8 +159,16 @@ export function createPlayer(options: PlayerOptions) {
         speed = state.speed;
         const reply = await source.next({ reading, ...(changed && { speed }) });
         if (token !== run) return;
+        if (!reply.ok && reply.failure.code === "not_found" && !reopened) {
+          reopened = true;
+          if (!(await open(from + pieces[made]!.start))) return;
+          made = 0;
+          continue;
+        }
         if (!reply.ok) return finish(token, reply.failure.message);
-        const { start } = pieces[reply.value.piece]!;
+        reopened = false;
+        made = reply.value.piece + 1;
+        const start = from + pieces[reply.value.piece]!.start;
         const within = starts.findLastIndex((offset) => offset <= start);
         const unit = base + Math.max(0, within);
         queued++;
