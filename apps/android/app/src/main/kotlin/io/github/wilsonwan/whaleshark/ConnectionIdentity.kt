@@ -75,7 +75,7 @@ internal class SeenIdentities(private val folder: () -> File) {
         val file = file()
         val temporary = Files.createTempFile(file.parentFile!!.toPath(), "identities", ".tmp")
         try {
-            Files.writeString(temporary, json.toString())
+            Files.write(temporary, json.toString().toByteArray())
             Files.move(temporary, file.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } finally {
             Files.deleteIfExists(temporary)
