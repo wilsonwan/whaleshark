@@ -531,7 +531,6 @@
   "apps/web/src/usage/LimitStop.dom.test.tsx": 568,
   "apps/web/src/usage/report.test.ts": 48,
   "apps/web/src/usage/source.test.ts": 63,
-  "apps/web/src/usage/usage.dom.test.ts": 55,
   "apps/web/src/worktrees/CleanupDialog.dom.test.tsx": 4745,
   "apps/web/src/worktrees/Move.dom.test.tsx": 7587,
   "apps/web/src/worktrees/MoveViews.dom.test.tsx": 2838,

@@ -27,7 +27,7 @@ export function resetTime(time: number | null, now: number, unknown = "Reset tim
     : `Resets at ${messageTime(time, now)} (in ${duration(time - now)})`;
 }
 
-export function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
+function waitAction(action: NonNullable<Session["limitWait"]>["action"]) {
   switch (action) {
     case "continue":
       return "Continuation scheduled one minute after the reset. Sending a message cancels it.";

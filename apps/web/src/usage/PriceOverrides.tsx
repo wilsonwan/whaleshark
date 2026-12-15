@@ -1,5 +1,5 @@
 import type { PriceRow } from "@whaleshark/protocol";
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
 import type { SessionSource, SourceState } from "../sessions/data";
@@ -7,7 +7,8 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
 import { blank, draft, validate, type Draft } from "./prices";
-import { connectionId, usageOf, useUsage } from "./usage";
+import { machineSave } from "../settings/machine-save";
+import { connectionId } from "./usage";
 import { counts } from "./report";
 
 const labels = {
@@ -18,6 +19,8 @@ const labels = {
   cacheRead: "Cache read",
   cacheWrite: "Cache write",
 };
+
+const saves = machineSave();
 
 export function machineSettings(state: SourceState | null | undefined, machine: string) {
   if (!state) return null;
@@ -41,9 +44,8 @@ export function PriceOverrides({
 }) {
   const { list } = useAgentList(source);
   const [rows, setRows] = useState(() => prices.map(draft));
-  const usage = usageOf(source);
-  useUsage(usage);
-  const pending = usage.savingPrices;
+  const saving = saves(source);
+  const pending = useSyncExternalStore(saving.subscribe, saving.read) === "saving";
   const [message, setMessage] = useState("");
   const prefix = useId();
   const checked = validate(rows);
@@ -67,8 +69,13 @@ export function PriceOverrides({
     )
       return;
     setMessage("");
-    const reply = await usage.savePrices(checked.rows);
-    if (reply) setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
+    saving.set("saving");
+    try {
+      const reply = await source.updateSettings({ priceOverrides: checked.rows });
+      setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
+    } finally {
+      saving.set("idle");
+    }
   }
   return (
     <div className="flex flex-col gap-3">
