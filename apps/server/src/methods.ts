@@ -26,6 +26,7 @@ import { BrowserShares } from "./browser-shares.ts";
 import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
+import { Favorites } from "./favorites.ts";
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -240,6 +241,12 @@ function serverHandlers(
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
     },
+  });
+  const favorites = new Favorites({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
   });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
@@ -607,6 +614,7 @@ function serverHandlers(
   });
   parts.onStop(async () => setups.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
+  favorites.load();
   sessionTools.relay?.({
     list: mcp.list,
     folder: (session) => gitTargets.workingFolder({ session }),
@@ -692,6 +700,14 @@ function serverHandlers(
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update("person", params);
+      return {};
+    },
+    "favorites.add": (params) => {
+      favorites.add(params);
+      return {};
+    },
+    "favorites.remove": (params) => {
+      favorites.remove(params);
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),

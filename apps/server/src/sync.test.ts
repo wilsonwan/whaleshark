@@ -136,6 +136,12 @@ describe("on the real server", () => {
         seq: expect.any(Number) as number,
         data: { servers: [], switches: [] },
       },
+      {
+        kind: "favorites",
+        id: "machine",
+        seq: expect.any(Number) as number,
+        data: { models: [] },
+      },
     ]);
     expect(server.stderr().match(/directory/g)).toHaveLength(1);
   });
@@ -158,7 +164,7 @@ describe("on the real server", () => {
     expect(after.result.reset).toBe(true);
     expect(after.result.epoch).not.toBe(before.result.epoch);
     expect(after.result.epoch).toBe(loggedEpoch(restarted));
-    expect(after.result.entities).toHaveLength(3);
+    expect(after.result.entities).toHaveLength(4);
     expect(after.result.entities[0]?.id).not.toBe(before.result.entities[0]?.id);
   });
 
@@ -190,6 +196,7 @@ describe("a changed host name", () => {
       { kind: "machine", data: { name: "first-name" } },
       { kind: "settings" },
       { kind: "mcp" },
+      { kind: "favorites" },
     ]);
     const away = await subscribe();
     away.client.close();

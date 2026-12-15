@@ -538,11 +538,12 @@ describe("a restart", () => {
       "project",
       "project",
       "mcp",
+      "favorites",
     ]);
     expect(entities.slice(2, 5).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(
       added,
     );
-    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 });
 

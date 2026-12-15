@@ -2,6 +2,7 @@ import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
+import { favoritesMethods } from "./favorites.ts";
 import { mcpMethods } from "./mcp.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
@@ -197,6 +198,7 @@ export interface MethodSpec {
 export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
+  ...favoritesMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,

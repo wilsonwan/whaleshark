@@ -111,6 +111,14 @@ const mcpList = {
   seq: 16,
   data: { servers: [savedNotes, savedDocs], switches: mcpSwitches },
 };
+const favoriteModels = [
+  { agent: "fake", model: "fake-small", name: "Fake small" },
+  { agent: "fake", model: "harbor/fake-large", name: "Fake large", provider: "Harbor" },
+];
+const favoritesExamples = {
+  "favorites.add": { params: favoriteModels, result: [{}] },
+  "favorites.remove": { params: [{ agent: "fake", model: "fake-small" }], result: [{}] },
+} as const;
 const mcpSource = { agent: "claudecode", file: ".claude.json" };
 const offered = {
   name: "notes",
@@ -503,6 +511,12 @@ const directorySubscribe = {
 
 const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [mcpList] },
+  {
+    epoch,
+    previous: 16,
+    seq: 17,
+    entities: [{ kind: "favorites", id: "machine", seq: 17, data: { models: favoriteModels } }],
+  },
   { epoch, previous: 3, seq: 4, entities: [machine(4, "workstation.lan")] },
   { epoch, previous: 4, seq: 5, entities: [project(5, apiId, "api", "/home/ada/code/api")] },
   { epoch, previous: 5, seq: 6, entities: [project(6, apiId, "API server", "/home/ada/code/api")] },
@@ -4251,6 +4265,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
     ...requests("settings.update", 3280, [agentAccess]),
+    ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8300 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -4474,6 +4491,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     refusal(3260, "busy", "A run is starting"),
     ...replies(3280, settingsUpdate.result),
+    ...Object.values(favoritesExamples).flatMap((examples, index) =>
+      replies(8300 + index * 10, examples.result),
+    ),
+    refusal(8302, "limit_reached", "There is no room for another favorite model."),
   ],
   event: [
     ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
@@ -5232,6 +5253,7 @@ export const methodExamples: Record<
     params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
+  ...favoritesExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],

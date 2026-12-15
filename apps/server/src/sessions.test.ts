@@ -14,6 +14,8 @@ import {
   permissionModes,
   maxModeIdLength,
   maxModelIdLength,
+  maxFavoritesBytes,
+  favoritesEntityId,
   maxThinkingLevelIdLength,
   maxArchivedPageSessions,
   maxGetSessions,
@@ -1039,6 +1041,12 @@ describe("the directory's snapshot", () => {
         });
         const entities: unknown[] = [
           { kind: "mcp", id: "machine", seq: max, data: mcp },
+          {
+            kind: "favorites",
+            id: favoritesEntityId,
+            seq: max,
+            data: { models: [], padding: "f".repeat(maxFavoritesBytes) },
+          },
           {
             kind: "machine",
             id: uuid(0),

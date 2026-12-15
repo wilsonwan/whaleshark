@@ -1,6 +1,11 @@
 import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
-import { agentIdSchema, modelIdSchema, thinkingLevelIdSchema } from "./directory.ts";
+import {
+  agentIdSchema,
+  maxModelNameLength,
+  modelIdSchema,
+  thinkingLevelIdSchema,
+} from "./directory.ts";
 import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
 
@@ -98,7 +103,6 @@ export const agentsModelsParamsSchema = z.object({
 });
 
 export const maxModels = 100;
-export const maxModelNameLength = 200;
 export const maxModelDescriptionLength = 1000;
 export const maxThinkingLevels = 10;
 export const maxThinkingLevelNameLength = 100;

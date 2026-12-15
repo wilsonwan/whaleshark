@@ -242,6 +242,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "projects.rename": noProjects,
     "projects.setTrust": noProjects,
     "settings.update": noSettings,
+    "favorites.add": noSettings,
+    "favorites.remove": noSettings,
     "mcp.add": noSettings,
     "mcp.update": noSettings,
     "mcp.remove": noSettings,

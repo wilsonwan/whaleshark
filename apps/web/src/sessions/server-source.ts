@@ -1,4 +1,5 @@
 import { createForgeServerSource } from "../forge/server-source";
+import { browserKey, createFavorites } from "../new-session/favorites";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -352,6 +353,7 @@ export function createServerSource(
   }
 
   const schedules = createSchedules(ask);
+  const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
     (id) => sessions.has(id),
@@ -378,6 +380,7 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const listener of connectionListeners) listener();
@@ -423,6 +426,7 @@ export function createServerSource(
     epoch: string,
   ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
     schedules.apply(entities);
+    favorites.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
@@ -801,6 +805,7 @@ export function createServerSource(
 
   function reset(entities: readonly Entity[]) {
     schedules.apply([], true);
+    favorites.apply(entities, true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
     );
@@ -1386,6 +1391,7 @@ export function createServerSource(
       return cursor;
     },
     schedules,
+    favorites,
     close() {
       schedules.apply([], true);
       closed = true;
@@ -1393,6 +1399,7 @@ export function createServerSource(
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      favorites.sync(status);
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();

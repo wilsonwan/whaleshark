@@ -2,9 +2,16 @@ import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Check, ChevronDown, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
-import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
-  chosenModel,
+  Fragment,
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
+import {
   defaultMark,
   defaultModel,
   findModel,
@@ -21,6 +28,7 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
 import { canRun } from "./choose";
+import { browserKey, isFavorite, readBrowserFavorites, toggleBrowserFavorite } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
 import type { ModelList } from "./models";
 import type { AgentChoice } from "./starting";
@@ -29,28 +37,7 @@ function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
 }
 
-function readFavorites(key: string): ModelRow[] {
-  try {
-    const rows: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(rows)
-      ? rows.filter(
-          (row: unknown): row is ModelRow =>
-            typeof row === "object" &&
-            row !== null &&
-            "agent" in row &&
-            "model" in row &&
-            "name" in row &&
-            typeof row.agent === "string" &&
-            typeof row.model === "string" &&
-            typeof row.name === "string" &&
-            (!("provider" in row) || typeof row.provider === "string") &&
-            chosenModel(row.agent, row.model) !== null,
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
+const noFavorites = () => () => {};
 
 const iconButton =
   "grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
@@ -141,8 +128,13 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
-  const key = "whaleshark.favoriteModels." + (source.machineId ?? "local");
-  const [favorites, setFavorites] = useState(() => readFavorites(key));
+  const key = browserKey(source.machineId);
+  const [kept, setKept] = useState(() => readBrowserFavorites(key));
+  const shared = useSyncExternalStore(source.favorites?.subscribe ?? noFavorites, () =>
+    source.favorites?.models(),
+  );
+  const favorites = shared ?? kept;
+  const [refused, setRefused] = useState<string>();
   const [stars, setStars] = useState(false);
   const [query, setQuery] = useState("");
   const [permissions, setPermissions] = useState(false);
@@ -207,16 +199,14 @@ export function ComposerPicker({
     );
     setToggled({ ...Object.fromEntries(open ?? []), ...changes });
   }
-  function toggleFavorite(item: ModelRow) {
-    const next = favorites.some((f) => f.agent === item.agent && f.model === item.model)
-      ? favorites.filter((f) => f.agent !== item.agent || f.model !== item.model)
-      : [...favorites, item];
-    setFavorites(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
+  async function toggleFavorite(item: ModelRow) {
+    if (!shared || !source.favorites) {
+      setKept(toggleBrowserFavorite(key, kept, item));
       return;
     }
+    setRefused(undefined);
+    const reason = await source.favorites.toggle(item);
+    if (reason) setRefused(reason);
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
@@ -243,7 +233,7 @@ export function ComposerPicker({
     const owner = agents.find((candidate) => candidate.id === item.agent);
     const selected = agent?.id === item.agent && selectedModel === item.model;
     const runsUnchosen = agent?.id === item.agent && defaultModel(models)?.id === item.model;
-    const saved = favorites.some((f) => f.agent === item.agent && f.model === item.model);
+    const saved = isFavorite(favorites, item);
     const available =
       owner &&
       canRun(owner) &&
@@ -289,7 +279,7 @@ export function ComposerPicker({
             className={iconButton}
             aria-label={"Favorite " + item.name + (item.provider ? `, ${item.provider}` : "")}
             aria-pressed={saved}
-            onClick={() => toggleFavorite(item)}
+            onClick={() => void toggleFavorite(item)}
           >
             <Star className={saved ? "fill-current text-amber-500" : "text-subtle"} />
           </button>
@@ -303,6 +293,7 @@ export function ComposerPicker({
       onOpenChange={(open) => {
         controls?.setOpen(open);
         setQuery("");
+        setRefused(undefined);
         setStars(false);
         setToggled({});
         setPermissions(false);
@@ -457,6 +448,11 @@ export function ComposerPicker({
                 </div>
               </div>
             </div>
+            {refused && (
+              <p role="alert" className="shrink-0 border-t border-line px-3 py-1.5 text-error">
+                {refused}
+              </p>
+            )}
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2">
               {current && current.levels.length > 0 && (
                 <EffortSlider

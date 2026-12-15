@@ -278,6 +278,7 @@ describe("building the handlers", () => {
       "project",
       "session",
       "mcp",
+      "favorites",
     ]);
     expect(result.entities[1]).toMatchObject({ id: "machine" });
     expect(result.entities[3]).toMatchObject({ data: { mode: "full-access" } });

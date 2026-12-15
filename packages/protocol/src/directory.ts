@@ -88,6 +88,8 @@ export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
 export const agentAnswerScopeSchema = z.enum(["started", "any"]);
 
 export const settingsEntityId = "machine";
+/** The `id` of the one entity of the kind `favorites`. */
+export const favoritesEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
 /** The longest request kind in a session's `request` field, in characters. */
@@ -106,6 +108,28 @@ function printableId(max: number) {
 }
 
 export const modelIdSchema = printableId(maxModelIdLength);
+/** The longest name of a model, or of the provider it runs through, in characters. */
+export const maxModelNameLength = 200;
+
+/** A model a person starred, as every client of the server shows it. */
+export const favoriteModelSchema = z.object({
+  agent: agentIdSchema,
+  model: modelIdSchema,
+  /** What to show while the agent's own list of models is not loaded. */
+  name: boundedText(maxModelNameLength),
+  /** The name of the API provider, when the agent reports one. */
+  provider: boundedText(maxModelNameLength).optional(),
+});
+export type FavoriteModel = z.output<typeof favoriteModelSchema>;
+
+/** The most favorites a server keeps. `favorites.add` fails with `limit_reached` past it. */
+export const maxFavoriteModels = 50;
+/**
+ * The most the `data` of the `favorites` entity takes, encoded. Past it, the same failure. It is
+ * what the largest directory leaves free in one frame.
+ */
+export const maxFavoritesBytes = 8 * 1024;
+
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
 export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
@@ -385,6 +409,11 @@ export const entityKinds = {
       }),
     ]),
   },
+  /**
+   * The models people starred, in the order they were starred in. There is exactly one, with the
+   * id `machine`. Absent from a server without the `favorites` feature.
+   */
+  favorites: { data: z.object({ models: z.array(favoriteModelSchema) }) },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;
