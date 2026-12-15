@@ -496,9 +496,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const toggleSelected = (id: string) => {
     selectionAnchor.current = id;
-    const next = new Set(chosen.map((session) => session.id));
-    if (!next.delete(id)) next.add(id);
-    setSelection(next);
+    setSelection((previous) => {
+      const shown = new Set(latest.current.visible);
+      const next = new Set([...previous].filter((row) => shown.has(row)));
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   };
   const selectTo = (from: string, to: string) => {
     selectionAnchor.current ??= from;

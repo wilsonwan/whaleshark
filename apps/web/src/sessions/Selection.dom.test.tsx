@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
 import { hour, minute, project, session, T0, useFakeClock } from "../test/sessions";
@@ -184,4 +184,13 @@ test("the row menu's Snooze offers Undo", async () => {
   await screen.findByText("Session snoozed");
   await user.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(row("a")).toBeTruthy());
+});
+
+test("Ctrl clicks in quick succession all count", () => {
+  start();
+  act(() => {
+    for (const id of ["a", "b", "c"])
+      row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+  });
+  expect(selected()).toEqual(["Session a", "Session b", "Session c"]);
 });
