@@ -132,7 +132,7 @@ export async function startNewSession(
       }
       if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
       else clearNewSessionAttachments();
-      remember({ starting: false, draft: "", choice: undefined });
+      remember({ starting: false, draft: "", choice: undefined, prepared: false });
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);
       focusComposer(id);

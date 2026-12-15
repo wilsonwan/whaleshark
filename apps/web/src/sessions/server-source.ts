@@ -451,6 +451,7 @@ export function createServerSource(
         const {
           defaultPermissionMode,
           defaultProjectTrust,
+          newSessionAgent,
           worktreeFolder,
           branchPrefix,
           displayName,
@@ -470,6 +471,7 @@ export function createServerSource(
         const next = {
           defaultPermissionMode,
           defaultProjectTrust,
+          ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(displayName !== undefined && { displayName }),

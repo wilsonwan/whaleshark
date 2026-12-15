@@ -30,9 +30,9 @@ import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
 import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
-import { canRun, startingAgent, startingProject } from "./choose";
+import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
-import { useModelList } from "./models";
+import { startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 
@@ -157,6 +157,7 @@ export function NewSessionView() {
     draft: rememberedDraft,
     project: rememberedProject,
     agent: rememberedAgent,
+    prepared,
     starting,
     creating,
     picked,
@@ -178,19 +179,17 @@ export function NewSessionView() {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
   const agents = list.status === "listed" ? list.agents : [];
-  const agent = startingAgent(agents, rememberedAgent);
+  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
+  const agent = choice?.agent ?? null;
   const chosenAgent = agents.find((entry) => entry.id === agent);
   const offered = chosenAgent?.modes ?? [];
   const offersModels = chosenAgent?.capabilities.models ?? false;
-  const { list: models, reload: reloadModels } = useModelList(
-    source,
-    agent ?? "",
-    agent !== null && offersModels,
-  );
-  const choice = offersModels && pickedModel?.agent === agent ? pickedModel : null;
-  const modelEntry = findModel(models, choice?.model ?? null);
+  const { list: models, reload: reloadModels } = useModelsOf(source, chosenAgent, preset);
+  const wanted = offersModels ? (choice?.model ?? null) : null;
+  const modelEntry = findModel(models, wanted);
   const listed = models.status === "listed" || (models.status === "failed" && !!source.forMachine);
-  const model = listed ? (modelEntry?.id ?? null) : (choice?.model ?? null);
+  const model = listed ? (modelEntry?.id ?? null) : wanted;
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const starts = startingMode(
     offered.map((entry) => entry.mode),
@@ -375,6 +374,15 @@ export function NewSessionView() {
                 level={level}
                 mode={mode}
                 fast={fast}
+                onPick={({ agent: id, ...next }) =>
+                  remember({
+                    agent: id,
+                    prepared: true,
+                    ...(id !== agent && { picked: undefined }),
+                    pickedModel: { agent: id, ...next },
+                  })
+                }
+                onPickMode={(mode) => agent && remember({ picked: { agent, mode } })}
                 ultracode={ultracode}
                 toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                 disabled={starting}

@@ -15,6 +15,7 @@ import {
   permissionModeSchema,
   priceOverridesSchema,
   projectTrustSchema,
+  newSessionAgentUpdateSchema,
   settingsEntityId,
   type ParsedParams,
   type SettingsValues,
@@ -39,6 +40,7 @@ export const defaultSettings: SettingsValues = {
   worktreeIdleDays: 14,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
   allowPortForwardStreams: true,
@@ -53,6 +55,7 @@ interface ValueSchema<T> {
 const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValues[Name]> } = {
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
+  newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   displayName: displayNameSchema,
@@ -92,6 +95,7 @@ const settingAccess: Record<Name, Rule> = {
   displayIcon: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
+  newSessionAgent: { access: "agent", confirm: true },
   worktreeFolder: { access: "agent", confirm: true },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
@@ -149,6 +153,9 @@ function checkStrings(scrub: (text: string) => string, value: SettingsValues[Nam
       if (row.agent !== null) checkSettingText(scrub, row.agent);
       checkSettingText(scrub, row.model);
     }
+  } else if (typeof value === "object" && value !== null) {
+    for (const part of [value.agent, value.model, value.thinkingLevel])
+      if (part !== null) checkSettingText(scrub, part);
   }
 }
 

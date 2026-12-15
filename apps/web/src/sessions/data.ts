@@ -5,6 +5,7 @@ import type {
   Agent as ProtocolAgent,
   KnownEvent,
   MachineIcon,
+  NewSessionAgent,
   Notification,
   PriceRow,
   Params,
@@ -40,6 +41,7 @@ export interface MachineSettings {
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
+  newSessionAgent?: NewSessionAgent | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
   /** Absent or empty while the machine goes by its host name. */
@@ -77,6 +79,7 @@ export type SettingsChange =
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
+  | { newSessionAgent: NewSessionAgent | null }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
   | { displayName: string; displayIcon?: MachineIcon | "" }

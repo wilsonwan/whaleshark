@@ -1,7 +1,7 @@
 import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
-import { Check, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
 import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   chosenModel,
@@ -21,9 +21,9 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
 import { canRun } from "./choose";
-import { remember } from "./memory";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
 import type { ModelList } from "./models";
+import type { AgentChoice } from "./starting";
 
 function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
@@ -102,9 +102,18 @@ interface Props {
     allowed: (mode: PermissionMode) => boolean;
     changeMode: (mode: PermissionMode) => void;
   };
+  /** Takes a pick where the picker is not that of a session. */
+  onPick?: (choice: AgentChoice) => void;
+  onPickMode?: (mode: PermissionMode) => void;
+  /** What shows was not picked, so picking it counts as a change. */
+  automatic?: boolean;
+  /** Shown on the button in place of the model. */
+  label?: string;
+  /** Shows on the button that it opens a list, as a setting does. */
+  arrow?: boolean;
   fast: boolean;
-  ultracode: boolean;
-  toggleUltracode: () => void;
+  ultracode?: boolean;
+  toggleUltracode?: () => void;
   disabled: boolean;
   retryAgents: () => void;
   retryModels: () => void;
@@ -117,8 +126,13 @@ export function ComposerPicker({
   model,
   level,
   mode,
+  onPick,
+  onPickMode,
+  automatic = false,
+  label,
+  arrow = false,
   fast,
-  ultracode,
+  ultracode = false,
   toggleUltracode,
   disabled,
   retryAgents,
@@ -149,7 +163,8 @@ export function ComposerPicker({
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
   const title =
-    model && !current
+    label ??
+    (model && !current
       ? model
       : !agent && controls
         ? controls.name
@@ -157,7 +172,7 @@ export function ComposerPicker({
           ? (current?.name ?? agentName(agent))
           : list.status === "loading"
             ? "Loading agents"
-            : "No agent available";
+            : "No agent available");
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const items: ModelRow[] = stars
@@ -211,12 +226,8 @@ export function ComposerPicker({
       } else if (next !== model) controls.changeModel(next, level);
       return;
     }
-    if (switched || next !== model)
-      remember({
-        agent: id,
-        ...(switched && { picked: undefined }),
-        pickedModel: { agent: id, model: next, level: null },
-      });
+    if (switched || automatic || next !== model)
+      onPick?.({ agent: id, model: next, level: null, fast: false });
   }
   function update(next: string | null, speed: boolean) {
     if (controls) {
@@ -225,7 +236,7 @@ export function ComposerPicker({
       return;
     }
     if (agent && current)
-      remember({ pickedModel: { agent: agent.id, model: current.id, level: next, fast: speed } });
+      onPick?.({ agent: agent.id, model: current.id, level: next, fast: speed });
   }
   function modelRow(item: ModelRow, withProvider: boolean) {
     const owner = agents.find((candidate) => candidate.id === item.agent);
@@ -309,6 +320,7 @@ export function ComposerPicker({
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && <Zap aria-label="Fast mode" className="size-3.5 fill-current text-amber-500" />}
+        {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
@@ -455,7 +467,7 @@ export function ComposerPicker({
                   onChoose={(value) => update(value, fast)}
                 />
               )}
-              {agent?.id === "claudecode" && (
+              {toggleUltracode && agent?.id === "claudecode" && (
                 <button
                   type="button"
                   aria-pressed={ultracode}
@@ -469,7 +481,10 @@ export function ComposerPicker({
               )}
               {(!controls || agent?.id === "claudecode") && current?.fast && (
                 <button
-                  className={cx(iconButton, agent?.id !== "claudecode" && "ml-auto")}
+                  className={cx(
+                    iconButton,
+                    !(toggleUltracode && agent?.id === "claudecode") && "ml-auto",
+                  )}
                   aria-label="Fast mode"
                   disabled={disabled}
                   title="Fast mode"
@@ -505,7 +520,7 @@ export function ComposerPicker({
                             aria-pressed={mode === item.value}
                             onClick={() => {
                               if (controls) controls.changeMode(item.value);
-                              else remember({ picked: { agent: agent.id, mode: item.value } });
+                              else onPickMode?.(item.value);
                               setPermissions(false);
                             }}
                           >

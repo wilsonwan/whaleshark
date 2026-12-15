@@ -51,6 +51,7 @@ describe("the desktop app and a real server", () => {
       settings: {
         defaultPermissionMode: "full-access",
         defaultProjectTrust: "ask",
+        newSessionAgent: null,
         worktreeFolder: null,
         branchPrefix: "ws/",
         worktreeIdleDays: 14,
@@ -83,6 +84,7 @@ describe("the desktop app and a real server", () => {
       settings: {
         defaultPermissionMode: "full-access",
         defaultProjectTrust: "ask",
+        newSessionAgent: null,
         worktreeFolder: null,
         branchPrefix: "ws/",
         worktreeIdleDays: 14,

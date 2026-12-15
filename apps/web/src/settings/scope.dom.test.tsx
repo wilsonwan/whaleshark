@@ -13,7 +13,7 @@ import {
 } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
-import { connectedState, fakeServer, result } from "../test/server";
+import { agent, connectedState, fakeServer, result } from "../test/server";
 
 type Settings = Record<string, unknown>;
 const base = { ...sampleSettings, defaultPermissionMode: "ask", branchPrefix: "ws/" };
@@ -326,4 +326,27 @@ test("Projects lists the chosen connection's projects, and moves to the one that
   await project(b, "tide", "p2", 3);
   await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
   expect(scopes()[0]!.textContent).toBe("harbor");
+});
+
+test("agents and models that differ are named for each connection, and automatic goes to both", async () => {
+  const preset = { agent: "fake", model: null, thinkingLevel: null, fast: false };
+  const { user, a, b } = await start({
+    desk: { newSessionAgent: preset },
+    harbor: { newSessionAgent: null },
+  });
+  await page("sessions", "Sessions");
+  const answer = async (fake: Fake, agents: ReturnType<typeof agent>[]) =>
+    act(async () => {
+      while (fake.waiting().includes("agents.list"))
+        fake.replyTo("agents.list", result({ agents }));
+    });
+  await answer(a, [agent("fake", "Fake agent")]);
+  await answer(b, []);
+  expect(await screen.findByText("desk: Fake agent")).toBeTruthy();
+  expect(screen.getByText("harbor: Automatic")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use automatic" }));
+  expect([updates(a), updates(b)]).toEqual([
+    [{ newSessionAgent: null }],
+    [{ newSessionAgent: null }],
+  ]);
 });

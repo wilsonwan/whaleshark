@@ -122,6 +122,7 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       subagentDepth: 4,
@@ -142,6 +143,7 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       subagentDepth: 4,

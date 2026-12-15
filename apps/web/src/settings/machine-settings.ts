@@ -6,6 +6,7 @@ import {
   type PermissionMode,
   type ProjectTrust,
 } from "../permissions/modes";
+import type { NewSessionAgent } from "@whaleshark/protocol";
 import type { MachineSettings, SettingsChange } from "../sessions/data";
 import type { Setting } from "./setting";
 
@@ -57,6 +58,17 @@ export const defaultPermissionMode: Setting<string> = {
   read: (settings) => settings.defaultPermissionMode,
   change: (value) => ({ defaultPermissionMode: value as PermissionMode }),
   show: modeName,
+};
+
+export const newSessionAgent: Setting<NewSessionAgent | null> = {
+  id: "newSessionAgent",
+  read: (settings) => settings.newSessionAgent,
+  change: (value) => ({ newSessionAgent: value }),
+  same: (a, b) =>
+    a?.agent === b?.agent &&
+    a?.model === b?.model &&
+    a?.thinkingLevel === b?.thinkingLevel &&
+    a?.fast === b?.fast,
 };
 
 export const defaultProjectTrust: Setting<ProjectTrust> = {

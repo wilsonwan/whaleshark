@@ -218,7 +218,8 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   connections:
     "machines computers rename name local remote ssh access port forwarding windows android pair",
   agents: "install sign in",
-  sessions: "permission mode default new sessions usage limit reset continue snooze",
+  sessions:
+    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze",
   mcp: "servers tools",
   "agent-tools": "subagent limits nesting agent access",
   about: "version update updates releases check for updates",

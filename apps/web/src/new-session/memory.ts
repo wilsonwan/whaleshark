@@ -25,6 +25,8 @@ export interface NewSessionMemory {
   /** The project last chosen, or of the session last opened. */
   project: string | null;
   agent: string | null;
+  /** Whether the agent or model was picked for the session being prepared, not for an earlier one. */
+  prepared: boolean;
   starting: boolean;
 }
 
@@ -37,6 +39,7 @@ const empty: NewSessionMemory = {
   draft: "",
   project: null,
   agent: null,
+  prepared: false,
   starting: false,
 };
 

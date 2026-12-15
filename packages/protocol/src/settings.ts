@@ -4,7 +4,9 @@ import {
   agentAnswerScopeSchema,
   machineIcons,
   maxDisplayNameLength,
+  newSessionAgentSchema,
   type MachineIcon,
+  type NewSessionAgent,
   subagentSettings,
   priceOverridesSchema,
   type PriceRow,
@@ -21,9 +23,19 @@ export const displayNameSchema = codePointsUpTo(maxDisplayNameLength)
 /** Empty is no choice. */
 export const displayIconSchema = z.enum(["", ...machineIcons]);
 
+/** A level or fast mode is of a model, so each needs one. */
+export const newSessionAgentUpdateSchema = z
+  .strictObject(newSessionAgentSchema.shape)
+  .refine(({ model, thinkingLevel, fast }) => model !== null || (thinkingLevel === null && !fast), {
+    path: ["model"],
+    message: "expected a model with a thinking level or fast mode",
+  });
+
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
   defaultProjectTrust: ProjectTrust;
+  /** Null while none is set. */
+  newSessionAgent?: NewSessionAgent | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
@@ -49,6 +61,8 @@ export const settingsUpdateParamsSchema = z
   .strictObject({
     defaultPermissionMode: permissionModeSchema.optional(),
     defaultProjectTrust: projectTrustSchema.optional(),
+    /** Null clears it. */
+    newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
@@ -72,6 +86,7 @@ export const settingsUpdateParamsSchema = z
     (params) =>
       params.defaultPermissionMode !== undefined ||
       params.defaultProjectTrust !== undefined ||
+      params.newSessionAgent !== undefined ||
       params.worktreeFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||

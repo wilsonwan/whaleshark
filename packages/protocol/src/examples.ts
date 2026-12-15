@@ -214,6 +214,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
   data: {
     defaultPermissionMode,
     defaultProjectTrust,
+    newSessionAgent: { agent: "fake", model: "fake-small", thinkingLevel: null, fast: false },
     continueAfterLimit: true,
     snoozeUntilLimit: false,
     worktreeSweep: false,
@@ -1449,6 +1450,15 @@ const settingsUpdate = {
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
+    {
+      newSessionAgent: {
+        agent: "fake",
+        model: "fake-small",
+        thinkingLevel: "high",
+        fast: false,
+      },
+    },
+    { newSessionAgent: null },
     { branchPrefix: "" },
     { displayName: "Studio" },
     { displayName: "" },

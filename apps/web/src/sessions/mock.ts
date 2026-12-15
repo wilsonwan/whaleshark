@@ -230,6 +230,7 @@ export const sampleSettings: MachineSettings = {
   allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
   worktreeIdleDays: 14,

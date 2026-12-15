@@ -108,6 +108,17 @@ function printableId(max: number) {
 export const modelIdSchema = printableId(maxModelIdLength);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
+/** The agent and model that new sessions start with, as a client keeps them for the machine. */
+export const newSessionAgentSchema = z.object({
+  agent: agentIdSchema,
+  /** Null for the agent's default model. */
+  model: modelIdSchema.nullable(),
+  /** Null for the model's default level. */
+  thinkingLevel: thinkingLevelIdSchema.nullable(),
+  fast: z.boolean(),
+});
+export type NewSessionAgent = z.output<typeof newSessionAgentSchema>;
+
 const price = z
   .number()
   .min(0)
@@ -332,6 +343,8 @@ export const entityKinds = {
       /** The mode a new session starts in when its agent offers it. */
       defaultPermissionMode: boundedText(maxModeIdLength),
       defaultProjectTrust: projectTrustReadSchema,
+      /** Null while none is set. Absent from older servers. */
+      newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */

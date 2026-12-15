@@ -74,7 +74,7 @@ export function SelectSetting<Value extends string>({
   const shown =
     value === undefined || items.some((item) => item.value === value)
       ? items
-      : [{ value, label: setting.show(value), disabled: true }, ...items];
+      : [{ value, label: setting.show?.(value) ?? value, disabled: true }, ...items];
   return (
     <SettingRow
       {...names}

@@ -12,7 +12,10 @@ export interface Setting<Value> {
   /** Undefined when the server does not have the setting, or has a value this app does not know. */
   read: (settings: MachineSettings) => Value | undefined;
   change: (value: Value) => SettingsChange;
-  show: (value: Value) => string;
+  /** Names the values while they differ. Without it, the row does that itself. */
+  show?: (value: Value) => string;
+  /** Whether two values are equal. Identity by default. */
+  same?: (a: Value, b: Value) => boolean;
 }
 
 interface Save {
@@ -158,14 +161,15 @@ export function useSetting<Value>(setting: Setting<Value>, own = false) {
   const known = rows.filter((row) => row.value !== undefined);
   const shown = writable.length > 0 ? writable : known;
   const value = shown[0]?.value;
-  const mixed = shown.some((row) => row.value !== value);
+  const { show, same = Object.is } = setting;
+  const mixed = shown.some((row) => !same(row.value!, value!));
   const group = setting.group ?? setting.id;
   const groupSaving = () => writable.some(({ target }) => saving(target, group));
   const tooOld = rows.filter((row) => row.online && row.value === undefined);
 
   const lines: string[] = [];
-  if (mixed)
-    lines.push(shown.map((row) => `${row.target.name}: ${setting.show(row.value!)}`).join(" · "));
+  if (mixed && show)
+    lines.push(shown.map((row) => `${row.target.name}: ${show(row.value!)}`).join(" · "));
   if (all && writable.length > 0 && tooOld.length > 0) {
     const names = listNames(tooOld.map((row) => row.target.name));
     lines.push(

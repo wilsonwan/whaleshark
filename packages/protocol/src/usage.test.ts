@@ -85,6 +85,12 @@ test("the largest override list fits alongside the other settings", () => {
   const data = settingsUpdateParamsSchema.parse({
     defaultPermissionMode: "accept-edits",
     defaultProjectTrust: "untrusted",
+    newSessionAgent: {
+      agent: "a".repeat(64),
+      model: "m".repeat(100),
+      thinkingLevel: "l".repeat(32),
+      fast: true,
+    },
     branchPrefix: "x".repeat(50),
     worktreeFolder: "/" + '"'.repeat(4095),
     allowPortForwardStreams: false,

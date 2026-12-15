@@ -710,6 +710,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | ----------------------- | --------------------------------------------------------- |
 | `defaultPermissionMode` | The mode a new session starts in. `full-access` at first. |
 | `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.      |
+| `newSessionAgent`       | What new sessions start with. `null` at first.            |
 | `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
 | `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
 | `displayName`           | The name people see for the machine. Not set at first.    |
@@ -719,9 +720,10 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
+- `newSessionAgent` is the agent and model that new sessions start with: `agent`, `model` or `null` for the agent's default, `thinkingLevel` or `null` for the model's default, and `fast`. A level or fast mode needs a model. `null` means that none is set. The server only keeps it: a client applies it when a person prepares a session or a schedule, and `sessions.start` still names its agent. The server does not check that the agent can run or lists the model, so a client does, and leaves the value as it is when they do not. An agent's change to it always requires confirmation.
 - `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
 - `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
-- `worktreeFolder` and `branchPrefix` are absent from older servers.
+- `newSessionAgent`, `worktreeFolder` and `branchPrefix` are absent from older servers.
 - `displayName` is at most 64 characters with no control character and no white space at either end. Empty, or absent, means that it is not set. While it is set, the directory gives it as the `name` of the machine, and the change of the machine comes just before the change of the settings. It changes no host name, address, id or path. An agent's change to it always requires confirmation. A server that takes this setting gives its machine a `hostName` in the directory, and a client tells by that whether it can rename the machine.
 - `displayIcon` is one of `server`, `cloud`, `desktop`, `laptop`, `mini-pc`, `workstation`, `linux`, `board` (a Raspberry Pi or other single-board computer) and `container`. Empty, or absent, means that it is not set. The directory gives it as the `icon` of the machine, in one change with `displayName` when both are set at once, just before the change of the settings. An agent's change to it always requires confirmation. A server that takes this setting gives its machine an `icon` in the directory, if only an empty one.
 - Only a person can read or change `agentSettingsAccess` and `agentAnswerScope`. Both are optional on the wire. A missing or invalid stored value uses the default.

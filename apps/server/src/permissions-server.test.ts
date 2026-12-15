@@ -230,6 +230,7 @@ describe("settings", () => {
     expect(await entityData(one, "settings", "machine")).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       subagentDepth: 4,
@@ -263,6 +264,7 @@ describe("settings", () => {
           data: {
             defaultPermissionMode: "ask",
             defaultProjectTrust: "ask",
+            newSessionAgent: null,
             worktreeFolder: null,
             branchPrefix: "ws/",
             subagentDepth: 4,
@@ -287,6 +289,7 @@ describe("settings", () => {
     expect(await entityData(later, "settings", "machine")).toEqual({
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       subagentDepth: 4,
@@ -372,6 +375,7 @@ describe("migration 6", () => {
     expect(await entityData(client, "settings", "machine")).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       subagentDepth: 4,

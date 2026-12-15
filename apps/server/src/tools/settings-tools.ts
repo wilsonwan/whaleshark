@@ -9,11 +9,14 @@ import {
   maxModeIdLength,
   maxModelIdLength,
   maxPathLength,
+  maxThinkingLevelIdLength,
   modelIdSchema,
+  newSessionAgentSchema,
   permissionModeSchema,
   priceRowSchema,
   projectTrustSchema,
   settingsUpdateParamsSchema,
+  thinkingLevelIdSchema,
   worktreeFolderSchema,
   type SettingsValues,
 } from "@whaleshark/protocol";
@@ -77,6 +80,16 @@ const values = z
     branchPrefix: branchPrefixSchema.meta({ maxLength: maxBranchPrefixBytes }).optional(),
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
     displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
+    newSessionAgent: z
+      .strictObject({
+        ...newSessionAgentSchema.shape,
+        model: modelIdSchema.meta({ maxLength: maxModelIdLength }).nullable(),
+        thinkingLevel: thinkingLevelIdSchema
+          .meta({ maxLength: maxThinkingLevelIdLength })
+          .nullable(),
+      })
+      .nullable()
+      .optional(),
     worktreeFolder: worktreeFolderSchema.meta({ maxLength: maxPathLength }).nullable().optional(),
     priceOverrides: z
       .array(

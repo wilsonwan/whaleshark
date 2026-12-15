@@ -48,6 +48,7 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
@@ -157,6 +158,7 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       worktreeIdleDays: 14,

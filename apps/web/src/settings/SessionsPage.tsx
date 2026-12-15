@@ -1,6 +1,7 @@
 import { continueAfterLimit, snoozeUntilLimit } from "./machine-settings";
 import { MachineCaption } from "./MachineCaption";
 import { DefaultPermissionMode } from "./MachineSetting";
+import { NewSessionAgentSetting } from "./NewSessionAgent";
 import { SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -9,6 +10,7 @@ export function SessionsPage() {
     <SettingsPageBody>
       <MachineCaption />
       <SettingsGroup title="New sessions">
+        <NewSessionAgentSetting />
         <DefaultPermissionMode />
       </SettingsGroup>
       <SettingsGroup title="When a limit stops a turn">

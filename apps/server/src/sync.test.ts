@@ -113,6 +113,7 @@ describe("on the real server", () => {
         data: {
           defaultPermissionMode: "full-access",
           defaultProjectTrust: "ask",
+          newSessionAgent: null,
           worktreeFolder: null,
           branchPrefix: "ws/",
           subagentDepth: 4,
