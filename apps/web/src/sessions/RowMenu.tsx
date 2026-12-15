@@ -13,6 +13,7 @@ import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSubmenu } from "../ui/Menu";
 import type { RowAction, SessionSource } from "./data";
 import type { Section, Session } from "./model";
+import { ContinueInItem } from "./SessionMenu";
 import type { Outcome } from "./project-actions";
 import { mondayAtNine, tomorrowAtNine } from "./time";
 
@@ -34,6 +35,7 @@ export function RowMenuItems({
   source,
   busy,
   run,
+  snooze,
   onRename,
   invoker,
 }: {
@@ -42,6 +44,7 @@ export function RowMenuItems({
   source: SessionSource;
   busy: boolean;
   run: RunAction;
+  snooze: (until: number) => void;
   onRename: () => void;
   invoker: () => HTMLElement | null;
 }) {
@@ -77,12 +80,14 @@ export function RowMenuItems({
         </MenuItem>
       )}
       <WorktreeItems session={session} invoker={invoker} />
+      {section === "archived" ? null : <ContinueInItem disabled={busy} />}
       {section === "sessions" ? (
         <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
             <MenuItem
               key={choice.label}
-              {...item("snooze", () => source.snooze(id, choice.until(Date.now())))}
+              disabled={busy}
+              onClick={() => snooze(choice.until(Date.now()))}
             >
               {choice.label}
             </MenuItem>

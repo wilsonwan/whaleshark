@@ -23,6 +23,7 @@ import {
 } from "../theme/appearance";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
+import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
@@ -131,6 +132,7 @@ export function GeneralPage() {
         />
       </SettingsGroup>
       <SettingsGroup title="Sidebar">
+        <SidebarEntriesSetting />
         <SettingsRow
           name="Group sessions by"
           description="Organize the sidebar below pinned sessions."

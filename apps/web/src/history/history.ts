@@ -1,9 +1,11 @@
 import type { ForgeView } from "../forge/navigation";
+import type { ComingSoonFeature } from "../shell/coming-soon";
 import { useSyncExternalStore } from "react";
 
 export type View =
   | ForgeView
   | { kind: "usage" }
+  | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "new" }
   | { kind: "session"; id: string };
@@ -20,6 +22,7 @@ const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
   if (a.kind === "usage") return b.kind === "usage";
+  if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
   if (a.kind === "forge")
     return (
       b.kind === "forge" &&
