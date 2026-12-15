@@ -205,7 +205,7 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
         <>
           <h3>Reset credits</h3>
           {available.map(({ kind, count, batches, handle }) => (
-            <div key={kind} className="usage-entry">
+            <div key={kind} className="usage-entry usage-credit">
               <span>{creditLabel(kind, count)}</span>
               {plan.reading.entry.spendReset && handle && (
                 <ResetAction

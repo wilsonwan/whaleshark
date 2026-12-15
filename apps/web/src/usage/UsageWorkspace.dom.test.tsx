@@ -216,6 +216,14 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
   expect(await screen.findAllByText("2 Fable resets")).toHaveLength(2);
   expect(screen.getAllByText(/Expires in/)).toHaveLength(3);
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+  const fableRow = screen.getByRole("button", { name: "Reset with a Fable reset" }).parentElement!;
+  expect(fableRow.classList).toContain("usage-credit");
+  expect([...fableRow.children].map((child) => child.textContent)).toEqual([
+    "2 Fable resets",
+    "Reset",
+    expect.stringMatching(/Expires in/),
+    expect.stringMatching(/Expires in/),
+  ]);
   await click("Reset with a Fable reset");
   expect(await screen.findByText(/Use one Claude Code Fable reset/)).toBeTruthy();
   await click("Cancel");
