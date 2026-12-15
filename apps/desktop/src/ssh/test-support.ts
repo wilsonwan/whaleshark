@@ -27,7 +27,9 @@ export const entry: MachineEntry = {
 /** Short, because the kernel limits the length of a socket's path. */
 export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
   const path = await mkdtemp(join(tmpdir(), "ws-"));
-  return { path, remove: () => rm(path, { recursive: true, force: true }) };
+  // Windows can keep an executable locked after its child process and streams have closed.
+  const locks = process.platform === "win32" ? { maxRetries: 6, retryDelay: 100 } : {};
+  return { path, remove: () => rm(path, { recursive: true, force: true, ...locks }) };
 }
 
 export class FakeChild extends EventEmitter {
