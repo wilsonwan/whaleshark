@@ -135,7 +135,7 @@ class DictationControlsTest : ConversationFixture() {
             if (duration == 299L) {
                 assertEquals(1, mic.starts)
                 assertEquals(0, mic.releases)
-                button.assertTextEquals("Stop dictation").performClick()
+                button.assertContentDescriptionEquals("Stop dictation").performClick()
                 settle()
             }
             assertEquals(if (duration == 299L) 1 else 2, mic.starts)

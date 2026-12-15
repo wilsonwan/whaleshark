@@ -670,6 +670,7 @@ class FakeMachine(
                         new.getValue("data").jsonObject.updated {
                             params["model"]?.let { put("model", it) }
                             params["thinkingLevel"]?.let { put("thinkingLevel", it) }
+                            params["fast"]?.let { put("fast", it) }
                         },
                     )
                 }
@@ -755,6 +756,7 @@ class FakeMachine(
                 update(id) {
                     put("model", params.getValue("model"))
                     put("thinkingLevel", params.getValue("thinkingLevel"))
+                    params["fast"]?.let { put("fast", it) }
                 }
             "sessions.compact" -> {
                 if (!running.add(id)) return refused("session_busy")

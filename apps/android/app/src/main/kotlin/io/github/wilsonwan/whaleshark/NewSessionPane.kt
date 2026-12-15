@@ -1,12 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -14,11 +18,15 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+/** The [connections] are offered as a choice when there are several. */
 @Composable
 internal fun NewSessionPane(
     machine: Machine,
     sessions: MachineSessions,
+    connections: List<Machine>,
+    choose: (Machine) -> Unit,
     back: (() -> Unit)?,
 ) {
     val form = sessions.newSession
@@ -38,6 +46,7 @@ internal fun NewSessionPane(
     val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val offline = if (connection == null) "Not connected to ${machine.name}." else null
+    val agent = choices.agent
     val disabled =
         when {
             busy -> "Starting the session."
@@ -45,11 +54,10 @@ internal fun NewSessionPane(
             choices.project == null -> "Choose a project."
             read == null -> "Loading agents."
             read is SessionResult.Failure -> read.message
-            choices.agent == null -> "No agent can run"
+            agent == null -> "No agent can run"
             form.unavailable -> "Choose a model and thinking level that the agent offers."
-            !choices.choice.offeredBy(
-                connection?.let { sessions.models.offered(it, choices.agent.id) }
-            ) -> "Waiting for the model list."
+            !choices.choice.offeredBy(connection?.let { sessions.models.offered(it, agent.id) }) ->
+                "Waiting for the model list."
             warning != null -> warning
             problem != null -> problem
             !draft.sendable -> "Enter a message."
@@ -62,117 +70,130 @@ internal fun NewSessionPane(
                 { if (form.input.suggestions != null) form.input.dismiss() else it() }
             },
         )
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
-            if (offline != null) {
-                Text("Not up to date")
-                MessageLine(offline)
-            }
-            Choice(
-                "Project",
-                "new-project",
-                choices.project?.name,
-                !busy && list.projects.size > 1,
-            ) { close ->
-                items(list.projects.filter { it.id != null }, key = { checkNotNull(it.id) }) {
-                    project ->
-                    Option(
-                        project.name,
-                        "new-project-${project.id}",
-                        selected = project.id == choices.project?.id,
-                    ) {
-                        form.chooseProject(checkNotNull(project.id))
-                        close()
-                    }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val room = maxHeight
+            Column {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val project = choices.project
+                    if (project == null)
+                        Quiet(
+                            LineIcons.folder,
+                            "Add a project on ${machine.name} to start a session.",
+                        )
+                    else Quiet(LineIcons.squarePen, "What should be done in ${project.name}?")
                 }
-            }
-            if (choices.project == null)
-                Text("Add a project on ${machine.name} to start a session.")
-            val agent = choices.agent
-            Choice("Agent", "new-agent", agent?.displayName, !busy && agents.cached.isNotEmpty()) {
-                close ->
-                items(agents.cached) { item ->
-                    val ready = item.state == AgentState.READY
-                    val reason =
-                        item.message?.oneLine()?.takeIf { it.isNotBlank() } ?: item.state.name
-                    Option(
-                        item.displayName,
-                        "agent-${item.id}",
-                        selected = item.id == agent?.id,
-                        enabled = ready,
-                        detail = reason.takeIf { !ready },
-                    ) {
-                        form.chooseAgent(item.id)
-                        close()
-                    }
-                }
-            }
-            if (connection != null) {
-                when (read) {
-                    null ->
+                Notices(room) {
+                    offline?.let { MessageLine(it) }
+                    if (connection != null && read == null)
                         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
-                    is SessionResult.Failure -> {
-                        MessageLine(read.message)
-                        Action("Try again", "retry-agents") { agents.refresh(connection) }
+                    if (connection != null) AgentFailures(sessions, connection, agent)
+                    if (connection != null && read is SessionResult.Success && agent == null) {
+                        MessageLine("No agent can run")
+                        read.value.firstOrNull()?.message?.let { Text(it.oneLine()) }
                     }
-                    is SessionResult.Success ->
-                        if (agent == null) {
-                            MessageLine("No agent can run")
-                            read.value.firstOrNull()?.message?.let { Text(it.oneLine()) }
-                        }
-                }
-            }
-            if (agent != null && choices.mode != null)
-                key(agent.id) {
-                    PermissionControl(choices.mode.wire, agent.offers(), busy) {
-                        form.chooseMode(agent, it)
-                    }
-                }
-            if (connection != null && read is SessionResult.Success && agent != null) {
-                ModelControls(
-                    sessions.models,
-                    connection,
-                    agent,
-                    choices.choice,
-                    busy,
-                    starting = true,
-                ) {
-                    form.chooseModel(connection, agent.id, choices.choice, it)
-                }
-                if (!busy && form.unavailable)
-                    MessageLine(
-                        "The chosen model or thinking level is no longer offered. Choose another."
+                    if (!busy && form.unavailable)
+                        MessageLine(
+                            "The chosen model or thinking level is no longer offered. Choose another."
+                        )
+                    if (
+                        !busy &&
+                            connection != null &&
+                            agent != null &&
+                            choices.choice.model != null &&
+                            sessions.models.offered(connection, agent.id) == null
                     )
-                if (
-                    !busy &&
-                        choices.choice.model != null &&
-                        sessions.models.offered(connection, agent.id) == null
-                )
-                    Action("Use the agent's default", "reset-model") {
-                        form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
+                        Chip("Use the agent's default", "reset-model") {
+                            form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
+                        }
+                    for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
+                    problem?.let { MessageLine(it) }
+                    warning?.let { MessageLine(it) }
+                    form.failure?.let { MessageLine(it) }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
+                }
+                SuggestionList(form.input)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    Arrangement.spacedBy(8.dp),
+                ) {
+                    ProjectChip(list, choices.project, !busy, form::chooseProject)
+                    ConnectionChip(connections, machine, enabled = !busy) { id ->
+                        connections.find { it.entry.id == id }?.let(choose)
                     }
-            }
-            DraftField(
-                form.input,
-                Modifier.fillMaxWidth(),
-                enabled = !busy,
-                placeholder = "Describe a task or ask a question",
-            )
-            SuggestionList(form.input)
-            DraftAttachments(form.input, draft, busy)
-            problem?.let { MessageLine(it) }
-            warning?.let { MessageLine(it) }
-            form.failure?.let { MessageLine(it) }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
-            Button(
-                enabled = disabled == null,
-                onClick = { if (connection != null) form.start(connection, choices) },
-                modifier =
-                    Modifier.heightIn(min = 48.dp).testTag("start").semantics {
-                        if (disabled != null) stateDescription = disabled
-                    },
-            ) {
-                Text("Start")
+                }
+                MessageBox(
+                    form.input,
+                    "Describe a task or ask a question",
+                    room,
+                    enabled = !busy,
+                    attachable = agent?.files == true || agent?.images == true,
+                    busy = busy,
+                ) {
+                    SendButton("Start", "start", disabled) {
+                        if (connection != null) form.start(connection, choices)
+                    }
+                }
+                AgentLine(
+                    AgentChoices(
+                        sessions.models,
+                        connection.takeIf { read is SessionResult.Success },
+                        agent,
+                        agent?.id,
+                        choices.choice,
+                        choices.mode?.wire,
+                        busy = busy,
+                        modeBusy = busy,
+                        failure = null,
+                        chooseModel = {
+                            if (connection != null && agent != null)
+                                form.chooseModel(connection, agent.id, choices.choice, it)
+                        },
+                        chooseMode = { if (agent != null) form.chooseMode(agent, it) },
+                        agents = agents.cached,
+                        starting = true,
+                        chooseAgent = form::chooseAgent,
+                    )
+                )
             }
         }
     }
+}
+
+@Composable
+private fun ProjectChip(
+    list: ProjectList,
+    current: ProjectChoice?,
+    enabled: Boolean,
+    choose: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val projects = list.projects.filter { it.id != null }
+    Chip(
+        current?.name ?: "Project",
+        "new-project",
+        label = "Project: ${current?.name ?: "none"}",
+        icon = { Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp)) },
+        opens = true,
+        enabled = enabled && projects.isNotEmpty() && (projects.size > 1 || current == null),
+    ) {
+        open = true
+    }
+    if (open && enabled)
+        Sheet("Project", { open = false }) {
+            LazyColumn(
+                Modifier.weight(1f, fill = false).selectableGroup().testTag("new-project-options"),
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) {
+                items(projects, { checkNotNull(it.id) }) { project ->
+                    Option(
+                        project.name,
+                        "new-project-${project.id}",
+                        selected = project.id == current?.id,
+                    ) {
+                        open = false
+                        choose(checkNotNull(project.id))
+                    }
+                }
+            }
+        }
 }

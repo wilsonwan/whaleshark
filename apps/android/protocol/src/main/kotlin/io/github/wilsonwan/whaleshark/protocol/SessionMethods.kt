@@ -292,7 +292,16 @@ fun listModels(agent: String) =
         },
     )
 
-fun setModel(session: String, model: String?, thinkingLevel: String?) =
+/**
+ * Without [fast], the session keeps its speed for the model it has and goes back to normal for
+ * another. Only Claude Code changes the speed of a running session.
+ */
+fun setModel(
+    session: String,
+    model: String?,
+    thinkingLevel: String?,
+    fast: Boolean? = null,
+) =
     SessionCall(
         SessionMethods.setModel,
         buildJsonObject {
@@ -300,6 +309,10 @@ fun setModel(session: String, model: String?, thinkingLevel: String?) =
             put("session", entityId(session))
             put("model", model)
             put("thinkingLevel", thinkingLevel)
+            if (fast != null) {
+                require(!fast || model != null)
+                put("fast", fast)
+            }
         },
     )
 
@@ -312,6 +325,7 @@ fun startSession(
     mode: PermissionMode? = null,
     model: String? = null,
     thinkingLevel: String? = null,
+    fast: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -320,6 +334,10 @@ fun startSession(
             require(validChoice(model, thinkingLevel))
             if (model != null) put("model", model)
             if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
+            if (fast) {
+                require(model != null)
+                put("fast", true)
+            }
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)

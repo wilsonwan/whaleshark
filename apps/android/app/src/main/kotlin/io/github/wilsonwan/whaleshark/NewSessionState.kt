@@ -110,13 +110,33 @@ internal class NewSessionState(private val machine: MachineSessions) {
         destination = null
         if (pending == null) {
             val list = directory.projectList(filter)
-            projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject
+            projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
             updateProjects(list.projects)
             agentId = lastAgent
             resetModel()
             chosenMode = null
         }
         machine.connection?.let(agents::refresh)
+    }
+
+    private fun newestProject() =
+        directory.entities.values
+            .mapNotNull { it.data as? EntityData.Session }
+            .maxByOrNull { it.lastActivity }
+            ?.project
+
+    /**
+     * Takes the text typed on another connection, which gets the text of this one in exchange. The
+     * attachments stay, as they were uploaded to their connection.
+     */
+    fun exchangeText(other: NewSessionState, name: String) {
+        if (pending != null || other.pending != null) return
+        val typed = other.input.draft
+        val own = input.draft.text
+        edit(typed.text)
+        other.edit(own)
+        if (typed.chips.isNotEmpty())
+            input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
     }
 
     fun restore(filter: String?) {
@@ -288,6 +308,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                         connection = connection,
                         model = sent.choice.model,
                         thinkingLevel = sent.choice.level,
+                        fast = sent.choice.fast,
                         onCreated = start::created,
                         projectCurrent = {
                             proposal == null || it == project && matches(directory)

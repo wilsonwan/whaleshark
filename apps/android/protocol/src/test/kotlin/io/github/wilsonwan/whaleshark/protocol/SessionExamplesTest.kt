@@ -143,6 +143,8 @@ class SessionExamplesTest {
                                     fields["shown"]?.takeUnless { shown ->
                                         shown == JsonPrimitive(true)
                                     }
+                                value is AgentModel && it.name == "fast" ->
+                                    fields["fast"] ?: JsonPrimitive(false)
                                 else -> fields[it.name]
                             }
                         compareFields(source, field)
@@ -283,6 +285,7 @@ class SessionExamplesTest {
                         if ("mode" in p) mode() else null,
                         p["model"]?.jsonPrimitive?.content,
                         p["thinkingLevel"]?.jsonPrimitive?.content,
+                        p["fast"]?.jsonPrimitive?.boolean == true,
                     )
             "agents.models" -> listModels(p.str("agent"))
             "sessions.compact" -> compactSession(session())
@@ -291,6 +294,7 @@ class SessionExamplesTest {
                     session(),
                     p["model"]?.jsonPrimitive?.contentOrNull,
                     p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                    p["fast"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))

@@ -87,7 +87,7 @@ class ModelRulesTest {
 
     @Test
     fun modelsAndLevelsAreUniqueWithConsistentDefaults() {
-        for (key in model.keys - "provider") broken { read(JsonObject(model - key)) }
+        for (key in model.keys - "provider" - "fast") broken { read(JsonObject(model - key)) }
         for (key in level.keys) broken { read(levels(JsonObject(level - key))) }
         broken { read(model.with("default", "true")) }
         broken { read(model.with("defaultThinkingLevel", "other")) }
@@ -98,6 +98,23 @@ class ModelRulesTest {
         assertNull(read(levels()).single().defaultThinkingLevel)
         assertEquals("Moon", read(model.with("provider", "Moon")).single().provider)
         assertNull(read(JsonObject(model - "provider")).single().provider)
+    }
+
+    @Test
+    fun fastModeIsReadAndSentOnlyWithAModel() {
+        assertEquals(true, read(model.with("fast", JsonPrimitive(true))).single().fast)
+        assertEquals(false, read(JsonObject(model - "fast")).single().fast)
+        broken { read(model.with("fast", "true")) }
+        assertEquals(JsonPrimitive(true), setModel("s", "m", null, true).params["fast"])
+        assertEquals(JsonPrimitive(false), setModel("s", null, null, false).params["fast"])
+        assertNull(setModel("s", "m", null).params["fast"])
+        assertEquals(
+            JsonPrimitive(true),
+            startSession("p", "fake", model = "m", fast = true).params["fast"],
+        )
+        assertNull(startSession("p", "fake", model = "m").params["fast"])
+        refused { setModel("s", null, null, true) }
+        refused { startSession("p", "fake", fast = true) }
     }
 
     @Test

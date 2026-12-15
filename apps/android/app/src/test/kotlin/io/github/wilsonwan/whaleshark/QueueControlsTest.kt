@@ -32,14 +32,16 @@ class QueueControlsTest : ConversationFixture() {
             }
         tag("request").assertExists()
         tag("stop").assertIsEnabled()
-        send.assertTextEquals("Steer").assertIsNotEnabled()
+        send.assertDoesNotExist()
         message.performTextReplacement("first")
+        send.assertContentDescriptionEquals("Steer").assertIsEnabled()
+        tag("stop").assertDoesNotExist()
         send.performTouchInput { longClick() }
         text("Queue instead").performClick()
         settle()
         await(hasContentDescription("Follow-up: first"))
         message.performTextReplacement("second")
-        val alternative = send.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        val alternative = send.fetchSemanticsNode().config[SemanticsActions.CustomActions].first()
         assertEquals("Queue instead", alternative.label)
         compose.runOnIdle { assertTrue(alternative.action()) }
         settle()
@@ -47,7 +49,6 @@ class QueueControlsTest : ConversationFixture() {
         val held = fake.hold("sessions.send")
         send.performClick()
         settle()
-        tag("stop").assertIsEnabled()
         tag("choice-0").assertIsEnabled()
         tag("permission-mode").assertIsEnabled()
         send.assertIsNotEnabled()
@@ -72,12 +73,12 @@ class QueueControlsTest : ConversationFixture() {
         text("Waiting for the agent").assertDoesNotExist()
         val reads = fake.params("agents.list").size
         fake.capabilities()
-        send.assertTextEquals("Steer").performClick()
+        send.assertContentDescriptionEquals("Steer").performClick()
         settle()
         message.assertTextContains("newer")
         assertEquals(4, fake.params("sessions.send").size)
         assertEquals(JsonPrimitive("steer"), fake.params("sessions.send").last()["delivery"])
-        send.assertTextEquals("Queue")
+        send.assertContentDescriptionEquals("Queue")
         assertEquals(reads + 1, fake.params("agents.list").size)
         send.performClick()
         settle()
@@ -85,7 +86,7 @@ class QueueControlsTest : ConversationFixture() {
         tag("stop").performClick()
         settle()
         await(hasText("Queued messages are waiting."))
-        send.assertTextEquals("Send")
+        send.assertContentDescriptionEquals("Send")
     }
 
     @Test
@@ -106,8 +107,10 @@ class QueueControlsTest : ConversationFixture() {
         message.performTextReplacement("start")
         fake.setQueue("s", emptyList())
         settle()
-        send.assertTextEquals("Queue")
-        tag("stop").performClick()
+        send.assertContentDescriptionEquals("Queue")
+        val stop = send.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        assertEquals("Stop the agent", stop.label)
+        compose.runOnIdle { assertTrue(stop.action()) }
         tag("cancel").performClick()
         send.performClick()
         settle()
@@ -176,7 +179,7 @@ class QueueControlsTest : ConversationFixture() {
         settle()
         send.assertIsNotEnabled()
         text("Choose an agent that takes these attachments or remove them.").assert(polite)
-        text("Image · ahidden character U+202E.png · 1234 bytes").assertExists()
+        text("ahidden character U+202E.png").assertExists()
         compose.onNodeWithContentDescription("Remove ahidden character U+202E.png").performClick()
         val held = fake.hold("sessions.send")
         send.assertIsEnabled().performClick()

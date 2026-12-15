@@ -1,21 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -55,111 +49,19 @@ internal fun DraftField(
 }
 
 @Composable
-internal fun DraftField(
-    input: MessageInput,
-    modifier: Modifier,
-    enabled: Boolean,
-    placeholder: String,
-    readOnly: Boolean = false,
-) {
-    DisposableEffect(input) { onDispose { input.focus(false) } }
-    SideEffect { input.validate() }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-        OutlinedTextField(
-            value = input.value,
-            onValueChange = input::change,
-            readOnly = readOnly,
-            enabled = enabled,
-            modifier =
-                modifier
-                    .testTag("message")
-                    .onFocusChanged { input.focus(it.isFocused) }
-                    .onPreviewKeyEvent { event ->
-                        val list = input.suggestions ?: return@onPreviewKeyEvent false
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionUp -> list.move(-1)
-                            Key.DirectionDown -> list.move(1)
-                            Key.Tab -> {
-                                if (!event.nativeKeyEvent.hasNoModifiers())
-                                    return@onPreviewKeyEvent false
-                                val row =
-                                    list.rows.getOrNull(list.active)
-                                        ?: return@onPreviewKeyEvent false
-                                input.pick(list, row)
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-            label = { Text("Message") },
-            placeholder = { Text(placeholder) },
-            maxLines = 8,
-            isError = input.draft.attempted != null,
-        )
-    }
-    BackHandler(enabled = input.suggestions != null) { input.dismiss() }
-}
-
-@Composable
-internal fun PermissionControl(
-    mode: String,
-    offers: List<OfferedMode>,
-    busy: Boolean,
-    choose: (PermissionMode) -> Unit,
-) {
-    if (offers.isEmpty()) return
-    var open by rememberSaveable(offers, busy) { mutableStateOf(false) }
-    Box {
-        TextButton(
-            onClick = { open = true },
-            enabled = !busy,
-            modifier =
-                Modifier.heightIn(min = 48.dp).testTag("permission-mode").semantics {
-                    contentDescription = "Permission mode"
-                    stateDescription = mode.modeName()
-                },
-        ) {
-            Text("Permission mode · ${mode.modeName()}")
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            CoverConversation()
-            for (offer in offers) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(offer.mode.wire.modeName())
-                            if (offer.enforcedBy == ModeEnforcer.AGENT)
-                                Text(
-                                    "The agent enforces this mode.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                        }
-                    },
-                    onClick = {
-                        open = false
-                        choose(offer.mode)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("mode-${offer.mode.wire}"),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun Composer(
     controls: ComposerState,
     session: EntityData.Session,
     name: String,
     connection: Connected?,
-    modifier: Modifier,
+    room: Dp,
 ) {
     val draft = controls.draft
     val attempt = controls.machine.dictation.current(controls)
     val hold = session.hold
-    val agent = connection?.let { controls.machine.agents.agent(it, session.agent) }
+    val agents = controls.machine.agents
+    val agent = connection?.let { agents.agent(it, session.agent) }
+    val known = agents.cached.find { it.id == session.agent }
     val problem = draft.attachmentProblem(agent)
     val reserved = controls.reserved
     var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
@@ -167,33 +69,49 @@ internal fun Composer(
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val sending = controls.busy(Operation.SEND)
     val stopping = controls.busy(Operation.STOP)
-    Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)
-    ) {
-        DictationBar(controls)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DraftField(
-                controls.input,
-                Modifier.weight(1f),
-                enabled = !reserved,
-                readOnly = controls.dictating,
-                placeholder = "Message the agent",
-            )
-            if (session.running) {
-                Action("Stop", "stop", connection != null && !stopping) {
-                    if (connection != null) {
-                        if (hold != null) confirm = true else controls.stop(connection, null)
-                    }
-                }
-            }
+    val action = session.sendAction(agent)
+    val unwritten = draft.text.isBlank() && !draft.sendable
+    val stop = {
+        if (connection != null) {
+            if (hold != null) confirm = true else controls.stop(connection, null)
+        }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Notices(room) {
+            DictationBar(controls)
+            if (connection != null) QueuedMessages(controls, session, connection, agent)
+            if (sending || stopping || controls.busy(Operation.UNQUEUE))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            warning?.let { MessageLine(it) }
+            offline?.let { MessageLine(it) }
+            controls.failure?.let { MessageLine(it) }
+            for (error in controls.input.attachmentErrors) MessageLine(revealHidden(error).text)
+            problem?.let { MessageLine(it) }
+            if (connection != null) AgentFailures(controls.machine, connection, agent)
+        }
+        SuggestionList(controls.input)
+        MessageBox(
+            controls.input,
+            when (action) {
+                SendAction.STEER -> "Steer the agent"
+                SendAction.QUEUE -> "Queue a message"
+                else -> "Message the agent"
+            },
+            room,
+            enabled = !reserved,
+            attachable = known?.files == true || known?.images == true,
+            readOnly = controls.dictating,
+            busy = sending || reserved || controls.dictating,
+        ) {
             if (
                 connection != null &&
                     "dictation" in connection.features &&
                     session.archivedAt == null
             )
                 Dictate(controls, connection)
-            val action = session.sendAction(agent)
-            if (action != null) {
+            if (session.running && (action == null || unwritten && !controls.dictating))
+                StopButton(connection != null && !stopping, stop)
+            else if (action != null) {
                 val disabled =
                     when {
                         offline != null -> offline
@@ -207,131 +125,81 @@ internal fun Composer(
                         !draft.sendable -> "Enter a message."
                         else -> null
                     }
+                fun send(chosen: SendAction) {
+                    if (attempt != null) attempt.send(chosen)
+                    else if (connection != null)
+                        controls.send(connection, draft, session.agent, chosen)
+                }
                 key(connection, session.agent, action) {
-                    SendButton(action, draft, disabled) { chosen ->
-                        if (attempt != null) attempt.send(chosen)
-                        else if (connection != null)
-                            controls.send(connection, draft, session.agent, chosen)
+                    SendButton(
+                        action.label,
+                        "send",
+                        disabled,
+                        buildList {
+                            if (action == SendAction.STEER)
+                                add(
+                                    Alternative(SendAction.INSTEAD.label) {
+                                        send(SendAction.INSTEAD)
+                                    }
+                                )
+                            if (session.running && !stopping)
+                                add(Alternative("Stop the agent", stop))
+                        },
+                    ) {
+                        send(action)
                     }
                 }
             }
         }
-        SuggestionList(controls.input)
-        if (sending || stopping || controls.busy(Operation.UNQUEUE))
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        warning?.let { MessageLine(it) }
-        offline?.let { MessageLine(it) }
-        controls.failure?.let { MessageLine(it) }
-        DraftAttachments(controls.input, draft, sending || reserved || controls.dictating)
-        problem?.let { MessageLine(it) }
-        if (connection != null) {
-            QueuedMessages(controls, session, connection, agent)
-            val agents = controls.machine.agents
-            when (val result = agents.current(connection)) {
-                is SessionResult.Failure ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { MessageLine(result.message) }
-                        Action("Try again", "retry-agents") { agents.refresh(connection) }
-                    }
-                is SessionResult.Success -> {
-                    if (agent != null) {
-                        ModelControls(
-                            controls.machine.models,
-                            connection,
-                            agent,
-                            session.choice,
-                            controls.busy(Operation.MODEL),
-                            starting = false,
-                        ) {
-                            controls.changeModel(connection, session, it)
-                        }
-                        ContextControl(controls, connection, agent, session)
-                    }
-                    val mode = session.mode
-                    if (agent != null && mode != null)
-                        key(connection, agent.id) {
-                            PermissionControl(mode, agent.offers(), controls.busy(Operation.MODE)) {
-                                controls.switch(connection, it)
-                            }
-                        }
-                }
-                null -> Unit
-            }
-            if (confirm && hold != null)
-                Confirm(
-                    "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",
-                    "Stop",
-                    { confirm = false },
-                ) {
-                    confirm = false
-                    controls.stop(connection, hold)
-                }
+        AgentLine(
+            AgentChoices(
+                controls.machine.models,
+                connection,
+                agent ?: known.takeIf { connection == null },
+                session.agent,
+                session.choice,
+                session.mode,
+                busy = controls.busy(Operation.MODEL),
+                modeBusy = controls.busy(Operation.MODE),
+                failure = controls.failure,
+                chooseModel = {
+                    if (connection != null) controls.changeModel(connection, session, it)
+                },
+                chooseMode = { if (connection != null) controls.switch(connection, it) },
+            )
+        ) {
+            if (connection != null && agent != null)
+                ContextControl(controls, connection, agent, session)
         }
     }
+    if (confirm && hold != null && connection != null)
+        Confirm(
+            "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",
+            "Stop",
+            { confirm = false },
+        ) {
+            confirm = false
+            controls.stop(connection, hold)
+        }
 }
 
 @Composable
-private fun SendButton(
-    action: SendAction,
-    draft: Draft,
-    disabled: String?,
-    send: (SendAction) -> Unit,
-) {
-    val enabled = disabled == null
-    val button =
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("send").semantics {
-            if (disabled != null) stateDescription = disabled
-        }
-    if (action != SendAction.STEER) {
-        Button(onClick = { send(action) }, enabled = enabled, modifier = button) {
-            Text(action.label)
-        }
-        return
+internal fun AgentFailures(machine: MachineSessions, connection: Connected, agent: Agent?) {
+    val agents = machine.agents
+    val models = agent?.let { machine.models.current(connection, it.id) }
+    (agents.current(connection) as? SessionResult.Failure)?.let {
+        FailureLine(it.message, "retry-agents") { agents.refresh(connection) }
     }
+    if (models is SessionResult.Failure)
+        FailureLine(models.displayMessage(), "retry-models") {
+            machine.models.retry(connection, agent.id)
+        }
+}
 
-    var open by remember(draft, enabled) { mutableStateOf(false) }
-    val alternative = SendAction.INSTEAD
-    Box {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color =
-                if (enabled) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Box(
-                button
-                    .semantics {
-                        if (enabled)
-                            customActions =
-                                listOf(
-                                    CustomAccessibilityAction(alternative.label) {
-                                        send(alternative)
-                                        true
-                                    }
-                                )
-                    }
-                    .combinedClickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onLongClickLabel = alternative.label,
-                        onLongClick = { open = true },
-                        onClick = { send(action) },
-                    )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(action.label)
-            }
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            CoverConversation()
-            DropdownMenuItem(
-                text = { Text(alternative.label) },
-                onClick = {
-                    open = false
-                    send(alternative)
-                },
-            )
-        }
+@Composable
+internal fun FailureLine(message: String, tag: String, retry: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { MessageLine(message) }
+        Chip("Try again", tag, onClick = retry)
     }
 }

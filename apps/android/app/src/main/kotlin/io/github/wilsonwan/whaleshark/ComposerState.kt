@@ -179,7 +179,8 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
             return choice.offeredBy(models)
         }
         write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
-            setModel(id, choice.model, choice.level)
+            val kept = shown.fast && choice.model == shown.model
+            setModel(id, choice.model, choice.level, choice.fast.takeIf { it != kept })
         }
     }
 

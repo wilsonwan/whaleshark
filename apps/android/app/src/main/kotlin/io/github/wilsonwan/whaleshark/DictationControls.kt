@@ -26,8 +26,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
+
+private const val MUTED_MIC = 0.38f
 
 @Composable
 internal fun Dictate(owner: ComposerState, connection: Connected) {
@@ -104,8 +107,9 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
     Box(
         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .testTag("dictate")
-            .semantics(mergeDescendants = true) {
+            .semantics {
                 role = Role.Button
+                contentDescription = label
                 if (!enabled) disabled()
                 onClick {
                     click()
@@ -130,11 +134,16 @@ internal fun Dictate(owner: ComposerState, connection: Connected) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
-        )
+        if (owner.dictating) Disc(enabled, MaterialTheme.colorScheme.error) { StopMark() }
+        else {
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                LineIcons.mic,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
+            )
+        }
     }
     if (denied) {
         AlertDialog(
@@ -198,9 +207,10 @@ internal fun DictationBar(owner: ComposerState) {
     controller.offer(owner)?.let { model ->
         val download = model.download
         val progress =
-            if (download.state == "downloading") "${download.received} of ${download.total}"
-            else model.bytes.toString()
-        Text("${model.name.dictationMessage()} · $progress bytes")
+            if (download.state == "downloading")
+                "${fileSize(download.received)} of ${fileSize(download.total)}"
+            else fileSize(model.bytes)
+        Text("${model.name.dictationMessage()} · $progress")
         download.message?.let { MessageLine(it.dictationMessage()) }
         if (controller.ours(model))
             Action("Cancel", "cancel-download") { controller.download(owner, model, true) }

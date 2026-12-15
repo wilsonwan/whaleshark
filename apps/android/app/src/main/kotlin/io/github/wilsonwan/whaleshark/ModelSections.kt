@@ -2,7 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 
-/** With no more models than this, every section opens and there is no search. */
+/** With no more models than this, every section opens. */
 internal const val OPEN_ALL_LIMIT = 8
 
 /** The provider is null for the models that name none, which come first. */

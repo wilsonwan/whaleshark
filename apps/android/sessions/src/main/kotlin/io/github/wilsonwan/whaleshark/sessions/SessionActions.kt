@@ -262,6 +262,7 @@ class SessionActions(
         connection: Connected? = client.online,
         model: String? = null,
         thinkingLevel: String? = null,
+        fast: Boolean = false,
         attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
@@ -284,7 +285,7 @@ class SessionActions(
                 when (
                     val result =
                         client.call(
-                            startSession(project, agent, mode, model, thinkingLevel),
+                            startSession(project, agent, mode, model, thinkingLevel, fast),
                             writeOn = connection,
                         )
                 ) {
@@ -406,8 +407,12 @@ class SessionActions(
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
 
-        suspend fun setModel(session: String, model: String?, thinkingLevel: String?) =
-            client.call(modelChange(session, model, thinkingLevel), writeOn = connection)
+        suspend fun setModel(
+            session: String,
+            model: String?,
+            thinkingLevel: String?,
+            fast: Boolean? = null,
+        ) = client.call(modelChange(session, model, thinkingLevel, fast), writeOn = connection)
 
         suspend fun compact(session: String) =
             client.call(compactSession(session), writeOn = connection)

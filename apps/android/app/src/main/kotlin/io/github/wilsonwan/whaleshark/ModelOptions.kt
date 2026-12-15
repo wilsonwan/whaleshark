@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
-import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private sealed interface ModelRow {
@@ -74,12 +73,12 @@ private val sectionInset = 28.dp
 /** Null stands for the agent's own default. */
 @Composable
 internal fun ColumnScope.ModelOptions(
+    agent: String,
     models: List<AgentModel>,
     choice: ModelChoice,
+    query: String,
     choose: (AgentModel?) -> Unit,
 ) {
-    val many = models.size > OPEN_ALL_LIMIT
-    var query by rememberSaveable { mutableStateOf("") }
     var opened by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var closed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val running = choice.running(models)
@@ -88,28 +87,32 @@ internal fun ColumnScope.ModelOptions(
             modelRows(models, choice, query, opened.toSet(), closed.toSet())
         }
     val severalProviders = remember(models) { modelSections(models) != null }
-    if (many)
-        OutlinedTextField(
-            query,
-            { query = it.take(ProtocolLimits.MAX_MODEL_NAME_LENGTH) },
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(top = 12.dp)
-                .testTag("model-search")
-                .semantics { contentDescription = "Search models" },
-            placeholder = { Text("Search models") },
-            leadingIcon = { Icon(LineIcons.search, contentDescription = null) },
-            singleLine = true,
-        )
     key(query) {
         val selected = rows.indexOfFirst { it is ModelRow.Offered && it.model == running }
         val state = rememberLazyListState(if (query.isEmpty()) maxOf(0, selected - 2) else 0)
         LazyColumn(
-            Modifier.weight(1f, fill = many).selectableGroup().testTag("model-options"),
+            Modifier.weight(1f).selectableGroup().testTag("model-options"),
             state,
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
-            if (rows.isEmpty()) item { Text("No matching models", Modifier.padding(24.dp, 16.dp)) }
+            if (rows.isEmpty())
+                item {
+                    Text(
+                        if (models.isEmpty()) "No models" else "No matching models",
+                        Modifier.padding(16.dp),
+                    )
+                }
+            else if (query.isBlank() && !severalProviders)
+                item {
+                    Text(
+                        agent,
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics {
+                            heading()
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
             items(rows, key = { it.key }) { row ->
                 when (row) {
                     ModelRow.AgentDefault ->
@@ -166,7 +169,7 @@ private fun ProviderHeading(heading: ModelRow.Heading, toggle: () -> Unit) {
                     true
                 }
             }
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {

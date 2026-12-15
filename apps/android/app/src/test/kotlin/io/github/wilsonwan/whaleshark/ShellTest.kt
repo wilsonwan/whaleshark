@@ -148,6 +148,11 @@ class ScriptedApp : WhalesharkApp() {
     }
 }
 
+internal fun SemanticsNodeInteractionsProvider.dismissSheet(title: String) {
+    onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
+        .performSemanticsAction(SemanticsActions.Dismiss)
+}
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
@@ -177,6 +182,8 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         compose.waitUntil(10000) { app.watch.settingsLoaded }
         if (setupShown) compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
+
+    internal fun dismissSheet(title: String) = compose.dismissSheet(title)
 
     internal fun systemBack() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }

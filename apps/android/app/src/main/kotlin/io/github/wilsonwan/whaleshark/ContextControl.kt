@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.util.Locale
 
 internal fun Long.grouped() = String.format(Locale.US, "%,d", this)
@@ -35,50 +36,75 @@ internal fun ContextControl(
             usage == null -> "Context: not known yet"
             else -> "Context: ${usage.percent}% used"
         }
-    TextButton(
+    IconButton(
         onClick = { controls.showContext(agent.id) },
         enabled = agent.contextUsage || enabled,
         modifier =
-            Modifier.heightIn(min = 48.dp).testTag("context").semantics {
+            Modifier.size(touchTarget).testTag("context").semantics {
                 contentDescription = label
                 if (busy) stateDescription = "Compacting"
             },
     ) {
-        if (usage != null)
-            CircularProgressIndicator(
-                progress = { (usage.used.toFloat() / usage.limit).coerceAtMost(1f) },
-                modifier = Modifier.size(20.dp).clearAndSetSemantics {},
-            )
-        Text(label)
+        when {
+            busy ->
+                CircularProgressIndicator(
+                    Modifier.size(ringSize).clearAndSetSemantics {},
+                    strokeWidth = ringStroke,
+                )
+            agent.contextUsage ->
+                CircularProgressIndicator(
+                    progress = { usage.share },
+                    Modifier.size(ringSize).clearAndSetSemantics {},
+                    color =
+                        if (usage.share < NEARLY_FULL) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                    strokeWidth = ringStroke,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant,
+                )
+            else ->
+                Icon(
+                    LineIcons.shrink,
+                    contentDescription = null,
+                    Modifier.size(iconSize),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+        }
     }
     if (controls.contextFor != agent.id) return
-    val close = { controls.showContext(null) }
-    CoverConversation()
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(if (agent.contextUsage) "Context" else "Compact") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (usage != null) {
-                    Text("${usage.percent}% of the context used")
-                    Text("${usage.used.grouped()} of ${usage.limit.grouped()} tokens")
-                } else if (agent.contextUsage) Text("Shown after the agent's first reply")
-                if (agent.compact) {
-                    Text("Compacting summarises the conversation to free context.")
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    controls.compactFailure?.let { MessageLine(it) }
-                }
-            }
-        },
-        confirmButton = {
-            if (agent.compact)
-                Action("Compact", "compact", enabled, look = Look.FILLED) {
+    Sheet(if (agent.contextUsage) "Context" else "Compact", { controls.showContext(null) }) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            if (usage != null) {
+                Text(
+                    "${usage.percent}% of the context used",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                LinearProgressIndicator({ usage.share }, Modifier.fillMaxWidth())
+                Text("${usage.used.grouped()} of ${usage.limit.grouped()} tokens")
+            } else if (agent.contextUsage) Text("Shown after the agent's first reply")
+            if (agent.compact) {
+                Text(
+                    "Compacting summarises the conversation to free context.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                controls.compactFailure?.let { MessageLine(it) }
+                Action("Compact", "compact", enabled, Look.FILLED, LineIcons.shrink) {
                     controls.compact(connection, agent.id)
                 }
-        },
-        dismissButton = { Action("Close", "close-context", onClick = close) },
-    )
+            }
+        }
+    }
 }
+
+private val ringSize = 20.dp
+private val ringStroke = 2.5.dp
+private const val NEARLY_FULL = 0.9f
+
+private val SessionContext?.share
+    get() = if (this == null) 0f else (used.toFloat() / limit).coerceAtMost(1f)
 
 @Composable
 internal fun CompactionRecord(content: ItemContent.Compaction) {

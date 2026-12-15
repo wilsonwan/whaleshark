@@ -588,6 +588,14 @@ internal fun ShellScreen(shell: Shell) {
                                                     NewSessionPane(
                                                         current,
                                                         current.sessions,
+                                                        all.filter { it.sessions != null },
+                                                        { other ->
+                                                            val from = current.sessions.newSession
+                                                            create(other)
+                                                            other.sessions
+                                                                ?.newSession
+                                                                ?.exchangeText(from, current.name)
+                                                        },
                                                         back,
                                                     )
                                                 route == "files" ->

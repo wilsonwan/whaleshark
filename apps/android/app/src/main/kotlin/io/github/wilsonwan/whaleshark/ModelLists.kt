@@ -6,10 +6,15 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
-internal data class ModelChoice(val model: String? = null, val level: String? = null) {
+internal data class ModelChoice(
+    val model: String? = null,
+    val level: String? = null,
+    val fast: Boolean = false,
+) {
     fun offeredBy(models: List<AgentModel>?): Boolean {
-        if (model == null) return level == null
+        if (model == null) return level == null && !fast
         val selected = models?.find { it.id == model } ?: return false
+        if (fast && !selected.fast) return false
         return level == null || selected.thinkingLevels.any { it.id == level }
     }
 
@@ -22,6 +27,7 @@ internal data class ModelChoice(val model: String? = null, val level: String? = 
         ModelChoice(
             model?.id,
             level?.takeIf { id -> model?.thinkingLevels?.any { it.id == id } == true },
+            fast && model?.fast == true,
         )
 }
 
@@ -33,6 +39,7 @@ internal val EntityData.Session.choice
         ModelChoice(
             model.takeUnless { agent == "claudecode" && it == CLAUDE_CODE_DEFAULT },
             thinkingLevel,
+            fast,
         )
 
 internal fun SessionResult.Failure.displayMessage() =

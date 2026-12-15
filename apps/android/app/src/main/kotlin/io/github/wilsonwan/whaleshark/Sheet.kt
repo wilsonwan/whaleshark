@@ -27,11 +27,15 @@ import kotlin.math.roundToInt
 private val dismissDistance = 96.dp
 private val dismissVelocity = 800.dp
 
-/** In a wide window it keeps to the right half, so that nothing lies on a fold in the middle. */
+/**
+ * A [tall] sheet takes the whole height. In a wide window it keeps to the right half, so that
+ * nothing lies on a fold in the middle.
+ */
 @Composable
 internal fun Sheet(
     title: String,
     dismiss: () -> Unit,
+    tall: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CoverConversation()
@@ -51,6 +55,7 @@ internal fun Sheet(
             Surface(
                 Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
                     .width(if (wide) maxWidth / 2 else maxWidth)
+                    .then(if (tall) Modifier.fillMaxHeight() else Modifier)
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(top = 16.dp)
                     .offset { IntOffset(0, offset.roundToInt()) }
@@ -90,7 +95,7 @@ internal fun Sheet(
                         )
                         Text(
                             title,
-                            Modifier.padding(horizontal = 24.dp).semantics { heading() },
+                            Modifier.padding(horizontal = 16.dp).semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
                         )
                     }

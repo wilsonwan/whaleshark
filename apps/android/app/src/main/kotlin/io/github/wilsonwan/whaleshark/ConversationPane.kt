@@ -169,7 +169,7 @@ private fun ConversationBody(
                             session,
                             machine,
                             connection,
-                            Modifier.heightIn(max = paneHeight * 0.4f),
+                            paneHeight,
                         )
                     }
             }

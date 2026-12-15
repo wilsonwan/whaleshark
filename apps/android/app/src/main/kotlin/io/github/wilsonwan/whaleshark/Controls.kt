@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -202,6 +204,35 @@ internal fun NavRow(
         onClick = onClick,
     )
 
+@Composable
+private fun Pill(selected: Boolean, enabled: Boolean, content: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
+        contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+    ) {
+        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+            Row(
+                Modifier.heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+                content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PillText(text: String) =
+    Text(
+        text,
+        Modifier.widthIn(max = chipTextWidth),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+
 /** A small pill with a touch target of full height around it. */
 @Composable
 internal fun Chip(
@@ -216,7 +247,6 @@ internal fun Chip(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     Box(
         modifier
             .sizeIn(touchTarget, touchTarget)
@@ -229,35 +259,69 @@ internal fun Chip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (selected) colors.primaryContainer else Color.Transparent,
-            contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-            border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
-        ) {
-            Row(
-                Modifier.heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-                Arrangement.spacedBy(6.dp),
-                Alignment.CenterVertically,
-            ) {
-                ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-                    icon?.invoke()
-                    Text(
-                        text,
-                        Modifier.widthIn(max = chipTextWidth),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val end = if (removes) LineIcons.x else LineIcons.chevronDown
-                if (removes || opens)
-                    Icon(
-                        end,
-                        contentDescription = null,
-                        Modifier.size(14.dp),
-                        tint = colors.onSurfaceVariant,
-                    )
-            }
+        Pill(selected, enabled) {
+            icon?.invoke()
+            PillText(text)
+            val end = if (removes) LineIcons.x else LineIcons.chevronDown
+            if (removes || opens)
+                Icon(
+                    end,
+                    contentDescription = null,
+                    Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+        }
+    }
+}
+
+/** One of several choices, of which one holds. The [mark] is a short muted word after the name. */
+@Composable
+internal fun ChoiceChip(
+    text: String,
+    tag: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    mark: String? = null,
+    choose: () -> Unit,
+) {
+    Box(
+        Modifier.sizeIn(touchTarget, touchTarget)
+            .clip(CircleShape)
+            .selectable(selected, enabled, Role.RadioButton, onClick = choose)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Pill(selected, enabled) {
+            PillText(text)
+            if (mark != null)
+                Text(
+                    mark,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+        }
+    }
+}
+
+@Composable
+internal fun ToggleChip(
+    text: String,
+    tag: String,
+    icon: ImageVector,
+    checked: Boolean,
+    enabled: Boolean = true,
+    toggle: (Boolean) -> Unit,
+) {
+    Box(
+        Modifier.sizeIn(touchTarget, touchTarget)
+            .clip(CircleShape)
+            .toggleable(checked, enabled, Role.Switch, onValueChange = toggle)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Pill(checked, enabled) {
+            Icon(icon, contentDescription = null, Modifier.size(16.dp))
+            PillText(text)
         }
     }
 }

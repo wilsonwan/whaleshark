@@ -142,12 +142,37 @@ class NewSessionTest {
     }
 
     @Test
-    fun projectsPreferTheFilterThenTheLastConversationAndRemainLocal() = runTest {
+    fun theTypedTextMovesToAnotherConnectionAndNothingIsLost() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val first = owner(fake).newSession
+        val second = owner(FakeMachine(backgroundScope).also { it.connect() }).newSession
+        first.edit("write the guide")
+        second.exchangeText(first, "office")
+        assertEquals("write the guide", second.input.draft.text)
+        assertEquals("first", first.input.draft.text)
+        assertTrue(second.input.attachmentErrors.isEmpty())
+        first.edit("another idea")
+        first.input.add(picked("photo"))
+        second.exchangeText(first, "office")
+        assertEquals("another idea", second.input.draft.text)
+        assertEquals("write the guide", first.input.draft.text)
+        assertEquals(listOf("photo"), first.input.draft.chips.map { it.name })
+        assertEquals(
+            "The attachments stay on office. Add them here again.",
+            second.input.attachmentErrors.single(),
+        )
+    }
+
+    @Test
+    fun projectsPreferTheFilterThenTheLastConversationThenTheNewestSession() = runTest {
         val entries =
             listOf(
                 projectEntry("b", "Same"),
                 projectEntry("a", "same"),
                 FakeMachine.session("s", "b"),
+                FakeMachine.session("newest", "a").sessionData { put("lastActivity", 9000) },
             )
         val agents = catalogue(agentEntry("z"), agentEntry("a"))
         val fake = FakeMachine(backgroundScope, entries, agents = agents)
