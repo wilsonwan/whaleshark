@@ -64,6 +64,15 @@ async function chooseAction(user: User, name: string, action: string) {
 }
 
 describe("the Connections page with machines", () => {
+  test("says Connections once, and keeps the way to add one above the list", async () => {
+    const { user } = await renderDesktop();
+    const page = await openPage(user);
+    expect(page.getAllByRole("heading", { name: "Connections" })).toHaveLength(1);
+    const list = within(page.getByRole("region", { name: "Connections" }));
+    expect(list.getByRole("button", { name: "Add a connection…" })).toBeTruthy();
+    expect(list.getByRole("group", { name: "Forge" })).toBeTruthy();
+  });
+
   test("has a row for this computer and each connection, in order, each a group named for its machine", async () => {
     const { user } = await renderDesktop([
       localSummary(),

@@ -2,12 +2,15 @@ import { useId, type ReactNode } from "react";
 
 export function SettingsGroup({
   title,
+  label,
   caption,
   note,
   actions,
   children,
 }: {
-  title: string;
+  title?: string;
+  /** Names the section when it has no title. */
+  label?: string;
   /** Follows the title on its line, and describes the section. */
   caption?: ReactNode;
   /** A line under the header. */
@@ -20,26 +23,33 @@ export function SettingsGroup({
   const captionId = useId();
   return (
     <section
-      aria-labelledby={id}
+      aria-labelledby={title ? id : undefined}
+      aria-label={title ? undefined : label}
       aria-describedby={caption ? captionId : undefined}
       className="flex flex-col gap-2"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pr-3.5 pl-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-muted">
-          <h3 id={id} className="font-medium">
-            {title}
-          </h3>
-          {caption ? (
-            <>
-              <span aria-hidden>·</span>
-              <p id={captionId} className="min-w-0 wrap-anywhere">
-                {caption}
-              </p>
-            </>
+      {title || caption || actions ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pr-3.5 pl-1">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-muted">
+            {title ? (
+              <h3 id={id} className="font-medium">
+                {title}
+              </h3>
+            ) : null}
+            {caption ? (
+              <>
+                <span aria-hidden>·</span>
+                <p id={captionId} className="min-w-0 wrap-anywhere">
+                  {caption}
+                </p>
+              </>
+            ) : null}
+          </div>
+          {actions ? (
+            <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div>
           ) : null}
         </div>
-        {actions ? <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div> : null}
-      </div>
+      ) : null}
       {note}
       <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>
     </section>

@@ -281,7 +281,7 @@ export function ConnectionsPage() {
         </p>
       ) : null}
       <SettingsGroup
-        title="Connections"
+        label="Connections"
         actions={
           store ? (
             <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
