@@ -9,7 +9,13 @@ import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
-import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
+import {
+  commandMatches,
+  commands,
+  runCommand,
+  titleMatchesFirst,
+  type Command,
+} from "../commands/registry";
 import { useMachinesStore } from "../machines/context";
 import { filterCommands } from "../machines/filter";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -187,7 +193,7 @@ export function CommandPalette() {
       palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
     return shown && commandMatches(command, query);
   });
-  const matched = [...known, ...filters];
+  const matched = titleMatchesFirst([...known, ...filters], query);
   if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",

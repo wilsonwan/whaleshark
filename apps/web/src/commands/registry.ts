@@ -569,12 +569,22 @@ export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Com
   return command?.press ? { ...command, run: command.press } : command;
 }
 
-/** True when every word typed appears in the command's title or words, ignoring case. */
-export function commandMatches(command: Command, query: string): boolean {
-  const haystack = [command.title, ...(command.words ?? [])].join(" ").toLowerCase();
+function holdsWords(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
   return query
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
     .every((word) => haystack.includes(word));
+}
+
+/** True when every word typed appears in the command's title or words, ignoring case. */
+export function commandMatches(command: Command, query: string): boolean {
+  return holdsWords([command.title, ...(command.words ?? [])].join(" "), query);
+}
+
+/** Puts the commands whose title holds every word typed first, whether or not it has spaces. */
+export function titleMatchesFirst(matches: readonly Command[], query: string): Command[] {
+  const rank = ({ title }: Command) => (holdsWords(title.replace(/\s+/g, ""), query) ? 0 : 1);
+  return matches.toSorted((a, b) => rank(a) - rank(b));
 }

@@ -94,6 +94,14 @@ describe("command palette", () => {
     expect(titles()).toEqual(["Use light mode", "Use dark mode"]);
   });
 
+  test("a command named for what was typed comes before one that only relates to it", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("cleanup");
+    expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings"]);
+    expect(highlighted()).toBe("Clean up worktrees…");
+  });
+
   test("shows a message when nothing matches", async () => {
     const { user } = renderApp();
     await openPalette(user);
