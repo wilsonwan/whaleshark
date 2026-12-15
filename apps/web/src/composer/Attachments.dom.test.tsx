@@ -21,6 +21,7 @@ import {
   queueEntry,
   startApp,
 } from "../test/agents";
+import { chooseAgent, closePicker } from "../test/composer-picker";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
 import { connectedState } from "../test/server";
@@ -432,7 +433,8 @@ test("timeline chips show hidden marks without controls, with or without text", 
   const [first, second] = screen.getAllByRole("article", { name: "You" });
   expect(first!.textContent).toContain("Look");
   expect(first!.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
-  expect(second!.textContent).toBe("dot.png68 bytes");
+  expect(second!.textContent).toMatch(/^dot\.png68 bytes/);
+  expect(second!.querySelector("[data-quote-body]")!.textContent).toBe("");
   expect(second!.querySelector("button,img,p")).toBeNull();
 });
 
@@ -445,8 +447,8 @@ test("changing the chosen agent keeps ready chips but cannot start an unsupporte
   await screen.findByRole("button", { name: attach });
   drop(note());
   await chip(/notes.txt.*ready/);
-  await user.click(screen.getByRole("combobox", { name: "Agent" }));
-  await user.click(await screen.findByRole("option", { name: "second" }));
+  await chooseAgent(user, "second");
+  await closePicker(user);
   expect(screen.queryByRole("button", { name: attach })).toBeNull();
   expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   enter();

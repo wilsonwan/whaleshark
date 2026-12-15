@@ -13,7 +13,7 @@ function draw(item: ToolCall) {
 }
 
 const tools: Record<Exclude<Tool["kind"], "edit">, Tool> = {
-  command: { kind: "command", command: "pnpm test", output: null, exitCode: null },
+  command: { kind: "command", command: "pnpm build", output: null, exitCode: null },
   read: { kind: "read", path: "src/tunnel.ts", lines: { first: 10, last: 40 } },
   search: { kind: "search", query: "keepalive", path: "packages/ssh", results: null, output: null },
   fetch: { kind: "fetch", url: "https://example.com/health", output: null },
@@ -29,7 +29,7 @@ const verbs: Record<keyof typeof tools, readonly [string, string]> = {
 };
 
 const subjects: Record<keyof typeof tools, string> = {
-  command: "pnpm test",
+  command: "pnpm build",
   read: "src/tunnel.ts lines 10–40",
   search: "keepalive in packages/ssh",
   fetch: "https://example.com/health",
@@ -37,7 +37,7 @@ const subjects: Record<keyof typeof tools, string> = {
 };
 
 const iconClasses: Record<ToolStatus, string> = {
-  running: "text-working",
+  running: "text-muted",
   done: "text-done",
   failed: "text-error",
   declined: "text-muted",
@@ -57,10 +57,9 @@ describe("tool lines", () => {
     "a %s tool line when %s shows its icon, verb, subject and duration",
     (kind, status) => {
       draw(toolItem(1, tools[kind], status));
-      const icon = line().querySelector("svg")!;
+      const icon = line().querySelector("[data-status]")!;
       expect(icon.getAttribute("data-status")).toBe(status);
       expect(icon.getAttribute("class")).toContain(iconClasses[status]);
-      if (status === "running") expect(icon.getAttribute("class")).toContain("animate-spin");
       expect(line().textContent).toContain(verbs[kind][status === "running" ? 0 : 1]);
       expect(subject().textContent).toBe(subjects[kind]);
       const words = { declined: "Declined", cancelled: "Cancelled" } as Partial<
@@ -78,7 +77,7 @@ describe("tool lines", () => {
 
   test("the subject is in the code font, and the row has no box", () => {
     draw(toolItem(1, tools.command));
-    expect(subject().querySelector(".font-code")?.textContent).toBe("pnpm test");
+    expect(subject().querySelector(".font-code")?.textContent).toBe("pnpm build");
     expect(subject().className).toContain("truncate");
     expect(line().querySelector(".border")).toBeNull();
   });
@@ -124,7 +123,7 @@ describe("tool lines", () => {
 describe("accessible names", () => {
   test("hold the verb, the subject, the status in words and what the right end shows", () => {
     const { unmount } = draw(toolItem(1, { ...tools.command, output: "ok" } as Tool, "running"));
-    expect(screen.getByRole("button", { name: "Running pnpm test, running" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Running pnpm build, running" })).toBeTruthy();
     unmount();
     for (const status of ["done", "failed", "declined", "cancelled"] as const) {
       const { unmount: next } = draw(
@@ -139,7 +138,7 @@ describe("accessible names", () => {
     }
     draw(toolItem(1, { ...tools.command, output: "x", exitCode: 2 } as Tool, "failed"));
     expect(
-      screen.getByRole("button", { name: "Ran pnpm test, failed, Exit 2, 0.4s" }),
+      screen.getByRole("button", { name: "Ran pnpm build, failed, Exit 2, 0.4s" }),
     ).toBeTruthy();
   });
 
@@ -200,9 +199,11 @@ describe("details", () => {
   });
 
   test("a line with nothing to show is not a button", () => {
-    draw(toolItem(1, { kind: "command", command: "true", output: null, exitCode: 0 }));
+    draw(toolItem(1, tools.search));
     expect(screen.queryByRole("button")).toBeNull();
-    expect(line().querySelector('[aria-hidden="true"].contents')!.textContent).toBe("Rantrue0.4s");
+    expect(line().querySelector('[aria-hidden="true"].contents')!.textContent).toBe(
+      "Searchedkeepalive in packages/ssh0.4s",
+    );
   });
 
   test("a search, a fetch or another tool shows its input, then its output", async () => {

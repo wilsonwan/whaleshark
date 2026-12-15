@@ -5,23 +5,34 @@ import type { ConnectionStatus } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
+import { renderNotice } from "../test/connection-notice";
 import { fakeMachines, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, machine, onLocal, socket } from "../test/server";
 import { project, session } from "../test/sessions";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-async function renderOnServer(state: ServerState) {
+async function renderOnServer(
+  state: ServerState,
+  draw: typeof renderApp | typeof renderNotice = renderApp,
+) {
   const fake = fakeServer(state);
   const source = createServerSource(fake.server);
-  const rendered = renderApp({ source });
+  const rendered = draw({ source });
   await flush();
   return { ...rendered, fake };
 }
 
+const noticeOnServer = (state: ServerState) => renderOnServer(state, renderNotice);
+const notice = () => screen.getByRole("region", { name: "Connection" });
+const noNotice = () => expect(screen.queryByRole("region", { name: "Connection" })).toBeNull();
+
 function connectionButton() {
   return screen.getByRole("button", { name: /^Connections: / });
 }
+
+const connectionText = () =>
+  connectionButton().getAttribute("aria-label")!.replace("Connections: ", "");
 
 function listArea() {
   return screen.getByRole("complementary", { name: "Sidebar" });
@@ -53,8 +64,7 @@ describe("the Connections button", () => {
       sessions: [session("1", { title: "A sample session" })],
     });
     renderApp({ source });
-    expect(connectionButton().textContent).toBe("Sample data");
-    expect(connectionButton().getAttribute("aria-label")).toBe("Connections: Sample data");
+    expect(connectionText()).toBe("Sample data");
     expect(screen.getByText("A sample session")).toBeTruthy();
   });
 
@@ -67,7 +77,7 @@ describe("the Connections button", () => {
     ["incompatible", incompatible(2, 1), "Server incompatible"],
   ])("shows %s as its text", async (_name, state, text) => {
     await renderOnServer(state);
-    expect(connectionButton().textContent).toBe(text);
+    expect(connectionText()).toBe(text);
   });
 
   test("shows the machine's name once connected, and follows a change of name", async () => {
@@ -76,10 +86,10 @@ describe("the Connections button", () => {
       fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [machine("forge", 1)] });
     });
     await flush();
-    expect(connectionButton().textContent).toBe("Connected to forge");
+    expect(connectionText()).toBe("Connected to forge");
     expect(connectionButton().dataset.connectionTone).toBe("connected");
     act(() => fake.changed(1, "e", 1, 2, [machine("anvil", 2)]));
-    expect(connectionButton().textContent).toBe("Connected to anvil");
+    expect(connectionText()).toBe("Connected to anvil");
   });
 
   test("says the server needs an update when it does not know the directory", async () => {
@@ -92,13 +102,7 @@ describe("the Connections button", () => {
       });
     });
     await flush();
-    expect(connectionButton().textContent).toBe("Server needs an update");
-    expect(
-      within(listArea()).getByText(
-        "The server on this computer is too old for this app. Update the server.",
-      ),
-    ).toBeTruthy();
-    expect(within(listArea()).getByText("Server version 0.0.1")).toBeTruthy();
+    expect(connectionText()).toBe("Server needs an update");
   });
 
   test("opens the Connections page", async () => {
@@ -108,20 +112,36 @@ describe("the Connections button", () => {
   });
 });
 
-describe("the list area with no data", () => {
+describe("the connection notice", () => {
+  test("says the server is too old when it does not know the directory", async () => {
+    const { fake } = await noticeOnServer(connectedState(1, "0.0.1"));
+    noNotice();
+    await act(async () => {
+      fake.replyTo("directory.subscribe", {
+        outcome: "error",
+        code: "unknown_method",
+        message: "No such method",
+      });
+    });
+    const area = within(notice());
+    expect(
+      area.getByText("The server on this computer is too old for this app. Update the server."),
+    ).toBeTruthy();
+    expect(area.getByText("Server version 0.0.1")).toBeTruthy();
+  });
+
   test("shows that no server is running, and Try again asks for an attempt", async () => {
-    const { fake, user } = await renderOnServer(notRunning(false));
-    const area = within(listArea());
+    const { fake, user } = await noticeOnServer(notRunning(false));
+    const area = within(notice());
     expect(area.getByText("No Whaleshark server is running on this computer.")).toBeTruthy();
     expect(area.getByText(/A server that is updating its database also refuses/)).toBeTruthy();
-    expect(area.queryByText("No sessions yet")).toBeNull();
     await user.click(area.getByRole("button", { name: "Try again" }));
     expect(fake.retry).toHaveBeenCalledOnce();
   });
 
   test("shows that the server cannot be reached, with the message", async () => {
-    const { fake, user } = await renderOnServer(unavailable(false));
-    const area = within(listArea());
+    const { fake, user } = await noticeOnServer(unavailable(false));
+    const area = within(notice());
     expect(area.getByText("Cannot reach the server.")).toBeTruthy();
     expect(area.getByText(/Permission denied/)).toBeTruthy();
     await user.click(area.getByRole("button", { name: "Try again" }));
@@ -134,8 +154,8 @@ describe("the list area with no data", () => {
   ])(
     "with a server on protocol %i and the app on %i, says: %s",
     async (serverProtocol, appProtocol, advice) => {
-      const { fake, user } = await renderOnServer(incompatible(serverProtocol, appProtocol));
-      const area = within(listArea());
+      const { fake, user } = await noticeOnServer(incompatible(serverProtocol, appProtocol));
+      const area = within(notice());
       expect(area.getByText("This app and the server cannot work together.")).toBeTruthy();
       expect(area.getByText(advice)).toBeTruthy();
       expect(
@@ -149,22 +169,20 @@ describe("the list area with no data", () => {
   );
 
   test("shows nothing while the first attempt runs", async () => {
-    await renderOnServer({ state: "connecting", ...onLocal });
-    expect(within(listArea()).queryByRole("region", { name: "Connection" })).toBeNull();
-    expect(within(listArea()).queryByText("No sessions yet")).toBeNull();
+    await noticeOnServer({ state: "connecting", ...onLocal });
+    noNotice();
   });
+});
 
-  test("connected with an empty directory shows No sessions yet, and the Projects page its empty state", async () => {
+describe("the sidebar and Projects page", () => {
+  test("an empty directory has an empty Projects page, also after the connection is lost", async () => {
     const { fake, user } = await renderOnServer(connectedState(1));
     await act(async () => {
       fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [machine("forge", 1)] });
     });
     await flush();
-    expect(within(listArea()).getByText("No sessions yet")).toBeTruthy();
     act(() => fake.setState(notRunning(true)));
-    expect(within(listArea()).getByText("No sessions yet")).toBeTruthy();
-    expect(within(listArea()).queryByRole("region", { name: "Connection" })).toBeNull();
-    expect(connectionButton().textContent).toBe("Reconnecting");
+    expect(connectionText()).toBe("Reconnecting");
     await user.keyboard("{Control>}k{/Control}");
     await user.keyboard("open projects{Enter}");
     const page = await screen.findByRole("dialog", { name: "Projects" });
@@ -185,8 +203,7 @@ describe("the list area with no data", () => {
     };
     renderApp({ source: { ...mock, getConnection: () => lost } });
     expect(within(listArea()).getByText("Held session")).toBeTruthy();
-    expect(within(listArea()).queryByRole("region", { name: "Connection" })).toBeNull();
-    expect(connectionButton().textContent).toBe("Reconnecting");
+    expect(connectionText()).toBe("Reconnecting");
   });
 });
 
@@ -203,15 +220,13 @@ describe("the Connections page", () => {
     });
     await flush();
     const page = await openPage(user);
-    const row = within(page.getByRole("group", { name: "This computer" }));
-    expect(row.getByText("This computer")).toBeTruthy();
-    expect(row.getByText("Connected to forge")).toBeTruthy();
-    expect(row.getByText("forge")).toBeTruthy();
+    const row = within(page.getByRole("group", { name: "forge" }));
+    expect(row.getByText("Connected")).toBeTruthy();
+    expect(row.getByText("Host name").nextSibling?.textContent).toBe("forge");
     expect(row.getByText(socket)).toBeTruthy();
     expect(row.getByText("0.4.0")).toBeTruthy();
     const terms = row.getAllByRole("term").map((term) => term.textContent);
     expect(terms).toEqual([
-      "State",
       "Host name",
       "Socket",
       "Server version",
@@ -248,18 +263,21 @@ describe("the Connections page", () => {
     expect(
       page.getByText("This window shows sample data. It is not connected to a server."),
     ).toBeTruthy();
-    expect(page.queryByRole("group", { name: "This computer" })).toBeNull();
+    expect(page.queryByText("App protocol")).toBeNull();
   });
 });
 
 describe("a machine reached over SSH", () => {
   const forge = "0123456789ab";
 
-  async function renderOnMachine(state: ServerState, name = "Forge") {
+  async function renderOnMachine(
+    state: ServerState,
+    draw: typeof renderApp | typeof renderNotice = renderNotice,
+  ) {
     const fake = fakeServer(state);
-    const machines = fakeMachines([localSummary(), sshSummary(forge, name, state)]);
+    const machines = fakeMachines([localSummary(), sshSummary(forge, "Forge", state)]);
     const source = createServerSource(fake.server);
-    const rendered = renderApp({
+    const rendered = draw({
       source,
       desktop: { server: fake.server, machines: machines.part },
     });
@@ -310,9 +328,8 @@ describe("a machine reached over SSH", () => {
       "failed",
     ],
   ])("the button shows %s in words and a dot", async (_name, state, text, tone) => {
-    await renderOnMachine(state);
-    expect(connectionButton().textContent).toBe(text);
-    expect(connectionButton().getAttribute("aria-label")).toBe(`Connections: ${text}`);
+    await renderOnMachine(state, renderApp);
+    expect(connectionText()).toBe(text);
     expect(connectionButton().dataset.connectionTone).toBe(tone);
   });
 
@@ -339,7 +356,7 @@ describe("a machine reached over SSH", () => {
     "the notice for %s names the machine, quotes the message and tells what to do",
     async (_n, state, title, advice) => {
       const { machines, user } = await renderOnMachine(state);
-      const area = within(listArea());
+      const area = within(notice());
       expect(area.getByText(title)).toBeTruthy();
       if (state.state === "needs-person" && state.reason === "host-key-changed") {
         expect(area.getByText(/SHA256:/).textContent).toBe(changed);
@@ -349,7 +366,6 @@ describe("a machine reached over SSH", () => {
           "ada@forge: Permission denied (publickey).\nTry another key.",
         );
       expect(area.getByText(advice)).toBeTruthy();
-      expect(area.queryByText("No sessions yet")).toBeNull();
       await user.click(area.getByRole("button", { name: "Connect" }));
       expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
     },
@@ -370,7 +386,7 @@ describe("a machine reached over SSH", () => {
     ],
   ])("the notice for a server that is %s", async (_name, state, title, advice) => {
     const { machines, user } = await renderOnMachine(state);
-    const area = within(listArea());
+    const area = within(notice());
     expect(area.getByText(title)).toBeTruthy();
     expect(area.getByText(advice)).toBeTruthy();
     await user.click(area.getByRole("button", { name: "Try again" }));
@@ -379,7 +395,7 @@ describe("a machine reached over SSH", () => {
 
   test("the notice for a server that is not running names the machine", async () => {
     await renderOnMachine(sshState(forge, { state: "not-running", connectedBefore: false }));
-    expect(within(listArea()).getByText("No Whaleshark server is running on Forge.")).toBeTruthy();
+    expect(within(notice()).getByText("No Whaleshark server is running on Forge.")).toBeTruthy();
   });
 
   test("the notice for a machine that cannot be reached names it and keeps the lines of the message", async () => {
@@ -390,7 +406,7 @@ describe("a machine reached over SSH", () => {
         connectedBefore: false,
       }),
     );
-    const area = within(listArea());
+    const area = within(notice());
     expect(area.getByText("Cannot reach Forge.")).toBeTruthy();
     expect(area.getByText(/Cannot find forge\.ts\.net/).textContent).toBe(
       "Cannot find forge.ts.net\nForge is a Tailscale address.",
@@ -399,17 +415,17 @@ describe("a machine reached over SSH", () => {
 
   test("a machine the list does not have is named by its address", async () => {
     const fake = fakeServer(sshState(forge, { state: "not-running", connectedBefore: false }));
-    renderApp({ source: createServerSource(fake.server), desktop: { server: fake.server } });
+    renderNotice({ source: createServerSource(fake.server), desktop: { server: fake.server } });
     await flush();
     expect(
-      within(listArea()).getByText(`No Whaleshark server is running on ssh://${forge}.`),
+      within(notice()).getByText(`No Whaleshark server is running on ssh://${forge}.`),
     ).toBeTruthy();
   });
 
   test("this computer keeps its own words in the notice", async () => {
-    await renderOnServer(notRunning(false));
+    await noticeOnServer(notRunning(false));
     expect(
-      within(listArea()).getByText("No Whaleshark server is running on this computer."),
+      within(notice()).getByText("No Whaleshark server is running on this computer."),
     ).toBeTruthy();
   });
 });

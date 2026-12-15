@@ -13,7 +13,7 @@ export function supported(zone: string) {
 export function validate(value: Definition, original?: Schedule, now = Date.now(), sample = false) {
   const time = value.trigger.time;
   if (time.kind === "once" && original && !original.enabled && value.enabled && time.at <= now)
-    return "This schedule’s time has passed. Choose a future time before enabling it.";
+    return "This automation’s time has passed. Choose a future time before enabling it.";
   if (
     time.kind === "once" &&
     (!original || !same(value.trigger, original.trigger)) &&

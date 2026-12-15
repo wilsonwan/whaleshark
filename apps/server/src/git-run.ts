@@ -31,10 +31,10 @@ export const gitOptions: readonly string[] = [
 ];
 
 export const missingGitMessage =
-  "Git is not installed on this machine, or is not on the PATH the server gives agents.";
+  "Git is not installed on this connection, or is not on the PATH the server gives agents.";
 
 export function oldGitMessage(found: Version): string {
-  return `Git ${formatVersion(found)} is older than ${formatVersion(minimumGitVersion)}, the oldest Whaleshark works with. Update Git on this machine.`;
+  return `Git ${formatVersion(found)} is older than ${formatVersion(minimumGitVersion)}, the oldest Whaleshark works with. Update Git on this connection.`;
 }
 
 export const gitBusyMessage = "The server is running too many Git commands. Try again in a moment.";

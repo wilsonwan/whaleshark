@@ -92,7 +92,7 @@ export class ScheduleStore {
 
   get(id: string) {
     const schedule = this.find(id);
-    if (!schedule) throw new MethodError(errorCode.notFound, "No such schedule");
+    if (!schedule) throw new MethodError(errorCode.notFound, "No such automation");
     return schedule;
   }
 
@@ -103,12 +103,12 @@ export class ScheduleStore {
       )
       .get(creator.kind === "agent" ? creator.session : null)!;
     if (Number(counts.total) >= 100)
-      throw new MethodError(errorCode.limitReached, "This machine already has 100 schedules");
+      throw new MethodError(errorCode.limitReached, "This connection already has 100 automations");
     if (creator.kind === "person") return;
     if (Number(counts.agents) >= 20)
-      throw new MethodError(errorCode.limitReached, "Agents have already made 20 schedules");
+      throw new MethodError(errorCode.limitReached, "Agents have already made 20 automations");
     if (Number(counts.own) >= 5)
-      throw new MethodError(errorCode.limitReached, "This session already has 5 schedules");
+      throw new MethodError(errorCode.limitReached, "This session already has 5 automations");
   }
 
   save({ id, enabled, nextDueAt, updatedAt, disabledReason, check, ...definition }: Schedule) {
@@ -138,7 +138,7 @@ export class ScheduleStore {
       )
       .run(id);
     if (!this.#db.prepare("DELETE FROM schedules WHERE id=?").run(id).changes)
-      throw new MethodError(errorCode.notFound, "No such schedule");
+      throw new MethodError(errorCode.notFound, "No such automation");
   }
 
   archive(session: string, now: number) {

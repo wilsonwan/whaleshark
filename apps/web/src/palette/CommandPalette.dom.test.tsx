@@ -40,6 +40,13 @@ describe("command palette", () => {
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
   });
 
+  test.each(["automation", "schedule", "schedules"])("%s finds Automations", async (query) => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard(query);
+    await waitFor(() => expect(titles()[0]).toBe("Open automations"));
+  });
+
   test("lists every available command in registry order, with its shortcut", async () => {
     const { user } = renderApp();
     await openPalette(user);
@@ -50,8 +57,9 @@ describe("command palette", () => {
       "Open worktree settings",
       "Open about",
       "Add project",
-      "Open schedules",
+      "Open automations",
       "New session",
+      "Open connections",
       "Toggle sidebar",
       "Toggle tools pane",
       "Toggle bottom pane",
@@ -93,6 +101,14 @@ describe("command palette", () => {
     expect(titles()).toEqual(["Use light mode", "Use dark mode"]);
   });
 
+  test("a command named for what was typed comes before one that only relates to it", async () => {
+    const { user } = renderApp();
+    await openPalette(user);
+    await user.keyboard("cleanup");
+    expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings"]);
+    expect(highlighted()).toBe("Clean up worktrees…");
+  });
+
   test("shows a message when nothing matches", async () => {
     const { user } = renderApp();
     await openPalette(user);
@@ -107,7 +123,7 @@ describe("command palette", () => {
     trigger.focus();
     await openPalette(user);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}".repeat(9));
+    await user.keyboard("{ArrowDown}".repeat(10));
     expect(highlighted()).toBe("Toggle tools pane");
     await user.keyboard("{ArrowUp}");
     expect(highlighted()).toBe("Toggle sidebar");

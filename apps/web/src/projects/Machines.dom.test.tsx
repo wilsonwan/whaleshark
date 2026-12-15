@@ -5,6 +5,7 @@ import { createWorkspace } from "../machines/workspace";
 import { getMemory } from "../new-session/memory";
 import { closeSettings, getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { changed, done, input, refused, running } from "../test/clones";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
@@ -20,6 +21,11 @@ const machine = () => screen.getByRole("combobox", { name: "Connection" });
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
 const enter = (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" });
 type User = ReturnType<typeof renderApp>["user"];
+
+async function choices() {
+  const search = await screen.findByRole("combobox", { name: "Search options" });
+  return within(search.closest<HTMLElement>(".floating-layer")!).getAllByRole("option");
+}
 
 async function select(user: User, name: RegExp) {
   await user.click(machine());
@@ -41,7 +47,7 @@ async function setup() {
       fake.subscribed(1, directory);
     }
   });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 2" });
+  await machinesConnected(workspace.source, 2);
   return { a, b, user, machines, workspace };
 }
 
@@ -66,17 +72,17 @@ async function listed(fake: FakeServer, path = input.parent, connection = 1) {
 test("the sample folder trees, tab and parent picker follow the explicit machine, including a switch back", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await machinesConnected(workspace.source, 2);
   await user.click(button("Add project"));
   await waitFor(() => expect(document.activeElement).toBe(machine()));
-  expect(machine().textContent).toContain("This computer");
-  expect(dialog().getByRole("option", { name: "This computer" })).toBeTruthy();
+  expect(machine().textContent).toContain("workstation");
+  expect(dialog().getByRole("option", { name: "workstation" })).toBeTruthy();
   await user.keyboard("{ArrowDown}");
-  const options = await screen.findAllByRole("option", { name: / · (Connected|Reconnecting)/ });
-  expect(options.map((o) => o.textContent)).toEqual([
-    "This computer · Connected",
-    "build-linux · Connected",
-    "vps-eu · Reconnecting",
+  const options = await choices();
+  expect(options.map((o) => [o.textContent, o.title])).toEqual([
+    ["workstation", "Connected"],
+    ["build-linux", "Connected"],
+    ["vps-eu", "Reconnecting"],
   ]);
   await user.click(options[1]!);
   await dialog().findByRole("listbox", { name: "Folders in /home/dev on build-linux" });
@@ -92,7 +98,7 @@ test("the sample folder trees, tab and parent picker follow the explicit machine
   fireEvent.doubleClick(picker.getByRole("option", { name: "code" }));
   await picker.findByRole("listbox", { name: "Folders in /home/dev/code on build-linux" });
   fireEvent.click(picker.getByRole("button", { name: "Use this folder" }));
-  await select(user, /^This computer/);
+  await select(user, /^workstation/);
   expect(url().value).toBe("");
   expect(dialog().getByLabelText<HTMLInputElement>("Folder name").value).toBe("");
   expect(dialog().getByText("/home/dev")).toBeTruthy();
@@ -102,7 +108,7 @@ test("the sample folder trees, tab and parent picker follow the explicit machine
   expect(dialog().queryByRole("option", { selected: true })).toBeNull();
 });
 
-test("a late listing cannot cross a switch back or a new opening, and a hidden add offers the right filter", async () => {
+test("a late listing cannot cross a switch back or a new opening, and an add beside the filter shows its project", async () => {
   const { a, b, machines, user } = await setup();
   act(() => openAddProject());
   await select(user, /^Forge/);
@@ -156,19 +162,18 @@ test("a late listing cannot cross a switch back or a new opening, and a hidden a
   );
   expect(getOverlays().reveal).toBe(forgeId + "/p1");
   expect(machines.mocks.choose).not.toHaveBeenCalled();
-  fireEvent.click(button("Show projects on Forge"));
-  expect(machines.mocks.choose).toHaveBeenCalledWith(forgeId);
   act(() => {
-    machines.set([local, { ...forge, selection: 1 }]);
     for (const fake of [a, b])
       fake.changed(1, "e", 1, 2, [
         { kind: "project", id: "p1", seq: 2, data: { name: "repo", path: "/home/u/repo" } },
       ]);
   });
   await waitFor(() => expect(getOverlays().reveal).toBeNull());
-  expect(document.querySelector("[data-project-id]")?.getAttribute("data-project-id")).toBe(
-    forgeId + "/p1",
-  );
+  expect(
+    Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
+      row.getAttribute("data-project-id"),
+    ),
+  ).toEqual(["local/p1", forgeId + "/p1"]);
 });
 
 test("the full list includes inactive machines without prompting and the chosen target waits for a live directory", async () => {
@@ -182,17 +187,20 @@ test("the full list includes inactive machines without prompting and the chosen 
     ),
   );
   act(() => machines.set([local, forge, ...extra]));
+  act(() => openAddProject());
   await user.click(machine());
-  const options = await screen.findAllByRole("option");
+  const options = await choices();
   expect(options).toHaveLength(33);
-  expect(options.at(-1)?.textContent).toBe("🐋".repeat(64) + " · Not connected");
+  expect(options.at(-1)?.textContent).toBe("🐋".repeat(64));
+  expect(options.at(-1)?.title).toBe("Not connected");
   await user.click(options.at(-1)!);
   expect(machines.mocks.connect).not.toHaveBeenCalled();
   expect(machines.mocks.retry).not.toHaveBeenCalled();
-  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Connect" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
   expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(extra.at(-1)!.id);
   act(() => machines.set([local, forge]));
   expect(machine().textContent).toContain("This computer");
+  fireEvent.click(button("Cancel"));
   await select(user, /^Forge/);
   expect(screen.getByText("Add a project on Forge to start a session")).toBeTruthy();
   fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
@@ -201,7 +209,7 @@ test("the full list includes inactive machines without prompting and the chosen 
   act(() =>
     b.setState({ ...forge.state, state: "unavailable", connectedBefore: true, message: "Offline" }),
   );
-  await waitFor(() => expect(machine().textContent).toContain("Reconnecting"));
+  await dialog().findByText("Forge · Reconnecting. Results may be out of date.");
   expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Add project" }).disabled).toBe(
     true,
   );
@@ -209,7 +217,7 @@ test("the full list includes inactive machines without prompting and the chosen 
   fireEvent.click(dialog().getByRole("button", { name: "Try again" }));
   expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId);
   act(() => b.setState(connectedState(2, "1", [], forgeId)));
-  await waitFor(() => expect(machine().textContent).toContain("Syncing"));
+  await dialog().findByText("Forge · Syncing. Results may be out of date.");
   expect(b.waiting()).not.toContain("folders.list");
   act(() => b.subscribed(2, directory));
   await waitFor(() => expect(b.waiting()).toContain("folders.list"));
@@ -226,21 +234,21 @@ test("the full list includes inactive machines without prompting and the chosen 
 const clone = (machineName: string) =>
   within(screen.getByRole("region", { name: "Clone into /home/u/repo on " + machineName }));
 
-test("equal clone ids keep independent snapshots, stops, failures, retries and dismissals under both filters", async () => {
+test("equal clone ids keep independent snapshots, stops, failures, retries and dismissals whatever the filter", async () => {
   const { a, b, machines, workspace } = await setup();
   await act(async () => {
     for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [running()] }));
     openSettings("projects");
   });
-  expect(button("Add project on this computer")).toBeTruthy();
-  expect(button("Add project on Forge")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Add project/ })).toEqual([button("Add project…")]);
   fireEvent.click(clone("Forge").getByRole("button", { name: "Stop clone" }));
   expect(b.requests.find((r) => r.method === "clones.cancel")?.params).toEqual({
     clone: running().id,
   });
   expect(a.waiting()).not.toContain("clones.cancel");
   act(() => machines.set([{ ...local, selection: 1 }, forge]));
-  expect(screen.queryByRole("region", { name: /Clone into .*Forge/ })).toBeNull();
+  expect(clone("Forge")).toBeTruthy();
+  expect(clone("This computer")).toBeTruthy();
   const suffix = "/" + "🐋".repeat(199);
   await act(async () => {
     b.replyTo("clones.cancel", result({}));
@@ -309,7 +317,7 @@ test("a dropped source keeps stale clones until a fresh snapshot and an older se
 test.each(["directory", "clone"])(
   "only the followed machine can open New session with an occupied draft when %s arrives first",
   async (first) => {
-    const { a, b, machines, workspace } = await setup();
+    const { a, b, machines, user, workspace } = await setup();
     const start = vi.spyOn(workspace.source.forMachine!(forgeId), "startSession");
     await act(async () => {
       for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [] }));
@@ -317,7 +325,9 @@ test.each(["directory", "clone"])(
       draftFor("", "local").update({ text: "Local draft" });
       openSettings("projects");
     });
-    fireEvent.click(button("Add project on Forge"));
+    fireEvent.click(button("Add project…"));
+    expect(machine().textContent).toContain("This computer");
+    await select(user, /^Forge/);
     await listed(b);
     fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
     type(url(), input.url);
@@ -421,7 +431,7 @@ test("a typed folder is checked by code point before the request on the chosen s
 test("Try again makes the third sample tree available without losing the path or adding it", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await machinesConnected(workspace.source, 2);
   act(() => openAddProject());
   await select(user, /^vps-eu/);
   type(field(), "/home/dev/vps-eu");

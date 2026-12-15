@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runElectron } from "../../../scripts/electron-process.ts";
+import { checkDisplay, runElectron } from "../../../scripts/electron-process.ts";
 
 export async function pageSmoke() {
   const home = await mkdtemp(join(tmpdir(), "page-smoke-"));
@@ -33,8 +33,7 @@ export async function pageSmoke() {
       {
         env,
         timeoutMs: 120000,
-        headless:
-          process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY,
+        display: checkDisplay(process.env),
         entry: fileURLToPath(new URL("../dist/page-smoke.cjs", import.meta.url)),
       },
     );

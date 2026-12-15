@@ -3,8 +3,10 @@ import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
+  BranchNamingChoice,
   KnownEvent,
   MachineIcon,
+  NewSessionAgent,
   Notification,
   PriceRow,
   Params,
@@ -40,8 +42,11 @@ export interface MachineSettings {
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
+  newSessionAgent?: NewSessionAgent | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
@@ -77,8 +82,11 @@ export type SettingsChange =
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
+  | { newSessionAgent: NewSessionAgent | null }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
+  | { branchNaming: BranchNamingChoice }
+  | { branchInstructions: string }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
@@ -326,6 +334,8 @@ export type StartOutcome =
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   schedules?: import("../schedules/source").Schedules;
+  /** Absent from a source whose favorite models stay in the browser. */
+  favorites?: import("../new-session/favorites").Favorites;
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
@@ -370,6 +380,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
+  /** The project's icon as a `data:` URL, or null when none is known. */
+  projectIcon: (project: string) => string | null;
+  /** Keeps the icon current while it is shown, and calls the listener after each change. */
+  watchProjectIcon: (project: string, listener: () => void) => () => void;
   getConnection: () => ConnectionStatus;
   /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
   subscribeConnection: (listener: () => void) => () => void;

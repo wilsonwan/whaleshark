@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { agentWith, allCapabilities, failure, openSession, startApp } from "../test/agents";
+import { pickerName } from "../test/composer-picker";
 import { needing, session } from "../test/sessions";
 
 const title = "Compact the conversation";
@@ -30,7 +31,7 @@ async function paletteTitles(user: ReturnType<typeof startApp>["user"]) {
 async function opened(user: ReturnType<typeof startApp>["user"]) {
   await openSession();
   await screen.findByRole("textbox", { name: "Message" });
-  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeNull());
+  await waitFor(() => expect(pickerName()).toContain("Large model"));
   return paletteTitles(user);
 }
 

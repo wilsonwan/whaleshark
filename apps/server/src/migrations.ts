@@ -518,6 +518,22 @@ export const migrations: readonly Migration[] = [
     `);
     },
   },
+  {
+    number: 29,
+    name: "keep the favorite models",
+    run(db) {
+      db.exec(`
+        CREATE TABLE favorite_models (
+          position INTEGER PRIMARY KEY AUTOINCREMENT,
+          agent TEXT NOT NULL,
+          model TEXT NOT NULL,
+          name TEXT NOT NULL,
+          provider TEXT,
+          UNIQUE (agent, model)
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**

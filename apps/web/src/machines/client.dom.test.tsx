@@ -57,15 +57,13 @@ test("waits for the first list, keeps the store warning and lets the person add,
     return { ok: true, id: forgeId };
   });
   await user.click(button("Save"));
-  expect(await screen.findByRole("button", { name: "Connection: Forge, Connecting" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(heading)).toBeNull());
+  expect(workspace.source.getState()?.machines.map((machine) => machine.name)).toEqual(["Forge"]);
   await act(async () => pending.resolve([]));
   expect(screen.queryByText(heading)).toBeNull();
   await act(async () => machines.set([]));
   expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/This computer|Sample data|Pair Android/);
-  await user.click(button("Choose a connection"));
-  expect(await screen.findByRole("menuitem", { name: "Add a connection…" })).toBeTruthy();
-  await user.keyboard("{Escape}");
 });
 
 test("removing the last connection in Settings focuses Host when Settings closes", async () => {
@@ -83,7 +81,7 @@ test("removing the last connection in Settings focuses Host when Settings closes
   });
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
-  await screen.findByRole("button", { name: "Connection: Forge, Connecting" });
+  await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(1));
   await user.click(button("Settings"));
   await user.click(button("Connections"));
   await user.click(button("Actions for Forge"));

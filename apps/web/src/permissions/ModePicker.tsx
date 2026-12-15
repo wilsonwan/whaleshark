@@ -43,7 +43,12 @@ export function useSessionMode(session: Session) {
 
   const limit = ceiling(families(useSourceState()?.sessions), session.id);
   const mode = session.mode;
-  const allowed = (next: PermissionMode) => permissionModes.indexOf(next) <= limit;
+  const refusal = (next: PermissionMode) => {
+    if (permissionModes.indexOf(next) <= limit) return undefined;
+    return limit < 0
+      ? "The permission mode of the session that started this subagent is not known"
+      : "A subagent cannot have a higher permission mode than the session that started it";
+  };
   const choose = (next: string) => {
     if (next === mode || !isPermissionMode(next) || switching) return;
     const tree = families(actionState(source, connection)?.sessions);
@@ -62,5 +67,5 @@ export function useSessionMode(session: Session) {
     });
   };
 
-  return { mode: offered?.length ? mode : null, allowed, choose, switching };
+  return { mode: offered?.length ? mode : null, refusal, choose, switching };
 }

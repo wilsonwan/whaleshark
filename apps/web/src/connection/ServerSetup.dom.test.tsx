@@ -14,6 +14,7 @@ import { createServerSource, subscribeRetryMs } from "../sessions/server-source"
 import { deferred } from "../test/agents";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { renderApp } from "../test/app";
+import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, liveSource, onLocal, sessionEntity } from "../test/server";
 
 const offline: ServerState = { ...onLocal, state: "not-running", connectedBefore: false };
@@ -49,7 +50,11 @@ async function openUpdate(user: ReturnType<typeof setup>["user"], root: ReturnTy
   return screen.findByRole("button", { name: "Update now" });
 }
 
-function setup(state: ServerState, changes: Desktop = {}) {
+function setup(
+  state: ServerState,
+  changes: Desktop = {},
+  draw: typeof renderApp | typeof renderNotice = renderNotice,
+) {
   const fake = fakeServer(state);
   const result = deferred<InstallResult>();
   const install = vi.fn(() => result.promise);
@@ -61,12 +66,12 @@ function setup(state: ServerState, changes: Desktop = {}) {
     server: { ...fake.server, install },
     ...changes,
   };
-  const { user } = renderApp({ desktop, source: createServerSource(fake.server) });
-  return { user, install, result, fake };
+  const { user, unmount } = draw({ desktop, source: createServerSource(fake.server) });
+  return { user, unmount, install, result, fake };
 }
 
-async function settings(user: ReturnType<typeof setup>["user"]) {
-  await user.click(await screen.findByRole("button", { name: /^Connections:/ }));
+async function settings() {
+  openConnections();
   return within(await screen.findByRole("dialog", { name: "Connections" }));
 }
 test("install state and failure are shared between the notice and local settings", async () => {
@@ -75,7 +80,7 @@ test("install state and failure are shared between the notice and local settings
   await user.click(await screen.findByRole("button", { name: "Install the server" }));
   await confirmInstall(user);
   expect(install).toHaveBeenCalledOnce();
-  const dialog = await settings(user);
+  const dialog = await settings();
   expect(dialog.getByText("Installing…")).toBeTruthy();
   expect(dialog.getByRole("button", { name: "Install the server" }).hasAttribute("disabled")).toBe(
     true,
@@ -91,14 +96,17 @@ test("install state and failure are shared between the notice and local settings
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 test("another instance shows its badge but has no setup actions", async () => {
-  setup(offline, { instance: { kind: "other", label: "dev-1" }, carriedServer: undefined });
+  const other = { instance: { kind: "other", label: "dev-1" }, carriedServer: undefined } as const;
+  const { unmount } = setup(offline, other, renderApp);
   expect(screen.getByRole("note", { name: "Instance dev-1" }).textContent).toBe("dev-1");
+  unmount();
+  setup(offline, other);
   await screen.findByText("No Whaleshark server is running on this computer.");
   expect(screen.queryByText("Install the server")).toBeNull();
 });
 test.each(["2.0.1+old", "3.0.0", "unreadable"])("no update of %s", async (version) => {
-  const { user } = setup(connectedState(1, version));
-  expect((await settings(user)).queryByText(update)).toBeNull();
+  setup(connectedState(1, version));
+  expect((await settings()).queryByText(update)).toBeNull();
 });
 test("the older incompatible server gets an update in the local notice", async () => {
   setup({
@@ -132,7 +140,7 @@ test("a working session holds the update until it finishes", async () => {
     source,
   });
   act(() => machines.set(setActivity("busy")));
-  const dialog = await settings(user);
+  const dialog = await settings();
   const button = await openUpdate(user, dialog);
   expect(button.hasAttribute("disabled")).toBe(true);
   expect(
@@ -164,7 +172,7 @@ test("the desktop reader requires a valid carried version and default instance b
 
 test("the local update waits for the directory even when the server lacks it", async () => {
   const { user, fake } = setup(connectedState(1));
-  const dialog = await settings(user);
+  const dialog = await settings();
   const button = await openUpdate(user, dialog);
   expect(button.hasAttribute("disabled")).toBe(true);
   await act(async () =>
@@ -187,7 +195,7 @@ test("a remote directory cannot offer local installation or clear the local upda
   const { user } = setup(remote, { machines: machines.part });
   await screen.findByText("No Whaleshark server is running on Forge.");
   expect(screen.queryByText("Install the server")).toBeNull();
-  const dialog = await settings(user);
+  const dialog = await settings();
   expect((await openUpdate(user, dialog)).hasAttribute("disabled")).toBe(true);
   await user.keyboard("{Escape}");
   expect(
@@ -196,9 +204,9 @@ test("a remote directory cannot offer local installation or clear the local upda
 });
 
 test("the browser has no instance, setup action or version details", async () => {
-  const { user } = renderApp();
+  renderApp();
   expect(screen.queryByRole("note", { name: /Instance/ })).toBeNull();
-  const dialog = await settings(user);
+  const dialog = await settings();
   for (const text of ["App version", "Server in this app", "Install the server"])
     expect(dialog.queryByText(text)).toBeNull();
 });
@@ -222,7 +230,7 @@ test("a gap holds the update throughout a failed subscription and its retry", as
     },
     source,
   });
-  const button = await openUpdate(user, await settings(user));
+  const button = await openUpdate(user, await settings());
   expect(button.hasAttribute("disabled")).toBe(false);
   const working = sessionEntity("s", 3, { state: "working" });
   act(() => fake.changed(1, "e1", 2, 3, [working]));
@@ -259,8 +267,8 @@ test("a live remote directory cannot clear the local update guard", async () => 
   const { user, fake, install } = setup(remote, { machines: machines.part });
   await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
   await act(async () => fake.subscribed(2, { epoch: "remote", seq: 1, reset: true, entities: [] }));
-  await screen.findByText("No sessions yet");
-  const dialog = await settings(user);
+  expect(screen.queryByRole("region", { name: "Connection" })).toBeNull();
+  const dialog = await settings();
   const button = await openUpdate(user, dialog);
   expect(button.hasAttribute("disabled")).toBe(true);
   await user.click(button);
@@ -307,7 +315,7 @@ test("a skipped menu entry stays visible after reconnection until the next opera
   expect(screen.getByText("Menu entry skipped")).toBeTruthy();
   act(() => fake.setState(offline));
   install.mockReturnValueOnce(deferred<InstallResult>().promise);
-  const dialog = await settings(user);
+  const dialog = await settings();
   await user.click(dialog.getByRole("button", { name: "Install the server" }));
   await confirmInstall(user);
   expect(screen.queryByText("Menu entry skipped")).toBeNull();
@@ -345,6 +353,7 @@ function remoteSetup(
   state: object = missing,
   extra: Partial<DesktopSetup> = {},
   sshMultiplexing?: boolean,
+  draw?: typeof renderApp,
 ) {
   const remote = sshState(forgeId, state);
   const list = (activity: "idle" | "busy") => [
@@ -367,7 +376,7 @@ function remoteSetup(
     ...extra,
   };
   return {
-    ...setup(remote, { setup: api, machines: machines.part, sshMultiplexing }),
+    ...setup(remote, { setup: api, machines: machines.part, sshMultiplexing }, draw),
     api,
     machines,
     busy: () => act(() => machines.set(list("busy"))),
@@ -446,7 +455,7 @@ test("a keyboard install returns focus, explains both folders and keeps progress
     progress(step);
     expect(screen.getByText(stepNames[step] + "…").getAttribute("role")).toBe("status");
   }
-  const page = await settings(user);
+  const page = await settings();
   expect(page.getByText("Cleaning up…")).toBeTruthy();
   await act(async () => result.resolve({ ok: false, message: "<img src=x> & failed" }));
   expect(page.getByRole("alert").textContent).toBe("<img src=x> & failed");
@@ -491,8 +500,7 @@ test.each([
   { ...incompatible, serverProtocol: 3 },
 ])("no exception for %j", async (state) => {
   const { user } = remoteSetup(older, state);
-  await screen.findByRole("button", { name: /^Connection: Forge/ });
-  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
   await row.findByText("Installed server 1.0.0");
   if ("serverProtocol" in state) {
     expect(row.queryByText(update)).toBeNull();
@@ -503,29 +511,27 @@ test.each([
   }
   expect(screen.queryByText("Update anyway")).toBeNull();
 });
-test("the wait stays on the named row and the picker can cancel it", async () => {
+test("the wait stays on the named row, which can cancel it", async () => {
   const result = deferred<SetupReply>();
   const updateServer = vi.fn(() => result.promise);
-  const { user, api, progress } = remoteSetup(older, missing, { update: updateServer });
-  await screen.findByText("Older");
-  const now = await openUpdate(user, within(document.body));
+  const { user, api, progress } = remoteSetup(
+    older,
+    missing,
+    { update: updateServer },
+    undefined,
+    renderApp,
+  );
+  const page = await settings();
+  const row = within(page.getByRole("group", { name: "Forge" }));
+  await row.findByText("Older");
+  const now = await openUpdate(user, row);
   expect(now.hasAttribute("disabled")).toBe(true);
   await user.click(screen.getByRole("button", { name: "Update when idle" }));
   expect(updateServer).toHaveBeenCalledExactlyOnceWith(forgeId, "idle");
   progress("update", true);
-  const page = await settings(user);
   expect(page.getByText("Update waiting for idle")).toBeTruthy();
   expect(page.getByRole("button", { name: "Update now" }).hasAttribute("disabled")).toBe(true);
-  await user.keyboard("{Escape}");
-  screen.getByRole("button", { name: /^Connection: Forge/ }).focus();
-  await user.keyboard("{Enter}");
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getByText(/Update waiting for idle/)).toBeTruthy();
-  expect(
-    menu.getByRole("menuitem", { name: /Connection: Forge, .*Update waiting for idle/ }),
-  ).toBeTruthy();
-  expect(menu.getByRole("menuitem", { name: "Update now on Forge" })).toBeTruthy();
-  await user.click(menu.getByRole("menuitem", { name: "Cancel update on Forge" }));
+  await user.click(page.getByRole("button", { name: "Cancel" }));
   expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
   await act(async () => result.resolve({ ok: true, message: "Update cancelled." }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();
@@ -542,7 +548,7 @@ test.each(["20260301T000000Z", null, "failed"])("preview before rollback with %s
   });
   await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
   await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
   await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
   const dialog = within(
     await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),
@@ -648,7 +654,7 @@ test("an unknown install is rechecked on each new connection until the probe suc
   });
   await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
   await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
   const now = await openUpdate(user, row);
   await user.click(now);
   await row.findByText("The result is unknown.");
@@ -712,7 +718,7 @@ test("a revised rollback shows the new restore and waits for another confirmatio
   });
   await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
   await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  const row = within((await settings(user)).getByRole("group", { name: "Forge" }));
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
   await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
   const dialog = within(
     await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),

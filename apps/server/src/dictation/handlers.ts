@@ -132,7 +132,7 @@ export function createDictationHandlers(
         if (current !== undefined) {
           throw new MethodError(
             errorCode.dictationBusy,
-            "A dictation is already running on this machine",
+            "A dictation is already running on this connection",
           );
         }
         const entries = lists.merged(project);

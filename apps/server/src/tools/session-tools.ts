@@ -108,7 +108,7 @@ function toolMessage(name: string, error: MethodError): string {
           ? ". Delete one you made with schedule_delete or ask the user to remove one."
           : ". Start from a session closer to the top.")
       );
-    if (error.code === errorCode.notFound) return "No such schedule";
+    if (error.code === errorCode.notFound) return "No such automation";
     if (error.code === errorCode.busy)
       return "Wait for the run to start and allow 60 seconds between manual runs";
     if (

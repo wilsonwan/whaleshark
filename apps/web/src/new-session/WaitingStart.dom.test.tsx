@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { noCapabilities, type Agent } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { newSessionView, renderApp } from "../test/app";
+import { pickerName } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { goneText } from "./start";
 
@@ -24,9 +25,7 @@ async function waitingStart() {
   vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
   const rendered = renderApp({ source });
   const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-  await waitFor(() =>
-    expect(screen.getByRole("combobox", { name: "Agent" }).textContent).not.toContain("Loading"),
-  );
+  await waitFor(() => expect(pickerName()).toContain("Agent a"));
   await rendered.user.type(field(), "Hello");
   await rendered.user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Starting the session"));

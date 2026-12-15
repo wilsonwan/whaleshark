@@ -272,7 +272,7 @@ export class Watches {
     if (!previous && active.length >= 20)
       throw new MethodError(
         errorCode.limitReached,
-        "At most 20 pull requests can be watched at once on this machine.",
+        "At most 20 pull requests can be watched at once on this connection.",
       );
     const w: Watch = previous ?? {
       offset: offset(id, new Set(active.map((a) => a.watch.offset))),

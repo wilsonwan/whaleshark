@@ -506,7 +506,7 @@ describe("open", () => {
       const adapter = codexAdapter({ locate: () => undefined });
       await expect(adapter.open(options(h.environment()))).rejects.toThrow(notInstalledText);
       expect(notInstalledText).toBe(
-        "Codex is not installed on this machine. Install it, then send the message again.",
+        "Codex is not installed on this connection. Install it, then send the message again.",
       );
       expect(h.noted("version")).toEqual([]);
     });
@@ -1393,7 +1393,7 @@ describe("check", () => {
     expect(result).toStrictEqual({
       state: "missing",
       version: null,
-      message: "Codex is not installed on this machine. Install it, then check again.",
+      message: "Codex is not installed on this connection. Install it, then check again.",
     });
     expect(missingMessage).toBe(result.state === "missing" ? result.message : "");
   });

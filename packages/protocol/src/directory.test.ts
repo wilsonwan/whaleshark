@@ -90,6 +90,7 @@ describe("entities", () => {
       "settings",
       "mcp",
       "schedule",
+      "favorites",
     ]);
     for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
   });

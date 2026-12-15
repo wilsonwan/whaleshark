@@ -687,7 +687,7 @@ describe("refusals", () => {
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "too_many_sessions",
-        message: `This machine already has ${fewSessions} sessions that are not archived, its most. Archive some to make room.`,
+        message: `This connection already has ${fewSessions} sessions that are not archived, its most. Archive some to make room.`,
       },
     );
   });

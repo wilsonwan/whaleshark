@@ -5,7 +5,7 @@ import { checkAddress, checkedLookup, type Resolve } from "./cloud-address.ts";
 const refused = {
   code: "invalid_params",
   message:
-    "This address is not allowed: it must be https to a public address, or an address on this machine.",
+    "This address is not allowed: it must be https to a public address, or an address on this connection's computer.",
 };
 const answers =
   (...addresses: string[]): Resolve =>

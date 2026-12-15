@@ -179,7 +179,7 @@ export class McpList {
   insert(definition: McpDefinition, values?: Record<string, string>) {
     this.#checkName(definition.name);
     if (this.#servers.size >= maxMcpServers)
-      throw new MethodError(errorCode.limitReached, "The machine already has 50 MCP servers.");
+      throw new MethodError(errorCode.limitReached, "This connection already has 50 MCP servers.");
     const server = newServer(definition);
     const { id, name, enabled, transport, createdAt, updatedAt } = server;
     try {
@@ -278,7 +278,7 @@ export class McpList {
         )
           throw new MethodError(
             errorCode.limitReached,
-            "The machine already has 1,000 MCP switches.",
+            "This connection already has 1,000 MCP switches.",
           );
         db.prepare("INSERT INTO mcp_switches (server,scope,id,switched_on) VALUES (?,?,?,?)").run(
           server,

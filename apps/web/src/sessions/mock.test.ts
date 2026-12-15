@@ -331,8 +331,11 @@ describe("requests, modes, trust and settings", () => {
       subagentFailures: 3,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       worktreeIdleDays: 14,
       worktreeSweep: false,
       continueAfterLimit: false,
@@ -496,8 +499,11 @@ describe("requests, modes, trust and settings", () => {
     source.subscribe((change) => changes.push(change));
     await source.updateSettings({ defaultPermissionMode: "ask" });
     expect(source.getState()!.settings).toEqual({
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       worktreeIdleDays: 14,
       worktreeSweep: false,
       continueAfterLimit: false,
@@ -513,8 +519,11 @@ describe("requests, modes, trust and settings", () => {
     });
     await source.updateSettings({ defaultProjectTrust: "trusted" });
     expect(changes.at(-1)!.settings).toEqual({
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       worktreeIdleDays: 14,
       worktreeSweep: false,
       continueAfterLimit: false,

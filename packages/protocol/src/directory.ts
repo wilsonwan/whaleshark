@@ -88,6 +88,8 @@ export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
 export const agentAnswerScopeSchema = z.enum(["started", "any"]);
 
 export const settingsEntityId = "machine";
+/** The `id` of the one entity of the kind `favorites`. */
+export const favoritesEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
 /** The longest request kind in a session's `request` field, in characters. */
@@ -106,7 +108,43 @@ function printableId(max: number) {
 }
 
 export const modelIdSchema = printableId(maxModelIdLength);
+/** The longest name of a model, or of the provider it runs through, in characters. */
+export const maxModelNameLength = 200;
+
+/** A model a person starred, as every client of the server shows it. */
+export const favoriteModelSchema = z.object({
+  agent: agentIdSchema,
+  model: modelIdSchema,
+  /** What to show while the agent's own list of models is not loaded. */
+  name: boundedText(maxModelNameLength),
+  /** The name of the API provider, when the agent reports one. */
+  provider: boundedText(maxModelNameLength).optional(),
+});
+export type FavoriteModel = z.output<typeof favoriteModelSchema>;
+
+/** The most favorites a server keeps. `favorites.add` fails with `limit_reached` past it. */
+export const maxFavoriteModels = 50;
+/**
+ * The most the `data` of the `favorites` entity takes, encoded. Past it, the same failure. It is
+ * what the largest directory leaves free in one frame.
+ */
+export const maxFavoritesBytes = 8 * 1024;
+
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
+
+export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
+export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
+
+/** The agent and model that new sessions start with, as a client keeps them for the machine. */
+export const newSessionAgentSchema = z.object({
+  agent: agentIdSchema,
+  /** Null for the agent's default model. */
+  model: modelIdSchema.nullable(),
+  /** Null for the model's default level. */
+  thinkingLevel: thinkingLevelIdSchema.nullable(),
+  fast: z.boolean(),
+});
+export type NewSessionAgent = z.output<typeof newSessionAgentSchema>;
 
 const price = z
   .number()
@@ -332,10 +370,16 @@ export const entityKinds = {
       /** The mode a new session starts in when its agent offers it. */
       defaultPermissionMode: boundedText(maxModeIdLength),
       defaultProjectTrust: projectTrustReadSchema,
+      /** Null while none is set. Absent from older servers. */
+      newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
+      /** How the server forms branch names. Absent from older servers. */
+      branchNaming: branchNamingSchema.optional(),
+      /** What a name follows while `branchNaming` is `custom`. Absent from older servers. */
+      branchInstructions: z.string().max(maxPathLength).optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */
@@ -365,6 +409,11 @@ export const entityKinds = {
       }),
     ]),
   },
+  /**
+   * The models people starred, in the order they were starred in. There is exactly one, with the
+   * id `machine`. Absent from a server without the `favorites` feature.
+   */
+  favorites: { data: z.object({ models: z.array(favoriteModelSchema) }) },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;

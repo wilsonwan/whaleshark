@@ -132,14 +132,14 @@ const itemName = (item: HTMLElement) =>
   item.getAttribute("aria-label") ??
   item.querySelector("button[aria-label]")?.getAttribute("aria-label") ??
   item.querySelector(".sr-only")?.textContent ??
-  null;
+  item.querySelector("button")!.textContent;
 const toolLine = (region: HTMLElement, name: string) =>
   articles(region).find((item) => itemName(item) === name)!;
 const entry = (region: HTMLElement, name: string) =>
   toolLine(region, name).closest<HTMLElement>("[data-seq]")!;
 
 describe("tool calls in the timeline", () => {
-  test("show as tool lines and edit cards at their place", async () => {
+  test("show as lines at their place, with a card of the changes after the answer", async () => {
     setUp({
       items: [
         userDraft("u1", "Go"),
@@ -151,9 +151,10 @@ describe("tool calls in the timeline", () => {
     const region = await open();
     expect(articles(region).map(itemName)).toEqual([
       "You",
-      "Read src/a.ts, done, 0.4s",
-      "Edited 1 file",
+      "Reada.ts",
+      "Edita.ts",
       "Claude Code",
+      "1 file changed+1",
     ]);
   });
 
@@ -161,33 +162,24 @@ describe("tool calls in the timeline", () => {
     setUp({
       items: [
         agentDraft("a1", "Looking"),
-        toolDraft("r1", { kind: "read", path: "a.ts", lines: null }),
-        toolDraft("r2", { kind: "read", path: "b.ts", lines: null }),
+        toolDraft("c1", command("make")),
+        toolDraft("c2", command("ls")),
         toolDraft("e1", edit),
-        toolDraft("r3", { kind: "read", path: "c.ts", lines: null }),
+        toolDraft("c3", command("pwd")),
+        agentDraft("a2", "Found"),
+        toolDraft("r1", { kind: "read", path: "c.ts", lines: null }),
       ],
     });
     const region = await open();
-    const tight = (name: string) => entry(region, name).className.includes("-mt-[12px]");
-    expect(tight("Read a.ts, done, 0.4s")).toBe(false);
-    expect(tight("Read b.ts, done, 0.4s")).toBe(true);
-    expect(tight("Edited 1 file")).toBe(false);
-    expect(tight("Read c.ts, done, 0.4s")).toBe(false);
-  });
-
-  test("an agent message after tool calls has a header only when it would without them", async () => {
-    setUp({
-      items: [
-        userDraft("u1"),
-        toolDraft("r1", { kind: "read", path: "a.ts", lines: null }),
-        agentDraft("a1", "After the user"),
-        toolDraft("r2", { kind: "read", path: "b.ts", lines: null }),
-        agentDraft("a2", "Same author"),
-      ],
-    });
-    const region = await open();
-    const replies = within(region).getAllByRole("article", { name: "Claude Code" });
-    expect(replies.map((reply) => reply.querySelector("header") !== null)).toEqual([true, false]);
+    const tight = (name: string) => {
+      const { classList } = entry(region, name);
+      return classList.contains("-mt-[12px]") || classList.contains("-mt-3");
+    };
+    expect(tight("Ran make, done, 0.4s")).toBe(false);
+    expect(tight("Ran ls, done, 0.4s")).toBe(true);
+    expect(tight("Edita.ts")).toBe(true);
+    expect(tight("Ran pwd, done, 0.4s")).toBe(true);
+    expect(tight("Readc.ts")).toBe(false);
   });
 
   test("a running command from a script grows its output, then shows done", async () => {
@@ -199,7 +191,7 @@ describe("tool calls in the timeline", () => {
           add: {
             id: "c1",
             kind: "tool",
-            tool: command("pnpm test", ""),
+            tool: command("pnpm build", ""),
             status: "running",
             duration: null,
           },
@@ -217,32 +209,31 @@ describe("tool calls in the timeline", () => {
     setUp({ sessions: [session("a", { state: "working" })], scripts: [script] });
     const region = await open();
     await act(() => vi.advanceTimersByTimeAsync(116));
-    expect(toolLine(region, "Running pnpm test, running")).toBeTruthy();
-    expect(within(region).queryByRole("button", { name: /pnpm test/ })).toBeNull();
+    expect(toolLine(region, "Running pnpm build, running")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(100));
-    const button = within(region).getByRole("button", { name: "Running pnpm test, running" });
+    const button = within(region).getByRole("button", { name: "Running pnpm build, running" });
     act(() => button.click());
     const output = () => region.querySelector("[data-output]")!.textContent;
     expect(output()).toBe("one");
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(output()).toBe("one\ntwo");
     await act(() => vi.advanceTimersByTimeAsync(100));
-    const done = within(region).getByRole("button", { name: "Ran pnpm test, done, 0.3s" });
+    const done = within(region).getByRole("button", { name: "Ran pnpm build, done, 0.3s" });
     expect(done.getAttribute("aria-expanded")).toBe("true");
     expect(done.querySelector("[data-end]")!.textContent).toBe("0.3s");
-    expect(done.querySelector("svg")!.getAttribute("data-status")).toBe("done");
+    expect(done.querySelector("[data-status]")!.getAttribute("data-status")).toBe("done");
 
     await act(() => vi.advanceTimersByTimeAsync(100));
-    const editing = within(region).getByRole("button", { name: /^Editing src\/a.ts/ });
-    expect(editing.querySelector("svg")!.getAttribute("data-status")).toBe("running");
+    const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
+    expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
     await act(() => vi.advanceTimersByTimeAsync(500));
-    const edited = within(region).getByRole("button", { name: /^Edited src\/a.ts/ });
-    expect(edited.querySelector("svg")!.getAttribute("data-status")).toBe("done");
+    expect(editing.textContent).toBe("Edita.ts");
   });
 
   test("a call added as running and done in the same frame is drawn once, as done", async () => {
-    const { source, commits } = setUp();
+    const { source, commits } = setUp({ items: [userDraft("u1")] });
     const region = await open();
+    await nextFrame();
     commits.mockClear();
     act(() => {
       source.write("a", toolDraft("c1", command("make"), "running", null));
@@ -253,17 +244,17 @@ describe("tool calls in the timeline", () => {
     expect(toolLine(region, "Ran make, done, 1.2s")).toBeTruthy();
   });
 
-  test("a command cancelled while running stops its spinner and says Cancelled", async () => {
+  test("a command cancelled while running stops its clock and says Cancelled", async () => {
     const { source } = setUp({ items: [toolDraft("c1", command("make", "a"), "running", null)] });
     const region = await open();
-    expect(region.querySelector(".animate-spin")).toBeTruthy();
+    expect(region.querySelector('[data-status="running"]')).toBeTruthy();
     act(
       () =>
         void source.write("a", toolDraft("c1", command("make", "a", null), "cancelled", 41_000)),
     );
     await nextFrame();
     const line = toolLine(region, "Ran make, cancelled, 41s");
-    expect(line.querySelector(".animate-spin")).toBeNull();
+    expect(line.querySelector('[data-status="running"]')).toBeNull();
     expect(line.querySelector("[data-end]")!.textContent).toBe("Cancelled41s");
   });
 

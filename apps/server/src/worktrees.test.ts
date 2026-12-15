@@ -2024,7 +2024,7 @@ describe("no prompt on a fetch", () => {
       ).toEqual({
         code: errorCode.fetchFailed,
         message:
-          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
       });
       expect(existsSync(marker)).toBe(false);
       expect(branches()).toEqual(["main"]);

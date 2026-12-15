@@ -385,12 +385,12 @@ export class Recording {
   #tooSlowMessage(): string {
     const models = this.#options.models;
     const used = models.find((model) => model.id === (this.#hold?.model.id ?? this.#options.model));
-    if (used === undefined) return "The model is too slow for this machine";
+    if (used === undefined) return "The model is too slow for this connection's computer";
     const smaller = models
       .filter((model) => model.bytes < used.bytes)
       .sort((first, second) => first.bytes - second.bytes)[0];
     return messageText(
-      `The model ${used.name} is too slow for this machine${
+      `The model ${used.name} is too slow for this connection's computer${
         smaller === undefined ? "" : `. Choose a smaller model, such as ${smaller.name}`
       }`,
       maxDictationEndMessageLength,

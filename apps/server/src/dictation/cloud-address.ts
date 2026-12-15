@@ -36,7 +36,7 @@ nonPublic.addSubnet("ff00::", 8, "ipv6");
 function refused(): MethodError {
   return new MethodError(
     errorCode.invalidParams,
-    "This address is not allowed: it must be https to a public address, or an address on this machine.",
+    "This address is not allowed: it must be https to a public address, or an address on this connection's computer.",
   );
 }
 

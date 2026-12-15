@@ -26,7 +26,6 @@ import {
   useHistory,
 } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
-import { setCommandMachines } from "./machines/current";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
@@ -38,6 +37,7 @@ import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
+import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
@@ -138,7 +138,8 @@ export function App({
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;
   const { wordList } = useOverlays();
-  const settingsTarget = wordList?.machine ?? target;
+  const settingsScope = ownScope(useScopeChoice(), state?.machines ?? []);
+  const settingsTarget = wordList?.machine ?? settingsScope;
   const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
@@ -153,11 +154,9 @@ export function App({
   useLayoutEffect(() => {
     setForgeNavigation(forge);
     setCommandSource(source);
-    setCommandMachines(machines);
     return () => {
       setForgeNavigation(null);
       setCommandSource(null);
-      setCommandMachines(null);
       abandonStart();
     };
   }, [source, machines, forge]);
@@ -188,8 +187,10 @@ export function App({
                   </FilesProvider>
                 </SourceProvider>
                 <CommandPalette />
-                <SourceProvider source={settingsSource}>
+                <SourceProvider source={source.forMachine?.(target) ?? source}>
                   <CleanupOverlay />
+                </SourceProvider>
+                <SourceProvider source={settingsSource}>
                   <Voice source={settings?.dictation}>
                     <SettingsWindow />
                   </Voice>

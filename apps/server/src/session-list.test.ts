@@ -627,7 +627,7 @@ describe("archiving", () => {
       }),
       expect.objectContaining({
         kind: "machine",
-        data: { name: "forge", archivedSessions: 1 },
+        data: { name: "forge", hostName: "forge", icon: "", archivedSessions: 1 },
       }),
     ]);
     expect(data(id).archivedAt).toBe(clock.now());
@@ -645,7 +645,7 @@ describe("archiving", () => {
     await sessions.archive({ session: id, archived: false });
     expect(changed(from).map((entity) => [entity.kind, entity.data])).toEqual([
       ["session", expect.objectContaining({ archivedAt: null })],
-      ["machine", { name: "forge", archivedSessions: 0 }],
+      ["machine", { name: "forge", hostName: "forge", icon: "", archivedSessions: 0 }],
     ]);
     expect(data(id).archivedAt).toBeNull();
     expect(logs).toContain(`Unarchived session ${id}`);
@@ -715,7 +715,7 @@ describe("archiving", () => {
     sessions.send({ session: id, text: "go" });
     expect(changed(from).map((entity) => [entity.kind, entity.data])).toEqual([
       ["session", expect.objectContaining({ state: "working", archivedAt: null })],
-      ["machine", { name: "forge", archivedSessions: 0 }],
+      ["machine", { name: "forge", hostName: "forge", icon: "", archivedSessions: 0 }],
     ]);
     expect(sessions.fetch({ session: id }).items).toHaveLength(1);
     expect(data(id).archivedAt).toBeNull();
@@ -794,7 +794,7 @@ describe("queued messages of archived sessions", () => {
 
 describe("the cap on sessions that are not archived", () => {
   const capMessage =
-    "This machine already has 3 sessions that are not archived, its most. Archive some to make room.";
+    "This connection already has 3 sessions that are not archived, its most. Archive some to make room.";
 
   test("a start past the cap is refused, and archiving one makes room", async () => {
     const { sessions, start } = setup({ limit: 3 });
@@ -811,7 +811,7 @@ describe("the cap on sessions that are not archived", () => {
     expect(refusalOf(start)).toEqual({
       code: "too_many_sessions",
       message:
-        "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+        "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
     });
   });
 
@@ -879,6 +879,8 @@ describe("the directory and archived sessions", () => {
     ).toEqual([kept]);
     expect(entities.find((entity) => entity.kind === "machine")?.data).toEqual({
       name: "forge",
+      hostName: "forge",
+      icon: "",
       archivedSessions: 1,
     });
   });

@@ -42,12 +42,11 @@ test("a row keeps its name, descriptions, search and destination, then Enter ope
     name: "Session a, p1, Sample agent, Idle",
     description: "pull request 9, open, checks passed, Worktree · work, Started by Planner (Tools)",
   });
-  const badge = within(row).getByText("Agent");
   expect(matchingSessions(source.getState(), "Planner", T0).map((m) => m.session.id)).toEqual([id]);
   expect(source.getState()!.archived.loaded).toBe(false);
   expect(mark).not.toHaveBeenCalled();
   expect(retain).toHaveBeenLastCalledWith([]);
-  await user.hover(badge);
+  await user.hover(row);
   await waitFor(() =>
     expect(document.querySelector(".floating-layer")?.textContent).toContain(
       "Started by Planner (Tools)",
@@ -183,15 +182,19 @@ test("a sender is distinct from the launcher, the user and automatic continuatio
   ).toEqual(["U+202E", "U+200B"]);
   expect(article.querySelector("strong, b")).toBeNull();
   expect(article.textContent).toContain("notes.txt");
-  expect(screen.getByRole("article", { name: "You" }).textContent).toBe("Mine");
+  const mine = screen.getByRole("article", { name: "You" });
+  expect(mine.querySelector("[data-quote-body]")!.textContent).toBe("Mine");
+  expect(mine.textContent).not.toContain("From");
   const label = "Sent by Whaleshark after the limit reset";
-  expect(screen.getByRole("article", { name: label }).textContent).toBe(label + "Continue");
+  const automatic = screen.getByRole("article", { name: label });
+  expect(within(automatic).getByText(label)).toBeTruthy();
+  expect(automatic.querySelector("[data-quote-body]")!.textContent).toBe("Continue");
   expect(screen.getByText(/This item needs a newer version/)).toBeTruthy();
   act(() => {
     source.write("a", { ...message, id: "taken", from: { session: "absent" } });
   });
   const missing = await screen.findByRole("article", { name: "Message from another session" });
-  expect(missing.querySelector("button")).toBeNull();
+  expect(within(missing).queryByRole("button", { name: /^Open session/ })).toBeNull();
   screen.getByRole("region", { name: "Conversation" }).focus();
   await user.tab();
   expect(document.activeElement).toBe(link("Session b"));

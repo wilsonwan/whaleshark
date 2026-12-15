@@ -2,6 +2,7 @@ import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
+import { favoritesMethods } from "./favorites.ts";
 import { mcpMethods } from "./mcp.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
@@ -86,6 +87,8 @@ import {
 import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
+  projectsIconParamsSchema,
+  projectsIconResultSchema,
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
@@ -197,6 +200,7 @@ export interface MethodSpec {
 export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
+  ...favoritesMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
@@ -214,6 +218,7 @@ export const methods = {
   "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
+  "projects.icon": { params: projectsIconParamsSchema, result: projectsIconResultSchema },
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
   /** Changes whether a project's folder may run its own agent settings. */
   "projects.setTrust": {

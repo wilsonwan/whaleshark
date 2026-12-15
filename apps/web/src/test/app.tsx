@@ -18,6 +18,7 @@ import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
 import type { SessionSource } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
+import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme/appearance";
 
@@ -98,6 +99,7 @@ export function renderApp({
   if (workspace) onTestFinished(() => workspace.close());
   setWindowSize(width, height, false);
   resetOverlays();
+  chooseScope(null);
   resetHistory();
   resetNewSession();
   initAppearance();

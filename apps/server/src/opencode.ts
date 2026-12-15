@@ -103,7 +103,7 @@ export function openCodeAdapter({
     },
     async listModels(options) {
       const program = locate(options.env);
-      if (!program) throw new Error("OpenCode is not installed on this machine.");
+      if (!program) throw new Error("OpenCode is not installed on this connection.");
       return listOpenCodeModels(program, options, clock);
     },
     async check({ env, signal }) {
@@ -112,7 +112,7 @@ export function openCodeAdapter({
         return {
           state: "missing",
           version: null,
-          message: "OpenCode is not installed on this machine. Install it, then check again.",
+          message: "OpenCode is not installed on this connection. Install it, then check again.",
         };
       const found = await readProgramVersion({ ...program, cwd: home(env), env, signal, clock });
       if (!found)
@@ -135,7 +135,7 @@ export function openCodeAdapter({
       const program = locate(open.env);
       if (!program)
         throw new Error(
-          "OpenCode is not installed on this machine. Install it, then send the message again.",
+          "OpenCode is not installed on this connection. Install it, then send the message again.",
         );
       checkFolder(open.folder);
       return new OpenCodeAdapterSession(open, async (signal, onExit) => {

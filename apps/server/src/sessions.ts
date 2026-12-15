@@ -2031,7 +2031,7 @@ export class Sessions implements ToolSessions {
     if (this.#sessions.size + this.#reserved + count > limit) {
       throw new SessionLimitError(
         errorCode.tooManySessions,
-        `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+        `This connection already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
     }
   }
@@ -4060,6 +4060,19 @@ export class Sessions implements ToolSessions {
       scrub: (text: string) => secrets.scrub(text),
       write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
     };
+  }
+
+  /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
+  async branchName(agent: string, hint: string, instructions: string, signal: AbortSignal) {
+    const adapter = this.#adapters.get(agent);
+    const write = adapter?.branchName?.bind(adapter);
+    if (!write) return undefined;
+    return this.#titles.branchName(
+      hint,
+      this.#clock.now(),
+      (options) => write({ ...options, instructions }),
+      signal,
+    );
   }
 
   givenBase(session: string) {

@@ -122,8 +122,11 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -142,8 +145,11 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -272,6 +278,7 @@ describe("building the handlers", () => {
       "project",
       "session",
       "mcp",
+      "favorites",
     ]);
     expect(result.entities[1]).toMatchObject({ id: "machine" });
     expect(result.entities[3]).toMatchObject({ data: { mode: "full-access" } });

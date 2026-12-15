@@ -42,7 +42,7 @@ describe("where the view is", () => {
     const { git } = await startOpen({
       repositories: { s1: repositoryOf({ branch: "alpha" }), s2: repositoryOf({ branch: "beta" }) },
     });
-    await screen.findByText("alpha");
+    await within(tools()).findByText("alpha");
     expect(git.calls.filter((c) => c.action !== "account").map((c) => c.session)).toEqual([
       "s1",
       "s1",
@@ -50,13 +50,15 @@ describe("where the view is", () => {
     ]);
   });
 
-  test("a hidden tools pane reads nothing until it is shown", async () => {
+  test("a hidden tools pane reads only the composer's branch until it is shown", async () => {
     const { git } = startGit();
     await openSession("s1");
-    expect(git.calls).toEqual([]);
+    expect(git.calls.map((c) => c.action)).toEqual(["status"]);
+    expect(await within(screen.getByRole("main")).findByTitle("main")).toBeTruthy();
     await showGitTab();
-    await screen.findByText("main");
+    await within(tools()).findByText("main");
     expect(git.calls.map((c) => c.action)).toEqual([
+      "status",
       "status",
       "getPullRequest",
       "refreshPullRequest",
@@ -68,12 +70,12 @@ describe("where the view is", () => {
     await startOpen({
       repositories: { s1: repositoryOf({ branch: "alpha" }), s2: repositoryOf({ branch: "beta" }) },
     });
-    await screen.findByText("alpha");
+    await within(tools()).findByText("alpha");
     await openSession("s2");
-    await screen.findByText("beta");
+    await within(tools()).findByText("beta");
     expect(screen.queryByText("alpha")).toBeNull();
     await openSession("s1");
-    await screen.findByText("alpha");
+    await within(tools()).findByText("alpha");
   });
 });
 

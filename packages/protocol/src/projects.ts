@@ -42,6 +42,48 @@ export const projectsRenameResultSchema = z.object({
   project: projectSchema,
 });
 
+export const iconTypes = [
+  "image/svg+xml",
+  "image/png",
+  "image/webp",
+  "image/jpeg",
+  "image/x-icon",
+] as const;
+
+export type IconType = (typeof iconTypes)[number];
+
+/** The largest icon a server gives, in bytes. */
+export const maxIconBytes = 512 * 1024;
+
+const iconTypeSchema = z.string().min(1).max(64);
+const iconVersionSchema = z.string().min(1).max(64);
+
+export const projectsIconParamsSchema = z.object({
+  project: entityIdSchema,
+  /** The image types the client can draw. Any when absent. A type the server does not know is ignored. */
+  types: z.array(iconTypeSchema).max(16).optional(),
+  /** The version the client holds. */
+  version: iconVersionSchema.optional(),
+});
+
+export const projectsIconResultSchema = z.object({
+  /** Null when the project has none the client can draw. */
+  icon: z
+    .object({
+      /** Equal for equal bytes, and opaque. */
+      version: iconVersionSchema,
+      type: iconTypeSchema,
+      /** The image in padded base64. Absent when `version` is the one the client holds. */
+      data: z
+        .string()
+        .max(4 * Math.ceil(maxIconBytes / 3))
+        .optional(),
+    })
+    .nullable(),
+});
+
+export type ProjectsIconResult = z.output<typeof projectsIconResultSchema>;
+
 export const projectsSetTrustParamsSchema = z.object({
   project: entityIdSchema,
   trust: projectTrustSchema,

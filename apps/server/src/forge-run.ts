@@ -22,9 +22,9 @@ import type { SessionClock } from "./timeline.ts";
 
 const minimum: Version = [2, 45, 0];
 const missing =
-  "The GitHub CLI (gh) is not installed on this machine, or is not on the PATH the server gives agents. Install it and run gh auth login.";
+  "The GitHub CLI (gh) is not installed on this connection, or is not on the PATH the server gives agents. Install it and run gh auth login.";
 const signedOut =
-  "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.";
+  "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.";
 const timeLimitMs = 30_000;
 const maxStderr = 16 * 1024;
 
@@ -418,7 +418,7 @@ function checkVersion(output: Output, folders: string[]) {
   if (compareVersions(version, minimum) < 0) {
     throw new MethodError(
       errorCode.forgeUnavailable,
-      `gh ${formatVersion(version)} is older than ${formatVersion(minimum)}, the oldest Whaleshark works with. Update gh on this machine.`,
+      `gh ${formatVersion(version)} is older than ${formatVersion(minimum)}, the oldest Whaleshark works with. Update gh on this connection.`,
     );
   }
 }

@@ -1,10 +1,17 @@
 import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
-import { Check, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
-import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Check, ChevronDown, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
 import {
-  chosenModel,
+  Fragment,
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
+import {
   defaultMark,
   defaultModel,
   findModel,
@@ -21,36 +28,16 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
 import { canRun } from "./choose";
-import { remember } from "./memory";
+import { browserKey, isFavorite, readBrowserFavorites, toggleBrowserFavorite } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
 import type { ModelList } from "./models";
+import type { AgentChoice } from "./starting";
 
 function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
 }
 
-function readFavorites(key: string): ModelRow[] {
-  try {
-    const rows: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(rows)
-      ? rows.filter(
-          (row: unknown): row is ModelRow =>
-            typeof row === "object" &&
-            row !== null &&
-            "agent" in row &&
-            "model" in row &&
-            "name" in row &&
-            typeof row.agent === "string" &&
-            typeof row.model === "string" &&
-            typeof row.name === "string" &&
-            (!("provider" in row) || typeof row.provider === "string") &&
-            chosenModel(row.agent, row.model) !== null,
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
+const noFavorites = () => () => {};
 
 const iconButton =
   "grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
@@ -99,12 +86,22 @@ interface Props {
     switchReason?: string;
     switchAgent: (id: string) => void;
     changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
-    allowed: (mode: PermissionMode) => boolean;
+    /** Why the session may not use the mode, or undefined when it may. */
+    modeRefusal: (mode: PermissionMode) => string | undefined;
     changeMode: (mode: PermissionMode) => void;
   };
+  /** Takes a pick where the picker is not that of a session. */
+  onPick?: (choice: AgentChoice) => void;
+  onPickMode?: (mode: PermissionMode) => void;
+  /** What shows was not picked, so picking it counts as a change. */
+  automatic?: boolean;
+  /** Shown on the button in place of the model. */
+  label?: string;
+  /** Shows on the button that it opens a list, as a setting does. */
+  arrow?: boolean;
   fast: boolean;
-  ultracode: boolean;
-  toggleUltracode: () => void;
+  ultracode?: boolean;
+  toggleUltracode?: () => void;
   disabled: boolean;
   retryAgents: () => void;
   retryModels: () => void;
@@ -117,8 +114,13 @@ export function ComposerPicker({
   model,
   level,
   mode,
+  onPick,
+  onPickMode,
+  automatic = false,
+  label,
+  arrow = false,
   fast,
-  ultracode,
+  ultracode = false,
   toggleUltracode,
   disabled,
   retryAgents,
@@ -126,8 +128,13 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
-  const key = "whaleshark.favoriteModels." + (source.machineId ?? "local");
-  const [favorites, setFavorites] = useState(() => readFavorites(key));
+  const key = browserKey(source.machineId);
+  const [kept, setKept] = useState(() => readBrowserFavorites(key));
+  const shared = useSyncExternalStore(source.favorites?.subscribe ?? noFavorites, () =>
+    source.favorites?.models(),
+  );
+  const favorites = shared ?? kept;
+  const [refused, setRefused] = useState<string>();
   const [stars, setStars] = useState(false);
   const [query, setQuery] = useState("");
   const [permissions, setPermissions] = useState(false);
@@ -149,7 +156,8 @@ export function ComposerPicker({
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
   const title =
-    model && !current
+    label ??
+    (model && !current
       ? model
       : !agent && controls
         ? controls.name
@@ -157,7 +165,7 @@ export function ComposerPicker({
           ? (current?.name ?? agentName(agent))
           : list.status === "loading"
             ? "Loading agents"
-            : "No agent available";
+            : "No agent available");
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const items: ModelRow[] = stars
@@ -191,16 +199,14 @@ export function ComposerPicker({
     );
     setToggled({ ...Object.fromEntries(open ?? []), ...changes });
   }
-  function toggleFavorite(item: ModelRow) {
-    const next = favorites.some((f) => f.agent === item.agent && f.model === item.model)
-      ? favorites.filter((f) => f.agent !== item.agent || f.model !== item.model)
-      : [...favorites, item];
-    setFavorites(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
+  async function toggleFavorite(item: ModelRow) {
+    if (!shared || !source.favorites) {
+      setKept(toggleBrowserFavorite(key, kept, item));
       return;
     }
+    setRefused(undefined);
+    const reason = await source.favorites.toggle(item);
+    if (reason) setRefused(reason);
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
@@ -211,12 +217,8 @@ export function ComposerPicker({
       } else if (next !== model) controls.changeModel(next, level);
       return;
     }
-    if (switched || next !== model)
-      remember({
-        agent: id,
-        ...(switched && { picked: undefined }),
-        pickedModel: { agent: id, model: next, level: null },
-      });
+    if (switched || automatic || next !== model)
+      onPick?.({ agent: id, model: next, level: null, fast: false });
   }
   function update(next: string | null, speed: boolean) {
     if (controls) {
@@ -225,13 +227,13 @@ export function ComposerPicker({
       return;
     }
     if (agent && current)
-      remember({ pickedModel: { agent: agent.id, model: current.id, level: next, fast: speed } });
+      onPick?.({ agent: agent.id, model: current.id, level: next, fast: speed });
   }
   function modelRow(item: ModelRow, withProvider: boolean) {
     const owner = agents.find((candidate) => candidate.id === item.agent);
     const selected = agent?.id === item.agent && selectedModel === item.model;
     const runsUnchosen = agent?.id === item.agent && defaultModel(models)?.id === item.model;
-    const saved = favorites.some((f) => f.agent === item.agent && f.model === item.model);
+    const saved = isFavorite(favorites, item);
     const available =
       owner &&
       canRun(owner) &&
@@ -277,7 +279,7 @@ export function ComposerPicker({
             className={iconButton}
             aria-label={"Favorite " + item.name + (item.provider ? `, ${item.provider}` : "")}
             aria-pressed={saved}
-            onClick={() => toggleFavorite(item)}
+            onClick={() => void toggleFavorite(item)}
           >
             <Star className={saved ? "fill-current text-amber-500" : "text-subtle"} />
           </button>
@@ -291,6 +293,7 @@ export function ComposerPicker({
       onOpenChange={(open) => {
         controls?.setOpen(open);
         setQuery("");
+        setRefused(undefined);
         setStars(false);
         setToggled({});
         setPermissions(false);
@@ -309,6 +312,7 @@ export function ComposerPicker({
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && <Zap aria-label="Fast mode" className="size-3.5 fill-current text-amber-500" />}
+        {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
@@ -444,6 +448,11 @@ export function ComposerPicker({
                 </div>
               </div>
             </div>
+            {refused && (
+              <p role="alert" className="shrink-0 border-t border-line px-3 py-1.5 text-error">
+                {refused}
+              </p>
+            )}
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2">
               {current && current.levels.length > 0 && (
                 <EffortSlider
@@ -455,7 +464,7 @@ export function ComposerPicker({
                   onChoose={(value) => update(value, fast)}
                 />
               )}
-              {agent?.id === "claudecode" && (
+              {toggleUltracode && agent?.id === "claudecode" && (
                 <button
                   type="button"
                   aria-pressed={ultracode}
@@ -469,7 +478,10 @@ export function ComposerPicker({
               )}
               {(!controls || agent?.id === "claudecode") && current?.fast && (
                 <button
-                  className={cx(iconButton, agent?.id !== "claudecode" && "ml-auto")}
+                  className={cx(
+                    iconButton,
+                    !(toggleUltracode && agent?.id === "claudecode") && "ml-auto",
+                  )}
                   aria-label="Fast mode"
                   disabled={disabled}
                   title="Fast mode"
@@ -501,17 +513,19 @@ export function ComposerPicker({
                           <button
                             key={item.value}
                             className={cx(rowButton, "w-full")}
-                            disabled={disabled || (!!controls && !controls.allowed(item.value))}
+                            disabled={disabled || !!controls?.modeRefusal(item.value)}
                             aria-pressed={mode === item.value}
                             onClick={() => {
                               if (controls) controls.changeMode(item.value);
-                              else remember({ picked: { agent: agent.id, mode: item.value } });
+                              else onPickMode?.(item.value);
                               setPermissions(false);
                             }}
                           >
                             <span className="flex flex-1 flex-col">
                               {item.label}
-                              <span className="text-meta text-muted">{item.detail}</span>
+                              <span className="text-meta text-muted">
+                                {controls?.modeRefusal(item.value) ?? item.detail}
+                              </span>
                             </span>
                             {mode === item.value && <Check className="size-4" />}
                           </button>

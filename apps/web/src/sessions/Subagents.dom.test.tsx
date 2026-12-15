@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within, waitFor } from "@testing-library/react"
 import { expect, test, vi } from "vite-plus/test";
 import { agentWith, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
+import { modeButton, openModes, openPicker } from "../test/composer-picker";
 import { secretRequest } from "../test/requests";
 import { needing, openItem, session, T0 } from "../test/sessions";
 import { failed } from "./project-actions";
@@ -25,7 +26,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   });
   const a = row("a");
   expect(row("e")).toBeTruthy();
-  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("20px");
+  expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
   expect(within(a).getByText("Needs you")).toBeTruthy();
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session b,/ })).toBeNull();
@@ -35,6 +36,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(document.activeElement).toBe(row("b"));
   await user.keyboard("{ArrowRight}{ArrowDown}");
   expect(document.activeElement).toBe(row("c"));
+  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("28px");
   fireEvent.click(button("Hide subagents of Session a"));
   expect(document.activeElement).toBe(button("Show subagents of Session a"));
   await user.keyboard(" ");
@@ -50,6 +52,48 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByText("Started by")).toBeNull();
 });
 
+test.each(["working", "done", "error"] as const)(
+  "a %s parent shows one state while a subagent needs the person, and stays folded",
+  async (state) => {
+    const text = { working: "Working", done: "Done", error: "Error" }[state];
+    const { source } = startApp({
+      sessions: [
+        session("a", { state }),
+        session("b", { parent: "a", state: "working" }),
+        needing("d", "approval", T0, { parent: "b" }),
+      ],
+    });
+    const icons = () =>
+      [...row("a").querySelectorAll<SVGElement>("[data-icon]")].map((icon) => icon.dataset.icon);
+    const oneState = () => {
+      const shown = within(row("a")).getByText("Needs you");
+      expect(shown.title).toBe(`A subagent needs you. This session: ${text}`);
+      expect(icons()).toEqual(["needs-you"]);
+      const description = document.getElementById(row("a").getAttribute("aria-describedby")!);
+      expect(description!.textContent).toContain(shown.title);
+      expect(row("a").getAttribute("aria-label")).toContain(text);
+    };
+    oneState();
+    expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
+    fireEvent.click(button("Show subagents of Session a"));
+    oneState();
+    expect(within(row("b")).getByText("Needs you")).toBeTruthy();
+    act(() => source.put({ sessions: [session("d", { parent: "b", state: "working" })] }));
+    expect(icons()).toEqual([state]);
+  },
+);
+
+test("a parent's text starts where an ordinary row's does, with the arrow beside it", () => {
+  startApp({ sessions: [session("a"), child, grand, session("plain")] });
+  fireEvent.click(button("Show subagents of Session a"));
+  const start = (id: string) => row(id).closest("li")!.style.paddingInlineStart;
+  expect(start("a")).toBe(start("plain"));
+  expect(start("b")).toBe("14px");
+  expect(button("Hide subagents of Session a").style.insetInlineStart).toBe("-8px");
+  expect(button("Show subagents of Session b").style.insetInlineStart).toBe("6px");
+});
+
 test("missing and cyclic parents leave each row reachable under muted context", async () => {
   const { source } = startApp({
     sessions: [
@@ -60,7 +104,7 @@ test("missing and cyclic parents leave each row reachable under muted context", 
   });
   expect(screen.getAllByText("Another session")).toHaveLength(2);
   for (const id of ["a", "b", "c"])
-    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("10px");
+    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("14px");
   act(() =>
     source.put({ sessions: [session("unknown", { archivedAt: T0, title: "Done\u200b" })] }),
   );
@@ -200,25 +244,33 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
     .spyOn(source, "setMode")
     .mockResolvedValue(failed("Mode refused", "invalid_params"));
   await openSession("c");
-  const picker = () => screen.getByRole("combobox", { name: "Permission mode" });
-  expect(picker().hasAttribute("data-disabled")).toBe(true);
+  const mode = async () => {
+    await openPicker(user);
+    return modeButton()!;
+  };
+  const modes = await openModes(user);
+  expect(modes.length).toBeGreaterThan(1);
+  const unknown = "The permission mode of the session that started this subagent is not known";
+  const refused = (reason: string) =>
+    modes.every((option) => option.disabled && option.textContent.endsWith(reason));
+  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "future" })] }));
-  expect(picker().hasAttribute("data-disabled")).toBe(true);
+  expect(modes.every((option) => option.isConnected)).toBe(true);
+  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "accept-edits" })] }));
-  await user.click(picker());
-  const option = await screen.findByRole("option", { name: /^Full access/ });
-  expect(option.getAttribute("aria-disabled")).toBe("true");
-  expect(option.textContent).toContain(
-    "A subagent cannot have a higher permission mode than the session that started it",
+  const option = modes.find((b) => b.textContent.startsWith("Full access"))!;
+  expect(option.disabled).toBe(true);
+  expect(option.textContent).toBe(
+    "Full accessA subagent cannot have a higher permission mode than the session that started it",
   );
-  await user.click(await screen.findByRole("option", { name: /^Ask for everything/ }));
+  await user.click(modes.find((b) => b.textContent.startsWith("Ask for everything"))!);
   expect(await screen.findByText("Mode refused")).toBeTruthy();
   expect(change).toHaveBeenCalledExactlyOnceWith("c", "ask");
-  expect(picker().textContent).toContain("Accept edits");
+  expect((await mode()).title).toBe("Accept edits");
   act(() =>
     source.put({ sessions: [session("c", { parent: "b", mode: "ask", state: "stopped" })] }),
   );
-  expect(picker().textContent).toContain("Ask for everything");
+  expect((await mode()).title).toBe("Ask for everything");
   expect(row("c").textContent).toContain("Stopped");
 });
 
@@ -228,9 +280,8 @@ test("a parent lowering the ceiling before selection blocks a stale option", asy
   });
   const change = vi.spyOn(source, "setMode");
   await openSession("b");
-  await user.click(screen.getByRole("combobox", { name: "Permission mode" }));
-  const option = await screen.findByRole("option", { name: /^Full access/ });
-  expect(option.getAttribute("aria-disabled")).not.toBe("true");
+  const option = (await openModes(user)).find((b) => b.textContent.startsWith("Full access"))!;
+  expect(option.disabled).toBe(false);
   act(() => {
     source.put({ sessions: [session("a", { mode: "ask" })] });
     option.click();
@@ -284,6 +335,7 @@ test("reports, held follow-ups and recovery notices are displayed without answer
     expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(queued),
   );
   expect(screen.queryByRole("region", { name: "Secret requested" })).toBeNull();
+  await user.click(button("Show subagents of Session a"));
   await user.click(row("b"));
   expect(await screen.findByRole("region", { name: "Secret requested" })).toBeTruthy();
   expect(answer).not.toHaveBeenCalled();

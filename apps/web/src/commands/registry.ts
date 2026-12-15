@@ -38,8 +38,6 @@ import {
   showGitFiles,
 } from "../git/commands";
 import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
-import { pickerAvailable } from "../machines/current";
-import { openPicker } from "../machines/picker";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
@@ -149,7 +147,8 @@ export const commands: readonly Command[] = [
   },
   {
     id: "schedules.open",
-    title: "Open schedules",
+    title: "Open automations",
+    words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
     run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
   },
@@ -166,12 +165,12 @@ export const commands: readonly Command[] = [
     focusAfter: () => composerOf(newSessionKey),
   },
   {
-    id: "machine.switch",
-    title: "Switch connection…",
-    words: ["machine", "computer", "connection", "server", "ssh", "remote", "choose", "picker"],
+    id: "settings.connections",
+    title: "Open connections",
+    words: ["machine", "computer", "server", "ssh", "remote", "settings", "manage connections"],
     shortcut: "Ctrl+Shift+M",
-    available: pickerAvailable,
-    run: openPicker,
+    available: always,
+    run: () => openSettings("connections"),
   },
   {
     id: "layout.sidebar",
@@ -571,12 +570,22 @@ export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Com
   return command?.press ? { ...command, run: command.press } : command;
 }
 
-/** True when every word typed appears in the command's title or words, ignoring case. */
-export function commandMatches(command: Command, query: string): boolean {
-  const haystack = [command.title, ...(command.words ?? [])].join(" ").toLowerCase();
+function holdsWords(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
   return query
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
     .every((word) => haystack.includes(word));
+}
+
+/** True when every word typed appears in the command's title or words, ignoring case. */
+export function commandMatches(command: Command, query: string): boolean {
+  return holdsWords([command.title, ...(command.words ?? [])].join(" "), query);
+}
+
+/** Puts the commands whose title holds every word typed first, whether or not it has spaces. */
+export function titleMatchesFirst(matches: readonly Command[], query: string): Command[] {
+  const rank = ({ title }: Command) => (holdsWords(title.replace(/\s+/g, ""), query) ? 0 : 1);
+  return matches.toSorted((a, b) => rank(a) - rank(b));
 }

@@ -238,7 +238,7 @@ test("watch labels use historical canonical ids on fetched and live messages, al
   for (const n of [1, 12, 2147483647]) expect(article("From watching #" + n)).toBeTruthy();
   expect(screen.getAllByRole("article", { name: "From watching a pull request" })).toHaveLength(9);
   expect(screen.getAllByRole("article", { name: "You" })).toHaveLength(2);
-  expect(screen.getByRole("article", { name: /Sent by .*schedule/ })).toBeTruthy();
+  expect(screen.getByRole("article", { name: /Sent by .*automation/ })).toBeTruthy();
   expect(article("Sent when a job ended")).toBeTruthy();
   expect(article("Sent by Whaleshark after the limit reset")).toBeTruthy();
   expect(screen.getByRole("note", { name: "Session notice" }).textContent).toContain("Relinked.");

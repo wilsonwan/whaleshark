@@ -84,6 +84,7 @@ export type StandInFlag =
   | "mcp-missing"
   | "mcp-needs-auth"
   | "states-settings"
+  | "states-general-settings"
   | "mute";
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
@@ -239,8 +240,11 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "clones.subscribe": noProjects,
     "clones.cancel": noProjects,
     "projects.rename": noProjects,
+    "projects.icon": noProjects,
     "projects.setTrust": noProjects,
     "settings.update": noSettings,
+    "favorites.add": noSettings,
+    "favorites.remove": noSettings,
     "mcp.add": noSettings,
     "mcp.update": noSettings,
     "mcp.remove": noSettings,

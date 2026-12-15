@@ -78,7 +78,7 @@ export async function showGitTab() {
 
 export async function startOpen(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
-  await openSession("s1");
   await showGitTab();
+  await openSession("s1");
   return app;
 }

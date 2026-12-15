@@ -271,6 +271,7 @@ test.each([agent, "copilot", "refused"])(
       await writeFile(
         join(home, copilot ? "copilot" : "agy"),
         `#!/bin/sh
+${copilot ? "" : `if [ "$*" = "usage --json" ]; then echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.4}]}]}}}'; exit 0; fi`}
 ${chosen === "refused" ? 'if [ "$1" = "--acp" ]; then printf no-on > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0 resume,close,check" : "1.5.29 0 resume,close"} "$@"
 `,
@@ -319,7 +320,8 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       if (copilot) expect(lines).toContain("Session 1 model: one");
       expect(lines.join("\n")).toContain("pass  Session and model reports");
       if (copilot) expect(lines[0]).toBe("CHECK_MODEL one");
-      expect(shown).toHaveLength(copilot ? 2 : 0);
+      expect(shown).toHaveLength(copilot ? 2 : 1);
+      expect(shown[0]).toContain("Did the plan read leave conversations unchanged");
       const texts = [...shown, ...lines];
       expect(texts.every((text) => text.length <= 600)).toBe(true);
       expect(

@@ -163,9 +163,7 @@ test("a Windows client without a machine cannot start cleanup or edit worktree s
   expect(cleanup().disabled).toBe(true);
   await user.click(cleanup());
   expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
-  expect(
-    screen.queryByRole("switch", { name: "Remove merged worktrees automatically" }),
-  ).toBeNull();
+  expect(sweep().hasAttribute("data-disabled")).toBe(true);
   expect(fake.requests).toHaveLength(0);
 });
 
@@ -317,7 +315,7 @@ test("a sweep refusal arriving after Worktrees reopens is shown with the committ
   expect(sweep().getAttribute("aria-checked")).toBe("true");
 });
 
-test("reconnecting while away from Worktrees drops pending edits and ignores a late refusal", async () => {
+test("reconnecting while away from Worktrees drops pending edits and says that one was refused", async () => {
   const { source, fake } = await liveSource({ entities: [settings] });
   const { user } = renderApp({ source });
   const pending = deferred<Outcome<void>>();
@@ -336,7 +334,7 @@ test("reconnecting while away from Worktrees drops pending edits and ignores a l
   });
   await act(async () => pending.resolve(failed("Old refusal")));
   expect(days().disabled).toBe(true);
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("Old refusal");
   await act(async () => fake.replyTo("settings.update", result({}, 2)));
   expect(days().disabled).toBe(false);
 });

@@ -1,7 +1,8 @@
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machineDescription } from "../connection/status";
-import { useMachines, useMachinesStore } from "../machines/context";
+import { useMachines } from "../machines/context";
 import { inSentence } from "../machines/name";
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
@@ -14,8 +15,9 @@ import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
-import { MachineScope } from "./MachineCaption";
-import { DefaultProjectTrust, MachineSettingsUnavailable } from "./MachineSetting";
+import { MachineCaption } from "./MachineCaption";
+import { DefaultProjectTrust } from "./MachineSetting";
+import { chooseScope, ownScope, useScope } from "./scope";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function sessionCount(count: number) {
@@ -25,20 +27,16 @@ function sessionCount(count: number) {
 
 export const addProjectButtonMark = "data-add-project";
 
-function AddProjectButton({
-  machine,
-  named = false,
-}: {
-  machine?: { id: string; name: string };
-  named?: boolean;
-}) {
+function AddProjectButton() {
+  const machines = useSourceState()?.machines ?? [];
+  const { chosen } = useScope();
   return (
     <Button
-      {...{ [addProjectButtonMark]: machine?.id ?? "" }}
+      {...{ [addProjectButtonMark]: "" }}
       icon={<FolderPlus />}
-      onClick={() => openAddProject("projects", machine?.id)}
+      onClick={() => openAddProject("projects", ownScope(chosen, machines))}
     >
-      {machine && named ? "Add project on " + inSentence(machine.name) : "Add project…"}
+      Add project…
     </Button>
   );
 }
@@ -53,44 +51,39 @@ export function ProjectsPage() {
   const state = useSourceState();
   const source = useSource();
   const { reveal, revealSource } = useOverlays();
-  const store = useMachinesStore();
   const several = useSeveralMachines();
   const added = state?.machines.find((row) => row.id === revealSource?.machineId);
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
-  const hidden = !obsolete && added && state?.filter && state.filter !== added.id;
-  const machines = state?.machines.filter((row) => !state.filter || state.filter === row.id);
-  const projects = [
-    ...(state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? []),
-  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const { chosen } = useScope();
+  const projects = (state?.projects ?? [])
+    .filter((project) => chosen === null || project.machine === chosen)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const hidden = state?.projects.find(
+    (project) => project.id === reveal && !projects.includes(project),
+  )?.machine;
   const group = useRef<HTMLDivElement>(null);
   const shown = reveal !== null && projects.some((project) => project.id === reveal);
 
   useEffect(() => {
     if (obsolete) return revealed();
+    if (hidden !== undefined) return chooseScope(hidden);
     if (!shown) return;
     const rows = group.current?.querySelectorAll<HTMLElement>("[data-project-id]") ?? [];
     const row = [...rows].find((candidate) => candidate.dataset.projectId === reveal);
     row?.scrollIntoView?.({ block: "nearest" });
     revealed();
-  }, [shown, reveal, obsolete]);
+  }, [shown, hidden, reveal, obsolete]);
 
   const counts = new Map<string, number>();
   for (const row of state?.sessions ?? [])
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
   return (
     <SettingsPageBody>
-      {hidden && added && (
-        <div role="status">
-          Project added on {inSentence(added.name)}.{" "}
-          <Button onClick={() => store?.desktop.choose(added.id)}>
-            Show projects on {inSentence(added.name)}
-          </Button>
-        </div>
-      )}
+      <MachineCaption />
       {source.forMachine ? (
-        machines
-          ?.filter((machine) => machine.active)
+        state?.machines
+          .filter((machine) => machine.active)
           .map((machine) => {
             const target = source.forMachine!(machine.id);
             return (
@@ -102,23 +95,11 @@ export function ProjectsPage() {
       ) : (
         <Clones />
       )}
-      <SettingsGroup title="New projects" caption={<MachineScope />}>
+      <SettingsGroup title="New projects">
         <DefaultProjectTrust />
-        <MachineSettingsUnavailable />
       </SettingsGroup>
       <div ref={group}>
-        <SettingsGroup
-          title="Projects"
-          actions={
-            source.forMachine ? (
-              machines?.map((machine) => (
-                <AddProjectButton key={machine.id} machine={machine} named={several} />
-              ))
-            ) : (
-              <AddProjectButton />
-            )
-          }
-        >
+        <SettingsGroup title="Projects" actions={<AddProjectButton />}>
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No projects</p>
           )}
@@ -176,6 +157,7 @@ function ProjectRow({
   return (
     <div data-project-id={project.id} className="flex flex-col">
       <div className="flex items-center gap-4 px-3.5 py-1.5">
+        <ProjectIcon project={project.id} name={project.name} size="-mr-1 size-6" />
         <div className="flex min-w-0 flex-1 flex-col">
           {renaming ? (
             <NameField

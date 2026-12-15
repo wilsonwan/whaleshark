@@ -59,7 +59,7 @@ describe("the limits of terminals", () => {
       .session.id;
     expect(await refusal(createTerminal(client, { session }))).toEqual({
       code: errorCode.tooManyTerminals,
-      message: `The machine already has ${maxTerminals} terminals, its most. Close one first.`,
+      message: `This connection already has ${maxTerminals} terminals, its most. Close one first.`,
     });
     await client.client.call("terminals.close", { terminal: created[1]!.id });
     await createTerminal(client, { session });

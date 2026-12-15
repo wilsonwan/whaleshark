@@ -31,7 +31,7 @@ test("two clients share the reading and can refresh it after signing out", async
   expect(after).toEqual({
     state: "signed-out",
     message:
-      "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.",
+      "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.",
   });
   expect(await read()).toEqual(after);
   gh.answer({ code: 1, stderr: "error: token <token> offline" });
@@ -57,7 +57,7 @@ test("a server without gh reports the installation instructions", async () => {
   expect(await client.call("forge.account", { forge: "github" })).toEqual({
     state: "unavailable",
     message:
-      "The GitHub CLI (gh) is not installed on this machine, or is not on the PATH the server gives agents. Install it and run gh auth login.",
+      "The GitHub CLI (gh) is not installed on this connection, or is not on the PATH the server gives agents. Install it and run gh auth login.",
   });
 });
 

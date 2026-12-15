@@ -22,7 +22,7 @@ export function report(
   output: string,
   scrub: (text: string) => string = (text) => text,
 ) {
-  const introduction = scrub(`${prompt}\n\nThe schedule's check script reported:`);
+  const introduction = scrub(`${prompt}\n\nThe automation's check script reported:`);
   let length = 3;
   for (const [ticks] of output.matchAll(/`+/g)) length = Math.max(length, ticks.length + 1);
   const fence = "`".repeat(length);

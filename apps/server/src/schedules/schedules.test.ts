@@ -1298,7 +1298,7 @@ test("approval is per script and schedule, and edits publish even in the same mi
   expect(items(session)).toMatchObject([
     {
       kind: "notice",
-      text: 'The check script of the schedule "Morning review" waits for your approval in Schedules.',
+      text: 'The check script of the automation "Morning review" waits for your approval in Automations.',
     },
   ]);
   expect(() => schedules.runNow(id)).toThrow(
@@ -1373,7 +1373,7 @@ test("the person's shell gets one script, no input, the shared environment and t
   expect(items(result.session!)[0]).toMatchObject({
     automatic: "schedule",
     automaticId: id,
-    text: task.prompt + "\n\nThe schedule's check script reported:\n```text\n" + output + "\n```",
+    text: task.prompt + "\n\nThe automation's check script reported:\n```text\n" + output + "\n```",
   });
   expect(items(result.session!)[0]).not.toHaveProperty("from");
   expect(environment).toHaveBeenCalledTimes(1);
@@ -1397,7 +1397,7 @@ test("the server fallback still runs an empty positive check", async () => {
   const result = await run(id);
   expect(result).toMatchObject({ outcome: "started", output: "", outputCut: false });
   expect(items(result.session!)[0]).toMatchObject({
-    text: task.prompt + "\n\nThe schedule's check script reported:\n```text\n\n```",
+    text: task.prompt + "\n\nThe automation's check script reported:\n```text\n\n```",
   });
 });
 
@@ -1453,7 +1453,7 @@ test("maximal reports keep the creator and schedule through immediate and queued
   const fence = "`".repeat(16385);
   const text =
     prompt +
-    "\n\nThe schedule's check script reported:\n" +
+    "\n\nThe automation's check script reported:\n" +
     fence +
     "text\n" +
     "`".repeat(16384) +
@@ -2103,7 +2103,7 @@ test.each(["release", "restart"])(
         {
           automaticId: id,
           text: expect.stringContaining(
-            task.prompt + "\n\nThe schedule's check script reported:\n```text\nwork\n```",
+            task.prompt + "\n\nThe automation's check script reported:\n```text\nwork\n```",
           ),
         },
       ]);

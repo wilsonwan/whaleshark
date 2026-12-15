@@ -11,7 +11,7 @@ import { TestClock } from "./test-downloads.ts";
 const servers: Awaited<ReturnType<typeof startProvider>>[] = [];
 const pcm = new Int16Array([-32768, 0, 32767]);
 const unreadable = "Custom gave an answer the server cannot read.";
-const unreachable = "Could not reach Custom. Check this machine's network.";
+const unreachable = "Could not reach Custom. Check the network of this connection's computer.";
 
 afterEach(async () => {
   for (const server of servers.splice(0)) await server.close();

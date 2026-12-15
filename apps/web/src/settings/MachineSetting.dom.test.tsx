@@ -40,7 +40,7 @@ describe("the default permission mode, under Sessions", () => {
         "New sessions start in this mode, or in the nearest mode their agent offers.",
       ),
     ).toBeTruthy();
-    expect(within(group).queryByText("Connect to change these.")).toBeNull();
+    expect(within(group).queryByText(/to change this setting/)).toBeNull();
     expect(dialog.textContent).toContain(caption);
   });
 
@@ -98,16 +98,18 @@ describe("the default permission mode, under Sessions", () => {
     const source = createMockSource({ projects: [], sessions: [], settings: null });
     const { group } = await openSessions(source);
     expect(mode(group).hasAttribute("disabled")).toBe(true);
-    expect(within(group).getByText("Connect to change these.")).toBeTruthy();
+    expect(
+      within(group).getAllByText("Update the server on this server to change this setting."),
+    ).toHaveLength(2);
   });
 });
 
 describe("the default project trust, under Projects", () => {
   test("sits above the list with its description and the machine caption", async () => {
     const source = createMockSource({ projects: [], sessions: [] });
-    const { group } = await openProjects(source);
+    const { dialog, group } = await openProjects(source);
     expect(within(group).getByText("What a newly added project starts with.")).toBeTruthy();
-    expect(group.textContent).toContain(caption);
+    expect(dialog.textContent).toContain(caption);
   });
 
   test("shows the source's setting, lists the three trusts and saves a choice", async () => {
@@ -146,6 +148,8 @@ describe("the default project trust, under Projects", () => {
     const source = createMockSource({ projects: [], sessions: [], settings: null });
     const { group } = await openProjects(source);
     expect(trust(group).hasAttribute("disabled")).toBe(true);
-    expect(within(group).getByText("Connect to change these.")).toBeTruthy();
+    expect(
+      within(group).getByText("Update the server on this server to change this setting."),
+    ).toBeTruthy();
   });
 });

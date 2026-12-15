@@ -691,17 +691,17 @@ describe("Git's version", () => {
     environment = { PATH: programs };
     expect((await unavailable()).message).toBe(missingGitMessage);
     expect(missingGitMessage).toBe(
-      "Git is not installed on this machine, or is not on the PATH the server gives agents.",
+      "Git is not installed on this connection, or is not on the PATH the server gives agents.",
     );
   });
 
   test("Git older than 2.34.0 gives git_unavailable naming the version found", async () => {
     fakeGit(`echo ran >&2`, "git version 2.30.2");
     expect((await unavailable()).message).toBe(
-      "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+      "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this connection.",
     );
     expect(oldGitMessage([2, 33, 9])).toBe(
-      "Git 2.33.9 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+      "Git 2.33.9 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this connection.",
     );
   });
 

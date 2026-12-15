@@ -261,6 +261,8 @@ export const savedEfforts: Readonly<Record<string, { effortLevel: string }>> = {
   "stand-in-refused-1": { effortLevel: "low" },
   "stand-in-small-1": { effortLevel: "max" },
 };
+/** A saved model that can be switched to, and a level for the models without their own. */
+export const generalSettings = { model: "stand-in-small-1", effortLevel: "medium" };
 export const refusedModel = "stand-in-refused";
 export const refusedModelText = "The model stand-in-refused is not available to this account.";
 

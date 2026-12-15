@@ -125,7 +125,7 @@ export async function piVersion(
     return {
       state: "missing",
       version: null,
-      message: `Pi is not installed on this machine. Install it, then ${again}.`,
+      message: `Pi is not installed on this connection. Install it, then ${again}.`,
     };
   const found = await readProgramVersion({
     ...program,

@@ -4,7 +4,7 @@ import { chosenModel, defaultModel, findModel, keptLevel } from "../agent-line/c
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
-import { useModelList } from "../new-session/models";
+import { useModelsOf, usePreset } from "../new-session/starting";
 import { AgentPicker } from "../new-session/NewSessionView";
 import { offered } from "../new-session/WorktreeChoice";
 import { modeItems } from "../permissions/ModePicker";
@@ -33,7 +33,7 @@ function Timing({ time, set }: { time: Time; set: (time: Time) => void }) {
   return (
     <>
       <SegmentedControl
-        aria-label="Trigger"
+        aria-label="When it runs"
         options={[
           { value: "once", label: "Once" },
           { value: "every", label: "Every" },
@@ -185,16 +185,29 @@ export function Editor({
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
   const [picked, pick] = useState(start?.agent);
-  const agent = picked ?? startingAgent(agents, null);
+  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const set = !picked && !preset.problem && preset.agent ? preset.choice : null;
+  const agent = picked ?? set?.agent ?? startingAgent(agents, null);
   const entry = agents.find((a) => a.id === agent);
   const [mode, setMode] = useState(start?.mode);
-  const [model, setModel] = useState<string | null>(
+  const [ownModel, setModel] = useState<string | null>(
     start?.model ? chosenModel(start.agent, start.model) : null,
   );
-  const [level, setLevel] = useState<string | null>(start?.thinkingLevel ?? null);
-  const models = useModelList(source, agent ?? "", kind === "new" && !!entry?.capabilities.models);
+  const [ownLevel, setLevel] = useState<string | null>(start?.thinkingLevel ?? null);
+  const [ownFast, setFast] = useState(!!start?.fast);
+  const models = useModelsOf(source, entry, preset, kind === "new");
+  const model = set ? set.model : ownModel;
   const found = model === null ? defaultModel(models.list) : findModel(models.list, model);
-  const sentModel = model ?? (level === null ? null : (found?.id ?? null));
+  const level = set ? keptLevel(found, set.level) : ownLevel;
+  const fast = !!found?.fast && (set ? set.fast : ownFast);
+  function chooseModel(next: { model: string | null; level: string | null; fast: boolean }) {
+    markTarget(true);
+    pick(agent ?? undefined);
+    setModel(next.model);
+    setLevel(next.level);
+    setFast(next.fast);
+  }
+  const sentModel = model ?? (level === null && !fast ? null : (found?.id ?? null));
   const {
     bases,
     failure,
@@ -241,6 +254,7 @@ export function Editor({
         ...(!creator && mode && { mode }),
         ...(sentModel && { model: sentModel }),
         ...(level && { thinkingLevel: level }),
+        ...(fast && { fast }),
         ...(worktree &&
           selectedBase && { worktree: { base: selectedBase, ...(hint && { hint }) } }),
       };
@@ -327,6 +341,7 @@ export function Editor({
               setMode(undefined);
               setModel(null);
               setLevel(null);
+              setFast(false);
             }}
             onRetry={reload}
           />
@@ -347,11 +362,7 @@ export function Editor({
               value={model}
               busy={false}
               disabled={false}
-              onChoose={(v) => {
-                markTarget(true);
-                setModel(v);
-                setLevel(null);
-              }}
+              onChoose={(next) => chooseModel({ model: next, level: null, fast: false })}
               onRetry={models.reload}
             />
           )}
@@ -361,10 +372,14 @@ export function Editor({
               value={level}
               busy={false}
               disabled={false}
-              onChoose={(v) => {
-                markTarget(true);
-                setLevel(v);
-              }}
+              onChoose={(next) => chooseModel({ model, level: next, fast })}
+            />
+          )}
+          {found?.fast && (
+            <Checkbox
+              label="Fast mode"
+              checked={fast}
+              onCheckedChange={(next) => chooseModel({ model, level, fast: next })}
             />
           )}
           <Checkbox

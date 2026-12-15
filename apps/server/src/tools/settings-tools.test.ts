@@ -23,10 +23,12 @@ type Page = {
   next: number | null;
 };
 const refusal = (code: string) => ({ error: expect.stringMatching(new RegExp("^" + code + ": ")) });
-const direct = ["branchPrefix", "priceOverrides", "worktreeIdleDays"];
+const direct = ["branchNaming", "branchPrefix", "priceOverrides", "worktreeIdleDays"];
 const confirm = [
+  "branchInstructions",
   "displayName",
   "displayIcon",
+  "newSessionAgent",
   "worktreeFolder",
   "worktreeSweep",
   "continueAfterLimit",
@@ -109,8 +111,23 @@ test("strict bounded listings and the grant distinguish reading from changing se
               },
             },
             branchPrefix: { maxLength: 50 },
+            branchNaming: { maxLength: 8 },
+            branchInstructions: { maxLength: 480 },
             displayName: { maxLength: 64 },
             displayIcon: { maxLength: 32 },
+            newSessionAgent: {
+              anyOf: [
+                {
+                  additionalProperties: false,
+                  properties: {
+                    agent: { maxLength: 64 },
+                    model: { anyOf: [{ maxLength: 100 }, { type: "null" }] },
+                    thinkingLevel: { anyOf: [{ maxLength: 32 }, { type: "null" }] },
+                  },
+                },
+                { type: "null" },
+              ],
+            },
             worktreeFolder: { anyOf: [{ maxLength: 4096 }, { type: "null" }] },
             defaultPermissionMode: { maxLength: 64 },
             defaultProjectTrust: { maxLength: 9 },
@@ -151,7 +168,7 @@ test("unknown names, forged authority and invalid nested values fail without ech
     ["branchPrefix", "unknown"],
   ])
     expect(await h.call("settings_read", { names })).toEqual(invalid);
-  for (const offset of [-1, 0.5, 10, 257])
+  for (const offset of [-1, 0.5, 13, 257])
     expect(await h.call("settings_read", { offset })).toEqual(invalid);
   for (const key of [
     "session",
@@ -266,8 +283,10 @@ test.each(["default", "widened"])(
     ).toEqual({ text: '{"updated":[]}' });
     expect(h.items()).toHaveLength(1);
     const proposed: Record<string, unknown> = {
+      branchInstructions: "Start with the issue number.",
       displayName: "Studio",
       displayIcon: "laptop",
+      newSessionAgent: { agent: "fake", model: null, thinkingLevel: null, fast: false },
       worktreeFolder: "/new",
       worktreeSweep: true,
       continueAfterLimit: true,
@@ -371,7 +390,7 @@ test("one immutable escaped decision covers only actual changes, once, even in f
     outcome: "open",
     details: {
       kind: "approval",
-      title: "Change machine settings?",
+      title: "Change this connection's settings?",
       reason: null,
       subject: { kind: "tool", name: "settings_update", input: preview },
       choices: [
@@ -407,6 +426,26 @@ test("one immutable escaped decision covers only actual changes, once, even in f
   expect(h.data(h.caller).request!.id).not.toBe(request);
   h.answer("deny");
   expect(await next).toEqual(refusal("not_allowed"));
+});
+
+test("the agent and model of new sessions change only once a person allows it", async () => {
+  const h = await scene();
+  const newSessionAgent = { agent: "fake", model: "fake-small", thinkingLevel: null, fast: false };
+  expect(
+    await h.update({ newSessionAgent: { ...newSessionAgent, model: null, fast: true } }),
+  ).toEqual(refusal("invalid_input"));
+  const refused = h.update({ newSessionAgent });
+  await tick();
+  h.answer("deny");
+  expect(await refused).toEqual(refusal("not_allowed"));
+  const allowed = h.update({ newSessionAgent });
+  await tick();
+  expect((await h.read(["newSessionAgent"])).entries[0]!.value).toBeNull();
+  h.answer("allow");
+  expect(await allowed).toEqual({ text: JSON.stringify({ updated: ["newSessionAgent"] }) });
+  expect((await h.read(["newSessionAgent"])).entries).toEqual([
+    { name: "newSessionAgent", value: newSessionAgent, change: "confirm" },
+  ]);
 });
 
 test.each([
@@ -707,7 +746,7 @@ test("reads stay out of the directory, project settings and MCP credentials", as
   using directory = vi.spyOn(Directory.prototype, "subscribe").mockImplementation(unexpected);
   using project = vi.spyOn(Projects.prototype, "worktreeSettings").mockImplementation(unexpected);
   using secrets = vi.spyOn(Secrets.prototype, "values").mockImplementation(unexpected);
-  expect((await h.read()).entries).toHaveLength(9);
+  expect((await h.read()).entries).toHaveLength(12);
   for (const name of [
     "projectTrust",
     "dictation",
@@ -971,7 +1010,7 @@ test("both abort listeners detach and an old withdrawal cannot cancel another pr
   const pending = caller.confirm(
     {
       kind: "approval",
-      title: "Change machine settings?",
+      title: "Change this connection's settings?",
       reason: null,
       subject: { kind: "tool", name: "settings_update", input: "[]" },
       choices: [{ id: "deny", label: "Deny", allows: false }],

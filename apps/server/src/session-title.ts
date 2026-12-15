@@ -33,6 +33,21 @@ export function firstTitle(text: string): string {
   return plainTitle(prefix(text, 1000));
 }
 
+const scripts = [
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
+  /\p{Script=Hangul}/u,
+  /\p{Script=Cyrillic}/u,
+  /\p{Script=Arabic}/u,
+  /\p{Script=Hebrew}/u,
+  /\p{Script=Thai}/u,
+  /\p{Script=Devanagari}/u,
+];
+
+/** False for a title in a script that the message has no letter of. Latin and Greek letters always pass. */
+export function sharesScripts(title: string, message: string): boolean {
+  return scripts.every((script) => !script.test(title) || script.test(message));
+}
+
 const closingMark: Record<string, string> = {
   '"': '"',
   "'": "'",

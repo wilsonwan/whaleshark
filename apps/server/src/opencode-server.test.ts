@@ -85,7 +85,7 @@ test.each([
     "opencode-missing",
     "missing",
     null,
-    "OpenCode is not installed on this machine. Install it, then check again.",
+    "OpenCode is not installed on this connection. Install it, then check again.",
   ],
   [
     "opencode-unknown",

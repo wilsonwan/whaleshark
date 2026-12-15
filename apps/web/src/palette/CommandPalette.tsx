@@ -9,7 +9,15 @@ import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
-import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
+import {
+  commandMatches,
+  commands,
+  runCommand,
+  titleMatchesFirst,
+  type Command,
+} from "../commands/registry";
+import { useMachinesStore } from "../machines/context";
+import { filterCommands } from "../machines/filter";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
 import { openSession } from "../sessions/open";
@@ -141,6 +149,7 @@ export function CommandPalette() {
   const { palette, fileMode } = useOverlays();
   const source = useSource();
   const state = useSourceState();
+  const machines = useMachinesStore();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
@@ -174,13 +183,17 @@ export function CommandPalette() {
     });
   }
   const canSwitch = useAgentPickerAvailable();
-  const matched = commands.filter((command) => {
+  const filters = filterCommands(state, machines).filter((command) =>
+    commandMatches(command, query),
+  );
+  const known = commands.filter((command) => {
     if (palette && command.id === "session.moveToWorktree")
       return command.available() && commandMatches(command, query);
     const shown =
       palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
     return shown && commandMatches(command, query);
   });
+  const matched = titleMatchesFirst([...known, ...filters], query);
   if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",

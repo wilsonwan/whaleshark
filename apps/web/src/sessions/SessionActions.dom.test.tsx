@@ -27,7 +27,7 @@ function queryRow(title: string) {
 
 function titles(name: string) {
   return within(screen.getByRole("list", { name }))
-    .getAllByRole("button")
+    .getAllByRole("button", { name: /, / })
     .map((element) => element.getAttribute("aria-label")!.split(", ")[0]);
 }
 
@@ -318,41 +318,75 @@ describe("rename", () => {
     expect(document.activeElement).toBe(row("Same"));
   });
 
-  test("a row that moves to another section cancels the rename, and focus follows the row", async () => {
-    const { user, source } = start([session("a", { title: "Moving" }), session("b")]);
+  test("a row that moves to another list cancels the rename, and focus follows the row", async () => {
+    const { user, source } = start([
+      session("a", { title: "Moving" }),
+      session("b", { snoozedUntil: T0 + hour }),
+    ]);
     const rename = vi.spyOn(source, "rename");
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
     row("Moving").focus();
     await user.keyboard("{F2}Typed");
-    act(() => source.put({ sessions: [needing("a", "question", T0, { title: "Moving" })] }));
+    act(() =>
+      source.put({ sessions: [session("a", { title: "Moving", snoozedUntil: T0 + hour })] }),
+    );
     expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
     expect(rename).not.toHaveBeenCalled();
-    expect(titles("Needs you")).toEqual(["Moving"]);
+    expect(titles("Snoozed")).toContain("Moving");
     await waitFor(() => expect(document.activeElement).toBe(row("Moving")));
+  });
+
+  test("a rename goes on when the session starts to need the user", async () => {
+    const { user, source } = start([session("a", { title: "Asking" })]);
+    const rename = vi.spyOn(source, "rename");
+    row("Asking").focus();
+    await user.keyboard("{F2}Typed");
+    act(() => source.put({ sessions: [needing("a", "question", T0, { title: "Asking" })] }));
+    await user.keyboard(" on{Enter}");
+    expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Typed on");
   });
 });
 
-describe("keyboard", () => {
+test("Tab goes from a row to its quick actions", async () => {
+  const { user } = start([session("a", { title: "First" })]);
+  row("First").focus();
+  for (const name of ["Snooze", "Archive", "Settings"]) {
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name }));
+  }
+});
+
+describe("keyboard, with the quick actions hidden", () => {
+  beforeEach(() => {
+    const style = document.createElement("style");
+    style.textContent = ".quick-actions { display: none }";
+    document.head.append(style);
+    return () => style.remove();
+  });
+
   const sessions = () => [
-    needing("n", "approval", T0, { title: "Asking" }),
+    needing("n", "approval", T0, { title: "Asking", lastActivity: T0 + minute }),
     session("a", { title: "First", lastActivity: T0 }),
     session("b", { title: "Second", lastActivity: T0 - minute }),
     session("z", { title: "Asleep", snoozedUntil: T0 + hour }),
   ];
 
+  const moved = needing("b", "secret", T0, { title: "Second", lastActivity: T0 + hour });
+
   test("the rows are one tab stop, entered at the first row or the open session's row", async () => {
     const { user } = start(sessions());
-    screen.getByRole("button", { name: "New session" }).focus();
+    screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Asking"));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
     await user.click(row("Second"));
-    screen.getByRole("button", { name: "New session" }).focus();
+    screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Second"));
   });
 
-  test("after the arrows, Shift+Tab leaves the lists for the New session button", async () => {
+  test("after the arrows, Shift+Tab leaves the lists for the Schedules button", async () => {
     const { user } = start([
       session("a", { title: "First", lastActivity: T0 }),
       session("b", { title: "Second", lastActivity: T0 - minute }),
@@ -362,7 +396,7 @@ describe("keyboard", () => {
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(row("Second"));
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New session" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Automations" }));
   });
 
   test("after the arrows, Tab leaves the lists, and coming back lands on the open session", async () => {
@@ -403,11 +437,11 @@ describe("keyboard", () => {
     expect(document.activeElement).toBe(row("Asleep"));
   });
 
-  test("focus follows a row that moves to another section", async () => {
+  test("focus follows a row that moves", async () => {
     const { source } = start(sessions());
     row("Second").focus();
-    act(() => source.put({ sessions: [needing("b", "secret", T0 - hour, { title: "Second" })] }));
-    expect(titles("Needs you")).toEqual(["Second", "Asking"]);
+    act(() => source.put({ sessions: [moved] }));
+    expect(titles("Sessions")).toEqual(["Second", "Asking", "First"]);
     await waitFor(() => expect(document.activeElement).toBe(row("Second")));
   });
 
@@ -428,7 +462,7 @@ describe("keyboard", () => {
       await Promise.resolve();
     });
     expect(document.activeElement).toBe(document.body);
-    act(() => source.put({ sessions: [needing("b", "secret", T0 - hour, { title: "Second" })] }));
+    act(() => source.put({ sessions: [moved] }));
     await act(async () => {
       await Promise.resolve();
     });

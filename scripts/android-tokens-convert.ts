@@ -18,6 +18,8 @@ export const nonPairColourTokens: ReadonlyMap<string, string> = new Map([
   ["--composer-shadow-1", "rgb() colours with an alpha, which the pair form has no place for"],
   ["--composer-shadow-2", "rgb() colours with an alpha, which the pair form has no place for"],
   ["--backdrop", "rgb() colours with an alpha, which the pair form has no place for"],
+  ["--composer-shadow-1", "an rgb() colour with an alpha, like the backdrop"],
+  ["--composer-shadow-2", "an rgb() colour with an alpha, like the backdrop"],
   ["--btn-primary-bg-hover", "a color-mix() of two other tokens, worked out by the browser"],
 ]);
 

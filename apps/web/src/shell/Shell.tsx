@@ -1,3 +1,4 @@
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { openSettings } from "./overlays";
 import { Forge } from "../forge/Forge";
@@ -336,7 +337,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         onClick={() => runCommand(commandById("schedules.open"))}
       >
         <CalendarClock aria-hidden className="size-3.5 stroke-[1.75]" />
-        Schedules
+        Automations
       </Button>
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
@@ -369,9 +370,18 @@ function useShownSession() {
   return session ? { session, project: projectName(state, session.project) } : null;
 }
 
-function SessionTitle({ project, title }: { project: string; title: string }) {
+function SessionTitle({
+  project,
+  projectId,
+  title,
+}: {
+  project: string;
+  projectId: string;
+  title: string;
+}) {
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-1.5">
+      <ProjectIcon project={projectId} name={project} />
       <span className="max-w-[40%] shrink-0 truncate text-muted">{project}</span>
       <span aria-hidden className="text-subtle">
         /
@@ -479,7 +489,11 @@ export function Shell({
                 )}
                 {client ? null : shown ? (
                   <>
-                    <SessionTitle project={shown.project} title={shown.session.title} />
+                    <SessionTitle
+                      project={shown.project}
+                      projectId={shown.session.project}
+                      title={shown.session.title}
+                    />
                     <BranchMenu session={shown.session} />
                   </>
                 ) : (
@@ -487,7 +501,7 @@ export function Shell({
                     {view.kind === "forge"
                       ? "Forge"
                       : view.kind === "schedules"
-                        ? "Schedules"
+                        ? "Automations"
                         : view.kind === "usage"
                           ? "Usage"
                           : "New session"}

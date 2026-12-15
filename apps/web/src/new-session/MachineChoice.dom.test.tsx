@@ -8,6 +8,18 @@ import { sampleBases } from "../sessions/mock-worktrees";
 import { ok, type Outcome } from "../sessions/project-actions";
 import { agentWith, allCapabilities, deferred, sampleModels } from "../test/agents";
 import { renderApp } from "../test/app";
+import {
+  chooseMode,
+  chooseModel,
+  closePicker,
+  effort,
+  effortSlider,
+  modeButton,
+  modelRows,
+  openPicker,
+  pickerName,
+} from "../test/composer-picker";
+import { machinesConnected } from "../test/connections";
 import { getMemory } from "./memory";
 
 const build = "000000000001";
@@ -20,14 +32,34 @@ const view = () => currentView(getHistory());
 async function sample() {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
-  await screen.findByRole("button", { name: "Connections: all, 2 connected of 3" });
+  await machinesConnected(workspace.source, 2);
   const here = workspace.source.forMachine!("local");
   const there = workspace.source.forMachine!(build);
   async function choose(name: string, option: RegExp) {
     await user.click(picker(name));
     await user.click(await screen.findByRole("option", { name: option }));
   }
+  async function chooseEffort(name: string) {
+    await openPicker(user);
+    effortSlider()!.focus();
+    await user.keyboard("{End}");
+    expect(effort()).toBe(name);
+    await closePicker(user);
+  }
+  async function expectChoices(choices: { mode: string; model: string; effort: string | null }) {
+    const dialog = await openPicker(user);
+    expect(modeButton()!.title).toBe(choices.mode);
+    expect(
+      (await dialog.findByRole("button", { name: new RegExp("^" + choices.model) })).getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
+    expect(effort() ?? null).toBe(choices.effort);
+    await closePicker(user);
+  }
   return {
+    chooseEffort,
+    expectChoices,
     workspace,
     here,
     there,
@@ -57,25 +89,22 @@ test("the remembered project selects a machine until a person chooses one, then 
 });
 
 test("model, permission and base choices are restored only when still offered on that machine", async () => {
-  const { local, remote, choose, there } = await sample();
+  const { local, remote, choose, there, user, chooseEffort, expectChoices } = await sample();
   await remote();
-  await choose("Permission mode", /^Ask for everything/);
-  await choose("Model", /^Sample large/);
-  await choose("Thinking", /^High/);
+  await chooseMode(user, "Ask for everything");
+  await chooseModel(user, /^Sample large/);
+  await chooseEffort("High");
   fireEvent.click(screen.getByRole("checkbox", { name: "Worktree" }));
   await choose("Base", /^release$/);
   write("remote only");
   await local();
   expect(message().value).toBe("");
-  expect(picker("Permission mode").textContent).toContain("Full access");
-  expect(picker("Model").textContent).toContain("Default");
-  expect(screen.queryByRole("combobox", { name: "Thinking" })).toBeNull();
+  await expectChoices({ mode: "Full access", model: "Sample large", effort: "Not set" });
   expect(screen.getByRole("checkbox", { name: "Worktree" }).getAttribute("aria-checked")).toBe(
     "false",
   );
   await remote();
-  expect(picker("Permission mode").textContent).toContain("Ask for everything");
-  expect(picker("Thinking").textContent).toBe("High");
+  await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
   expect(picker("Base").textContent).toBe("release");
   expect(message().value).toBe("remote only");
   await local();
@@ -84,8 +113,11 @@ test("model, permission and base choices are restored only when still offered on
   next.local = [];
   vi.spyOn(there, "listBases").mockResolvedValue(ok(next));
   await remote();
-  expect(picker("Model").textContent).toBe("Default");
-  expect(screen.queryByRole("combobox", { name: "Thinking" })).toBeNull();
+  await waitFor(() => expect(pickerName()).toBe("Agent and model, Sample agent Sample agent"));
+  await openPicker(user);
+  expect(modelRows().map((row) => row.text)).toEqual(["Agent's default"]);
+  expect(effortSlider()).toBeNull();
+  await closePicker(user);
   expect(picker("Base").textContent).toBe("origin/main");
 });
 
@@ -109,7 +141,7 @@ test("late setup, model, agent and base listings cannot repopulate an abandoned 
   expect(send().disabled).toBe(true);
   expect(there.listModels).toHaveBeenCalledWith("sample-ready");
   await local();
-  expect(picker("Agent").textContent).toBe("Sample agent");
+  expect(pickerName()).toContain("Sample agent");
   await remote();
   expect(list).toHaveBeenCalledTimes(2);
   expect(send().disabled).toBe(true);
@@ -125,8 +157,7 @@ test("late setup, model, agent and base listings cannot repopulate an abandoned 
   expect(message().value).toBe("");
   expect(start).not.toHaveBeenCalled();
   await remote();
-  expect(picker("Model").textContent).toContain("Sample large");
-  expect(picker("Agent").textContent).toBe("Sample agent");
+  expect(pickerName()).toBe("Agent and model, Sample agent Sample large");
   expect(screen.queryByText("Stale setup")).toBeNull();
   expect(screen.queryByRole("combobox", { name: "Base" })).toBeNull();
   expect(message().value).toBe("build");

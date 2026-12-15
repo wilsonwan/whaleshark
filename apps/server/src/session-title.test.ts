@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { temporaryFolder } from "./test-support.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { expect, test } from "vite-plus/test";
-import { agentTitle, firstTitle, prefix } from "./session-title.ts";
+import { agentTitle, firstTitle, prefix, sharesScripts } from "./session-title.ts";
 
 test("title inputs stop iterating at their code point limits", () => {
   function bounded(limit: number): string {
@@ -54,6 +54,20 @@ test.each([
   ["x".repeat(20_000), "x".repeat(99) + "…"],
 ])("clean the first non-empty answer line %#", (text, expected) => {
   expect(agentTitle(text)).toBe(expected);
+});
+
+test.each([
+  ["打招呼", "hi", false],
+  ["Issue 42: 导出所有笔记为 Markdown", "Issue 42: export all notes as Markdown", false],
+  ["Исправить вход", "fix the login", false],
+  ["修复登录错误", "修复登录页面的错误", true],
+  ["設定を直す", "せっていをなおす", true],
+  ["Fix 登录", "fix the 登录 page", true],
+  ["Markdown export", "把所有笔记导出为 Markdown 文件", true],
+  ["Réparer la connexion", "repare la connexion", true],
+  ["Compute π", "compute pi", true],
+])("the title %s for the message %s fits its scripts: %s", (title, message, fits) => {
+  expect(sharesScripts(title, message)).toBe(fits);
 });
 
 test("only empty working folders with a generated title name are removed at restart", async ({

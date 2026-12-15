@@ -2,7 +2,15 @@ import { useState, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { useConnection, useSource, type Agent, type SessionSource } from "../sessions/data";
+import {
+  SourceProvider,
+  useConnection,
+  useSource,
+  type Agent,
+  type SessionSource,
+} from "../sessions/data";
+import { MachineCaption } from "../settings/MachineCaption";
+import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Ellipsis } from "lucide-react";
@@ -14,11 +22,24 @@ import { offers, states, titleFor, type Action } from "./setup";
 
 const stores = new WeakMap<SessionSource, Setups>();
 
-export function AgentsPage() {
+function ConnectionAgents() {
   useListAgentsWhenShown(useSource(), "agents");
+  return <Agents />;
+}
+
+export function AgentsPage() {
+  const source = useSource();
+  const { machines, all } = useScope();
+  const { forMachine } = source;
+  const shown = forMachine && all ? machines.map((machine) => forMachine(machine.id)) : [source];
   return (
     <SettingsPageBody>
-      <Agents />
+      <MachineCaption leftOut={false} />
+      {shown.map((each) => (
+        <SourceProvider key={each.routeKey ?? ""} source={each}>
+          <ConnectionAgents />
+        </SourceProvider>
+      ))}
     </SettingsPageBody>
   );
 }

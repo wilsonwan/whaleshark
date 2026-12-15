@@ -26,6 +26,7 @@ import { BrowserShares } from "./browser-shares.ts";
 import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
+import { Favorites } from "./favorites.ts";
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -46,6 +47,7 @@ import type { Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
+import { ProjectIcons } from "./project-icons.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
@@ -241,10 +243,21 @@ function serverHandlers(
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
     },
   });
+  const favorites = new Favorites({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
+  });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
+  });
+  const projectIcons = new ProjectIcons({
+    projects,
+    dataDir: parts.dataDir,
+    clock: options.sessionClock ?? systemSessionClock,
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
@@ -483,6 +496,7 @@ function serverHandlers(
     sessions,
     worktrees,
     files,
+    settings: () => settings.values,
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,
@@ -606,6 +620,7 @@ function serverHandlers(
   });
   parts.onStop(async () => setups.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
+  favorites.load();
   sessionTools.relay?.({
     list: mcp.list,
     folder: (session) => gitTargets.workingFolder({ session }),
@@ -693,6 +708,14 @@ function serverHandlers(
       settings.update("person", params);
       return {};
     },
+    "favorites.add": (params) => {
+      favorites.add(params);
+      return {};
+    },
+    "favorites.remove": (params) => {
+      favorites.remove(params);
+      return {};
+    },
     "timeline.fetch": (params) => sessions.fetch(params),
     "timeline.subscribe": (params, call) => {
       sessions.check(params.session);
@@ -750,6 +773,7 @@ function serverHandlers(
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
+    "projects.icon": (params) => projectIcons.read(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};

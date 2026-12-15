@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   closeSettings,
   focusAfterClose,
@@ -23,6 +23,7 @@ import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
+import { scopeMark } from "./MachineCaption";
 import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
@@ -89,14 +90,14 @@ export function SettingsWindow() {
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
+  const onScope = useRef(false);
+  useLayoutEffect(() => {
+    if (popup.current?.contains(document.activeElement)) return;
+    if (onScope.current) popup.current?.querySelector<HTMLElement>(`[${scopeMark}]`)?.focus();
+  }, [source]);
   const initialFocus = () => {
-    const { focusAddProject, addMachine } = getOverlays();
-    if (!focusAddProject) return true;
-    const buttons = popup.current?.querySelectorAll<HTMLElement>(`[${addProjectButtonMark}]`);
-    if (!buttons) return true;
-    return (
-      [...buttons].find((button) => button.dataset.addProject === addMachine) ?? buttons[0] ?? true
-    );
+    if (!getOverlays().focusAddProject) return true;
+    return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
   };
   return (
     <DialogFrame
@@ -118,6 +119,9 @@ export function SettingsWindow() {
         <div
           key={page.id === "connections" ? page.id : source.routeKey}
           className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
+          onFocus={({ currentTarget, target }) => {
+            if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
+          }}
         >
           {page.render()}
         </div>
@@ -203,18 +207,20 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
 }
 
 const searchTerms: Partial<Record<SettingsPage, string>> = {
-  general: "appearance theme colour color mode light dark font ui scale sidebar group sessions",
+  general:
+    "appearance theme colour color mode light dark font ui scale sidebar group sessions icon lists project agent",
   notifications: "alert sound badge icon approval question finished failed test",
   shortcuts: "keyboard hotkeys keys",
   dictation: "microphone speech input shortcut mode engine transcription models",
   "word-list": "vocabulary terms",
   projects: "trust default project trust new projects folders",
   worktrees:
-    "worktree fetch folder branch prefix branch name cleanup clean up remove merged unused",
+    "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
   connections:
     "machines computers rename name local remote ssh access port forwarding windows android pair",
   agents: "install sign in",
-  sessions: "permission mode default new sessions usage limit reset continue snooze",
+  sessions:
+    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze",
   mcp: "servers tools",
   "agent-tools": "subagent limits nesting agent access",
   about: "version update updates releases check for updates",

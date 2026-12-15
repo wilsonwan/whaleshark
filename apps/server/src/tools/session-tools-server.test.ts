@@ -427,7 +427,10 @@ test("a granted fake discovers both settings tools and only a person can allow i
     next: null,
   });
   expect(sink.ended("settings_update")[0]!.outcome).toMatch(/^tool error: not_allowed:/);
-  expect(request!.details).toMatchObject({ kind: "approval", title: "Change machine settings?" });
+  expect(request!.details).toMatchObject({
+    kind: "approval",
+    title: "Change this connection's settings?",
+  });
   await client.client.call("sessions.answer", {
     session,
     request: request!.id,
@@ -500,7 +503,7 @@ test("archive revokes the token but reopening keeps the session's hourly count",
   );
 });
 
-test("a fake discovers schedules and continues itself after deleting the schedule", async () => {
+test("a fake discovers automations and continues itself after deleting the automation", async () => {
   await serve();
   const client = await connect();
   const session = await startSession(client);
@@ -518,7 +521,7 @@ test("a fake discovers schedules and continues itself after deleting the schedul
   expect((await timeline(client, session)).slice(1, 5)).toMatchObject([
     ...["Set", "Ran", "Deleted"].map((action) => ({
       kind: "notice",
-      text: expect.stringContaining(action + ' the schedule "Morning review"'),
+      text: expect.stringContaining(action + ' the automation "Morning review"'),
     })),
     { kind: "user", text: "folder", automatic: "schedule", automaticId: id, from: { session } },
   ]);

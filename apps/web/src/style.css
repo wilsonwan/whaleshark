@@ -27,6 +27,7 @@
 }
 
 @theme inline {
+  --color-project-fg: var(--project-fg);
   --color-github-closed: var(--github-closed);
   --color-github-merged: var(--github-merged);
   --color-github-open: var(--github-open);
@@ -245,6 +246,32 @@
 :root[data-resizing="horizontal"] * {
   cursor: row-resize !important;
   user-select: none;
+}
+
+/*
+  Chromium and Safari draw arrow buttons on a scrollbar styled with the standard properties, and
+  ignore these pseudo-elements when those are set. Firefox has only the standard properties.
+*/
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: var(--border-strong) content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
 }
 
 /*

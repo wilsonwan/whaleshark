@@ -1,6 +1,6 @@
 import { placeNative } from "../shell/place-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
@@ -17,17 +17,11 @@ import {
 } from "../test/machines";
 import { fakeServer } from "../test/server";
 import type { MachineSummary, MachineView } from "./interface";
-import { setPickerOpen } from "./picker";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
   resetOverlays();
-  setPickerOpen(false);
-});
-
-afterEach(() => {
-  setPickerOpen(false);
 });
 
 const forgeConnected = sshState(forgeId, {
@@ -70,6 +64,15 @@ async function chooseAction(user: User, name: string, action: string) {
 }
 
 describe("the Connections page with machines", () => {
+  test("says Connections once, and keeps the way to add one above the list", async () => {
+    const { user } = await renderDesktop();
+    const page = await openPage(user);
+    expect(page.getAllByRole("heading", { name: "Connections" })).toHaveLength(1);
+    const list = within(page.getByRole("region", { name: "Connections" }));
+    expect(list.getByRole("button", { name: "Add a connection…" })).toBeTruthy();
+    expect(list.getByRole("group", { name: "Forge" })).toBeTruthy();
+  });
+
   test("has a row for this computer and each connection, in order, each a group named for its machine", async () => {
     const { user } = await renderDesktop([
       localSummary(),
@@ -77,11 +80,12 @@ describe("the Connections page with machines", () => {
       sshSummary(anvilId, "Anvil", undefined, { active: false }),
     ]);
     const page = await openPage(user);
-    expect(page.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
-      "This computer",
-      "Forge",
-      "Anvil",
-    ]);
+    expect(
+      page
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label"))
+        .filter((name) => name !== null),
+    ).toEqual(["This computer", "Forge", "Anvil"]);
     expect(page.getByRole("button", { name: "Add a connection…" })).toBeTruthy();
   });
 
@@ -90,7 +94,6 @@ describe("the Connections page with machines", () => {
     const page = await openPage(user);
     const forge = row(page, "Forge");
     expect(forge.getAllByRole("term").map((term) => term.textContent)).toEqual([
-      "State",
       "Connects as",
       "Server version",
       "Server protocol",

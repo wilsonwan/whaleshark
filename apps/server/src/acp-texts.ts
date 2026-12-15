@@ -2,7 +2,7 @@ import type { AcpSignInCheck } from "./acp-hooks.ts";
 
 export const acpTexts = {
   notInstalled: (name: string) =>
-    `${name} is not installed on this machine. Install it, then send the message again.`,
+    `${name} is not installed on this connection. Install it, then send the message again.`,
   unreadableVersion: (name: string) =>
     `Whaleshark could not read the version of ${name}, so it did not start it. Check that ${name} runs, then send the message again.`,
   tooOld: (name: string, found: string, minimum: string) =>
@@ -42,7 +42,7 @@ export const acpTexts = {
   refusal: (name: string) => `${name} refused to continue.`,
   unknownStopReason: (name: string) => `${name} stopped for a reason Whaleshark does not know.`,
   missing: (name: string) =>
-    `${name} is not installed on this machine. Install it, then check again.`,
+    `${name} is not installed on this connection. Install it, then check again.`,
   unknownVersion: (name: string) =>
     `Whaleshark could not read the version of ${name}. Check that ${name} runs, then check again.`,
   outdated: (name: string, found: string, minimum: string) =>

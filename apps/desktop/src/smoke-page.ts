@@ -106,13 +106,6 @@ function newSessionButton(root: ParentNode): HTMLButtonElement | null {
   );
 }
 
-function pickerText(root: ParentNode, label: "Project" | "Agent"): string | null {
-  const picker = root.querySelector(
-    `main[aria-label="Main"] [data-view="new-session"] [role="combobox"][aria-label="${label}"]`,
-  );
-  return picker ? (picker.textContent ?? "") : null;
-}
-
 type View = "new-session" | "session";
 
 function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
@@ -131,14 +124,24 @@ function viewPickerText(root: ParentNode, view: View, label: string): string | n
   return ready ? (picker.textContent ?? "") : null;
 }
 
-function modePicker(root: ParentNode, view: View): HTMLElement | null {
-  return viewPicker(root, view, "Permission mode");
+const agentPickerLabel = "Agent and model";
+
+function agentPicker(root: ParentNode, view: View): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    `main[aria-label="Main"] [data-view="${view}"] button[aria-label^="${agentPickerLabel}, "]:enabled`,
+  );
 }
 
-/** What the picker shows, or null while it is missing or busy switching. */
-function modePickerText(root: ParentNode, view: View): string | null {
-  const picker = modePicker(root, view);
-  return picker && picker.getAttribute("aria-busy") !== "true" ? (picker.textContent ?? "") : null;
+/** The chosen agent, model and level, or null while the picker is missing or disabled. */
+function agentPickerText(root: ParentNode, view: View): string | null {
+  const label = agentPicker(root, view)?.getAttribute("aria-label");
+  return label ? label.slice(agentPickerLabel.length + 2) : null;
+}
+
+function popup(root: ParentNode, label: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `[role="dialog"][aria-label="${label}"]:not([data-ending-style])`,
+  );
 }
 
 /** The option of the open list whose name starts with the label, if any. */
@@ -174,9 +177,7 @@ function ranCount(root: ParentNode, command: string): number {
 }
 
 export function sessionRowCount(root: ParentNode): number {
-  return root.querySelectorAll(
-    'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li, aside[aria-label="Sidebar"] ul[aria-label="Needs you"] li',
-  ).length;
+  return root.querySelectorAll('aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li').length;
 }
 
 function smokeSessionRow(
@@ -256,8 +257,8 @@ export function defaultTurnMissing(root: ParentNode): string | null {
     message.textContent?.includes("default"),
   );
   if (!user) return "the user message `default`";
-  if (conversationParts(root, 'button[aria-label="Thought"]').length === 0)
-    return "a thinking line";
+  if (conversationParts(root, 'button[aria-label="Reasoning summary"]').length === 0)
+    return "a reasoning summary line";
   if (
     !conversationParts(root, "button").some((line) =>
       line.getAttribute("aria-label")?.startsWith("Ran pnpm test"),
@@ -265,12 +266,15 @@ export function defaultTurnMissing(root: ParentNode): string | null {
   ) {
     return "a command tool line";
   }
-  const edit = conversationParts(root, "article").find((card) =>
-    /^Edited \d+ files?$/.test(card.getAttribute("aria-label") ?? ""),
+  const headings = conversationParts(root, "article > button");
+  const edit = headings.findLast((line) =>
+    [...line.children].some((part) => part.textContent === "Edit"),
   );
-  if (!edit) return "an edit card group";
+  if (!edit) return "an edit line";
   const closing = conversationParts(root, 'article[aria-label="Fake agent"]').at(-1);
   if (!closing || !follows(closing, edit)) return "the closing agent message after the edit";
+  const changes = headings.find((line) => /^\d+ files? changed/.test(line.textContent ?? ""));
+  if (!changes || !follows(changes, closing)) return "the changed files after the closing message";
   return null;
 }
 
@@ -327,8 +331,8 @@ function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
 
 /** How many of the user's messages in the conversation are exactly this text. */
 function userMessageCount(root: ParentNode, text: string): number {
-  return conversationParts(root, 'article[aria-label="You"]').filter(
-    (message) => message.textContent === text,
+  return conversationParts(root, 'article[aria-label="You"] [data-quote-body]').filter(
+    (body) => body.textContent === text,
   ).length;
 }
 
@@ -482,7 +486,7 @@ async function checkWordList() {
   await until(() => !!buttonWithText(document, "Delete"), "the deletion confirmation");
   buttonWithText(document, "Delete")!.click();
   await until(
-    () => !!page() && !remove() && !!page()?.textContent?.includes("No terms yet"),
+    () => !!page() && !remove() && !!page()?.textContent?.includes("Personal (0 of "),
     "the empty personal word list",
   );
 }
@@ -491,17 +495,31 @@ function machineRow(root: ParentNode, name: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`);
 }
 
-function listedMachines(root: ParentNode): string[] {
-  const items = root.querySelectorAll(
-    '[role="menu"] [role="menuitem"][aria-label^="Connection: "]',
-  );
-  return [...items].map((item) => item.getAttribute("aria-label")!.slice("Connection: ".length));
+const filterCommand = "Show sessions from ";
+
+function offeredFilters(root: ParentNode): HTMLElement[] {
+  const palette = popup(root, "Command palette");
+  const options = palette?.querySelectorAll<HTMLElement>('[role="option"]') ?? [];
+  return [...options].filter((option) => option.textContent?.startsWith(filterCommand));
 }
 
-function machineItem(root: ParentNode, name: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(
-    `[role="menu"] [role="menuitem"][aria-label^="Connection: ${name}, "]`,
+/** Shows the sessions of one connection through the palette, which must offer exactly these. */
+async function filterSessions(offered: string[], chosen: string) {
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
   );
+  const search = () =>
+    popup(document, "Command palette")?.querySelector<HTMLInputElement>('input[role="combobox"]');
+  await until(() => !!search(), "the command palette");
+  typeInto(search()!, filterCommand.trim());
+  const names = () =>
+    offeredFilters(document).map((option) => option.textContent!.slice(filterCommand.length));
+  await until(
+    () => names().join() === offered.join(),
+    () => `the palette to offer the sessions of ${offered.join()}, not "${names().join()}"`,
+  );
+  offeredFilters(document)[names().indexOf(chosen)]!.click();
+  await until(() => !popup(document, "Command palette"), "the command palette to close");
 }
 
 function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
@@ -521,12 +539,12 @@ function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null
 const smokeHost = "127.0.0.1";
 
 async function checkCleanup() {
-  settingsPageButton(document, "General")!.click();
+  settingsPageButton(document, "Worktrees")!.click();
   const open = () => {
-    const page = dialogTitled(document, "General");
+    const page = dialogTitled(document, "Worktrees");
     return page && buttonWithText(page, "Clean up worktrees…");
   };
-  await until(() => open()?.disabled === false, "the worktree cleanup button in General");
+  await until(() => open()?.disabled === false, "the worktree cleanup button in Worktrees");
   open()!.click();
   const dialog = () => dialogTitled(document, "Clean up worktrees");
   await until(
@@ -607,22 +625,10 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
   }, "the home folder on the stand-in SSH machine");
   buttonWithText(add()!, "Cancel")!.click();
   await until(() => add() === null, "the remote folder browser to close");
-  document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
-  );
-  const both = [`${here}, Connected`, `${overSsh}, Connected`];
-  await until(
-    () => listedMachines(document).join() === both.join(),
-    () => `the picker to list both connections, not "${listedMachines(document).join()}"`,
-  );
-  menuItem(document, "All connections")!.click();
-  await until(() => copies(here, overSsh), "both copies under All connections");
-  await until(() => !machineItem(document, here), "the picker to close");
-  document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
-  );
-  await until(() => !!machineItem(document, here), "the local filter");
-  machineItem(document, here)!.click();
+  const everyone = "all connections";
+  await filterSessions([everyone, here], everyone);
+  await until(() => copies(here, overSsh), "both copies under all connections");
+  await filterSessions([here, overSsh], here);
   await until(() => directoryShown() && copies(here), `the directory of ${here} again`);
 }
 
@@ -696,16 +702,62 @@ async function choose(picker: HTMLElement, label: string) {
   );
 }
 
+async function openPopup(trigger: () => HTMLElement | null, label: string) {
+  await until(() => trigger() !== null, `the button that opens ${label}`);
+  trigger()!.click();
+  await until(() => popup(document, label) !== null, `${label} to open`);
+  return popup(document, label)!;
+}
+
+async function closePopup(label: string) {
+  popup(document, label)!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  await until(() => popup(document, label) === null, `${label} to close`);
+}
+
+/** The button of a popup that starts with the label and can be chosen. */
+function choiceIn(popup: ParentNode, label: string): HTMLButtonElement | null {
+  const buttons = popup.querySelectorAll<HTMLButtonElement>("button[aria-pressed]:enabled");
+  return [...buttons].find((button) => button.textContent?.trim().startsWith(label)) ?? null;
+}
+
 async function chooseMode(view: View, label: string) {
+  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  const mode = () =>
+    picker.querySelector<HTMLButtonElement>('button[aria-label="Permission mode"]:enabled');
+  const modes = await openPopup(mode, "Permissions");
+  await until(() => choiceIn(modes, label) !== null, `the permission mode ${label}`);
+  choiceIn(modes, label)!.click();
   await until(
-    () => modePickerText(document, view) !== null,
-    `the ${view} view's Permission mode picker`,
+    () => mode()?.title === label && agentPicker(document, view) !== null,
+    () => `the permission mode to be ${label}, not "${mode()?.title}"`,
   );
-  await choose(modePicker(document, view)!, label);
+  await closePopup(agentPickerLabel);
+}
+
+async function chooseModel(view: View, model: string, level: string) {
+  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  await until(() => choiceIn(picker, model) !== null, `the model ${model}`);
+  choiceIn(picker, model)!.click();
+  const effort = () => picker.querySelector<HTMLInputElement>('input[aria-label="Effort"]');
+  const chosen = () => effort()?.getAttribute("aria-valuetext") ?? "";
+  await until(() => effort()?.disabled === false, `the effort of ${model}`);
+  for (let before = ""; chosen() !== before && !chosen().startsWith(level);) {
+    before = chosen();
+    const moved = seenOnAnyChange(
+      () => chosen() !== before,
+      `the effort to rise from ${before} to ${level}`,
+      10_000,
+    );
+    pressKey(effort()!, "ArrowRight");
+    await moved;
+  }
   await until(
-    () => modePickerText(document, view)?.includes(label) === true,
-    () => `the Permission mode picker to show ${label}, not "${modePickerText(document, view)}"`,
+    () => agentPickerText(document, view)?.endsWith(`${model} ${level}`) === true,
+    () => `the picker to show ${model} ${level}, not "${agentPickerText(document, view)}"`,
   );
+  await closePopup(agentPickerLabel);
 }
 
 async function choosePicker(view: View, picker: string, label: string) {
@@ -745,8 +797,7 @@ async function untilDone(what: string) {
 }
 
 async function checkModelStart() {
-  await choosePicker("new-session", "Model", "Fake large");
-  await choosePicker("new-session", "Thinking", "High");
+  await chooseModel("new-session", "Fake large", "High");
   await sendFromComposer("model");
   await answerInPanel("Trust this folder?", "Trust");
   await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
@@ -957,9 +1008,9 @@ async function checkAgentTools() {
 
   await sendFromComposer("tools-hold");
   const marked = () =>
-    smokeSessionRow(document)?.textContent?.includes(
-      "In the background: pnpm build in the background",
-    );
+    smokeSessionRow(document)
+      ?.getAttribute("aria-label")
+      ?.includes("working in the background: pnpm build in the background");
   await until(
     () =>
       smokeSessionState(document) === "Working" &&
@@ -1179,13 +1230,18 @@ export function completedWorktreeRow(root: ParentNode) {
   );
 }
 
+const baseList = "Choose a base branch";
+
 async function checkWorktree() {
   newSessionButton(document)!.click();
-  await until(() => pickerText(document, "Project") !== null, "the project picker");
-  if (!pickerText(document, "Project")?.includes(smokeSessionName))
+  await until(
+    () => viewPickerText(document, "new-session", "Project") !== null,
+    "the project picker",
+  );
+  if (!viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName))
     await choosePicker("new-session", "Project", smokeSessionName);
   await until(
-    () => pickerText(document, "Agent")?.includes(smokeAgentName) === true,
+    () => agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
     "the fake agent",
   );
   await until(
@@ -1193,10 +1249,16 @@ async function checkWorktree() {
     "the Worktree choice (Git 2.34.0 or newer is required)",
   );
   worktreeChoice()!.click();
+  const base = () => viewPicker(document, "new-session", "Base");
+  await openPopup(base, baseList);
   await until(
-    () => viewPickerText(document, "new-session", "Base")?.includes("Current") === true,
-    "Current as the base",
+    () =>
+      !!popup(document, baseList)?.querySelector(
+        '[role="option"][aria-selected="true"][aria-label$=" Current"]',
+      ),
+    "the checked out branch as the base",
   );
+  await closePopup(baseList);
   await sendFromComposer("default");
   await until(
     () =>
@@ -1258,7 +1320,12 @@ async function checkTerminal() {
     "the terminal close confirmation",
   );
   buttonWithText(document.querySelector('[role="dialog"]')!, "Close")!.click();
-  await until(() => !!pane.textContent?.includes("No terminals"), "the terminal to close");
+  await until(
+    () =>
+      !pane.querySelector('[role="tab"], .xterm') &&
+      !!pane.querySelector('button[aria-label="New terminal"]:enabled'),
+    "the terminal to close and the pane to offer a new one",
+  );
   pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
 }
 
@@ -1267,13 +1334,13 @@ async function checkSession(step: SmokeChannel["step"]) {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
   await until(
-    () => pickerText(document, "Project")?.includes(smokeSessionName) === true,
+    () => viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true,
     () =>
-      `the project picker to show ${smokeSessionName}, not "${pickerText(document, "Project")}"`,
+      `the project picker to show ${smokeSessionName}, not "${viewPickerText(document, "new-session", "Project")}"`,
   );
   await until(
-    () => pickerText(document, "Agent")?.includes("Fake agent") === true,
-    () => `the agent picker to show Fake agent, not "${pickerText(document, "Agent")}"`,
+    () => agentPickerText(document, "new-session")?.includes("Fake agent") === true,
+    () => `the agent picker to show Fake agent, not "${agentPickerText(document, "new-session")}"`,
   );
   await chooseMode("new-session", "Ask for everything");
   await until(
@@ -1336,7 +1403,6 @@ function clientRendered(root: ParentNode) {
     main.textContent.includes(
       "Whaleshark on Windows works with servers on your other computers over SSH.",
     ) &&
-    !!fieldLabelled(main, "Name") &&
     !!fieldLabelled(main, "Host") &&
     buttonWithText(main, "Save")?.disabled === true &&
     !!buttonWithText(main, "Cancel")
@@ -1349,10 +1415,12 @@ async function checkWindows(version: string) {
   document
     .querySelector<HTMLButtonElement>('aside[aria-label="Sidebar"] button[aria-label="Settings"]')!
     .click();
+  await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
+  settingsPageButton(document, "About")!.click();
   await until(() => {
-    const text = dialogTitled(document, "General")?.textContent;
+    const text = dialogTitled(document, "About")?.textContent;
     return !!text?.includes("App version") && text.includes(version);
-  }, "General to show the app version");
+  }, "About to show the app version");
   settingsPageButton(document, "Connections")!.click();
   await until(() => {
     const page = dialogTitled(document, "Connections");
@@ -1364,7 +1432,7 @@ async function checkWindows(version: string) {
 }
 
 function instanceBadge() {
-  const badge = document.querySelector('aside[aria-label="Sidebar"] [aria-label^="Instance "]');
+  const badge = document.querySelector('[role="note"][aria-label^="Instance "]');
   return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
     ? badge?.textContent
     : null;
@@ -1443,8 +1511,8 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     newSessionButton(document)!.click();
     await until(
       () =>
-        pickerText(document, "Project")?.includes(smokeSessionName) === true &&
-        pickerText(document, "Agent")?.includes(smokeAgentName) === true,
+        viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true &&
+        agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
       "the fake parent project and agent",
     );
     await chooseMode("new-session", "Full access");

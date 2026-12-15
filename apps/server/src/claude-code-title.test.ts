@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
-import { readClaudeTitle } from "./claude-code-title.ts";
+import { messageOnly, readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
@@ -47,4 +49,28 @@ test("a missing program fails the title without an agent check", async () => {
     }),
   ).rejects.toThrow(notInstalledText);
   expect(lookups).toBe(1);
+});
+
+test("a branch name is the answer to the given instructions, as it is", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  onTestFinished(home.remove);
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
+  expect(
+    await adapter.branchName?.({
+      text: "First",
+      instructions: "Name the task described in a branch",
+      folder: home.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes: new MemoryProcesses(),
+      signal: new AbortController().signal,
+    }),
+  ).toBe('{"title":"Task First"}');
+  expect(JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8"))).toMatchObject({
+    instructions: [`Name the task described in a branch ${messageOnly}`],
+    model: "haiku",
+    tools: "",
+    persist: false,
+  });
 });

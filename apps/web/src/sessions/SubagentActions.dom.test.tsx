@@ -5,6 +5,7 @@ import { createMachinesStore } from "../machines/store";
 import { openSettings } from "../shell/overlays";
 import { openSession } from "../test/agents";
 import { renderApp } from "../test/app";
+import { openModes } from "../test/composer-picker";
 import { fakeMachines, localSummary } from "../test/machines";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { T0 } from "../test/sessions";
@@ -196,9 +197,8 @@ test("permission selection respects a lower parent mode before the merged frame"
           }),
         );
   });
-  await user.click(await screen.findByRole("combobox", { name: "Permission mode" }));
-  const option = await screen.findByRole("option", { name: /^Full access/ });
-  expect(option.getAttribute("aria-disabled")).not.toBe("true");
+  const option = (await openModes(user)).find((b) => b.textContent.startsWith("Full access"))!;
+  expect(option.disabled).toBe(false);
   act(() => {
     change("a", { mode: "ask" });
     option.click();

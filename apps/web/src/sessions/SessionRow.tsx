@@ -5,7 +5,6 @@ import {
   CircleAlert,
   CirclePlay,
   Circle,
-  Folder,
   GitMerge,
   GitPullRequest,
   GitPullRequestDraft,
@@ -16,6 +15,8 @@ import {
   CircleOff,
 } from "lucide-react";
 import { AgentMark } from "../agent-line/AgentMark";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { useRowIcon } from "./row-icon";
 import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { machineDescription, directorySummary } from "../connection/status";
@@ -93,7 +94,7 @@ function DecisionIcon(props: React.ComponentProps<"svg">) {
     </svg>
   );
 }
-const states = {
+export const states = {
   working: [CirclePlay, "Running", "text-working"],
   "needs-you": [DecisionIcon, "Needs you", "text-appr-badge-fg"],
   done: [Check, "Done", "text-done"],
@@ -102,14 +103,19 @@ const states = {
   error: [CircleAlert, "Error", "text-error"],
 } as const;
 
-function StateDisplay({ session }: { session: Session }) {
-  const [Icon, label, color] = states[session.state];
+function waitingText(session: Session) {
+  return `A subagent needs you. This session: ${stateText(session)}`;
+}
+
+function StateDisplay({ session, waiting }: { session: Session; waiting?: boolean | undefined }) {
+  const shown = waiting ? "needs-you" : session.state;
+  const [Icon, label, color] = states[shown];
   return (
     <span
-      title={stateText(session)}
+      title={waiting ? waitingText(session) : stateText(session)}
       className={cx("ml-auto flex shrink-0 items-center gap-1 text-meta font-medium", color)}
     >
-      <Icon aria-hidden data-icon={session.state} className="size-3.5" />
+      <Icon aria-hidden data-icon={shown} className="size-3.5" />
       {label}
     </span>
   );
@@ -139,18 +145,24 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
+  const lead = useRowIcon();
   return (
-    <span className="flex w-full items-center gap-1 text-meta text-muted">
-      {session.pinnedAt !== null ? (
-        <svg data-pinned aria-hidden className="size-3 shrink-0 fill-current" viewBox="0 0 24 24">
-          <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
-        </svg>
+    <span className="flex w-full items-center gap-1.5 text-meta text-muted">
+      {lead === "agent" ? (
+        <span data-agent title={session.agentName} className="flex shrink-0 items-center">
+          <AgentMark agent={session.agent} />
+        </span>
       ) : (
-        <Folder aria-hidden className="size-3 shrink-0" />
+        <ProjectIcon project={session.project} name={project} />
       )}
       <span className="session-project min-w-0 truncate">
         <Revealed text={project} />
       </span>
+      {session.pinnedAt !== null && (
+        <svg data-pinned aria-hidden className="size-3 shrink-0 fill-current" viewBox="0 0 24 24">
+          <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
+        </svg>
+      )}
       {machine && (
         <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
           <ConnectionIcon machine={machine.id} className="size-3 shrink-0" />
@@ -163,14 +175,22 @@ function ProjectLine({
   );
 }
 
-function TitleLine({ session, children }: { session: Session; children: ReactNode }) {
+function TitleLine({
+  session,
+  waiting,
+  children,
+}: {
+  session: Session;
+  waiting?: boolean | undefined;
+  children: ReactNode;
+}) {
   return (
     <span className="flex w-full items-center gap-1.5">
       {session.unread && (
         <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
       )}
       {children}
-      <StateDisplay session={session} />
+      <StateDisplay session={session} waiting={waiting} />
     </span>
   );
 }
@@ -203,9 +223,6 @@ function Details({ session, branch, time }: { session: Session; branch?: string;
   const link = "inline-flex shrink-0 items-center gap-0.5 font-medium [&_svg]:size-3";
   return (
     <span className="flex w-full items-center gap-1.5 text-meta text-muted">
-      <span data-agent title={session.agentName} className="flex shrink-0 items-center">
-        <AgentMark agent={session.agent} />
-      </span>
       <span className="min-w-0 flex-1 truncate" title={branch}>
         {branch && <PathText text={branch} />}
       </span>
@@ -312,7 +329,7 @@ export function SessionRow({
       )}
     >
       <ProjectLine session={session} machine={machine} project={project} />
-      <TitleLine session={session}>
+      <TitleLine session={session} waiting={subagents?.waiting}>
         <span
           className={cx(
             "min-w-0 flex-1 truncate text-ui font-semibold",
@@ -331,11 +348,6 @@ export function SessionRow({
             </span>
           </Badge>
         )}
-        {subagents?.waiting && (
-          <Badge variant="approval" className="shrink-0">
-            Needs you
-          </Badge>
-        )}
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />
       {machine || session.pullRequest || tree || started || subagents ? (
@@ -345,7 +357,7 @@ export function SessionRow({
             tree,
             started,
             count,
-            subagents?.waiting && "A subagent needs you",
+            subagents?.waiting && waitingText(session),
             machine && machineDescription(machine),
           ]
             .filter(Boolean)
@@ -381,6 +393,7 @@ export function SessionRow({
 
 /** Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
+  subagents,
   machine,
   branch,
   session,
@@ -409,7 +422,7 @@ export function RenamingRow({
   return (
     <div data-row-id={session.id} className={cx(rowBase, rowLook(current))}>
       <ProjectLine session={session} machine={machine} project={project} />
-      <TitleLine session={session}>
+      <TitleLine session={session} waiting={subagents?.waiting}>
         <input
           ref={field}
           aria-label="Session title"

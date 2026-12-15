@@ -283,7 +283,7 @@ export class TerminalHost {
     if (this.#terminals.size >= maxTerminals) {
       throw new RequestError(
         errorCode.tooManyTerminals,
-        `The machine already has ${maxTerminals} terminals, its most.`,
+        `This connection already has ${maxTerminals} terminals, its most.`,
       );
     }
     if (request.job && sameTarget.filter(({ record }) => record.job).length >= maxJobsPerSession)

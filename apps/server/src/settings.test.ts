@@ -39,8 +39,11 @@ describe("the defaults", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -78,8 +81,11 @@ describe("an update", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "trusted",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -104,8 +110,11 @@ describe("an update", () => {
         data: {
           defaultPermissionMode: "accept-edits",
           defaultProjectTrust: "trusted",
+          newSessionAgent: null,
           worktreeFolder: null,
           branchPrefix: "ws/",
+          branchNaming: "prefix",
+          branchInstructions: "",
           subagentDepth: 4,
           subagentsRunning: 4,
           subagentFailures: 3,
@@ -132,8 +141,11 @@ describe("an update", () => {
     expect(settings.values).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "untrusted",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -179,8 +191,11 @@ describe("an update", () => {
     expect(next.settings.values).toEqual({
       defaultPermissionMode: "auto",
       defaultProjectTrust: "untrusted",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -196,8 +211,78 @@ describe("an update", () => {
   });
 });
 
+describe("the agent and model of new sessions", () => {
+  const chosen = { agent: "fake", model: "fake-small", thinkingLevel: "high", fast: true };
+
+  test("are stored, published and read again, and null clears them", () => {
+    const { settings, db, directory, logs } = setup();
+    settings.load();
+    expect(settings.values.newSessionAgent).toBeNull();
+    settings.update("person", { newSessionAgent: chosen });
+    expect(stored(db)).toEqual([{ name: "newSessionAgent", value: JSON.stringify(chosen) }]);
+    expect(directory.get("settings", settingsEntityId)?.data).toMatchObject({
+      newSessionAgent: chosen,
+    });
+    expect(logs).toEqual(["Set the setting newSessionAgent"]);
+    const next = setup(db);
+    next.settings.load();
+    expect(next.settings.values.newSessionAgent).toEqual(chosen);
+    next.settings.update("person", { newSessionAgent: null });
+    expect(next.settings.values.newSessionAgent).toBeNull();
+    expect(stored(db)).toEqual([{ name: "newSessionAgent", value: "null" }]);
+  });
+
+  test("may be an agent with its own default model", () => {
+    const { settings } = setup();
+    settings.load();
+    const own = { agent: "fake", model: null, thinkingLevel: null, fast: false };
+    settings.update("person", { newSessionAgent: own });
+    expect(settings.values.newSessionAgent).toEqual(own);
+  });
+
+  test.each([
+    ["no agent", { ...chosen, agent: "" }],
+    ["a model id with a space", { ...chosen, model: "fake small" }],
+    ["a level that is too long", { ...chosen, thinkingLevel: "l".repeat(33) }],
+    ["a level without a model", { ...chosen, model: null, fast: false }],
+    ["fast mode without a model", { ...chosen, model: null, thinkingLevel: null }],
+    ["a missing part", { agent: "fake", model: "fake-small" }],
+    ["a part it does not know", { ...chosen, mode: "ask" }],
+  ])("are refused with %s, and the value stays", (_, value) => {
+    const { settings, db } = setup();
+    settings.load();
+    settings.update("person", { newSessionAgent: chosen });
+    expect(() => settings.update("person", { newSessionAgent: value as typeof chosen })).toThrow(
+      "Invalid settings",
+    );
+    expect(settings.values.newSessionAgent).toEqual(chosen);
+    expect(stored(db)).toHaveLength(1);
+  });
+});
+
+describe("how branches are named", () => {
+  test("is stored with the instructions, and each change keeps the others", () => {
+    const { settings, db, logs } = setup();
+    settings.load();
+    const branchInstructions = "Start with the issue number.\n\tThen a description.";
+    settings.update("person", { branchNaming: "custom", branchInstructions });
+    settings.update("person", { branchNaming: "semantic" });
+    const next = setup(db);
+    next.settings.load();
+    expect(next.settings.values).toMatchObject({
+      branchPrefix: "ws/",
+      branchNaming: "semantic",
+      branchInstructions,
+    });
+    expect(logs.join()).not.toContain("issue number");
+  });
+});
+
 describe("a call with a bad value", () => {
   test.each([
+    ["an unknown way to name branches", { branchNaming: "random" }],
+    ["branch instructions over 480 bytes", { branchInstructions: "é".repeat(241) }],
+    ["branch instructions with a control character", { branchInstructions: "a\u001bb" }],
     ["a mode off the ladder", { defaultPermissionMode: "plan" }],
     ["a trust it does not know", { defaultProjectTrust: "sometimes" }],
     ["a name it does not know", { defaultPermissionMode: "ask", defaultColour: "blue" }],

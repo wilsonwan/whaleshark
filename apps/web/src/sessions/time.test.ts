@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { day, hour, minute, T0 } from "../test/sessions";
-import { mondayAtNine, sinceText, tomorrowAtNine, untilText } from "./time";
+import { agoText, aheadText, mondayAtNine, sinceText, tomorrowAtNine, untilText } from "./time";
 
 const at = (...parts: [number, number, number, number?, number?]) =>
   new Date(parts[0], parts[1], parts[2], parts[3] ?? 0, parts[4] ?? 0).getTime();
@@ -62,5 +62,30 @@ describe("snooze times", () => {
   test("on a Monday, it is next week's Monday", () => {
     expect(mondayAtNine(at(2026, 2, 23, 7))).toBe(at(2026, 2, 30, 9));
     expect(mondayAtNine(at(2026, 2, 23, 10))).toBe(at(2026, 2, 30, 9));
+  });
+});
+
+describe("near dates", () => {
+  test.each([
+    [0, "just now"],
+    [5 * minute, "5m ago"],
+    [2 * hour, "2h ago"],
+    [6 * day, "6d ago"],
+    [7 * day, "11 Mar"],
+  ])("%i ms back reads %s", (ago, text) => {
+    expect(agoText(T0 - ago, T0)).toBe(text);
+  });
+
+  test.each([
+    [at(2026, 2, 18, 12, 0), "today 12:00"],
+    [at(2026, 2, 18, 22, 42), "today 22:42"],
+    [at(2026, 2, 19, 0, 42), "tomorrow 00:42"],
+    [at(2026, 2, 20, 9), "Fri 09:00"],
+    [at(2026, 2, 24, 9), "Tue 09:00"],
+    [at(2026, 2, 25, 9), "25 Mar 09:00"],
+    [at(2027, 0, 2, 9), "2 Jan 2027 09:00"],
+    [at(2026, 2, 18, 10), "2h ago"],
+  ])("%i reads %s", (time, text) => {
+    expect(aheadText(time, T0)).toBe(text);
   });
 });

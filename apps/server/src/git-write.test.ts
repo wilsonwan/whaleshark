@@ -581,7 +581,7 @@ describe("git.commit", () => {
     expect(await failure(open().commit("Message"))).toEqual({
       code: errorCode.signingFailed,
       message:
-        "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+        "Git could not sign the commit. Unlock the signing key on this connection, or sign from a terminal, then try again.",
     });
     expect(head(repo)).toBe(before);
   });
@@ -1108,7 +1108,7 @@ describe("authentication", () => {
       expect(await failure(scene.call(method)), method).toEqual({
         code: errorCode.authenticationFailed,
         message:
-          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
       });
       expect(Date.now() - startedAt).toBeLessThan(5000);
     }
@@ -1142,8 +1142,8 @@ describe("authentication", () => {
         code: errorCode.authenticationFailed,
         message:
           kind === "host-key"
-            ? "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it."
-            : "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+            ? "The SSH host key of origin is not trusted on this connection. Connect once with ssh in a terminal to check it."
+            : "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
       });
     },
   );

@@ -1,4 +1,5 @@
-import { Fish, Folder, Mic } from "lucide-react";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { Fish, Mic } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
@@ -30,9 +31,9 @@ import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
 import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
-import { canRun, startingAgent, startingProject } from "./choose";
+import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
-import { useModelList } from "./models";
+import { startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 
@@ -157,6 +158,7 @@ export function NewSessionView() {
     draft: rememberedDraft,
     project: rememberedProject,
     agent: rememberedAgent,
+    prepared,
     starting,
     creating,
     picked,
@@ -174,23 +176,22 @@ export function NewSessionView() {
   const available = startingProject(projects, rememberedProject);
   const project =
     source.forMachine && inputs.occupied && available !== rememberedProject ? null : available;
+  const chosenProject = projects.find((row) => row.id === project);
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
   const agents = list.status === "listed" ? list.agents : [];
-  const agent = startingAgent(agents, rememberedAgent);
+  const preset = usePreset(source, list.status === "listed" ? list.agents : null);
+  const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
+  const agent = choice?.agent ?? null;
   const chosenAgent = agents.find((entry) => entry.id === agent);
   const offered = chosenAgent?.modes ?? [];
   const offersModels = chosenAgent?.capabilities.models ?? false;
-  const { list: models, reload: reloadModels } = useModelList(
-    source,
-    agent ?? "",
-    agent !== null && offersModels,
-  );
-  const choice = offersModels && pickedModel?.agent === agent ? pickedModel : null;
-  const modelEntry = findModel(models, choice?.model ?? null);
+  const { list: models, reload: reloadModels } = useModelsOf(source, chosenAgent, preset);
+  const wanted = offersModels ? (choice?.model ?? null) : null;
+  const modelEntry = findModel(models, wanted);
   const listed = models.status === "listed" || (models.status === "failed" && !!source.forMachine);
-  const model = listed ? (modelEntry?.id ?? null) : (choice?.model ?? null);
+  const model = listed ? (modelEntry?.id ?? null) : wanted;
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const starts = startingMode(
     offered.map((entry) => entry.mode),
@@ -352,10 +353,15 @@ export function NewSessionView() {
                   <Select
                     aria-label="Project"
                     placeholder="Choose a project"
-                    icon={<Folder aria-hidden />}
+                    icon={
+                      chosenProject && (
+                        <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                      )
+                    }
                     items={projects.map((entry) => ({
                       value: entry.id,
                       label: entry.name,
+                      icon: <ProjectIcon project={entry.id} name={entry.name} />,
                     }))}
                     disabled={starting}
                     value={project}
@@ -375,6 +381,15 @@ export function NewSessionView() {
                 level={level}
                 mode={mode}
                 fast={fast}
+                onPick={({ agent: id, ...next }) =>
+                  remember({
+                    agent: id,
+                    prepared: true,
+                    ...(id !== agent && { picked: undefined }),
+                    pickedModel: { agent: id, ...next },
+                  })
+                }
+                onPickMode={(mode) => agent && remember({ picked: { agent, mode } })}
                 ultracode={ultracode}
                 toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                 disabled={starting}

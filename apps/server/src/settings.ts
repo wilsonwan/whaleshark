@@ -7,6 +7,8 @@ import {
   settingsUpdateParamsSchema,
   type Approval,
   subagentSettings,
+  branchInstructionsSchema,
+  branchNamingSchema,
   branchPrefixSchema,
   displayIconSchema,
   displayNameSchema,
@@ -15,6 +17,7 @@ import {
   permissionModeSchema,
   priceOverridesSchema,
   projectTrustSchema,
+  newSessionAgentUpdateSchema,
   settingsEntityId,
   type ParsedParams,
   type SettingsValues,
@@ -39,8 +42,11 @@ export const defaultSettings: SettingsValues = {
   worktreeIdleDays: 14,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
+  branchNaming: "prefix",
+  branchInstructions: "",
   allowPortForwardStreams: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
@@ -53,8 +59,11 @@ interface ValueSchema<T> {
 const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValues[Name]> } = {
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
+  newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
+  branchNaming: branchNamingSchema,
+  branchInstructions: branchInstructionsSchema,
   displayName: displayNameSchema,
   displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
@@ -71,6 +80,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
+  "branchInstructions",
   "displayName",
   "displayIcon",
   "priceOverrides",
@@ -88,10 +98,13 @@ type Rule =
 
 const settingAccess: Record<Name, Rule> = {
   branchPrefix: { access: "agent", confirm: false },
+  branchNaming: { access: "agent", confirm: false },
+  branchInstructions: { access: "agent", confirm: true },
   displayName: { access: "agent", confirm: true },
   displayIcon: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
+  newSessionAgent: { access: "agent", confirm: true },
   worktreeFolder: { access: "agent", confirm: true },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
@@ -149,6 +162,9 @@ function checkStrings(scrub: (text: string) => string, value: SettingsValues[Nam
       if (row.agent !== null) checkSettingText(scrub, row.agent);
       checkSettingText(scrub, row.model);
     }
+  } else if (typeof value === "object" && value !== null) {
+    for (const part of [value.agent, value.model, value.thinkingLevel])
+      if (part !== null) checkSettingText(scrub, part);
   }
 }
 
@@ -161,7 +177,7 @@ function preview(changes: unknown) {
     );
   return {
     kind: "approval",
-    title: "Change machine settings?",
+    title: "Change this connection's settings?",
     reason: null,
     subject: { kind: "tool", name: "settings_update", input },
     choices: [

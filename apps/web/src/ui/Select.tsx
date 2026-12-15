@@ -11,7 +11,7 @@ export interface SelectItem<Value extends string> {
   icon?: ReactNode;
   accessibleName?: string;
   disabled?: boolean;
-  /** Muted text after the label, in the list and in the closed control. */
+  /** Muted text after the label in the list. The closed control has it in its tooltip and name. */
   note?: string;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
@@ -35,7 +35,7 @@ function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {
 
 const drawn = <Value extends string>(item: SelectItem<Value>) => ({
   value: item.value,
-  label: <Label label={item.label} note={item.note} />,
+  label: <Label label={item.label} />,
 });
 
 export interface SelectProps<Value extends string> {
@@ -88,6 +88,9 @@ export function Select<Value extends string>({
           <Check className="size-3.5" strokeWidth={2} />
         </BaseSelect.ItemIndicator>
       </span>
+      {item.icon ? (
+        <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{item.icon}</span>
+      ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
         <BaseSelect.ItemText className="min-w-0 truncate">
           <Label label={item.label} note={item.note} />
@@ -106,6 +109,8 @@ export function Select<Value extends string>({
     if (group) group.push(item);
     else groups.set(item.group, [item]);
   }
+  const current = items.find((item) => item.value === value);
+  const name = triggerProps["aria-label"];
   return (
     <BaseSelect.Root
       open={open}
@@ -121,6 +126,10 @@ export function Select<Value extends string>({
     >
       <BaseSelect.Trigger
         {...triggerProps}
+        {...(current?.note && {
+          title: `${current.label} · ${current.note}`,
+          ...(name && { "aria-label": `${name}, ${current.note}` }),
+        })}
         className={cx(
           "inline-flex h-7 w-full max-w-full min-w-0 items-center gap-2 rounded-md border border-line bg-elevated px-2",
           "text-left text-small text-primary transition-colors select-none",

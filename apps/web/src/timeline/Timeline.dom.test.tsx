@@ -116,6 +116,10 @@ function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHe
 }
 
 const articles = (region: HTMLElement) => within(region).queryAllByRole("article");
+const messageText = (article: HTMLElement) =>
+  article.querySelector("[data-quote-body]")!.textContent;
+const times = (region: HTMLElement) =>
+  [...region.querySelectorAll("time")].map((element) => element.textContent);
 
 describe("the conversation", () => {
   test("is a region named Conversation that is a tab stop, with an article per item", async () => {
@@ -146,67 +150,43 @@ describe("the conversation", () => {
     const region = await open();
     const box = within(region).getByRole("article", { name: "You" }).firstElementChild!;
     expect(box.className).toContain("bg-user-msg");
-    expect(box.className).toContain("border-user-msg-border");
     expect(box.className).toContain("max-w-[85%]");
     expect(box.querySelector("strong")?.textContent).toBe("bold");
     expect(box.querySelector("br")).not.toBeNull();
   });
 
-  test("an agent message has a header with its author, its model label and its time", async () => {
+  test("a message has its time, with the date when it is not from today", async () => {
     setUp({
       items: [
-        userDraft("u1"),
-        agentDraft("a1", "With a model", { time: new Date(2026, 2, 18, 11, 39).getTime() }),
-        agentDraft("a2", "Without a model", {
-          author: "Codex",
-          model: null,
-          time: new Date(2026, 2, 12, 9, 5).getTime(),
-        }),
-        agentDraft("a3", "Last year", {
-          author: "Codex",
-          model: null,
-          time: new Date(2025, 2, 12, 9, 5).getTime(),
-        }),
+        userDraft("u1", "Today", new Date(2026, 2, 18, 11, 38).getTime()),
+        agentDraft("a1", "Today", { time: new Date(2026, 2, 18, 11, 39).getTime() }),
+        agentDraft("a2", "Last week", { time: new Date(2026, 2, 12, 9, 5).getTime() }),
       ],
     });
     const region = await open();
-    const [, withModel, withoutModel] = articles(region);
-    const header = withModel!.querySelector("header")!;
-    expect(header.textContent).toBe("Claude Code · Opus (High)11:39");
-    const time = header.querySelector("time")!;
+    expect(times(region)).toEqual(["11:38", "11:39", "12 Mar 09:05"]);
+    const time = region.querySelectorAll("time")[1]!;
     expect(time.getAttribute("datetime")).toBe(new Date(2026, 2, 18, 11, 39).toISOString());
     expect(time.getAttribute("title")).toBe("Wednesday 18 March 2026, 11:39:00");
-    expect(withoutModel!.querySelector("header")?.textContent).toBe("Codex12 Mar 09:05");
-    expect(articles(region)[3]!.querySelector("header")).toBeNull();
   });
 
-  test("a header shows after a user message, a turn end or another author, not for the same author", async () => {
+  test("a change of model between agent messages is marked once, before the first from the new one", async () => {
     setUp({
       items: [
-        agentDraft("a0", "First loaded"),
-        agentDraft("a1", "Same author"),
         userDraft("u1"),
-        agentDraft("a2", "After the user"),
-        agentDraft("a3", "Another author", { author: "Codex", model: null }),
-        { id: "t1", kind: "turn-end", outcome: "interrupted", time: T0 },
-        agentDraft("a4", "After a turn end", { author: "Codex", model: null }),
+        agentDraft("a1", "First"),
+        agentDraft("a2", "Same model"),
+        agentDraft("a3", "Other model", { model: "Sonnet" }),
+        agentDraft("a4", "No model", { model: null }),
       ],
     });
     const region = await open();
-    const headers = articles(region)
-      .filter((item) => item.getAttribute("aria-label") !== "You")
-      .map((item) => {
-        const header = item.querySelector("header");
-        return [item.textContent?.replace(header?.textContent ?? "", ""), header !== null];
-      });
-    expect(headers).toEqual([
-      ["First loaded", true],
-      ["Same author", false],
-      ["After the user", true],
-      ["Another author", true],
-      ["Interrupted", false],
-      ["After a turn end", true],
-    ]);
+    expect(within(region).queryByText("Opus (High)")).toBeNull();
+    const mark = within(region).getByText("Sonnet");
+    const replies = within(region).getAllByRole("article", { name: "Claude Code" });
+    const follows = (a: Node, b: Node) =>
+      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(replies.map((reply) => follows(mark, reply))).toEqual([false, false, true, true]);
   });
 
   test("each turn end outcome", async () => {
@@ -227,15 +207,15 @@ describe("the conversation", () => {
     expect(failed.querySelector(".text-error")).not.toBeNull();
   });
 
-  test("shows Working below the last item while the session is working", async () => {
+  test("shows Running below the last item while the session is working", async () => {
     const { source } = setUp({
       items: [userDraft("u1")],
       sessions: [session("a", { state: "working" })],
     });
     const region = await open();
-    expect(within(region).getByText("Working")).toBeTruthy();
+    expect(within(region).getByText("Running")).toBeTruthy();
     act(() => source.put({ sessions: [session("a", { state: "done" })] }));
-    expect(within(region).queryByText("Working")).toBeNull();
+    expect(within(region).queryByText("Running")).toBeNull();
   });
 });
 
@@ -346,7 +326,7 @@ describe("the live region", () => {
 });
 
 describe("the server's items", () => {
-  test("thinking says nothing as it streams and finishes, and the reply after it shows its header", async () => {
+  test("thinking says nothing as it streams and finishes", async () => {
     const { source } = setUp({ items: [userDraft("u1")] });
     const region = await open();
     const thinking = { id: "th", kind: "thinking", text: "Hm", time: T0 } as const;
@@ -356,9 +336,7 @@ describe("the server's items", () => {
     source.write("a", agentDraft("a1", "Answer", { streaming: true }));
     await nextFrame();
     expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
-    expect(
-      screen.getByRole("article", { name: "Claude Code" }).querySelector("header"),
-    ).not.toBeNull();
+    expect(screen.getByRole("article", { name: "Claude Code" })).toBeTruthy();
   });
 });
 
@@ -402,10 +380,7 @@ describe("a reload", () => {
         hasOlder: false,
       }),
     );
-    expect(articles(region).map((article) => article.textContent)).toEqual([
-      "New question",
-      expect.stringContaining("New answer"),
-    ]);
+    expect(articles(region).map(messageText)).toEqual(["New question", "New answer"]);
     expect(region.scrollTop).toBe(1500);
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
 
@@ -551,7 +526,7 @@ describe("older items", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
     expect(articles(region)).toHaveLength(100);
-    expect(articles(region)[0]!.textContent).toBe("u21");
+    expect(messageText(articles(region)[0]!)).toBe("u21");
     expect(fetches.mock.calls.at(-1)).toEqual(["a", 21]);
 
     await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
@@ -573,7 +548,7 @@ describe("older items", () => {
   });
 });
 
-describe("times in headers", () => {
+describe("times of messages", () => {
   test("follow the day when it changes while the view is open", async () => {
     vi.setSystemTime(new Date(2026, 2, 18, 23, 50));
     const { source } = setUp({
@@ -583,29 +558,26 @@ describe("times in headers", () => {
       ],
     });
     const region = await open();
-    const time = () => [...region.querySelectorAll("time")].map((element) => element.textContent);
-    expect(time()).toEqual(["23:40"]);
+    expect(times(region)).toEqual(["23:30", "23:40"]);
     await act(() => vi.advanceTimersByTimeAsync(11 * minute));
-    expect(time()).toEqual(["18 Mar 23:40"]);
+    expect(times(region)).toEqual(["18 Mar 23:30", "18 Mar 23:40"]);
     await act(() => vi.advanceTimersByTimeAsync(9 * minute));
     source.write(
       "a",
       agentDraft("a2", "After midnight", { author: "Codex", model: null, time: Date.now() }),
     );
     await nextFrame();
-    expect(time()).toEqual(["18 Mar 23:40", "00:10"]);
+    expect(times(region)).toEqual(["18 Mar 23:30", "18 Mar 23:40", "00:10"]);
   });
 });
 
 /**
   A small layout for jsdom, which has none: the column's children stack from the top, an item
-  100px high plus 20px for a header, and any other row 20px. An item's text starts below its
-  header.
+  100px high and any other row 20px.
 */
 function fakeLayout(region: HTMLElement, clientHeight: number) {
   const column = () => region.firstElementChild!;
-  const height = (element: Element) =>
-    element.hasAttribute("data-seq") ? 100 + (element.querySelector("header") ? 20 : 0) : 20;
+  const height = (element: Element) => (element.hasAttribute("data-seq") ? 100 : 20);
   const tops = () => {
     const found = new Map<Element, number>();
     let y = 0;
@@ -637,15 +609,14 @@ function fakeLayout(region: HTMLElement, clientHeight: number) {
     if (found.has(this)) return rect(found.get(this)! - top, height(this));
     if (this.hasAttribute("data-body")) {
       const entry = this.closest("[data-seq]")!;
-      const header = entry.querySelector("header") ? 20 : 0;
-      return rect(found.get(entry)! - top + header, 100);
+      return rect(found.get(entry)! - top, 100);
     }
     return rect(0, 0);
   });
 }
 
 describe("keeping what the user reads in place", () => {
-  test("an agent message whose header goes when the page before it loads keeps its text in place", async () => {
+  test("an agent message keeps its text in place when the page before it loads", async () => {
     const items = [
       userDraft("u0"),
       ...Array.from({ length: 59 }, (_, index) =>
@@ -662,14 +633,12 @@ describe("keeping what the user reads in place", () => {
     region.scrollTop = 0;
     fireEvent.scroll(region);
     const oldest = region.querySelector<HTMLElement>('[data-seq="11"]')!;
-    expect(oldest.querySelector("header")).not.toBeNull();
     expect(screen.getByText("Loading earlier messages")).toBeTruthy();
     const body = oldest.querySelector<HTMLElement>("[data-body]")!;
     const before = body.getBoundingClientRect().top;
 
     await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
     expect(articles(region)).toHaveLength(60);
-    expect(oldest.querySelector("header")).toBeNull();
     expect(body.getBoundingClientRect().top).toBe(before);
   });
 });

@@ -106,7 +106,7 @@ export function useScheduleLabel(id?: string, verb = "Sent") {
   const label =
     verb +
     " by " +
-    (value ? "the schedule " + value.name : deleted ? "a deleted schedule" : "a schedule");
+    (value ? "the automation " + value.name : deleted ? "a deleted automation" : "an automation");
   return {
     label,
     line:

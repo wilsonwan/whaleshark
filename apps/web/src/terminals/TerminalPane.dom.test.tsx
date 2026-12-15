@@ -212,8 +212,13 @@ async function serverPane() {
   await app.user.click(toggle());
   expect(screen.getByText("Listing terminals…")).toBeTruthy();
   const t = record();
+  const replyLists = (connection: number, terminals: ReturnType<typeof record>[]) =>
+    act(async () => {
+      for (const method of fake.waiting())
+        if (method === "terminals.list") fake.replyTo(method, result({ terminals }, connection));
+    });
   const list = async (connection = 1, terminals = [t]) => {
-    await act(async () => fake.replyTo("terminals.list", result({ terminals }, connection)));
+    await replyLists(connection, terminals);
     await waitFor(() => expect(fake.waiting()).toContain("terminals.attach"));
   };
   await list();
@@ -254,7 +259,7 @@ async function serverPane() {
     });
   const changed = (terminal: ReturnType<typeof record>) =>
     fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal } });
-  return { ...app, ...fake, change, attach, frame, list, params, resync, changed };
+  return { ...app, ...fake, change, attach, frame, list, replyLists, params, resync, changed };
 }
 
 test("xterm consumes split UTF-8 and escapes, never opens links or reads the clipboard from output, and pastes once", async () => {
@@ -331,7 +336,7 @@ test("disconnect keeps the drawing inert, reconnect lists afresh, and a machine 
     f.replyTo("terminals.attach", result({ terminal: record(), offset: 10, snapshotBytes: 0 }, 2)),
   );
   expect(input()).toBeNull();
-  await act(async () => f.replyTo("terminals.list", result({ terminals: [] }, 3)));
+  await f.replyLists(3, []);
   expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
   expect(f.params("terminals.create")).toEqual([]);
 });

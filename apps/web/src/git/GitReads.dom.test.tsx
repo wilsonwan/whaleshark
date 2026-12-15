@@ -129,16 +129,16 @@ describe("when the status is read", () => {
     expect(git.pending()).toHaveLength(0);
   });
 
-  test("not while the tools pane is hidden", async () => {
+  test("when the window gains focus with the tools pane hidden, for the composer's branch", async () => {
     const { git, user } = await start();
     await user.click(screen.getByRole("button", { name: "Tools pane" }));
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
     await act(async () => {});
-    expect(reads(git)).toEqual(["s1"]);
+    expect(reads(git)).toEqual(["s1", "s1"]);
     act(() => showToolsTab("git"));
-    await waitFor(() => expect(reads(git)).toEqual(["s1", "s1"]));
+    await waitFor(() => expect(reads(git)).toEqual(["s1", "s1", "s1"]));
   });
 });
 

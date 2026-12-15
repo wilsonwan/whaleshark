@@ -52,7 +52,7 @@ describe("the composer", () => {
     expect(document.activeElement).toBe(field());
     await waitFor(() => expect(userMessages()).toHaveLength(1));
     const message = screen.getByRole("article", { name: "You" });
-    expect(message.textContent).toBe("Hellothere");
+    expect(message.querySelector("[data-quote-body]")!.textContent).toBe("Hellothere");
     expect(message.querySelector("br")).not.toBeNull();
   });
 

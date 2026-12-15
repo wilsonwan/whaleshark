@@ -15,7 +15,7 @@ type Request = <M extends Method>(method: M, params: Params<M>) => Promise<Reque
 type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
 export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
-export const updateAdvice = "Update the server on this connection to use schedules.";
+export const updateAdvice = "Update the server on this connection to use automations.";
 export const uncertain =
   "The connection was lost or timed out. The change may have gone through. Check before trying again.";
 export class ScheduleError extends Error {
@@ -141,7 +141,7 @@ export function createSchedules(request: Request, sample = false) {
       await new Promise<void>((resolve, reject) => {
         const cancel = () => {
           queue.delete(start);
-          reject(new ScheduleError("Schedule changed."));
+          reject(new ScheduleError("Automation changed."));
         };
         const start = () => {
           signal.removeEventListener("abort", cancel);
@@ -153,9 +153,9 @@ export function createSchedules(request: Request, sample = false) {
       });
     else active++;
     try {
-      if (!valid()) throw new ScheduleError("Schedule changed.");
+      if (!valid()) throw new ScheduleError("Automation changed.");
       const value = await load();
-      if (!valid()) throw new ScheduleError("Schedule changed.");
+      if (!valid()) throw new ScheduleError("Automation changed.");
       return value;
     } finally {
       const next = queue.values().next().value;
@@ -168,7 +168,7 @@ export function createSchedules(request: Request, sample = false) {
   function get(row: Row, signal: AbortSignal) {
     return limited(row, signal, async () => {
       const { schedule } = await call("schedules.get", { id: row.id });
-      if (schedule.id !== row.id) throw new ScheduleError("Unexpected schedule.");
+      if (schedule.id !== row.id) throw new ScheduleError("Unexpected automation.");
       return schedule;
     });
   }
@@ -202,7 +202,7 @@ export function createSchedules(request: Request, sample = false) {
     if (method === "schedules.runNow" && snapshot.starting.has(key))
       throw new ScheduleError("A run is starting.", "busy");
     if ((row && rows.get(key) !== row) || ("id" in params && params.id !== key) || pending.has(key))
-      throw new ScheduleError("Schedule changed or busy.");
+      throw new ScheduleError("Automation changed or busy.");
     const version = generation;
     pending.add(key);
     notice = "";

@@ -13,14 +13,13 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
-import { subscribeAddRequest, takeAddRequest } from "../machines/request";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
-import { MachineScope } from "./MachineCaption";
+import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -54,8 +53,8 @@ function State({ summary }: { summary: Summary }) {
   return (
     <span className="flex items-center gap-2">
       <StateDot tone={summary.tone} />
-      <span className="sr-only">{summary.text}</span>
-      <span title={summary.text}>Details</span>
+      <span>{summary.tone === "connected" ? "Connected" : summary.text}</span>
+      <span>· Details</span>
     </span>
   );
 }
@@ -85,7 +84,7 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
 
 function Access() {
   return (
-    <SettingsGroup title="Access" caption={<MachineScope />}>
+    <SettingsGroup title="Access" caption={<MachineScope />} note={<LeftOut />}>
       <ForwardSetting />
     </SettingsGroup>
   );
@@ -218,13 +217,6 @@ export function ConnectionsPage() {
   const { machines, storeProblem } = useMachines();
   const name = useMachineName();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  useEffect(() => {
-    const take = () => {
-      if (takeAddRequest()) setDialog({ kind: "add" });
-    };
-    take();
-    return subscribeAddRequest(take);
-  }, []);
   if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>
@@ -289,7 +281,7 @@ export function ConnectionsPage() {
         </p>
       ) : null}
       <SettingsGroup
-        title="Connections"
+        label="Connections"
         actions={
           store ? (
             <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>

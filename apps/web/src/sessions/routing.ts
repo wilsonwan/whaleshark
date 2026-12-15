@@ -144,6 +144,12 @@ export function routed(
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
     listPages: (id) => entity(id, (s, key) => s.listPages(key)),
+    projectIcon: (whole) => {
+      const parsed = splitId(whole);
+      return (parsed && part(parsed.machine)?.source.projectIcon(parsed.id)) ?? null;
+    },
+    watchProjectIcon: (whole, listener) =>
+      subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     async fetchTimeline(whole, before) {

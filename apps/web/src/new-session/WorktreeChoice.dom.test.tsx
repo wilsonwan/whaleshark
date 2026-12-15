@@ -1,5 +1,5 @@
 import { openSettings } from "../shell/overlays";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer/drafts";
 import type { Bases, StartOutcome } from "../sessions/data";
@@ -8,6 +8,7 @@ import { sampleBases } from "../sessions/mock-worktrees";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { createAgentSource, openSession, deferred } from "../test/agents";
 import { renderApp } from "../test/app";
+import { chooseMode, closePicker, picker as agentPicker } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { newSessionKey } from "./memory";
 
@@ -23,7 +24,6 @@ const message = () => screen.getByRole("textbox", { name: "Message" });
 const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
 const checkbox = (name = "Worktree") => screen.getByRole("checkbox", { name });
 const picker = (name = "Base") => screen.getByRole("combobox", { name });
-const branch = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Branch" });
 function enabled() {
   const bases = sampleBases();
   bases.defaults.worktreeByDefault = true;
@@ -106,7 +106,7 @@ test.each([
   expect(send().disabled).toBe(false);
   await user.click(screen.getByText("Try again"));
   await user.click(checkbox());
-  expect(branch()).toBeTruthy();
+  expect(picker()).toBeTruthy();
 });
 test("unborn Current blocks a worktree until a usable base is chosen", async () => {
   const bases = enabled();
@@ -120,12 +120,12 @@ test("unborn Current blocks a worktree until a usable base is chosen", async () 
   await user.click(picker());
   expect(screen.queryByText("Remote branches")).toBeNull();
   expect(
-    (await screen.findByRole("option", { name: /Current/ })).getAttribute("aria-disabled"),
+    (await screen.findByRole("option", { name: /^Current/ })).getAttribute("aria-disabled"),
   ).toBe("true");
   await user.click(await screen.findByRole("option", { name: "release" }));
   expect(send().disabled).toBe(false);
 });
-test("detached Current, Unicode branch length and branch errors", async () => {
+test("detached Current, and branch errors return to the message", async () => {
   const bases = enabled();
   bases.current = { branch: null, commit: "abcdef0" };
   bases.default = { kind: "current" };
@@ -133,20 +133,15 @@ test("detached Current, Unicode branch length and branch errors", async () => {
   const { user } = renderApp({ source });
   await user.type(message(), "hello");
   expect(picker().textContent).toContain("Detached at abcdef0");
-  fireEvent.change(branch(), { target: { value: "😀".repeat(201) } });
-  expect(send().disabled).toBe(true);
-  expect(branch().value).toBe("😀".repeat(201));
-  fireEvent.change(branch(), { target: { value: "😀".repeat(200) } });
-  expect(send().disabled).toBe(false);
   const start = vi.spyOn(source, "startSession");
   for (const code of ["invalid_branch", "branch_exists"]) {
     start.mockResolvedValueOnce({ outcome: "not-started", failure: { code, message: code } });
     await user.click(send());
     expect(await screen.findByText(code)).toBeTruthy();
-    expect(document.activeElement).toBe(branch());
+    expect(document.activeElement).toBe(message());
   }
 });
-test("changing permission mode and back while fetching invalidates the retry", async () => {
+test("nothing can be chosen during a start, and changing permission mode and back drops the retry", async () => {
   const source = setup(enabled());
   const starting = deferred<StartOutcome>();
   const start = vi.spyOn(source, "startSession").mockReturnValueOnce(starting.promise);
@@ -157,11 +152,9 @@ test("changing permission mode and back while fetching invalidates the retry", a
     mode: "full-access",
     worktree: { base: { kind: "remote", fetch: true } },
   });
-  for (const name of [/Ask for everything/, /Full access/]) {
-    await user.click(picker("Permission mode"));
-    await user.click(await screen.findByRole("option", { name }));
-    expect(picker("Permission mode").textContent).toMatch(name);
-  }
+  expect(agentPicker().disabled).toBe(true);
+  for (const control of [picker("Project"), picker(), checkbox()])
+    expect(control.hasAttribute("data-disabled")).toBe(true);
   await act(async () =>
     starting.resolve({
       outcome: "not-started",
@@ -169,6 +162,11 @@ test("changing permission mode and back while fetching invalidates the retry", a
     }),
   );
   expect(await screen.findByText("Sign in first")).toBeTruthy();
+  expect(screen.getByText("Start without fetching")).toBeTruthy();
+  await chooseMode(user, "Ask for everything");
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+  await chooseMode(user, "Full access");
+  await closePicker(user);
   expect(screen.queryByText("Start without fetching")).toBeNull();
 });
 
@@ -180,7 +178,6 @@ test("fetch retry preserves every input except fetch, needs a press and goes awa
   });
   const { user } = renderApp({ source });
   await user.type(message(), "hello");
-  await user.type(branch(), " topic ");
   act(() =>
     draftFor(newSessionKey, "local").update({
       chips: uploaded([{ id: "upload", name: "note", size: 1, kind: "file", mediaType: null }]),
@@ -190,18 +187,18 @@ test("fetch retry preserves every input except fetch, needs a press and goes awa
   expect(start).toHaveBeenCalledTimes(1);
   const original = start.mock.calls[0]![0];
   const base = { kind: "remote", remote: "origin", branch: "main", fetch: true };
-  expect(original.worktree).toEqual({ base, branch: "topic" });
+  expect(original.worktree).toEqual({ base });
   expect(original.attachments).toEqual(["upload"]);
   expect(screen.getByText("Sign in first")).toBeTruthy();
   await user.click(await screen.findByText("Start without fetching"));
   expect(start.mock.calls[1]?.[0]).toEqual({
     ...original,
-    worktree: { base: { ...base, fetch: false }, branch: "topic" },
+    worktree: { base: { ...base, fetch: false } },
   });
   expect(screen.queryByText("Start without fetching")).toBeNull();
   await user.click(send());
   await screen.findByText("Start without fetching");
-  await user.type(branch(), "2");
+  await user.type(message(), "2");
   expect(screen.queryByText("Start without fetching")).toBeNull();
 });
 test.each([
@@ -278,12 +275,11 @@ test("a checked choice survives a reconnect failure until the user explicitly ch
   const { user } = renderApp({ source });
   await user.type(message(), "keep");
   await user.click(checkbox());
-  await user.type(branch(), "topic");
+  await user.click(picker());
+  await user.click(await screen.findByRole("option", { name: "release" }));
   await openSession();
   await user.keyboard("{Control>}n{/Control}");
-  expect(
-    (await screen.findByPlaceholderText<HTMLInputElement>("Named from your message")).value,
-  ).toBe("topic");
+  expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toBe("release");
   list.mockResolvedValueOnce(failed("Git unavailable", "git_unavailable"));
   act(() => source.reconnect());
   await screen.findByText("Git unavailable");
@@ -367,19 +363,23 @@ test("the latest project's base remains usable when the previous list arrives la
   });
 });
 
-test("a branch reveals hidden characters while sending the original name", async () => {
-  const source = setup(enabled());
+test("a base reveals hidden characters while sending the original name", async () => {
+  const bases = enabled();
+  const name = "my\u200bbranch";
+  bases.local = [...bases.local, { branch: name }];
+  const source = setup(bases);
   const start = vi
     .spyOn(source, "startSession")
     .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
   const { user } = renderApp({ source });
   await user.type(message(), "hello");
-  const name = "my\u200bbranch";
-  fireEvent.change(branch(), { target: { value: name } });
-  expect(branch().getAttribute("aria-description")).toBe("my[U+200B]branch");
-  expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
+  await user.click(picker());
+  const option = await screen.findByRole("option", { name: "my[U+200B]branch" });
+  expect(option.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
+  await user.click(option);
+  expect(picker().querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
   await user.click(send());
-  expect(start.mock.calls[0]?.[0].worktree?.branch).toBe(name);
+  expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: name } });
 });
 
 test.each([true, false])(

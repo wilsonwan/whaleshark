@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, test } from "vite-plus/test";
 import type { Entity } from "@whaleshark/protocol";
 import { currentView, getHistory, showView } from "../history/history";
 import { createServerSource } from "../sessions/server-source";
@@ -17,17 +17,11 @@ import {
 import { fakeServer, machine as machineEntity } from "../test/server";
 import { messages } from "./fields";
 import type { MachineSummary } from "./interface";
-import { setPickerOpen } from "./picker";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
   resetOverlays();
-  setPickerOpen(false);
-});
-
-afterEach(() => {
-  setPickerOpen(false);
 });
 
 async function renderDesktop(
@@ -323,8 +317,6 @@ describe("adding a connection", () => {
         sshSummary(anvilId, "anvil", sshState(anvilId, { state: "connecting" })),
       ]),
     );
-    await user.click(screen.getByRole("button", { name: /^Connection: anvil/ }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Connection: This computer/ }));
     act(() => fake.setState(connectedState(2)));
     await act(async () => {
       fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: directory("s1") });

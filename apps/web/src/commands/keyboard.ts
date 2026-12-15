@@ -7,7 +7,8 @@ import { commandForKey, runCommand } from "./registry";
   Runs the command whose shortcut was pressed, wherever the focus is. A shortcut is
   consumed even when its command cannot run, so the browser does not act on it. While the
   palette, the settings window or the Add project dialog is open, shortcuts do nothing, except
-  that the palette's own shortcut closes it.
+  that the palette's own shortcut closes it, and that the settings window goes to the page of a
+  shortcut that opens one.
 */
 export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event);
@@ -60,6 +61,13 @@ export function handleShortcut(event: KeyboardEvent) {
   const overlays = getOverlays();
   if (overlays.palette) {
     if (command.id === "palette.open") closePalette();
+    return;
+  }
+  const onlySettings =
+    overlays.settings !== null &&
+    document.querySelectorAll('[role="dialog"]:not([data-ending-style])').length === 1;
+  if (onlySettings && command.id.startsWith("settings.")) {
+    runCommand(command);
     return;
   }
   if (overlays.cleanup || overlays.settings !== null || overlays.addProject !== null) return;

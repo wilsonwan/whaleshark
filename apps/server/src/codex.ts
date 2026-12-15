@@ -66,7 +66,7 @@ export interface CodexOptions {
 export const codexId = "codex";
 
 export const notInstalledText =
-  "Codex is not installed on this machine. Install it, then send the message again.";
+  "Codex is not installed on this connection. Install it, then send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Codex, so it did not start it. Check that Codex runs, then send the message again.";
 export const untrustedText =
@@ -79,7 +79,7 @@ export const unreadableAnswerText =
   "Codex gave an answer Whaleshark could not read, so Whaleshark ended it.";
 
 export const missingMessage =
-  "Codex is not installed on this machine. Install it, then check again.";
+  "Codex is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Codex. Check that Codex runs, then check again.";
 export const signedOutMessage =

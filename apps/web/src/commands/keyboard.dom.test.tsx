@@ -78,7 +78,7 @@ describe("shortcuts", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test("while the settings window is open, shortcuts do nothing, Ctrl+K included", async () => {
+  test("while the settings window is open, only shortcuts to its pages work", async () => {
     const { user } = renderApp();
     await user.keyboard(settings);
     await screen.findByRole("dialog", { name: "General" });
@@ -86,5 +86,23 @@ describe("shortcuts", () => {
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
     expect(getOverlays()).toMatchObject({ palette: false, settings: "general", addProject: null });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
+    expect(await screen.findByRole("dialog", { name: "Connections" })).toBeTruthy();
+    await user.keyboard(settings);
+    expect(await screen.findByRole("dialog", { name: "General" })).toBeTruthy();
+  });
+
+  test.each([
+    ["Settings", "General"],
+    [/^Connections: /, "Connections"],
+  ])("the %s icon opens its page, and Escape returns focus to it", async (name, title) => {
+    const { user } = renderApp();
+    const icon = screen.getByRole("button", { name });
+    await user.click(icon);
+    await screen.findByRole("dialog", { name: title });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(icon);
   });
 });

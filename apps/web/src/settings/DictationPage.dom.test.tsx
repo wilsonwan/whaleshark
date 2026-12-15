@@ -481,14 +481,13 @@ describe("the heading", () => {
     ).toBeTruthy();
   });
 
-  test("the sections say whether the machine or the app keeps them", async () => {
+  test("the page says once which machine keeps it, and Input that the app does", async () => {
     const { page } = await openPage();
     const caption = (name: string) =>
       document.getElementById(
         within(page).getByRole("region", { name }).getAttribute("aria-describedby")!,
       )?.textContent;
-    for (const name of ["Engine", "Transcription", "Models"])
-      expect(caption(name)).toBe("Applies to this server");
+    expect(within(page).getAllByText(/^Applies to this server/)).toHaveLength(1);
     expect(caption("Input")).toBe("Applies to this app");
     expect(within(page).getByRole("heading", { name: "Engine" }).textContent).toBe("Engine");
   });
