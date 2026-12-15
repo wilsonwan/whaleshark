@@ -7,6 +7,17 @@ const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8"
 );
 
 const colourTokens: Record<string, readonly [light: string, dark: string]> = {
+  "--github-open": ["#1a7f37", "#3fb950"],
+  "--github-merged": ["#8250df", "#ab7df8"],
+  "--github-closed": ["#cf222e", "#f85149"],
+  "--ultracode-1": ["#ae421c", "#ed8355"],
+  "--ultracode-2": ["#a53c91", "#d884ce"],
+  "--ultracode-3": ["#6844bb", "#a28bf8"],
+  "--ultracode-4": ["#00669d", "#53b4ee"],
+  "--ultracode-5": ["#00704e", "#48bf94"],
+  "--ultracode-6": ["#935d00", "#e5ac47"],
+  "--composer-shadow-1": ["rgb(0 0 0 / 0.04)", "rgb(0 0 0 / 0.167)"],
+  "--composer-shadow-2": ["rgb(0 0 0 / 0.053)", "rgb(0 0 0 / 0.187)"],
   "--qr-light": ["#ffffff", "#ffffff"],
   "--qr-dark": ["#000000", "#000000"],
   "--bg-canvas": ["#ffffff", "#101216"],

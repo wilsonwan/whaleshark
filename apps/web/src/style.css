@@ -27,6 +27,9 @@
 }
 
 @theme inline {
+  --color-github-closed: var(--github-closed);
+  --color-github-merged: var(--github-merged);
+  --color-github-open: var(--github-open);
   --color-canvas: var(--bg-canvas);
   --color-surface: var(--bg-surface);
   --color-surface-2: var(--bg-surface-2);
@@ -161,13 +164,13 @@
   .ultracode-shimmer {
     background: linear-gradient(
         100deg,
-        light-dark(#ae421c, #ed8355),
-        light-dark(#a53c91, #d884ce),
-        light-dark(#6844bb, #a28bf8),
-        light-dark(#00669d, #53b4ee),
-        light-dark(#00704e, #48bf94),
-        light-dark(#935d00, #e5ac47),
-        light-dark(#ae421c, #ed8355)
+        var(--ultracode-1),
+        var(--ultracode-2),
+        var(--ultracode-3),
+        var(--ultracode-4),
+        var(--ultracode-5),
+        var(--ultracode-6),
+        var(--ultracode-1)
       )
       0 0 / 200% 100%;
     background-clip: text;
@@ -183,8 +186,8 @@
 
 @utility composer-surface {
   box-shadow:
-    0 1px 3px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.167)),
-    0 4px 14px light-dark(rgb(0 0 0 / 0.053), rgb(0 0 0 / 0.187));
+    0 1px 3px var(--composer-shadow-1),
+    0 4px 14px var(--composer-shadow-2);
 }
 
 @utility floating-layer {
