@@ -84,6 +84,7 @@ export type StandInFlag =
   | "mcp-missing"
   | "mcp-needs-auth"
   | "states-settings"
+  | "states-general-settings"
   | "mute";
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {

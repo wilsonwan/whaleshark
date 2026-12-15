@@ -140,6 +140,7 @@ interface Opened {
 }
 
 interface OpenChoices {
+  env?: Record<string, string>;
   usageSoFar?: AdapterOpenOptions["usageSoFar"];
   tools?: AdapterTools;
   model?: string | null;
@@ -190,7 +191,7 @@ async function openSession(
       run.onRaw?.(text);
     },
     log: (line) => logs.push(line),
-    env: { PATH: process.env.PATH ?? "", HOME: home },
+    env: { PATH: process.env.PATH ?? "", HOME: home, ...choices.env },
     processes: { add: () => {}, remove: () => {} },
   });
   opened.push(session);
@@ -1087,6 +1088,42 @@ describe("models and effort", () => {
     };
     expect(await switched("stand-in-small")).toEqual(["model: stand-in-small\neffort: max"]);
     expect(await switched("stand-in-large")).toEqual(["model: stand-in-large\neffort: default"]);
+  });
+
+  test("no model goes back to the one the person saved, with its level", async () => {
+    const run = await openSession("full-access", true, {
+      model: "stand-in-large",
+      thinkingLevel: "high",
+      flags: ["states-general-settings"],
+    });
+    await turn(run, "models");
+    const switched = async (model: string | null, level: string | null) => {
+      const result = await run.session.setModel(model, level);
+      const since = run.events.length;
+      await turn(run, "models");
+      return [result.outcome, ...texts(run.events.slice(since))];
+    };
+    const saved = "model: stand-in-small-1\neffort: max";
+    expect(await switched(null, null)).toEqual(["switched", saved]);
+    expect(await switched("stand-in-large", null)).toEqual([
+      "switched",
+      "model: stand-in-large\neffort: medium",
+    ]);
+    expect(await switched(null, null)).toEqual(["switched", saved]);
+    expect(await switched("stand-in-large", "bogus")).toEqual(["refused", saved]);
+  });
+
+  test("the model in the agent's environment wins over the saved one", async () => {
+    const run = await openSession("full-access", true, {
+      model: "stand-in-small",
+      flags: ["states-general-settings"],
+      env: { ANTHROPIC_MODEL: "stand-in-large" },
+    });
+    await turn(run, "models");
+    expect(await run.session.setModel(null, "low")).toEqual({ outcome: "switched" });
+    const since = run.events.length;
+    await turn(run, "models");
+    expect(texts(run.events.slice(since))).toEqual(["model: stand-in-large\neffort: low"]);
   });
 
   test("a switch sets the model and the level; a null level clears the level", async () => {

@@ -97,16 +97,20 @@ function thinkingLevels(levels: readonly string[]): { id: string; name: string }
   }));
 }
 
+const modelVariable = "ANTHROPIC_MODEL";
+
 const settingsSchema = z.object({
   applied: z.object({ model: z.string(), effort: z.string().nullish().catch(null) }),
   effective: z
     .object({
-      modelSettings: z.record(
-        z.string(),
-        z.object({ effortLevel: z.string().optional() }).catch({}),
-      ),
+      model: z.string().optional().catch(undefined),
+      effortLevel: z.string().optional().catch(undefined),
+      env: z.object({ [modelVariable]: z.string().optional() }).catch({}),
+      modelSettings: z
+        .record(z.string(), z.object({ effortLevel: z.string().optional() }).catch({}))
+        .catch({}),
     })
-    .catch({ modelSettings: {} }),
+    .catch({ env: {}, modelSettings: {} }),
 });
 
 /**
@@ -123,12 +127,25 @@ async function readSettings(session: Query) {
   }
 }
 
+/**
+ * The model a session opened without one runs, when the person saved one. Claude Code ignores it
+ * when a running session goes back to no model.
+ */
+export async function savedModel(
+  session: Query,
+  env: AgentEnvironment,
+): Promise<string | undefined> {
+  const effective = (await readSettings(session))?.effective;
+  return effective?.env[modelVariable] || env[modelVariable] || effective?.model;
+}
+
 /** The level the person saved in Claude Code for the session's current model. */
 export async function savedEffort(session: Query): Promise<string | undefined> {
   const settings = await readSettings(session);
   if (!settings) return;
-  const { modelSettings } = settings.effective;
-  return modelSettings[settings.applied.model.replace(contextSuffix, "")]?.effortLevel;
+  const { modelSettings, effortLevel } = settings.effective;
+  const own = modelSettings[settings.applied.model.replace(contextSuffix, "")]?.effortLevel;
+  return own ?? effortLevel;
 }
 
 /**

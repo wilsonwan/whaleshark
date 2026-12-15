@@ -27,6 +27,7 @@ const staticBehaviours = [
   "mcp-missing",
   "mcp-needs-auth",
   "states-settings",
+  "states-general-settings",
   "mute",
 ];
 const staticBehaviourSet = new Set(staticBehaviours);
@@ -105,6 +106,7 @@ const [
     refusedModelText,
     standInCommands,
     standInModels,
+    generalSettings,
     savedEfforts,
     savedModel,
     interruptedResult,
@@ -690,6 +692,11 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     answer(requestId, {
       applied: { model, effort: currentEffort ?? unset ?? "high" },
       effective: { modelSettings: savedEfforts },
+    });
+  } else if (request.subtype === "get_settings" && flags.includes("states-general-settings")) {
+    answer(requestId, {
+      applied: { model: currentModel, effort: currentEffort ?? "high" },
+      effective: { ...generalSettings, modelSettings: savedEfforts },
     });
   } else if (request.subtype === "get_usage") {
     if (!isolated || namesConversation || server || request.skip_behaviors !== true || running)

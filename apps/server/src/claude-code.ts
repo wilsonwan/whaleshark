@@ -55,7 +55,12 @@ import {
   type InitDetails,
 } from "./claude-code-mapping.ts";
 import { claudeCodeCleanUp, claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
-import { defaultModelValue, listClaudeCodeModels, savedEffort } from "./claude-code-models.ts";
+import {
+  defaultModelValue,
+  listClaudeCodeModels,
+  savedEffort,
+  savedModel,
+} from "./claude-code-models.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
   claudeCodeModes,
@@ -556,7 +561,7 @@ class ClaudeCodeSession implements AdapterSession {
     const target = model === null ? "its default model" : `the model ${model}`;
     if (!this.#alive()) return switchFailure(target, undefined, false);
     try {
-      await this.#query.setModel(model ?? undefined);
+      await this.#useModel(model);
     } catch (error) {
       return switchFailure(target, error, this.#alive());
     }
@@ -578,9 +583,13 @@ class ClaudeCodeSession implements AdapterSession {
     return { outcome: "switched" };
   }
 
+  async #useModel(model: string | null): Promise<void> {
+    await this.#query.setModel(model ?? (await savedModel(this.#query, this.#open.env)));
+  }
+
   async #restoreModel(): Promise<void> {
     try {
-      await this.#query.setModel(this.#model ?? undefined);
+      await this.#useModel(this.#model);
     } catch (error) {
       if (!this.#alive()) return;
       this.#log("Cannot put back the model of Claude Code", error);
