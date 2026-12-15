@@ -6,6 +6,7 @@ import { maxTitleLength } from "./sessions.ts";
 export const usageReportParamsSchema = z
   .object({
     since: safeCount(),
+    scope: z.enum(["all", "whaleshark"]).optional(),
     buckets: z.array(safeCount()).min(1).max(90).optional(),
     until: safeCount(),
     project: entityIdSchema.optional(),
@@ -39,6 +40,7 @@ const figures = z.object({
 
 export const usageReportResultSchema = z.object({
   totals: figures,
+  scanning: z.boolean().optional(),
   trend: z
     .array(z.object({ agent: agentIdSchema, values: z.array(z.tuple([amount, amount])).max(90) }))
     .max(64)
