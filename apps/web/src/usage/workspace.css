@@ -39,6 +39,9 @@
 .usage-credit > :first-child {
   align-self: flex-start;
 }
+.usage-entry > .usage-action {
+  margin-left: auto;
+}
 .usage-body h3 {
   font-weight: 550;
 }
