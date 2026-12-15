@@ -19,7 +19,7 @@ import {
   withTimeout,
 } from "../apps/server/src/test-support.ts";
 import { maxSocketPathBytes } from "../apps/server/src/paths.ts";
-import { devDataDir, SocketPathTooLong } from "./dev-instance.ts";
+import { devDataDir, devDesktopArgs, SocketPathTooLong } from "./dev-instance.ts";
 
 let root: string;
 beforeEach(() => {
@@ -50,6 +50,16 @@ test("a checkout keeps its data folder across runs, outside the checkout", () =>
   const dataDir = devDataDir(checkout, "/home/user");
   expect(devDataDir(checkout, "/home/user")).toBe(dataDir);
   expect(dataDir).toMatch(/^\/home\/user\/\.whaleshark-dev\/whaleshark-[0-9a-f]{12}$/);
+});
+
+test("the development desktop passes extra arguments on, but keeps its own port and data folder", () => {
+  expect(
+    devDesktopArgs("5173", "/data", [
+      "--remote-debugging-port=9333",
+      "--data-dir=/elsewhere",
+      "--web-dev-port",
+    ]),
+  ).toEqual(["--web-dev-port=5173", "--data-dir=/data", "--remote-debugging-port=9333"]);
 });
 
 test("two checkouts get different data folders, and a link to a checkout gets the same", () => {

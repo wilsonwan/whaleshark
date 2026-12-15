@@ -51,6 +51,24 @@ export function devDataDirOrExit(checkout: string, home: string): string {
 }
 
 /**
+ * Electron's arguments for a checkout's development desktop. `extra` is what the caller gave the
+ * runner, such as `--remote-debugging-port=<port>`; a web port or a data folder given there is
+ * dropped.
+ */
+export function devDesktopArgs(
+  webDevPort: string,
+  dataDir: string,
+  extra: readonly string[],
+): string[] {
+  const reserved = ["--web-dev-port", "--data-dir"];
+  return [
+    `--web-dev-port=${webDevPort}`,
+    `--data-dir=${dataDir}`,
+    ...extra.filter((arg) => !reserved.some((name) => arg === name || arg.startsWith(`${name}=`))),
+  ];
+}
+
+/**
  * Runs a server command in the foreground and resolves with its exit code. Ctrl+C reaches the
  * server with the rest of the terminal's process group; the stop signals are also passed on, so
  * the server stops cleanly however this process is asked to stop.
