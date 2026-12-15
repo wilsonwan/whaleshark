@@ -33,7 +33,7 @@ function Timing({ time, set }: { time: Time; set: (time: Time) => void }) {
   return (
     <>
       <SegmentedControl
-        aria-label="Trigger"
+        aria-label="When it runs"
         options={[
           { value: "once", label: "Once" },
           { value: "every", label: "Every" },
