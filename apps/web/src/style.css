@@ -248,6 +248,32 @@
 }
 
 /*
+  Chromium and Safari draw arrow buttons on a scrollbar styled with the standard properties, and
+  ignore these pseudo-elements when those are set. Firefox has only the standard properties.
+*/
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: var(--border-strong) content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+}
+
+/*
   Base UI's inline style element for hiding native scrollbars is turned off by
   CSPProvider, because the content security policy allows no inline styles.
 */
