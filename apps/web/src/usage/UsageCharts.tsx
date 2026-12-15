@@ -11,7 +11,8 @@ function dot(background: string) {
 }
 function LineMark({ agent }: { agent: string }) {
   return (
-    <span className="inline-flex align-[-3px]" style={{ color: agentColor(agent) }}>
+    <span className="inline-flex items-center gap-1.5 align-[-3px]">
+      {dot(agentColor(agent))}
       <AgentMark agent={agent} />
     </span>
   );
