@@ -597,7 +597,7 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
 });
-test("models of several providers name theirs after the model", async () => {
+test("models of several providers name theirs in the list, and in the closed button's name and tooltip", async () => {
   const step = { name: "Step 5", description: null, levels: [] };
   const source = createMockSource(
     { projects: [project("p1")], sessions: [] },
@@ -614,11 +614,14 @@ test("models of several providers name theirs after the model", async () => {
   const { user } = renderApp({ source });
   open();
   await user.click(button("New schedule"));
-  const picker = await screen.findByRole("combobox", { name: "Model" });
-  await waitFor(() => expect(picker.textContent).toBe("Step 5 First"));
+  const picker = await screen.findByRole("combobox", { name: "Model, First" });
+  expect(picker.textContent).toBe("Step 5");
+  expect(picker.title).toBe("Step 5 · First");
   await user.click(picker);
   await user.click(await screen.findByRole("option", { name: "Step 5 Second" }));
-  expect(picker.textContent).toBe("Step 5 Second");
+  expect(screen.getByRole("combobox", { name: "Model, Second" })).toBe(picker);
+  expect(picker.textContent).toBe("Step 5");
+  expect(picker.title).toBe("Step 5 · Second");
 });
 test("an agent without models has no model or thinking controls", async () => {
   const source = createMockSource(
