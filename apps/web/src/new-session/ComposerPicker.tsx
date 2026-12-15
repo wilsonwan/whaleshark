@@ -99,7 +99,8 @@ interface Props {
     switchReason?: string;
     switchAgent: (id: string) => void;
     changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
-    allowed: (mode: PermissionMode) => boolean;
+    /** Why the session may not use the mode, or undefined when it may. */
+    modeRefusal: (mode: PermissionMode) => string | undefined;
     changeMode: (mode: PermissionMode) => void;
   };
   /** Takes a pick where the picker is not that of a session. */
@@ -516,7 +517,7 @@ export function ComposerPicker({
                           <button
                             key={item.value}
                             className={cx(rowButton, "w-full")}
-                            disabled={disabled || (!!controls && !controls.allowed(item.value))}
+                            disabled={disabled || !!controls?.modeRefusal(item.value)}
                             aria-pressed={mode === item.value}
                             onClick={() => {
                               if (controls) controls.changeMode(item.value);
@@ -526,7 +527,9 @@ export function ComposerPicker({
                           >
                             <span className="flex flex-1 flex-col">
                               {item.label}
-                              <span className="text-meta text-muted">{item.detail}</span>
+                              <span className="text-meta text-muted">
+                                {controls?.modeRefusal(item.value) ?? item.detail}
+                              </span>
                             </span>
                             {mode === item.value && <Check className="size-4" />}
                           </button>

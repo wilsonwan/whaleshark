@@ -240,7 +240,7 @@ export function AgentPicker({ session }: { session: Session }) {
           switchReason: reason,
           switchAgent: select,
           changeModel,
-          allowed: permission.allowed,
+          modeRefusal: permission.refusal,
           changeMode: permission.choose,
         }}
       />

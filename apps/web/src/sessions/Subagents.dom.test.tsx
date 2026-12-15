@@ -208,12 +208,19 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   };
   const modes = await openModes(user);
   expect(modes.length).toBeGreaterThan(1);
-  expect(modes.every((option) => option.disabled)).toBe(true);
+  const unknown = "The permission mode of the session that started this subagent is not known";
+  const refused = (reason: string) =>
+    modes.every((option) => option.disabled && option.textContent.endsWith(reason));
+  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "future" })] }));
-  expect(modes.every((option) => option.isConnected && option.disabled)).toBe(true);
+  expect(modes.every((option) => option.isConnected)).toBe(true);
+  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "accept-edits" })] }));
   const option = modes.find((b) => b.textContent.startsWith("Full access"))!;
   expect(option.disabled).toBe(true);
+  expect(option.textContent).toBe(
+    "Full accessA subagent cannot have a higher permission mode than the session that started it",
+  );
   await user.click(modes.find((b) => b.textContent.startsWith("Ask for everything"))!);
   expect(await screen.findByText("Mode refused")).toBeTruthy();
   expect(change).toHaveBeenCalledExactlyOnceWith("c", "ask");
