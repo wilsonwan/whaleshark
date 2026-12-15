@@ -20,6 +20,7 @@ import { addFiles } from "./attachments";
 import type { Draft } from "./drafts";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
+import { useAppearance } from "../theme/appearance";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
@@ -125,6 +126,14 @@ export function MessageField({
     },
     [field, focusKey],
   );
+
+  const appearance = useAppearance();
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [field, appearance]);
 
   useLayoutEffect(() => {
     const element = field.current;

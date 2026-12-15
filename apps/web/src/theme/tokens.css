@@ -96,6 +96,8 @@
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
   --ui-scale: 1;
+  --message-scale: 1;
+  --code-scale: 1;
 
   --motion-fast: 140ms;
   --motion-panel: 190ms;
@@ -135,4 +137,40 @@
 
 :root[data-scale="comfortable"] {
   --ui-scale: 1.08;
+}
+
+:root[data-message-size="small"] {
+  --message-scale: 0.9;
+}
+
+:root[data-message-size="large"] {
+  --message-scale: 1.12;
+}
+
+:root[data-message-size="larger"] {
+  --message-scale: 1.25;
+}
+
+:root[data-code-size="small"] {
+  --code-scale: 0.9;
+}
+
+:root[data-code-size="large"] {
+  --code-scale: 1.12;
+}
+
+:root[data-code-size="larger"] {
+  --code-scale: 1.25;
+}
+
+:root[data-code-font="geist-mono"] {
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+}
+
+:root[data-code-font="jetbrains-mono"] {
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+:root[data-code-font="system"] {
+  --font-mono: ui-monospace, monospace;
 }
