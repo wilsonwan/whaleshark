@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { checkOpenSsh, opensshMissingMessage } from "./openssh";
+import { OpenSshGate, checkOpenSsh, opensshMissingMessage } from "./openssh";
 import { setStandIn, standInCalls, writeStandInSsh } from "./stand-in";
 import { isAlive, temporaryFolder, until } from "./test-support";
 
@@ -57,18 +57,24 @@ describe("the OpenSSH check", () => {
     expect(standInCalls(bin).map((call) => call.args)).toEqual([["-V"]]);
   });
 
-  test("ends an ssh -V that never answers after 5 seconds, and reports no version", async () => {
+  test("ends an ssh -V that never answers after 5 seconds, and retries from scratch", async () => {
     setStandIn(bin, { queriesHang: true });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let result: unknown;
-      const pending = checkOpenSsh(env).then((value) => (result = value));
+      const gate = new OpenSshGate(env);
+      const pending = gate.current().then((value) => (result = value));
       await until(() => standInCalls(bin).length === 1, "the ssh to have started");
       await vi.advanceTimersByTimeAsync(4999);
       expect(result).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1);
       await pending;
-      expect(result).toEqual({ ok: false, message: `${wanted} no version to report.` });
+      expect(result).toEqual({
+        ok: false,
+        message: "Checking the ssh program took too long. Press Try again.",
+      });
+      versionIs("OpenSSH_9.5");
+      expect(await gate.refresh()).toEqual({ ok: true });
     } finally {
       vi.useRealTimers();
     }

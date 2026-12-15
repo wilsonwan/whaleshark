@@ -4,6 +4,10 @@ import { runLimited, type Spawn } from "./run-limited";
 import { plainText } from "./text";
 
 const opensshTimeoutMs = 5_000;
+const timedOut = {
+  ok: false,
+  message: "Checking the ssh program took too long. Press Try again.",
+} as const;
 const opensshMaxBytes = 1024;
 const maxVersionLineCharacters = 120;
 
@@ -28,6 +32,7 @@ export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promi
     env,
     spawn,
   });
+  if (run.kind === "failed" && run.timedOut) return timedOut;
   if (run.kind === "missing") return { ok: false, message: opensshMissingMessage };
   const output = run.kind === "done" ? run.output : "";
   if (opensshVersionOk(output)) return { ok: true };
@@ -110,6 +115,7 @@ async function checkWindows(
         maxBytes: opensshMaxBytes,
         requireCompleteOutput: true,
       });
+      if (run.kind === "failed" && run.timedOut) return { kind: "timeout" as const };
       if (run.kind === "missing") return;
       const output = run.kind === "done" ? run.output : "";
       if (run.kind === "done" && run.exitCode === 0 && opensshVersionOk(output, platform))
@@ -118,5 +124,6 @@ async function checkWindows(
     },
     spawn,
   );
-  return found ? { ok: true, program: found } : result;
+  if (typeof found === "string") return { ok: true, program: found };
+  return found ? timedOut : result;
 }
