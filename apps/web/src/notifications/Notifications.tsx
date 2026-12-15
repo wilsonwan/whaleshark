@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { currentView, getHistory } from "../history/history";
 import { updateLayout, withSidebar } from "../layout/layout";
@@ -31,11 +32,16 @@ export function Notifications({
   return missing ? (
     <div
       role="alert"
-      className="fixed bottom-3 left-3 z-50 rounded-lg border border-line bg-surface-2 p-3 text-primary"
+      className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-1.5 text-small text-primary"
     >
       This session no longer exists.
-      <button type="button" className="ml-2 underline" onClick={() => setMissing(false)}>
-        Dismiss
+      <button
+        type="button"
+        aria-label="Dismiss"
+        className="rounded p-1 text-muted hover:bg-hover"
+        onClick={() => setMissing(false)}
+      >
+        <X aria-hidden className="size-3.5" />
       </button>
     </div>
   ) : null;

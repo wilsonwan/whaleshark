@@ -690,7 +690,7 @@ describe("trust", () => {
 });
 
 describe("answering", () => {
-  test("while the answer is on its way every button is busy and in the tab order, the clicked one spins", async () => {
+  test("while the answer is on its way every button is busy and in the tab order, the clicked one shows a pending clock", async () => {
     const { user, source } = start([asking(approvalRequest())]);
     const { release } = holdAnswers(source);
     await open();
@@ -704,8 +704,8 @@ describe("answering", () => {
       expect(button.getAttribute("aria-busy")).toBe("true");
       expect(button.tabIndex).toBe(0);
     }
-    expect(choices[0]!.querySelector("[data-spinner]")).not.toBeNull();
-    expect(choices[1]!.querySelector("[data-spinner]")).toBeNull();
+    expect(choices[0]!.querySelector("[data-pending]")).not.toBeNull();
+    expect(choices[1]!.querySelector("[data-pending]")).toBeNull();
     expect(queryPanel()).not.toBeNull();
     await release();
     expect(queryPanel()).toBeNull();
