@@ -44,6 +44,7 @@ class AgentPickerTest : ConversationFixture() {
                 failNext("agents.models", "unsupported", "ignored")
                 held = hold("agents.models")
             }
+        tap("message")
         tag("model")
             .assertContentDescriptionEquals("Agent and model")
             .assert(state("Agent fake, a, high"))
@@ -99,6 +100,7 @@ class AgentPickerTest : ConversationFixture() {
                 models["fake"] = fullList
                 change(conversation(state = "working"))
             }
+        tap("message")
         tag("model").assert(state("Agent fake, Name a, Think high")).performClick()
         tag("model-default").assertDoesNotExist()
         tag("agents").assertDoesNotExist()
@@ -136,6 +138,7 @@ class AgentPickerTest : ConversationFixture() {
                         capable("both", "compact", "contextUsage"),
                     )
             }
+        tap("message")
         tag("model").assert(state("Agent fake")).assertIsNotEnabled()
         tag("context").assertDoesNotExist()
         fake.change(conversation("meter"))
@@ -297,7 +300,7 @@ class AgentPickerTest : ConversationFixture() {
         fake.models["fake"] = listing(model("restored", default = true))
         app.shell.machines.value = listOf(machine.copy(sessions = fresh))
         compose.activityRule.scenario.recreate()
-        await(hasTestTag("new-session-pane"))
+        await(hasTestTag("start-composer"))
         settle()
         assertEquals(2, fake.params("agents.models").size)
         tag("model").assertIsEnabled().assert(state("Agent fake, Name restored"))
@@ -344,12 +347,12 @@ class AgentPickerTest : ConversationFixture() {
         tap("start")
         settle()
         compose.activityRule.scenario.recreate()
-        await(hasTestTag("starting"))
-        tag("model").assertIsNotEnabled().assert(state("Agent fake, Name a, Think low, busy"))
+        await(hasTestTag("starting-pane"))
         starting.complete(Unit)
         settle()
         await(hasTestTag("conversation"))
         settle()
+        tap("message")
         assertEquals(1, fake.params("sessions.start").size)
         assertEquals(1, fake.params("sessions.send").size)
         val switching = fake.hold("sessions.setModel")
@@ -433,6 +436,7 @@ class AgentPickerTest : ConversationFixture() {
                 }
             )
         }
+        tap("message")
         tag("model").assert(state("Agent claudecode, Name a, Think low"))
     }
 
@@ -523,6 +527,7 @@ class AgentPickerTest : ConversationFixture() {
                 models["codex"] = listing(quick("a", "high", default = true))
                 change(conversation("codex"))
             }
+        tap("message")
         tap("model")
         tag("thinking").assertExists()
         tag("fast").assertDoesNotExist()

@@ -1,9 +1,12 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -17,10 +20,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -73,7 +80,16 @@ internal class HomeActions(
     val filter: (HomeFilter) -> Unit,
     val archives: (String) -> Unit,
     val addProject: (String) -> Unit,
-    val start: (() -> Unit)?,
+    val start: Starter?,
+)
+
+/** The message box that starts a session: what its closed form shows, and its [open] form. */
+internal class Starter(
+    val draft: Draft,
+    val failure: String?,
+    val opened: Boolean,
+    val toggle: (Boolean) -> Unit,
+    val open: @Composable (room: Dp) -> Unit,
 )
 
 /** While it connects, a connection keeps the trouble it had, so that its line does not blink. */
@@ -126,6 +142,7 @@ internal fun HomePane(
     val now = sessionClock(sources, currentTime)
     val low = LocalWindowInfo.current.containerDpSize.height < LOW_WINDOW.dp
     val start = actions.start.takeIf { view.search == null }
+    val composing = start?.opened == true
     val several = sources.size > 1
     val shown = sources.filter(filter::shows)
     val rows = shown.flatMap { source ->
@@ -148,7 +165,10 @@ internal fun HomePane(
         frame,
         listOfNotNull(
             if (search == null)
-                HeaderAction(LineIcons.search, "Search", "search") { view.search = "" }
+                HeaderAction(LineIcons.search, "Search", "search") {
+                    start?.toggle(false)
+                    view.search = ""
+                }
             else null,
             HeaderAction(LineIcons.funnel, "Filter", "filter", active = filter.active) {
                 view.filtering = true
@@ -168,48 +188,60 @@ internal fun HomePane(
                     view.search = null
                 }
             },
+        places = !composing,
     ) {
-        for (source in sources) key(source.id) { RowFailure(source.sessions?.rowActions) }
-        FilterChips(sources, filter, actions.filter)
-        notice()
-        if (opening) SlimText("Opening the session…")
-        Box(Modifier.weight(1f).testTag("home")) {
-            if (list.all.isEmpty()) HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
-            else
-                LazyColumn(
-                    Modifier.fillMaxSize().testTag("sessions"),
-                    state = view.listState,
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                ) {
-                    val item: @Composable (HomeRow) -> Unit = { row ->
-                        val source = byId.getValue(row.connection)
-                        SessionItem(row.row, source, now, selected == row.key, several) {
-                            actions.open(source.id, it)
-                        }
-                    }
-                    fun group(title: String, rows: List<HomeRow>) {
-                        if (rows.isEmpty()) return
-                        item(contentType = "section") { SectionHeading(title) }
-                        items(rows, { it.key }, { "session" }) { item(it) }
-                    }
-                    group("Needs you", list.waiting)
-                    group("Recent", list.recent)
-                    if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
-                        group("Snoozed", list.snoozed)
-                    else if (list.snoozed.isNotEmpty()) {
-                        item(contentType = "section") {
-                            SnoozedHeading(list.snoozed.size, view.snoozed) {
-                                view.snoozed = !view.snoozed
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val room = maxHeight
+            Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
+                for (source in sources) key(source.id) { RowFailure(source.sessions?.rowActions) }
+                FilterChips(sources, filter, actions.filter)
+                notice()
+                if (opening) SlimText("Opening the session…")
+                Box(Modifier.weight(1f).testTag("home")) {
+                    if (list.all.isEmpty())
+                        HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
+                    else
+                        LazyColumn(
+                            Modifier.fillMaxSize().testTag("sessions"),
+                            state = view.listState,
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                        ) {
+                            val item: @Composable (HomeRow) -> Unit = { row ->
+                                val source = byId.getValue(row.connection)
+                                SessionItem(row.row, source, now, selected == row.key, several) {
+                                    actions.open(source.id, it)
+                                }
                             }
+                            fun group(title: String, rows: List<HomeRow>) {
+                                if (rows.isEmpty()) return
+                                item(contentType = "section") { SectionHeading(title) }
+                                items(rows, { it.key }, { "session" }) { item(it) }
+                            }
+                            group("Needs you", list.waiting)
+                            group("Recent", list.recent)
+                            if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
+                                group("Snoozed", list.snoozed)
+                            else if (list.snoozed.isNotEmpty()) {
+                                item(contentType = "section") {
+                                    SnoozedHeading(list.snoozed.size, view.snoozed) {
+                                        view.snoozed = !view.snoozed
+                                    }
+                                }
+                                if (view.snoozed)
+                                    items(list.snoozed, { it.key }, { "session" }) { item(it) }
+                            }
+                            if (start != null && low)
+                                item(contentType = "start") { StartBox(start) }
                         }
-                        if (view.snoozed)
-                            items(list.snoozed, { it.key }, { "session" }) { item(it) }
-                    }
-                    if (start != null && low) item(contentType = "start") { StartBox(start) }
+                    SessionAnnouncements(list, view.listState, selected)
                 }
-            SessionAnnouncements(list, view.listState, selected)
+                if (start != null && !low) StartBox(start)
+            }
+            if (start != null) {
+                Shade(composing) { start.toggle(false) }
+                if (composing) Box(Modifier.align(Alignment.BottomCenter)) { start.open(room) }
+            }
         }
-        if (start != null && !low) StartBox(start)
     }
     if (view.filtering)
         FilterSheet(
@@ -246,17 +278,41 @@ private fun SlimText(text: String) {
     )
 }
 
-/** Looks like the message box of a session, and opens the page that has one. */
+/** Fades what stands behind the open message box, which closes when the person taps there. */
 @Composable
-private fun StartBox(start: () -> Unit) {
+private fun Shade(shown: Boolean, close: () -> Unit) {
+    val alpha by animateFloatAsState(if (shown) SHADE else 0f)
+    val color = MaterialTheme.colorScheme.surfaceBright
+    Box(
+        Modifier.fillMaxSize()
+            .drawBehind { drawRect(color, alpha = alpha) }
+            .then(
+                if (shown)
+                    Modifier.testTag("shade").pointerInput(Unit) {
+                        detectTapGestures { close() }
+                    }
+                else Modifier
+            )
+    )
+}
+
+private const val SHADE = 0.65f
+
+/** The closed message box, with the text that waits in it. */
+@Composable
+private fun StartBox(start: Starter) {
     val colors = MaterialTheme.colorScheme
+    val text = start.draft.text.trim().ifEmpty { start.draft.chips.firstOrNull()?.name.orEmpty() }
+    if (start.failure != null)
+        Box(Modifier.padding(horizontal = 24.dp)) { MessageLine(start.failure) }
     Surface(
-        start,
+        { start.toggle(true) },
         Modifier.fillMaxWidth()
             .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 4.dp)
             .testTag("new-session")
             .clearAndSetSemantics {
-                contentDescription = "Start a session"
+                contentDescription = START
+                if (text.isNotEmpty()) stateDescription = text
                 role = Role.Button
             },
         shape = RoundedCornerShape(28.dp),
@@ -275,9 +331,11 @@ private fun StartBox(start: () -> Unit) {
                 Modifier.padding(horizontal = 6.dp).size(iconSize),
             )
             Text(
-                "Start a session",
+                text.ifEmpty { START },
                 Modifier.weight(1f),
-                color = colors.onSurfaceVariant,
+                color = if (text.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge,
             )
             Icon(LineIcons.mic, contentDescription = null, Modifier.size(iconSize))

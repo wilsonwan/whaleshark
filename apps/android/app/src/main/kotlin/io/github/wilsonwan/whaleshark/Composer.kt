@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
@@ -57,7 +58,6 @@ internal fun Composer(
     room: Dp,
 ) {
     val draft = controls.draft
-    val attempt = controls.machine.dictation.current(controls)
     val hold = session.hold
     val agents = controls.machine.agents
     val agent = connection?.let { agents.agent(it, session.agent) }
@@ -71,6 +71,7 @@ internal fun Composer(
     val stopping = controls.busy(Operation.STOP)
     val action = session.sendAction(agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
+    val choosing = rememberSaveable { mutableStateOf(false) }
     val stop = {
         if (connection != null) {
             if (hold != null) confirm = true else controls.stop(connection, null)
@@ -78,7 +79,7 @@ internal fun Composer(
     }
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
-            DictationBar(controls)
+            DictationNotes(controls)
             if (connection != null) QueuedMessages(controls, session, connection, agent)
             if (sending || stopping || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -91,7 +92,7 @@ internal fun Composer(
         }
         SuggestionList(controls.input)
         MessageBox(
-            controls.input,
+            controls,
             when (action) {
                 SendAction.STEER -> "Steer the agent"
                 SendAction.QUEUE -> "Queue a message"
@@ -100,16 +101,39 @@ internal fun Composer(
             room,
             enabled = !reserved,
             attachable = known?.files == true || known?.images == true,
-            readOnly = controls.dictating,
-            busy = sending || reserved || controls.dictating,
+            open = controls.input.focused || choosing.value || controls.contextFor != null,
+            dictate =
+                connection?.takeIf {
+                    "dictation" in it.features && session.archivedAt == null
+                },
+            busy = sending || reserved,
+            middle = {
+                ModelButton(
+                    AgentChoices(
+                        controls.machine.models,
+                        connection,
+                        agent ?: known.takeIf { connection == null },
+                        session.agent,
+                        session.choice,
+                        session.mode,
+                        busy = controls.busy(Operation.MODEL),
+                        modeBusy = controls.busy(Operation.MODE),
+                        failure = controls.failure,
+                        chooseModel = {
+                            if (connection != null) controls.changeModel(connection, session, it)
+                        },
+                        chooseMode = {
+                            if (connection != null) controls.switch(connection, it)
+                        },
+                    ),
+                    Modifier.weight(1f, fill = false),
+                    choosing,
+                )
+                if (connection != null && agent != null)
+                    ContextControl(controls, connection, agent, session)
+            },
         ) {
-            if (
-                connection != null &&
-                    "dictation" in connection.features &&
-                    session.archivedAt == null
-            )
-                Dictate(controls, connection)
-            if (session.running && (action == null || unwritten && !controls.dictating))
+            if (session.running && (action == null || unwritten))
                 StopButton(connection != null && !stopping, stop)
             else if (action != null) {
                 val disabled =
@@ -119,16 +143,11 @@ internal fun Composer(
                         sending -> "Sending the message."
                         warning != null -> warning
                         problem != null -> problem
-                        attempt?.delivery != null -> "Finishing…"
-                        attempt != null -> null
-                        controls.dictating -> "Starting…"
                         !draft.sendable -> "Enter a message."
                         else -> null
                     }
                 fun send(chosen: SendAction) {
-                    if (attempt != null) attempt.send(chosen)
-                    else if (connection != null)
-                        controls.send(connection, draft, session.agent, chosen)
+                    if (connection != null) controls.send(connection, draft, session.agent, chosen)
                 }
                 key(connection, session.agent, action) {
                     SendButton(
@@ -150,26 +169,6 @@ internal fun Composer(
                     }
                 }
             }
-        }
-        AgentLine(
-            AgentChoices(
-                controls.machine.models,
-                connection,
-                agent ?: known.takeIf { connection == null },
-                session.agent,
-                session.choice,
-                session.mode,
-                busy = controls.busy(Operation.MODEL),
-                modeBusy = controls.busy(Operation.MODE),
-                failure = controls.failure,
-                chooseModel = {
-                    if (connection != null) controls.changeModel(connection, session, it)
-                },
-                chooseMode = { if (connection != null) controls.switch(connection, it) },
-            )
-        ) {
-            if (connection != null && agent != null)
-                ContextControl(controls, connection, agent, session)
         }
     }
     if (confirm && hold != null && connection != null)

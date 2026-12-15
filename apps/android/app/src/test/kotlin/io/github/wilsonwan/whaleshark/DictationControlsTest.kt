@@ -84,7 +84,8 @@ class DictationControlsTest : ConversationFixture() {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                         val owner = checkNotNull(sessions.composer)
                         Dictate(owner, checkNotNull(sessions.connection))
-                        DictationBar(owner)
+                        if (owner.dictating) CancelDictation(owner)
+                        DictationNotes(owner)
                     }
                 }
             }
@@ -135,7 +136,7 @@ class DictationControlsTest : ConversationFixture() {
             if (duration == 299L) {
                 assertEquals(1, mic.starts)
                 assertEquals(0, mic.releases)
-                button.assertContentDescriptionEquals("Stop dictation").performClick()
+                button.assertContentDescriptionEquals("Finish dictation").performClick()
                 settle()
             }
             assertEquals(if (duration == 299L) 1 else 2, mic.starts)
@@ -147,7 +148,7 @@ class DictationControlsTest : ConversationFixture() {
     }
 
     @Test
-    fun sendWaitsForTextAndDismissesOnlyTheCleanupWarning() = runTest {
+    fun doneLeavesTheTextToCheckAndDismissesOnlyTheCleanupWarning() = runTest {
         val fake = show()
         button.performClick()
         settle()
@@ -158,7 +159,12 @@ class DictationControlsTest : ConversationFixture() {
         }
         settle()
         text("Live text live?").assertExists()
-        compose.onNodeWithTag("send").assertIsEnabled().performClick()
+        compose.onNodeWithTag("send").assertDoesNotExist()
+        compose.onNodeWithTag("model").assertDoesNotExist()
+        compose
+            .onNodeWithTag("dictation-status")
+            .assertContentDescriptionContains("Listening… 0:00", substring = true)
+        button.performClick()
         settle()
         assertEquals(1, mic.releases)
         fake.piece("first")
@@ -169,7 +175,10 @@ class DictationControlsTest : ConversationFixture() {
         assertTrue(fake.params("sessions.send").isEmpty())
         fake.ended(failure = "warning")
         settle()
-        assertEquals(JsonPrimitive("revised"), fake.params("sessions.send").single()["text"])
+        compose.onNodeWithTag("dictation-status").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        compose.onNodeWithTag("message").assertTextContains("revised")
+        compose.onNodeWithTag("send").assertIsEnabled()
         text("warning").assertExists()
         compose.onNodeWithTag("dismiss-clean-up").performClick()
         text("warning").assertDoesNotExist()
@@ -257,5 +266,15 @@ class DictationControlsTest : ConversationFixture() {
         text("warning").assertDoesNotExist()
         assertEquals(1, mic.releases)
         assertEquals(1, mic.starts)
+    }
+
+    @Test
+    fun theLevelFollowsHowLoudTheVoiceIs() {
+        val levels =
+            ShortArray(400) { if (it < 200) 0 else if (it % 2 == 0) 6000 else -6000 }.levels()
+        assertEquals(4, levels.size)
+        assertEquals(0f, levels.first())
+        assertEquals(1f, levels.last(), 0.01f)
+        assertTrue(ShortArray(400) { 600 }.levels().all { it > 0.2f && it < 0.5f })
     }
 }

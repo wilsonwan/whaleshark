@@ -183,6 +183,7 @@ class NewSessionTest {
         machine.selected.value = "s"
         testScheduler.runCurrent()
         machine.selected.value = null
+        form.edit("")
         form.open(null)
         assertEquals("b", machine.choices().project?.id)
         form.open("a")
@@ -194,6 +195,7 @@ class NewSessionTest {
         assertEquals("a", second.choices().project?.id)
         assertEquals("z", second.choices().agent?.id)
         val old = machine.choices()
+        form.edit("go")
         form.chooseProject("b")
         fake.change(projectEntry("b", "🦈".repeat(100)))
         assertEquals("🦈".repeat(100), machine.choices().project?.name)
@@ -359,7 +361,7 @@ class NewSessionTest {
             if (occupied) {
                 assertSame(sent, input.draft)
                 assertSame(other, machine.drafts[destination])
-                assertTrue(machine.newSession.failure!!.contains("still in New session"))
+                assertTrue(machine.newSession.failure!!.contains("still in Start a session"))
             } else {
                 assertTrue(input.draft.empty)
                 assertSame(sent, machine.drafts[destination])
@@ -423,7 +425,8 @@ class NewSessionTest {
             assertEquals(if (occupied) existing.text else "first", composer.draft.text)
             assertEquals(existing.attachments, composer.draft.attachments)
             assertEquals(if (occupied) "first" else "", machine.choices().draft.text)
-            if (occupied) assertTrue(machine.newSession.failure!!.contains("still in New session"))
+            if (occupied)
+                assertTrue(machine.newSession.failure!!.contains("still in Start a session"))
             assertTrue(
                 composer.failure!!.contains(
                     "The message may have arrived. Check the conversation before sending again."
@@ -635,7 +638,7 @@ class NewSessionTest {
         assertEquals("", machine.drafts[DraftKey("other", "s1")].text)
         assertEquals("other", machine.drafts[DraftKey("other", "s2")].text)
         assertEquals("first", machine.choices().draft.text)
-        assertTrue(composer.failure!!.contains("still in New session"))
+        assertTrue(composer.failure!!.contains("still in Start a session"))
     }
 
     @Test
@@ -656,6 +659,7 @@ class NewSessionTest {
             assertEquals("a", machine.choices().agent?.id)
             replies.list = both
             val gate = fake.hold("agents.list")
+            form.edit("")
             form.open(null)
             testScheduler.runCurrent()
             val cached = machine.choices().agent!!

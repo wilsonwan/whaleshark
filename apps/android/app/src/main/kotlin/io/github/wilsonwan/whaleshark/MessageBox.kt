@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,15 +34,21 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -48,8 +56,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -59,10 +69,16 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private val boxShape = RoundedCornerShape(28.dp)
 
@@ -83,23 +99,35 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-/** The [room] is the height of the pane the box stands in. */
+/**
+ * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
+ * under the text, with [middle] between them, and a closed one is a single row. While the owner
+ * dictates, the row holds the recording.
+ */
 @Composable
 internal fun MessageBox(
-    input: MessageInput,
+    owner: Dictated,
     placeholder: String,
     room: Dp,
     enabled: Boolean,
     attachable: Boolean,
-    readOnly: Boolean = false,
+    open: Boolean,
+    dictate: Connected?,
+    modifier: Modifier = Modifier,
     busy: Boolean = false,
+    focus: FocusRequester = remember { FocusRequester() },
+    left: (() -> Unit)? = null,
+    middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
+    val input = owner.input
+    val recording = owner.dictating
+    val grown = open || recording
     val colors = MaterialTheme.colorScheme
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
     Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp),
+        modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
         shape = boxShape,
         color = colors.surfaceContainer,
         border =
@@ -109,36 +137,83 @@ internal fun MessageBox(
             ),
     ) {
         Column {
-            DraftAttachments(input, input.draft, busy)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Box(Modifier.padding(4.dp).zIndex(1f)) {
-                    val target = input.attachmentTarget().takeUnless { busy }
-                    if (target != null)
-                        AttachButton(
-                            target.agent.images,
-                            target.agent.files,
-                            target,
-                            { input.current(target) },
-                        ) { files, errors ->
-                            input.attach(target, files, errors)
-                        }
-                    else if (attachable)
-                        IconAction(LineIcons.plus, ATTACH, "attach-off", enabled = false) {}
-                    else Spacer(Modifier.width(4.dp))
-                }
+            DraftAttachments(input, input.draft, busy || recording)
+            Layout({
                 DraftField(
                     input,
-                    Modifier.weight(1f)
-                        .heightIn(max = minOf(limit, room * PANE_SHARE))
-                        .widen(12.dp),
+                    Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
+                        .then(if (grown) Modifier else Modifier.widen(12.dp)),
                     enabled,
-                    placeholder,
-                    readOnly,
+                    if (recording) owner.listening() else placeholder,
+                    recording,
+                    focus,
+                    left,
                 )
-                Row(Modifier.padding(4.dp).zIndex(1f), content = actions)
+                Box(Modifier.padding(4.dp).zIndex(1f)) {
+                    if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
+                }
+                Row(
+                    Modifier.padding(4.dp).zIndex(1f),
+                    Arrangement.End,
+                    Alignment.CenterVertically,
+                ) {
+                    if (recording) RecordingLevel(owner, Modifier.weight(1f))
+                    else if (grown)
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            content = middle,
+                        )
+                    if (dictate != null) Dictate(owner, dictate)
+                    if (!recording) actions()
+                }
+            }) { (field, start, end), constraints ->
+                val width = constraints.maxWidth
+                val loose = Constraints(maxWidth = width)
+                val lead = start.measure(loose)
+                if (grown) {
+                    val text = field.measure(Constraints.fixedWidth(width))
+                    val rest = end.measure(Constraints.fixedWidth(width - lead.width))
+                    val row = maxOf(lead.height, rest.height)
+                    layout(width, text.height + row) {
+                        text.place(0, 0)
+                        lead.place(0, text.height)
+                        rest.place(lead.width, text.height)
+                    }
+                } else {
+                    val rest = end.measure(loose)
+                    val text =
+                        field.measure(
+                            Constraints.fixedWidth(
+                                (width - lead.width - rest.width).coerceAtLeast(0)
+                            )
+                        )
+                    val height = maxOf(text.height, lead.height, rest.height)
+                    layout(width, height) {
+                        lead.place(0, height - lead.height)
+                        text.place(lead.width, height - text.height)
+                        rest.place(lead.width + text.width, height - rest.height)
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun Attachments(input: MessageInput, attachable: Boolean, busy: Boolean) {
+    val target = input.attachmentTarget().takeUnless { busy }
+    if (target != null)
+        AttachButton(
+            target.agent.images,
+            target.agent.files,
+            target,
+            { input.current(target) },
+        ) { files, errors ->
+            input.attach(target, files, errors)
+        }
+    else if (attachable) IconAction(LineIcons.plus, ATTACH, "attach-off", enabled = false) {}
+    else Spacer(Modifier.width(4.dp))
 }
 
 /** Lets the fixed inner padding of a text field reach under what stands beside it. */
@@ -154,6 +229,29 @@ private fun Modifier.widen(by: Dp) = layout { measurable, constraints ->
     layout(constraints.maxWidth, field.height) { field.place(-extra, 0) }
 }
 
+/** Folding the phone also takes the keyboard away, shortly before it starts the activity anew. */
+private const val FOLD_PAUSE = 250L
+
+/** Calls [act] when the person puts the keyboard away, and not when something covers it. */
+@Composable
+private fun KeyboardAway(act: () -> Unit) {
+    val window = LocalWindowInfo.current
+    val insets by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) > 0)
+    val current by rememberUpdatedState(act)
+    LaunchedEffect(window) {
+        var shown = false
+        snapshotFlow { insets }
+            .collectLatest { visible ->
+                val closed = shown && !visible
+                shown = visible
+                if (closed) {
+                    delay(FOLD_PAUSE)
+                    if (window.isWindowFocused) current()
+                }
+            }
+    }
+}
+
 @Composable
 internal fun DraftField(
     input: MessageInput,
@@ -161,9 +259,18 @@ internal fun DraftField(
     enabled: Boolean,
     placeholder: String,
     readOnly: Boolean = false,
+    requester: FocusRequester = remember { FocusRequester() },
+    left: (() -> Unit)? = null,
 ) {
+    val focus = LocalFocusManager.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val typing = retain(input) { mutableStateOf(false) }
+    LaunchedEffect(typing, requester) { if (typing.value) requester.requestFocus() }
     DisposableEffect(input) { onDispose { input.focus(false) } }
     SideEffect { input.validate() }
+    KeyboardAway {
+        if (input.focused && !readOnly) left?.invoke() ?: focus.clearFocus()
+    }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
             value = input.value,
@@ -173,7 +280,12 @@ internal fun DraftField(
             modifier =
                 modifier
                     .testTag("message")
-                    .onFocusChanged { input.focus(it.isFocused) }
+                    .focusRequester(requester)
+                    .onFocusChanged {
+                        input.focus(it.isFocused)
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                            typing.value = it.isFocused
+                    }
                     .onPreviewKeyEvent { event ->
                         val list = input.suggestions ?: return@onPreviewKeyEvent false
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

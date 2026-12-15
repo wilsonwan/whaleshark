@@ -254,7 +254,7 @@ internal fun ItemContent.User.watchAuthor(): String? {
 }
 
 @Composable
-private fun UserText(message: ItemContent.User) {
+internal fun UserText(message: ItemContent.User) {
     val author = message.watchAuthor()
     val text =
         if (author == null) message.text

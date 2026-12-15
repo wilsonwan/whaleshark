@@ -116,36 +116,14 @@ internal class ComposerState(
         return snapshot.session(id)?.data as? EntityData.Session
     }
 
-    @Volatile private var visit = 0L
-
-    override fun left() {
-        visit++
-    }
-
-    override fun sendDictated(
-        connection: Connected,
-        sent: Draft,
-        agent: String,
-        action: SendAction,
-    ) = send(connection, sent, agent, action, dictated = true)
-
     fun send(
         connection: Connected,
         sent: Draft,
         agent: String,
         action: SendAction,
-        dictated: Boolean = false,
     ) {
-        val requested = visit
         fun eligible(row: EntityData.Session): Boolean {
-            if (
-                dictating ||
-                    (dictated && (row.archivedAt != null || visit != requested)) ||
-                    reserved ||
-                    row.agent != agent ||
-                    draft !== sent ||
-                    !sent.sendable
-            )
+            if (dictating || reserved || row.agent != agent || draft !== sent || !sent.sendable)
                 return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action

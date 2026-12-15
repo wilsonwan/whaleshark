@@ -860,7 +860,7 @@ class ShellTest : ShellFixture() {
             fake.failNext(method, "internal", "try later")
             val button =
                 when (method) {
-                    "sessions.setMode" -> "permission-mode"
+                    "sessions.setMode" -> "sheet-mode"
                     "sessions.send" -> "send"
                     else -> {
                         fake.play("s1", Turn.QUESTION)
@@ -868,14 +868,19 @@ class ShellTest : ShellFixture() {
                         "stop"
                     }
                 }
+            if (button == "sheet-mode") {
+                tap("message")
+                tap("model")
+            }
             tap(button)
-            if (button == "permission-mode") tap("mode-auto")
+            if (button == "sheet-mode") tap("sheet-mode-auto")
             testScheduler.runCurrent()
             rotate()
             tag(button).assertIsNotEnabled()
             gate.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(1, fake.params(method).size)
+            if (button == "sheet-mode") dismissSheet("Model")
         }
         tag("written-0").performTextReplacement("half written")
         rotate()

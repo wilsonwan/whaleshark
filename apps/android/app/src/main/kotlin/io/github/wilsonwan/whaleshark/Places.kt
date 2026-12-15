@@ -129,6 +129,7 @@ internal fun TabPage(
     actions: List<HeaderAction> = emptyList(),
     title: String = frame.place.label,
     search: HeaderSearch? = null,
+    places: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().opens(frame.sheet)) {
@@ -140,7 +141,7 @@ internal fun TabPage(
         )
         Panel {
             Column(Modifier.weight(1f), content = content)
-            if (!frame.wide && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
+            if (places && !frame.wide && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
                 PlaceBar(frame)
         }
     }

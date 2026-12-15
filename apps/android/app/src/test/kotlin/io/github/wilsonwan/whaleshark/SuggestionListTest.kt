@@ -290,7 +290,7 @@ class NewSessionSuggestionsTest : ShellFixture() {
             buildJsonObject { put("project", "p") },
             fake.params("files.find").single()["target"],
         )
-        tap("back")
+        systemBack()
         tag("suggestions").assertDoesNotExist()
         message.assertTextContains("@n")
         message.performTextInput("o")
@@ -300,7 +300,7 @@ class NewSessionSuggestionsTest : ShellFixture() {
         tag("suggestion-0").performScrollTo().performClick()
         assertTrue(fake.params("sessions.start").isEmpty())
         compose.activityRule.scenario.recreate()
-        awaitTag("new-session-pane")
+        awaitTag("start-composer")
         tag("message").assertTextContains("@notes.txt ")
         tag("suggestions").assertDoesNotExist()
         tap("start")

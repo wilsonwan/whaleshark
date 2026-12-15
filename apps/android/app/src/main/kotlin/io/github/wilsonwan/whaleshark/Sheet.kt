@@ -8,20 +8,31 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlin.math.roundToInt
 
 private val dismissDistance = 96.dp
@@ -102,6 +113,57 @@ internal fun Sheet(
                     content()
                 }
             }
+        }
+    }
+}
+
+/** A search over the list of a sheet, which owns its text. */
+@Composable
+internal fun SheetSearch(field: TextFieldState, label: String, tag: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        CircleShape,
+        colors.surfaceContainerHighest,
+        colors.onSurface,
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                LineIcons.search,
+                contentDescription = null,
+                Modifier.size(20.dp),
+                tint = colors.onSurfaceVariant,
+            )
+            BasicTextField(
+                field,
+                Modifier.weight(1f).heightIn(min = touchTarget).testTag(tag).semantics {
+                    contentDescription = label
+                },
+                textStyle =
+                    MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                cursorBrush = SolidColor(colors.primary),
+                decorator = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (field.text.isEmpty())
+                            Text(
+                                label,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        inner()
+                    }
+                },
+            )
+            if (field.text.isNotEmpty())
+                IconAction(LineIcons.x, "Clear", "$tag-clear") { field.clearText() }
         }
     }
 }

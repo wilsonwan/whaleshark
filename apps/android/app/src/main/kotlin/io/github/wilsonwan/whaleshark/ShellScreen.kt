@@ -44,6 +44,9 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 private const val NARROW_WINDOW = 600
 
+/** The page between sending the first message and the conversation. */
+private const val STARTING = "starting"
+
 private fun slide(forward: Boolean): ContentTransform {
     fun offset(width: Int) = width / 10 * if (forward) 1 else -1
     return (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { offset(it) }) togetherWith
@@ -66,6 +69,8 @@ internal fun ShellScreen(shell: Shell) {
     var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var subject by rememberSaveable { mutableStateOf<String?>(null) }
     var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var composing by rememberSaveable { mutableStateOf(false) }
+    var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
@@ -84,7 +89,7 @@ internal fun ShellScreen(shell: Shell) {
             ?: working
             ?: machines?.firstOrNull()
     val source = currentMachine?.sessions
-    fun bare() = over == null && place == Place.SESSIONS && pages.isEmpty()
+    fun bare() = over == null && place == Place.SESSIONS && pages.isEmpty() && !composing
     val uncovered =
         window.isWindowFocused &&
             foreground == Lifecycle.State.RESUMED &&
@@ -102,6 +107,7 @@ internal fun ShellScreen(shell: Shell) {
     fun openSession(machine: Machine, id: String) {
         pending = null
         over = null
+        composing = false
         pages = emptyList()
         place = Place.SESSIONS
         selected = machine.entry.id
@@ -125,11 +131,13 @@ internal fun ShellScreen(shell: Shell) {
         if (next == place && next == Place.SESSIONS && pages.isEmpty())
             homeView.listState.requestScrollToItem(0)
         pages = emptyList()
+        composing = false
         place = next
     }
     fun show(vararg next: String, connection: String? = null) {
         pending = null
         if (connection != null) subject = connection
+        composing = false
         pages = next.toList()
     }
     if (watch != null) {
@@ -145,6 +153,7 @@ internal fun ShellScreen(shell: Shell) {
             session = null
             pending = target?.session.takeIf { machine != null }
             over = null
+            composing = false
             pages = emptyList()
             sheet.open = false
             place = Place.SESSIONS
@@ -184,6 +193,7 @@ internal fun ShellScreen(shell: Shell) {
             pages = emptyList()
             place = Place.SESSIONS
             over = null
+            composing = false
             session = null
             subject = saved.entry.id
             connect(saved.entry)
@@ -237,14 +247,18 @@ internal fun ShellScreen(shell: Shell) {
                             onRetire { sessions.selected.compareAndSet(opened, null) }
                         }
                     }
-                    val destination = sessions?.newSession?.destination
-                    LaunchedEffect(sessions, destination, over) {
+                    val started = sessions?.newSession
+                    LaunchedEffect(started, started?.destination, started?.pending, over) {
                         if (over != null) sessions?.closePage()
-                        if (
-                            over == "new" && destination != null && machine?.sessions === sessions
-                        ) {
+                        if (over != STARTING || started == null || machine?.sessions !== sessions)
+                            return@LaunchedEffect
+                        val destination = started.destination
+                        if (destination != null) {
                             session = destination
                             over = null
+                        } else if (started.pending == null) {
+                            over = null
+                            composing = true
                         }
                     }
                     val panel = about?.server
@@ -260,15 +274,26 @@ internal fun ShellScreen(shell: Shell) {
                     LaunchedEffect(panel, page) {
                         if (page == "server" && panel == null) pages = pages.dropLast(1)
                     }
-                    fun create(machine: Machine) {
-                        if (selected != machine.entry.id) session = null
-                        selected = machine.entry.id
-                        machine.sessions?.newSession?.open(machine.project.value)
+                    val drafting = all.find {
+                        it.entry.id == composingOn &&
+                            (composing || it.sessions?.newSession?.draft?.empty == false)
+                    }
+                    val starting = drafting ?: startingMachine(all, only, selected)
+                    val form = starting?.sessions?.newSession.takeIf { composing }
+                    if (form != null) {
+                        RetainedEffect(form) {
+                            form.restore(starting?.project?.value)
+                            onRetire { form.close() }
+                        }
+                    }
+                    fun compose(machine: Machine) {
+                        composingOn = machine.entry.id
                         pages = emptyList()
                         place = Place.SESSIONS
-                        over = "new"
+                        over = null
+                        if (!wide) session = null
+                        composing = true
                     }
-                    val starting = startingMachine(all, only, selected)
                     val sources = all.map { key(it.entry.id) { it.source() } }
                     val half = this.maxWidth / 2 - railWidth
                     val frame =
@@ -350,7 +375,54 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                     archives = { find(it)?.sessions?.archives?.open() },
                                     addProject = { show("projects", connection = it) },
-                                    start = starting?.let { { create(it) } },
+                                    start =
+                                        starting?.sessions?.let { own ->
+                                            Starter(
+                                                own.newSession.draft,
+                                                own.newSession.failure.takeUnless { composing },
+                                                composing,
+                                                { open ->
+                                                    if (open) {
+                                                        own.newSession.open(starting.project.value)
+                                                        compose(starting)
+                                                    } else composing = false
+                                                },
+                                            ) { room ->
+                                                key(own) {
+                                                    StartComposer(
+                                                        starting,
+                                                        own,
+                                                        all.filter { it.sessions != null },
+                                                        room,
+                                                        StartActions(
+                                                            { other, project ->
+                                                                other.sessions
+                                                                    ?.newSession
+                                                                    ?.takeOver(
+                                                                        own.newSession,
+                                                                        starting.name,
+                                                                        project,
+                                                                    )
+                                                                compose(other)
+                                                            },
+                                                            {
+                                                                show(
+                                                                    "projects",
+                                                                    connection = starting.entry.id,
+                                                                )
+                                                            },
+                                                            {
+                                                                selected = starting.entry.id
+                                                                session = null
+                                                                composing = false
+                                                                over = STARTING
+                                                            },
+                                                            { composing = false },
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        },
                                 ),
                                 opening = pending != null,
                                 notice = {
@@ -377,7 +449,9 @@ internal fun ShellScreen(shell: Shell) {
                             listOfNotNull(
                                 "home",
                                 archived?.let { "archive/${it.entry.id}" },
-                                opened?.let { "session/$selected/$it" },
+                                opened
+                                    ?.takeIf { wide || !composing }
+                                    ?.let { "session/$selected/$it" },
                                 over,
                             ) +
                             listOfNotNull("$place".takeIf { place != Place.SESSIONS }) +
@@ -582,13 +656,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     about?.entry?.id ==
                                                                         subjected.entry.id
                                                             },
-                                                            {
-                                                                if (selected != subjected.entry.id)
-                                                                    session = null
-                                                                selected = subjected.entry.id
-                                                                place = Place.SESSIONS
-                                                                over = "new"
-                                                            },
+                                                            { compose(subjected) },
                                                             { openSession(subjected, it) },
                                                             {
                                                                 ConnectionChip(
@@ -630,22 +698,10 @@ internal fun ShellScreen(shell: Shell) {
                                             else ->
                                                 key(current.sessions) {
                                                     when {
-                                                        route == "new" ->
-                                                            NewSessionPane(
+                                                        route == STARTING ->
+                                                            StartingPane(
                                                                 current,
                                                                 current.sessions,
-                                                                all.filter { it.sessions != null },
-                                                                { other ->
-                                                                    val from =
-                                                                        current.sessions.newSession
-                                                                    create(other)
-                                                                    other.sessions
-                                                                        ?.newSession
-                                                                        ?.exchangeText(
-                                                                            from,
-                                                                            current.name,
-                                                                        )
-                                                                },
                                                                 back,
                                                             )
                                                         route == "files" ->

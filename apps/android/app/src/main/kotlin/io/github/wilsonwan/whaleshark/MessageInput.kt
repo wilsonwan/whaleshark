@@ -195,7 +195,8 @@ internal class MessageInput(
     val value
         get() = TextFieldValue(draft.text, selection ?: TextRange(draft.text.length), composition)
 
-    private var focused = false
+    var focused by mutableStateOf(false)
+        private set
 
     private class Opening(
         val connection: Connected,

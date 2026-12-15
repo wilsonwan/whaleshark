@@ -127,7 +127,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         visit++
         opened = true
         destination = null
-        if (pending == null) {
+        val kept = proposal == null && !machine.drafts[key].empty && project(projectId) && visit > 1
+        if (pending == null && !kept) {
             val list = directory.projectList(filter)
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
             updateProjects(list.projects)
@@ -137,6 +138,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         machine.connection?.let(agents::refresh)
     }
+
+    private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
 
     private fun newestProject() =
         directory.entities.values
@@ -158,8 +161,25 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
     }
 
+    /** Opens in place of the form of another connection, on the project of that name. */
+    fun takeOver(other: NewSessionState, from: String, project: String?) {
+        open(null)
+        exchangeText(other, from)
+        directory
+            .projectList(null)
+            .projects
+            .find { it.id != null && it.name == project }
+            ?.let {
+                chooseProject(checkNotNull(it.id))
+            }
+    }
+
+    /** Goes on with what was chosen before, such as after the phone was folded. */
     fun restore(filter: String?) {
-        if (!opened) open(filter)
+        if (opened) return
+        if (visit == 0) return open(filter)
+        opened = true
+        machine.connection?.let(agents::refresh)
     }
 
     fun close() {
@@ -280,9 +300,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         )
     }
 
-    fun start(connection: Connected, sent: StartChoices) {
-        val project = sent.project?.id ?: return
-        val agent = sent.agent ?: return
+    /** False when it did not start. */
+    fun start(connection: Connected, sent: StartChoices): Boolean {
+        val project = sent.project?.id ?: return false
+        val agent = sent.agent ?: return false
         fun eligible(): Boolean {
             val snapshot = directory
             val read = agents.current(connection) as? SessionResult.Success ?: return false
@@ -308,7 +329,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 !sent.draft.sendable ||
                 !eligible()
         )
-            return
+            return false
         input.invalidatePicker()
         val origin = visit
         lastAgent = agent.id
@@ -351,6 +372,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 machine.models.observe()
             }
         }
+        return true
     }
 
     private suspend fun finish(
@@ -379,7 +401,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 else if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
             if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
                 failure =
-                    "$message The session already has a draft. Your first message is still in New session."
+                    "$message The session already has a draft. Your first message is still in Start a session."
                 composer.failure = failure
                 return
             }

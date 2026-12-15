@@ -97,9 +97,9 @@ internal class IssueProposal(
                     form.pending != null || drafts.protected(key) ->
                         "Finish starting the pending session first."
                     drafts[key].chips.isNotEmpty() ->
-                        "Finish or remove attachments in New session first."
+                        "Finish or remove attachments in Start a session first."
                     original !== drafts[key] || edit != drafts.editVersion(key) ->
-                        "The message in New session changed. Try again."
+                        "The message in Start a session changed. Try again."
                     else -> null
                 }
             return warning == null

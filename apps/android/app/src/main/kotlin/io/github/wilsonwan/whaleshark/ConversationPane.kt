@@ -211,6 +211,16 @@ private fun Place(row: SessionRow, machine: String, connected: Boolean) {
 }
 
 @Composable
+internal fun PlaceLine(machine: String, project: String?) =
+    Text(
+        listOfNotNull(machine, project).joinToString(" · "),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+    )
+
+@Composable
 private fun DetailsSheet(row: SessionRow, machine: String, agent: String, close: () -> Unit) {
     val session = row.session
     val date = remember {

@@ -50,7 +50,6 @@ class QueueControlsTest : ConversationFixture() {
         send.performClick()
         settle()
         tag("choice-0").assertIsEnabled()
-        tag("permission-mode").assertIsEnabled()
         send.assertIsNotEnabled()
         message.assertTextContains("third").performTextReplacement("newer")
         held.complete(Unit)

@@ -26,6 +26,7 @@ internal fun Option(
     mark: String? = null,
     detail: String? = null,
     inset: Dp = 0.dp,
+    icon: (@Composable () -> Unit)? = null,
     choose: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -42,6 +43,7 @@ internal fun Option(
             Arrangement.spacedBy(16.dp),
             Alignment.CenterVertically,
         ) {
+            icon?.invoke()
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f, fill = false).alignByBaseline()) { Revealed(name) }

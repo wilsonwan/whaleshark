@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,6 +30,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -111,36 +111,17 @@ private class Running(choices: AgentChoices) {
     val levelName = listed?.name?.oneLine() ?: level
 }
 
-/** The line under the message box: the agent with its model, the permission mode, and the rest. */
+/** Names the agent by its mark, with the model and the thinking level. */
 @Composable
-internal fun AgentLine(choices: AgentChoices, rest: @Composable RowScope.() -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f)) { AgentButton(choices) }
-        if (choices.mode != null && choices.connection != null)
-            ModeControl(choices, "permission-mode", "mode") { enabled, open ->
-                IconAction(
-                    choices.mode.modeIcon(),
-                    "Permission mode",
-                    "permission-mode",
-                    Modifier.semantics { stateDescription = choices.mode.modeName() },
-                    enabled,
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                    open,
-                )
-            }
-        rest()
-    }
-}
-
-@Composable
-private fun AgentButton(choices: AgentChoices) {
+internal fun ModelButton(
+    choices: AgentChoices,
+    modifier: Modifier = Modifier,
+    sheet: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+) {
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    var open by rememberSaveable { mutableStateOf(false) }
+    var open by sheet
     val enabled =
         if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
         else
@@ -150,7 +131,8 @@ private fun AgentButton(choices: AgentChoices) {
     val name = running.name ?: "No agent"
     val fast = choices.choice.fast
     Row(
-        Modifier.clip(CircleShape)
+        modifier
+            .clip(CircleShape)
             .clickable(enabled, role = Role.Button) { open = true }
             .testTag("model")
             .clearAndSetSemantics {
@@ -173,15 +155,16 @@ private fun AgentButton(choices: AgentChoices) {
                 else disabled()
             }
             .heightIn(min = touchTarget)
+            .padding(vertical = 5.dp)
+            .background(colors.surfaceContainerHighest, CircleShape)
             .padding(horizontal = 10.dp),
-        Arrangement.spacedBy(8.dp),
+        Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
         choices.agentId?.let { AgentIcon(it, size = 18.dp) }
         ProvideTextStyle(MaterialTheme.typography.labelLarge) {
             Text(
                 revealHidden(name),
-                Modifier.weight(1f, fill = false),
                 inlineContent = marks,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -189,21 +172,16 @@ private fun AgentButton(choices: AgentChoices) {
             running.levelName?.let {
                 Text(
                     revealHidden(it),
+                    Modifier.weight(1f, fill = false),
                     color = colors.onSurfaceVariant,
                     inlineContent = marks,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
         if (choices.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        else if (enabled)
-            Icon(
-                LineIcons.chevronDown,
-                contentDescription = null,
-                Modifier.size(14.dp),
-                tint = colors.onSurfaceVariant,
-            )
     }
     if (open && (enabled || choices.busy)) AgentSheet(choices, running) { open = false }
 }
