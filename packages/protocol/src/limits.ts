@@ -31,6 +31,7 @@ export const limitsSchema = z.object({
   account: z
     .object({ key: z.string().regex(/^[a-f0-9]{64}$/u), label: boundedText(254).optional() })
     .optional(),
+  creditsRecordedAt: safeCount().optional(),
   credits: z
     .array(
       z.object({

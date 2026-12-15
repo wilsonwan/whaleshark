@@ -86,7 +86,14 @@ export function accounts(readings: Reading[]) {
     if (!names.includes(name)) names.push(name);
     const at = entry.readAt ?? 0,
       current = entry.state === "ok";
-    if (!prior || (current !== prior.current ? current : at > prior.at))
+    const rank = (value: Limits) =>
+      value.creditsRecordedAt ? 1 : value.credits || value.banked !== null ? 2 : 0;
+    if (
+      !prior ||
+      (current !== prior.current
+        ? current
+        : (rank(limits) - rank(prior.limits) || at - prior.at) > 0)
+    )
       plans.set(key, {
         reading,
         agent,

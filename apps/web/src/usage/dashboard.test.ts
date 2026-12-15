@@ -164,3 +164,31 @@ test("Codex Pro tiers remain distinct without renaming other subscriptions", () 
   ]);
   expect(planName("copilot", "Pro")).toBe("Pro");
 });
+
+test("an explicit live zero supersedes a saved reset count across machines", () => {
+  const saved = read("desktop", "a", 20, "claudecode");
+  Object.assign(saved.entry.limits!, {
+    banked: null,
+    creditsRecordedAt: 10,
+    credits: [{ kind: "weekly", count: 1, expiresAt: 30 }],
+  });
+  const live = read("remote", "a", 18, "claudecode");
+  Object.assign(live.entry.limits!, {
+    banked: 0,
+    windows: [
+      {
+        id: "week",
+        label: "Weekly",
+        scope: null,
+        lengthMs: 604800000,
+        percentUsed: 30,
+        resetsAt: null,
+      },
+    ],
+  });
+  for (const readings of [
+    [saved, live],
+    [live, saved],
+  ])
+    expect(accounts(readings)[0]?.limits.banked).toBe(0);
+});

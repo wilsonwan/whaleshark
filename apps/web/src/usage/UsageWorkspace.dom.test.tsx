@@ -127,9 +127,7 @@ test("Claude previews only reported windows and returns Fable's share without sp
   await user.click(screen.getByRole("button", { name: "Usage" }));
   const buttons = await screen.findAllByRole("button", { name: "Reset" });
   expect(buttons).toHaveLength(2);
-  expect(screen.getByRole("link", { name: /Check resets/ }).getAttribute("href")).toBe(
-    "https://claude.ai/settings/usage",
-  );
+  expect(screen.queryByRole("link", { name: /Check resets/ })).toBeNull();
   expect(screen.queryByText("5h reset")).toBeNull();
   await user.click(buttons[0]!);
   expect(screen.getByText("Weekly · All models · 28% → 100% left")).toBeTruthy();
@@ -181,7 +179,9 @@ test("Claude shows only unexpired credits and cancels a reset on Escape", async 
   mock.mockResolvedValue(limits("a"));
   const { user } = renderApp({ source });
   await user.click(screen.getByRole("button", { name: "Usage" }));
-  expect(await screen.findByText("2 resets")).toBeTruthy();
+  expect(await screen.findAllByText("2 weekly resets")).toHaveLength(2);
+  expect(screen.queryByText(/Fable reset/)).toBeNull();
+  expect(screen.getByText(/Expires in/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Reset" }));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   mock.mockResolvedValue(limits("b"));

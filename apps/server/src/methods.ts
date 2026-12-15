@@ -57,6 +57,7 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
+import { withRecordedResets } from "./usage/reset-record.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
@@ -671,7 +672,12 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
-    "usage.limits": (params) => limits.list(params.refresh),
+    "usage.limits": async (params) => {
+      const { agents } = await limits.list(params.refresh);
+      return {
+        agents: agents.map((entry) => withRecordedResets(entry, parts.dataDir, sessionClock.now())),
+      };
+    },
     "usage.spendReset": (params) => limits.spend(params.agent, params.accountKey),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
