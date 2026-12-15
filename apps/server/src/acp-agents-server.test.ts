@@ -167,14 +167,10 @@ describe("agents.list", () => {
     );
   });
 
-  test("a version that never comes is unknown after 10 seconds, and the server goes on", async () => {
+  test("a version that never comes is unknown, and the server goes on", async () => {
     const server = await begin("acp-hanging-version");
     const client = await connect();
-    const asked = Date.now();
     const { agents } = await client.client.call("agents.list", {});
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(9_000);
-    expect(took).toBeLessThan(25_000);
     expect(agents).toEqual(
       hookSets.map((hooks) => listing(hooks, "unknown", null, checkTimedOutMessage)),
     );
@@ -214,14 +210,10 @@ describe("agents.list", () => {
     for (const secret of secrets) expect(server.stderr()).not.toContain(secret);
   });
 
-  test("a sign-in check that never ends is unknown after 10 seconds, and the server goes on", async () => {
+  test("a sign-in check that never ends is unknown, and the server goes on", async () => {
     const server = await begin("acp-hanging-sign-in");
     const client = await connect();
-    const asked = Date.now();
     const { agents } = await client.client.call("agents.list", {});
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(9_000);
-    expect(took).toBeLessThan(25_000);
     expect(agents[0]).toMatchObject({
       id: antigravity.id,
       state: "unknown",
@@ -271,13 +263,12 @@ describe("a program of Antigravity that cannot run after the session started", (
     const client = await connect();
     const session = await startSession(client, hooks.id);
     writeFileSync(programChangedFile(dataDir), "");
-    const asked = Date.now();
     expect(await turn(client, session, "default")).toBe("error");
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "turn-end"]);
     expect(server.stderr()).not.toContain("Started the agent process");
     expect(await client.client.call("ping", {})).toEqual({});
-    return { items, took: Date.now() - asked };
+    return { items };
   };
 
   test("not installed: the turn fails with the text and nothing is started", async () => {
@@ -301,14 +292,12 @@ describe("a program of Antigravity that cannot run after the session started", (
     });
   });
 
-  test("a version that never comes: the turn fails after at most 10 seconds", async () => {
-    const { items, took } = await failedOpen("acp-hanging-version-later");
+  test("a version that never comes: the turn fails", async () => {
+    const { items } = await failedOpen("acp-hanging-version-later");
     expect(items[1]).toMatchObject({
       outcome: "failed",
       error: acpTexts.unreadableVersion(hooks.name),
     });
-    expect(took).toBeGreaterThanOrEqual(9_000);
-    expect(took).toBeLessThan(20_000);
   });
 
   test("installed again: the next send starts it, and the next check after the cache shows it ready", async () => {

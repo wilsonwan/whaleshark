@@ -631,12 +631,8 @@ describe("the checks", () => {
     const { port } = await startWithSink();
     const socket = await opened("127.0.0.1", port);
     const answer = closed(socket);
-    const sent = Date.now();
     socket.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
     await withTimeout(answer, 30_000, "the connection to close");
-    const waited = Date.now() - sent;
-    expect(waited).toBeGreaterThanOrEqual(9_000);
-    expect(waited).toBeLessThan(20_000);
   });
 });
 

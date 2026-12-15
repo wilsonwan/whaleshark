@@ -1,15 +1,17 @@
 import { callFailure } from "./test-support.ts";
 import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, openSync, rmSync } from "node:fs";
+import { closeSync, constants, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
+  pingDuringReads,
   addProject,
   connect,
   folder,
+  home,
   refusal,
   root,
   start,
@@ -140,28 +142,43 @@ describe("files.list and files.read on the server", () => {
     },
   );
 
-  test("100 reads at once each get a page or files_busy, while another connection's ping is answered within 2 seconds", async () => {
-    write(folder, "small.txt", "one\ntwo\n");
-    await start("sessions", serverEnvironment);
+  test("100 reads at once each get a page or files_busy, while another connection's ping is answered", async () => {
+    const bytes = 256 * 1024;
+    write(folder, "load.txt", "x".repeat(bytes));
+    await start("count-reads", serverEnvironment);
     const caller = await connect();
     const bystander = await connect();
     const project = await addProject(caller);
 
-    const reads = Array.from({ length: 100 }, (_, index) =>
-      read(caller, { project }, "small.txt", index % 8).then(
-        (result) => ({ result }),
-        (error: unknown) => ({ code: callFailure(error).code }),
-      ),
+    const count = 100;
+    let pending = count;
+    const reads = Array.from({ length: count }, (_, index) =>
+      read(caller, { project }, "load.txt", index % 8)
+        .then(
+          (result) => ({ result }),
+          (error: unknown) => ({ code: callFailure(error).code }),
+        )
+        .finally(() => {
+          pending--;
+        }),
     );
-    const startedAt = Date.now();
-    await withTimeout(bystander.client.call("ping", {}), 2000, "the bystander's ping");
-    expect(Date.now() - startedAt).toBeLessThan(2000);
-
-    const outcomes = await withTimeout(Promise.all(reads), 60_000, "the 100 reads");
+    const ping = pingDuringReads(bystander);
+    const serve = async () => {
+      while (pending) await ping();
+    };
+    const [outcomes] = await withTimeout(
+      Promise.all([Promise.all(reads), serve()]),
+      60_000,
+      "the 100 reads",
+    );
     for (const outcome of outcomes) {
       if ("code" in outcome) expect(outcome.code).toBe(errorCode.filesBusy);
-      else expect(outcome.result.size).toBe(8);
+      else expect(outcome.result.size).toBe(bytes);
     }
+    const successful = outcomes.filter((result) => "result" in result).length;
+    expect(await ping()).toBe(successful);
+    const yielded = statSync(join(home, "yielded"), { throwIfNoEntry: false })?.size ?? 0;
+    expect(yielded, "reads that yielded between open and the first page").toBe(successful);
     expect(outcomes.filter((outcome) => "code" in outcome).length).toBeLessThanOrEqual(28);
   });
 });

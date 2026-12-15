@@ -1,4 +1,5 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { payloadBytes, missedPing, replyProgress, startCountingPayload } from "./test-load.ts";
+import { statSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -76,6 +77,7 @@ export async function start(
 ): Promise<ServerProcess> {
   const args = ["run", "--data-dir", dataDir];
   const options = {
+    measureMemory: setup === "flood-codex" || setup === "flood-sessions",
     env: {
       HOME: home,
       ...(needsFakePacing() ? {} : { WHALESHARK_FAKE_PACED: "0" }),
@@ -400,4 +402,109 @@ export async function waitForUpdate<T>(
       describe,
     );
   }
+}
+
+function retainedBytes({ child }: ServerProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    function disconnect() {
+      child.off("message", measured);
+      reject(new Error("The server disconnected before reporting retained bytes"));
+    }
+    function measured(bytes: unknown) {
+      child.off("disconnect", disconnect);
+      if (typeof bytes === "number") resolve(bytes);
+      else reject(new Error("Expected a retained byte count"));
+    }
+    if (!child.connected) return disconnect();
+    child.once("disconnect", disconnect);
+    child.once("message", measured);
+    child.send("retainedBytes", (error) => {
+      if (error) {
+        child.off("message", measured);
+        child.off("disconnect", disconnect);
+        reject(error);
+      }
+    });
+  });
+}
+
+/** Returns the growth in live heap and external bytes since the first full collection. */
+export async function measureRetention(server: ServerProcess) {
+  const before = await retainedBytes(server);
+  return async () => (await retainedBytes(server)) - before;
+}
+
+export async function checkFlood(
+  server: ServerProcess,
+  client: ProtocolClient,
+  other: ProtocolClient,
+  session: string,
+  bytes: number,
+) {
+  const growth = await measureRetention(server);
+  const from = client.events.length;
+  const ping = await pingDuringLoad(other);
+  await client.client.call("sessions.send", { session, text: "flood" });
+  let sampled = false;
+  do {
+    const written = await ping();
+    if (!sampled && written >= (3 * bytes) / 4) {
+      sampled = true;
+      expect(await growth(), "bytes retained during the flood").toBeLessThan(bytes / 2);
+    }
+  } while (states(client, session, from).at(-1) !== "done");
+  expect(await ping()).toBe(bytes);
+  expect(await growth(), "bytes retained after the flood").toBeLessThan(bytes / 4);
+}
+
+function measurePings(
+  client: ProtocolClient,
+  directory: string,
+  progress: () => number,
+  limit: number,
+  description: string,
+) {
+  return async () => {
+    const previous = progress();
+    expect(await client.client.call("ping")).toEqual({});
+    const current = replyProgress(directory);
+
+    expect(current - previous, description).toBeLessThanOrEqual(limit);
+    return current;
+  };
+}
+
+export async function pingDuringLoad(
+  client: ProtocolClient,
+  directory = home,
+  limit = 32 * 1024 * 1024,
+) {
+  startCountingPayload(directory);
+  const ping = measurePings(
+    client,
+    directory,
+    () => payloadBytes(directory),
+    limit,
+    "payload bytes written while a ping was outstanding",
+  );
+  expect(await ping()).toBe(0);
+  return async () => {
+    const total = await ping();
+    expect(
+      missedPing(directory),
+      "a producer wrote over half its flood with a ping outstanding",
+    ).toBe(false);
+    return total;
+  };
+}
+
+export function pingDuringReads(client: ProtocolClient, directory = home) {
+  const finished = join(directory, "finished");
+  return measurePings(
+    client,
+    directory,
+    () => statSync(finished, { throwIfNoEntry: false })?.size ?? 0,
+    24,
+    "completed reads while a ping was outstanding",
+  );
 }

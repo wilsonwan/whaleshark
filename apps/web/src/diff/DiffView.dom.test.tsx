@@ -1,9 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
+
+beforeAll(async () => {
+  await highlight("ts", "const ready = true;");
+});
 
 function hunk(oldStart: number, newStart: number, lines: string[]): Hunk {
   return {
@@ -25,13 +29,27 @@ const rows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("[data
 const gutter = (row: HTMLElement) => row.firstElementChild!.textContent;
 const text = (row: HTMLElement) => row.lastElementChild!.textContent;
 
-const highlighted = (root: ParentNode) =>
-  vi.waitFor(
-    () => {
-      if (!root.querySelector("[data-highlighted]")) throw new Error("Not highlighted yet");
-    },
-    { timeout: 10_000 },
-  );
+async function highlighted(root: ParentNode) {
+  const lines = rows(root);
+  await act(async () => {
+    await highlight(
+      "ts",
+      lines
+        .filter((row) => row.dataset.line !== "removed")
+        .map(text)
+        .join("\n"),
+    );
+    if (lines.some((row) => row.dataset.line === "removed"))
+      await highlight(
+        "ts",
+        lines
+          .filter((row) => row.dataset.line !== "added")
+          .map(text)
+          .join("\n"),
+      );
+  });
+  expect(lines[0]!.parentElement!.hasAttribute("data-highlighted")).toBe(true);
+}
 
 const many = (count: number) => [
   hunk(
@@ -90,7 +108,7 @@ describe("the diff view", () => {
 
   test("a file in a known language is highlighted with the code block classes", async () => {
     const { container } = render(<DiffView path="src/tunnel.ts" hunks={sample} />);
-    await highlighted(container);
+    await highlighted(rows(container)[0]!.parentElement!);
     const [, , added] = rows(container);
     expect(added!.querySelector(".text-syn-kw")?.textContent).toBe("const");
     expect(added!.querySelector(".text-syn-str")?.textContent).toContain("x");
@@ -194,11 +212,13 @@ describe("the diff view", () => {
       vi.useRealTimers();
       expect(container.querySelector("[data-highlighted]")).toBeNull();
       const second = observed[1]!;
-      second.callback(
-        [{ isIntersecting: true, target: second.target } as IntersectionObserverEntry],
-        {} as IntersectionObserver,
+      act(() =>
+        second.callback(
+          [{ isIntersecting: true, target: second.target } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        ),
       );
-      await highlighted(container);
+      await highlighted(second.target);
       const blocks = [...container.querySelectorAll("[data-line]")].map((row) => row.parentElement);
       const lit = new Set(blocks.filter((block) => block?.hasAttribute("data-highlighted")));
       expect(lit.size).toBe(1);

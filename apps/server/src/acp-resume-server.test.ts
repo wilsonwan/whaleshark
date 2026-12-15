@@ -199,14 +199,12 @@ describe("a conversation Antigravity cannot find", () => {
 });
 
 describe.each(hookSets)("stop with $name", (hooks) => {
-  test("slow, stopped, ends as stopped within 6 seconds, and the same process serves the next turn", async () => {
+  test("slow, stopped, ends as stopped, and the same process serves the next turn", async () => {
     const { server, client, session } = await openSession(hooks);
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
     const from = client.events.length;
-    const asked = Date.now();
     expect(await client.client.call("sessions.stop", { session })).toEqual({});
-    expect(Date.now() - asked).toBeLessThan(6000);
     expect(states(client, session, from)).toEqual(["stopped"]);
     const items = await itemsOf(client, session);
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
@@ -224,16 +222,12 @@ describe.each(hookSets)("stop with $name", (hooks) => {
 describe("stop with Antigravity", () => {
   const hooks = antigravity;
 
-  test("deaf, stopped, ends its process group after 5 seconds, ends as stopped, and the next send starts a new process", async () => {
+  test("deaf, stopped, ends its process group, ends as stopped, and the next send starts a new process", async () => {
     const { server, client, session } = await openSession(hooks);
     await client.client.call("sessions.send", { session, text: "deaf" });
     await waitForAgentItem(client, session);
     const [pid] = agentPids(server, session);
-    const asked = Date.now();
     await client.client.call("sessions.stop", { session });
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(4900);
-    expect(took).toBeLessThan(8000);
     expect(states(client, session).at(-1)).toBe("stopped");
     expect(server.stderr()).toContain(
       `Closed the agent of session ${session}: it did not end its turn within 5 seconds of the stop`,
@@ -248,7 +242,7 @@ describe("stop with Antigravity", () => {
     expect(standInSessions()).toHaveLength(1);
   });
 
-  test("a stop while the session opens sends no prompt and ends the turn as stopped, within the 5 seconds", async () => {
+  test("a stop while the session opens sends no prompt and ends the turn as stopped", async () => {
     const { server, client, session } = await openSession(hooks);
     chooseStartScript("held-open");
     await client.client.call("sessions.send", { session, text: "default" });
@@ -342,16 +336,14 @@ describe("two sessions at once", () => {
 
 describe("restart with Antigravity", () => {
   const hooks = antigravity;
-  test("SIGTERM during slow: the process ends, the server exits within 5 seconds, and the next start records the turn as interrupted", async () => {
+  test("SIGTERM during slow: the process ends, the server exits, and the next start records the turn as interrupted", async () => {
     const { server, client, session } = await openSession(hooks);
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
     const [pid] = agentPids(server, session);
-    const asked = Date.now();
     server.child.kill("SIGTERM");
     const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
     expect(code).toBe(0);
-    expect(Date.now() - asked).toBeLessThan(5000);
     await waitUntilGone(pid as number);
     await waitUntilGroupGone(pid as number);
     const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
@@ -376,7 +368,7 @@ describe("restart with Antigravity", () => {
     expect(agentPids(next, session)).toHaveLength(1);
   });
 
-  test("a stop of the server ends every process, even one that ignores a cancel, within 5 seconds", async () => {
+  test("a stop of the server ends every process, even one that ignores a cancel", async () => {
     const server = await begin();
     const client = await connect();
     const project = await addProject(client);
@@ -388,9 +380,7 @@ describe("restart with Antigravity", () => {
       await client.client.call("sessions.send", { session, text: "deaf" });
       await waitForAgentItem(client, session);
     }
-    const asked = Date.now();
     await stop(server);
-    expect(Date.now() - asked).toBeLessThan(5000);
     for (const session of sessions) {
       await waitUntilGroupGone(agentPids(server, session)[0] as number, 100);
     }

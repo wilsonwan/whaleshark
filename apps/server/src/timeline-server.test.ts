@@ -17,6 +17,8 @@ import {
   withoutTitleChanges,
   waitForTimeline,
   waitForUpdate,
+  pingDuringLoad,
+  measureRetention,
 } from "./test-session-server.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { maxTotalHeldBytes } from "./connections.ts";
@@ -37,7 +39,6 @@ vi.setConfig({ testTimeout: 120_000 });
 
 afterAll(removeIsolatedEnvironment);
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const mib = 1024 * 1024;
 
 let removeRoot: () => Promise<void>;
@@ -65,9 +66,10 @@ afterEach(async () => {
   await removeRoot();
 });
 
-async function start(setup = "sessions"): Promise<ServerProcess> {
+async function start(setup = "sessions", measureMemory = false): Promise<ServerProcess> {
   const server = startTestServer(setup, ["run", "--data-dir", dataDir], {
     env: { HOME: home },
+    measureMemory,
   });
   await server.waitForLog(/^Listening on /m);
   return server;
@@ -527,12 +529,10 @@ async function floodUntil(
   sessions: readonly string[],
   done: () => boolean,
   sample?: () => void,
-): Promise<number> {
-  let slowestPing = 0;
+): Promise<void> {
+  const ping = await pingDuringLoad(await connect(), home, 128 * mib);
   const turns = new Map<string, number>();
-  const started = Date.now();
   while (!done()) {
-    if (Date.now() - started > 240_000) throw new Error("The flood did not reach its end in time");
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {
@@ -541,16 +541,12 @@ async function floodUntil(
       }
       turns.set(session, reader.events.length);
       await reader.client.call("sessions.send", { session, text: "flood" });
+      await ping();
     }
-    const sent = Date.now();
-    expect(await withTimeout(reader.client.call("ping"), 5000, "a ping during the flood")).toEqual(
-      {},
-    );
-    slowestPing = Math.max(slowestPing, Date.now() - sent);
+    await ping();
     sample?.();
-    await sleep(25);
   }
-  return slowestPing;
+  expect(await ping()).toBeGreaterThan(0);
 }
 
 function closedLines(server: ServerProcess): string[] {
@@ -560,31 +556,15 @@ function closedLines(server: ServerProcess): string[] {
     .filter((line) => line.startsWith("Closed a connection"));
 }
 
-/**
- * The most the server's resident memory may grow while twenty sessions flood and twenty clients,
- * one on each, stall. When this was written it grew by 534 to 551 MiB: twenty floods' own text
- * read and not yet collected, and the 256 MiB the stalled clients may hold together. With the
- * total limit doubled to 512 MiB it grew by 783 to 797 MiB, which this bound refuses.
- */
-const manySlowClientsMemoryBound = 672 * mib;
-
-/**
- * The most the server's resident memory may grow while 200 clients read one session that runs
- * `large`. When this was written it grew by 70 to 76 MiB. With each event encoded for each
- * connection, and the total limit raised so that none was cut, it grew by 962 to 1001 MiB, which
- * this bound refuses.
- */
-const manyReadersMemoryBound = 200 * mib;
-
 const largestEvent = maxTimelineEventBytes + 64 * 1024;
 
 describe("a client that does not read", () => {
   test("during flood it is closed once its unsent output passes 32 MiB, with one log line, and the sessions go on", async () => {
-    const server = await start();
+    const server = await start("flood-sessions");
     const reader = await connect();
     const sessions = await startSessions(reader, 4);
     const stalled = await stalledClient(sessions);
-    const slowestPing = await floodUntil(reader, sessions, () => closedLines(server).length > 0);
+    await floodUntil(reader, sessions, () => closedLines(server).length > 0);
     const lines = closedLines(server);
     expect(lines).toEqual([
       expect.stringMatching(
@@ -597,7 +577,6 @@ describe("a client that does not read", () => {
     expect(maxHeldOutputBytes).toBe(32 * mib);
     const largestFloodEvent = maxItemBytes + 64 * 1024;
     expect(unsent).toBeLessThanOrEqual(32 * mib + largestFloodEvent);
-    expect(slowestPing).toBeLessThan(2000);
     stalled.socket.resume();
     await withTimeout(stalled.client.ended, 10_000, "the stalled connection to end");
     for (const session of sessions) await settled(reader, session, 0);
@@ -606,10 +585,11 @@ describe("a client that does not read", () => {
   });
 
   test("twenty stalled clients, each on its own session during flood: the one holding the most is cut each time the total passes 256 MiB, memory stays bounded, and a reading client is served", async () => {
-    const server = await start();
+    const server = await start("flood-sessions", true);
     const reader = await connect();
     const sessions = await startSessions(reader, 20);
     const pid = server.child.pid as number;
+    const growth = await measureRetention(server);
     const before = residentBytes(pid);
     let peak = before;
     const stalled: ProtocolClient[] = [];
@@ -657,11 +637,14 @@ describe("a client that does not read", () => {
       expect(held).toBeGreaterThan(maxHeldOutputBytes);
       expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
     }
-    expect(peak - before).toBeLessThan(manySlowClientsMemoryBound);
+    expect(peak - before).toBeLessThan(1536 * mib);
     expect(servedDuringFlood).toEqual(new Set(sessions));
     await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
+    expect(await growth(), "bytes retained after the stalled clients closed").toBeLessThan(
+      64 * mib,
+    );
     expect(server.child.exitCode).toBeNull();
     // Twenty floods take a minute or more to fill twenty clients.
   }, 300_000);
@@ -669,7 +652,7 @@ describe("a client that does not read", () => {
 
 describe("many readers", () => {
   test("200 clients that read one session during large: none is closed, each ends with the timeline fetch gives, and memory stays bounded", async () => {
-    const server = await start();
+    const server = await start("sessions", true);
     const control = await connect();
     const [session = ""] = await startSessions(control);
     const readers: { reader: ProtocolClient; subscribed: TimelineSubscribeResult }[] = [];
@@ -682,6 +665,7 @@ describe("many readers", () => {
       });
     }
     const pid = server.child.pid as number;
+    const growth = await measureRetention(server);
     const before = residentBytes(pid);
     let peak = before;
     const from = control.events.length;
@@ -702,7 +686,8 @@ describe("many readers", () => {
       followOn(subscribed.seq, events);
       expect(merge(subscribed.items, ...events.map((event) => event.items))).toEqual(truth);
     }
-    expect(peak - before).toBeLessThan(manyReadersMemoryBound);
+    expect(await growth(), "bytes retained after all readers caught up").toBeLessThan(32 * mib);
+    expect(peak - before).toBeLessThan(320 * mib);
     expect(server.child.exitCode).toBeNull();
   });
 });

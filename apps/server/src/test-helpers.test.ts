@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -13,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes, encodeMessage, preamble, protocolMajor } from "@whaleshark/protocol";
 import { maxItemBytes as limitMaxItemBytes } from "@whaleshark/protocol/timeline-limits";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -21,10 +22,19 @@ import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { finishWork } from "./server.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
+import {
+  payloadBytes,
+  recordReply,
+  replyProgress,
+  startCountingPayload,
+  wrotePayload,
+} from "./test-load.ts";
 import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
 import {
+  connectProtocolClient,
+  concatBytes,
   isolatedEnvironment,
   isStopping,
   killStartedServers,
@@ -101,6 +111,19 @@ test("folder removal waits for the last server write and closes inherited pipes"
       }
     }
   }
+});
+
+test("a server that exits on its own drains both streams before reporting completion", async () => {
+  const server = startProcess(["-e", "console.error('finished')"]);
+  let tracked = false;
+  server.child.once("exit", () => {
+    killStartedServers();
+    tracked = isStopping(server.child);
+  });
+  await server.exited;
+  expect(tracked).toBe(true);
+  expect(isStopping(server.child)).toBe(false);
+  expect(server.stderr()).toBe("finished\n");
 });
 
 test("a server that closes in time leaves no timer or pending shutdown", async () => {
@@ -466,11 +489,19 @@ describe("stand-in fast paths match the full program", () => {
 });
 
 describe("fake agent pacing", () => {
-  async function runTurn(
-    paced: boolean,
-    script: string,
-  ): Promise<{ events: unknown[]; ms: number }> {
+  async function runTurn(paced: boolean, script: string) {
     const folder = tempFolder("ws-fake-pace-");
+    const probe = join(folder, "record-sleeps.cjs");
+    const calls = join(folder, "sleeps");
+    writeFileSync(calls, "");
+    writeFileSync(
+      probe,
+      `
+      const timers = require("node:timers/promises");
+      timers.setTimeout = async ms => require("node:fs").appendFileSync("sleeps", ms + "\\n");
+      require("node:module").syncBuiltinESMExports();
+    `,
+    );
     const events: AdapterEvent[] = [];
     let ended: () => void;
     const done = new Promise<void>((resolve) => {
@@ -491,20 +522,18 @@ describe("fake agent pacing", () => {
       drop: () => {},
       rawLog: () => {},
       log: () => {},
-      env: isolatedEnvironment() as Record<string, string>,
+      env: { ...isolatedEnvironment(), NODE_OPTIONS: "--require=" + probe },
       processes: new MemoryProcesses(),
     });
     try {
-      const start = performance.now();
       await session.startTurn(script, []);
       await done;
-      const ms = performance.now() - start;
       const normalized = events.map((event) =>
         "key" in event && typeof event.key === "string"
           ? { ...event, key: event.key.replace(/^\d+-/u, "pid-") }
           : event,
       );
-      return { events: normalized, ms };
+      return { events: normalized, sleeps: readFileSync(calls, "utf8") };
     } finally {
       await session.close();
     }
@@ -516,7 +545,8 @@ describe("fake agent pacing", () => {
       runTurn(true, "default"),
     ]);
     expect(unpaced.events).toEqual(paced.events);
-    expect(unpaced.ms).toBeLessThan(paced.ms);
+    expect(unpaced.sleeps).toBe("");
+    expect(paced.sleeps).toContain("50\n");
   });
 
   async function runFakeProgram(lines: readonly Record<string, unknown>[]) {
@@ -694,11 +724,8 @@ describe("scaledClock and default real-time clock seams", () => {
       onExit: (exit) => exited(exit.signal),
     });
     await isReady;
-    const start = performance.now();
     await agent.close();
-    const elapsed = performance.now() - start;
     expect(await exitSignal).toBe("SIGKILL");
-    expect(elapsed).toBeLessThan(1000);
     expect(logs.some((line) => line.includes("so it gets SIGKILL"))).toBe(true);
   });
 
@@ -824,21 +851,18 @@ describe("scaledClock and default real-time clock seams", () => {
       child.emit("exit", 0, null);
       child.emit("close", 0, null);
 
-      const start = performance.now();
-      let timerDelay = Number.POSITIVE_INFINITY;
-      const probe = setTimeout(() => {
-        timerDelay = performance.now() - start;
-      }, 25);
-      const release = setTimeout(() => {
-        alive = false;
-      }, 150);
+      vi.useFakeTimers();
       try {
-        await agent.close();
+        const closing = agent.close();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(groupChecks).toBeGreaterThan(0);
+        expect(signals).toEqual(["SIGTERM"]);
+        alive = false;
+        await vi.runAllTimersAsync();
+        await closing;
       } finally {
-        clearTimeout(probe);
-        clearTimeout(release);
+        vi.useRealTimers();
       }
-      expect(timerDelay).toBeLessThan(1000);
       expect(groupChecks).toBeLessThan(100);
       expect(signals).toEqual(["SIGTERM"]);
     } finally {
@@ -846,3 +870,64 @@ describe("scaledClock and default real-time clock seams", () => {
     }
   });
 });
+
+test("a ping records the combined payload before later writes", () => {
+  const home = tempFolder("ws-progress-");
+  startCountingPayload(home);
+  expect(payloadBytes(home)).toBe(0);
+  wrotePayload(16384, home);
+  wrotePayload(65536, home);
+  recordReply(home, payloadBytes(home));
+  wrotePayload(16384, home);
+  expect(replyProgress(home)).toBe(81920);
+  expect(payloadBytes(home)).toBe(98304);
+});
+
+test.each(["exit", "signal"])(
+  "a connection lost to server %s includes the last stderr",
+  async (how) => {
+    const dir = tempFolder("ws-crash-");
+    const path = join(dir, "server.sock");
+    const hello = concatBytes(
+      preamble,
+      encodeMessage({
+        type: "hello",
+        protocol: protocolMajor,
+        features: [],
+        app: { name: "test", version: "1.0.0" },
+      }),
+    );
+    const server = startProcess([
+      "-e",
+      `
+    require("node:net").createServer(socket=>{
+      socket.once("data",()=>{
+        socket.write(Buffer.from(${JSON.stringify(hello.toString("base64"))},"base64"));
+        socket.once("data",()=>{
+          require("node:fs").writeSync(2,"last diagnostic\\n");
+          ${how === "exit" ? "process.exit(23)" : "process.kill(process.pid,'SIGKILL')"}
+        });
+      });
+    }).listen(${JSON.stringify(path)},()=>console.error("ready"));
+  `,
+      "--",
+      "run",
+      "--data-dir",
+      dir,
+    ]);
+    await server.waitForLog(/ready/);
+    const client = await connectProtocolClient(path);
+    const signal = AbortSignal.abort();
+    await expect(client.client.call("ping", undefined, { signal })).rejects.toBe(signal.reason);
+    const reason = new Error("cancelled by caller");
+    await expect(
+      client.client.call("ping", undefined, { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
+    expect(reason.message).toBe("cancelled by caller");
+    await expect(client.client.call("ping")).rejects.toThrow(
+      how === "exit"
+        ? /exit code 23[\s\S]*last diagnostic/
+        : /signal SIGKILL[\s\S]*last diagnostic/,
+    );
+  },
+);

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { Tool } from "./model";
 import {
   changeVerb,
@@ -101,20 +101,56 @@ describe("output", () => {
   });
 
   test.each([
-    ["a long line, then backspaces", () => "A".repeat(500_000) + "B\b".repeat(250_000)],
-    ["a backspace after every two characters", () => "AB\b".repeat(350_000)],
-    [
-      "a long line erased one character at a time",
-      () => "A".repeat(500_000) + "\b".repeat(500_000),
-    ],
-    ["a non-ASCII line erased", () => "é".repeat(500_000) + "\b".repeat(500_000)],
-    ["a progress bar redrawn on one line", () => "\r[####] 40%".repeat(100_000)],
-  ])("a megabyte of %s is cleaned in time proportional to its length", (_name, make) => {
-    const text = make();
-    expect(text.length).toBeGreaterThanOrEqual(1_000_000);
-    const started = performance.now();
-    cleanOutput(text);
-    expect(performance.now() - started).toBeLessThan(500);
+    ["a long line, then backspaces", "A".repeat(500) + "B\b".repeat(250), "A".repeat(500)],
+    ["a backspace after every two characters", "AB\b".repeat(350), "A".repeat(350)],
+    ["a line erased one character at a time", "A".repeat(500) + "\b".repeat(500), ""],
+    ["a non-ASCII line erased", "é".repeat(500) + "\b".repeat(500), ""],
+    ["a progress bar redrawn on one line", "\r[####] 40%".repeat(100), "[####] 40%"],
+  ])("cleaning %s does linear work", (_name, input, expected) => {
+    let work = 0;
+    const joins = vi.spyOn(Array.prototype, "join");
+    const slices = vi.spyOn(String.prototype, "slice");
+    const segments = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    const arrays = [
+      vi.spyOn(Array.prototype, "slice"),
+      vi.spyOn(Array.prototype, "concat"),
+      vi.spyOn(Array.prototype, "filter"),
+      vi.spyOn(Array.prototype, "map"),
+    ];
+    const push = Array.prototype.push;
+    const iterate = Array.prototype[Symbol.iterator];
+    let result;
+    try {
+      Array.prototype[Symbol.iterator] = function () {
+        if (typeof this[0] === "string") work += this.length;
+        return iterate.call(this);
+      };
+      Array.prototype.push = function (...items) {
+        if (typeof items[0] === "string") work += items.length;
+        return push.apply(this, items);
+      };
+      result = cleanOutput(input);
+      Array.prototype.push = push;
+      Array.prototype[Symbol.iterator] = iterate;
+      for (const array of arrays) {
+        for (const call of array.mock.results) {
+          if (call.type === "return") work += call.value.length;
+        }
+      }
+      for (const call of [...joins.mock.results, ...slices.mock.results]) {
+        if (call.type === "return") work += call.value.length;
+      }
+      for (const [value] of segments.mock.calls) work += value.length;
+    } finally {
+      Array.prototype[Symbol.iterator] = iterate;
+      Array.prototype.push = push;
+      for (const array of arrays) array.mockRestore();
+      segments.mockRestore();
+      slices.mockRestore();
+      joins.mockRestore();
+    }
+    expect(result).toBe(expected);
+    expect(work).toBeLessThanOrEqual(5 * input.length);
   });
 
   test("other control characters are removed, tabs are kept, and a final line break is dropped", () => {

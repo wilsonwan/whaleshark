@@ -192,6 +192,10 @@ function fitLargeEdit(content: ItemContent): ItemContent {
         ? content.details.subject
         : undefined;
   if (edit?.kind !== "edit") throw new Error("expected an edit");
+  const input = jsonBytes(content);
+  const original = Object.getOwnPropertyDescriptor(Buffer, "byteLength")!;
+  const byteLength = Buffer.byteLength.bind(Buffer);
+  let measured = 0;
   const limit = 5 * edit.changes.length;
   let encoded = 0;
   let fitting = true;
@@ -200,10 +204,22 @@ function fitLargeEdit(content: ItemContent): ItemContent {
     return this;
   }
   for (const change of edit.changes) Object.assign(change, { toJSON });
-  const fitted = fitContent(content).content;
-  fitting = false;
-  expect(encoded).toBeGreaterThan(0);
-  return fitted;
+  Buffer.byteLength = (...args) => {
+    const bytes = byteLength(...args);
+    measured += bytes;
+    if (measured > 4 * input)
+      throw new Error(`Measured ${measured} bytes for ${input} bytes of input`);
+    return bytes;
+  };
+  try {
+    const fitted = fitContent(content).content;
+    expect(measured).toBeGreaterThanOrEqual(input);
+    expect(encoded).toBeGreaterThan(0);
+    return fitted;
+  } finally {
+    fitting = false;
+    Object.defineProperty(Buffer, "byteLength", original);
+  }
 }
 
 describe("edits", () => {

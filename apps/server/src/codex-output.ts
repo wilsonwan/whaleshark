@@ -2,6 +2,7 @@ import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { maxOpenItems } from "./codex-mapping.ts";
 import { isFields } from "./codex-rpc.ts";
 import { GivenSecrets, secretMark } from "./given-secrets.ts";
+import { copyText, maxContentBytes } from "./item-size.ts";
 
 type Item = Extract<AdapterEvent, { type: "item-added" | "item-changed" }>;
 type Send = AdapterOpenOptions["report"];
@@ -70,9 +71,7 @@ export class CodexOutput {
     const safe = this.#secret.scrub(combined);
     const held = this.#secret.heldTail(safe);
     const tail =
-      held || escape
-        ? { prefix: held ? structuredClone(safe.slice(-held)) : "", escape }
-        : undefined;
+      held || escape ? { prefix: held ? copyText(safe.slice(-held)) : "", escape } : undefined;
     const text = held ? safe.slice(0, -held) : safe === combined ? prefix + body : safe;
     return { text, tail, matched: safe !== combined };
   }
@@ -101,10 +100,32 @@ export class CodexOutput {
         event: { type: "item-changed", key: event.key, content: event.content },
         safe,
       });
+    } else if (
+      (event.content.kind === "agent" || event.content.kind === "thinking") &&
+      typeof event.content.text === "string" &&
+      safe.length > maxContentBytes &&
+      event.content.text.startsWith(safe)
+    ) {
+      const text = copyText(event.content.text.slice(safe.length));
+      send({ ...event, content: { ...event.content, streaming: true, text: safe } });
+      this.#waiting.push({
+        event: {
+          type: "item-changed",
+          key: event.key,
+          content: { ...event.content, text },
+          appendText: true,
+        },
+        safe: "",
+      });
     } else this.#waiting.push({ event, safe });
   }
 
   #complete(event: Item, value: string, send: Send) {
+    if (this.#boundary && !this.#boundary.escape && value.length > maxContentBytes) {
+      const start = value.slice(0, this.#token.length);
+      if (!start.includes("\\") && !this.#secret.contains(this.#boundary.prefix + start))
+        this.#flush(send);
+    }
     const previous = this.#boundary;
     const { text, tail, matched } = this.#split(value, previous);
     if (
@@ -173,7 +194,10 @@ export class CodexOutput {
     send(event);
   }
 
-  end(write: AdapterOpenOptions["rawLog"]) {
+  end(write: AdapterOpenOptions["rawLog"], send: Send) {
+    for (const { event } of this.#waiting) {
+      if (event.type === "item-changed" && event.appendText) send(withText(event, ""));
+    }
     if (this.#stderr) write("stderr: " + this.#stderr.prefix + this.#stderr.escape);
     this.#stderr = undefined;
     this.#tails.clear();

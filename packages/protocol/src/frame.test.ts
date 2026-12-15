@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { onTestFinished, describe, expect, test, vi } from "vite-plus/test";
 import {
   encodeFrame,
   FrameDecoder,
@@ -64,7 +64,13 @@ describe("encoding", () => {
     const atLimit = new Uint8Array(maxFrameLength - 1).fill(0x41);
     const frames: Frame[] = [...sampleFrames, { kind: 0x09, body: atLimit }];
     const stream = concat(preamble, ...frames.map((frame) => encodeFrame(frame.kind, frame.body)));
-    expect(decode([stream]).frames).toEqual(frames);
+    const decoded = decode([stream]);
+    expect(decoded.error).toBeUndefined();
+    const last = decoded.frames.at(-1);
+    expect(decoded.frames.slice(0, -1)).toEqual(sampleFrames);
+    expect(last?.kind).toBe(0x09);
+    expect(last?.body.length).toBe(atLimit.length);
+    expect(last?.body.every((byte) => byte === 0x41)).toBe(true);
   });
 
   test("the header holds the length of the kind and the body, big-endian", () => {
@@ -132,17 +138,20 @@ describe("splits", () => {
     const body = new Uint8Array(4 * 1024 * 1024).fill(7);
     const stream = concat(preamble, encodeFrame(0x01, body));
     const decoder = new FrameDecoder(maxFrameLength);
-    const started = performance.now();
+    const copies = vi.spyOn(Uint8Array.prototype, "set");
+    onTestFinished(() => {
+      copies.mockRestore();
+    });
     let frame: Frame | undefined;
     for (let offset = 0; offset < stream.length; offset += 1024) {
       decoder.push(stream.subarray(offset, offset + 1024));
       const result = decoder.next();
       if (result && "frame" in result) frame = result.frame;
     }
-    // Copying everything received so far for each of 4,096 pieces moves about 8 GiB, which takes
-    // far longer than this.
-    expect(performance.now() - started).toBeLessThan(2000);
-    expect(frame?.body).toEqual(body);
+    const copied = copies.mock.calls.reduce((total, [part]) => total + part.length, 0);
+    expect(copied).toBeLessThanOrEqual(2 * stream.length);
+    expect(frame?.body.length).toBe(body.length);
+    expect(frame?.body.every((byte) => byte === 7)).toBe(true);
   });
 });
 
@@ -248,16 +257,18 @@ describe("limits", () => {
     }
   });
 
-  test("many pieces pushed before reading are read in linear time", () => {
+  test("many pieces pushed before reading are read without shifting the remaining pieces", () => {
     const frame = encodeFrame(frameKind.message, new Uint8Array(200_000).fill(0x20));
     const stream = concat(preamble, frame);
     const decoder = new FrameDecoder(maxFrameLength);
-    const started = performance.now();
+    const shifts = vi.spyOn(Array.prototype, "shift");
+    onTestFinished(() => {
+      shifts.mockRestore();
+    });
     for (let i = 0; i < stream.length; i++) decoder.push(stream.subarray(i, i + 1));
     expect(decoder.bufferedBytes).toBe(stream.length);
     expect(decoder.next()).toMatchObject({ frame: { kind: frameKind.message } });
     expect(decoder.next()).toBeUndefined();
-    // Taking pieces off the front of an array one by one takes many seconds for 200,000 pieces.
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(shifts).not.toHaveBeenCalled();
   });
 });

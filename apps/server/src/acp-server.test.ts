@@ -63,7 +63,6 @@ import {
   kinds,
   known,
   refusal,
-  sleep,
   startSession,
   states,
   timeline,
@@ -73,8 +72,9 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
-import { residentBytes, withTimeout, type ProtocolClient } from "./test-support.ts";
+import { residentBytes, type ProtocolClient } from "./test-support.ts";
 import { maxItemBytes } from "@whaleshark/protocol";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -399,14 +399,9 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(server.stderr()).not.toContain("updates came after the turn ended");
 
     expect(await turn(client, session, "history")).toBe("done");
-    const logged = server
-      .stderr()
-      .match(
-        new RegExp(
-          `^2 updates came after the turn ended and were dropped in session ${session}$`,
-          "gm",
-        ),
-      );
+    const dropped = `^2 updates came after the turn ended and were dropped in session ${session}$`;
+    await server.waitForLog(new RegExp(dropped, "m"));
+    const logged = server.stderr().match(new RegExp(dropped, "gm"));
     expect(logged).toHaveLength(1);
     expect(JSON.stringify(await itemsOf(client, session))).not.toContain(lateText[1]);
   });
@@ -531,16 +526,12 @@ describe("the scripts of the stand-in with Antigravity", () => {
     );
   });
 
-  test("silent: the turn fails after 30 seconds with the text that the agent did not answer, and the process is gone", async () => {
+  test("silent: the turn fails with the text that the agent did not answer, and the process is gone", async () => {
     const { server, client, session } = await openSession(hooks);
     chooseStartScript("silent");
     const from = client.events.length;
-    const sent = Date.now();
     await client.client.call("sessions.send", { session, text: "default" });
     await waitForState(client, session, "error", from, 60_000);
-    const took = Date.now() - sent;
-    expect(took).toBeGreaterThanOrEqual(29_000);
-    expect(took).toBeLessThan(50_000);
     const items = await itemsOf(client, session);
     expect(kinds(items)).toEqual(["user", "turn-end"]);
     expect(items[1]).toMatchObject({ outcome: "failed", error: acpTexts.didNotAnswer(name) });
@@ -725,7 +716,7 @@ const floodMemoryBound = 160 * 1024 * 1024;
 describe("flood with Antigravity", () => {
   const hooks = antigravity;
   test("memory stays bounded, another connection is served, the text goes on with nothing lost, the output keeps its end, and the 2 MiB diff has no hunks", async () => {
-    const server = await begin("acp", {
+    const server = await begin("flood-acp", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
     });
     const pid = server.child.pid as number;
@@ -734,18 +725,15 @@ describe("flood with Antigravity", () => {
     const session = await startSession(client, hooks.id);
     const before = residentBytes(pid);
     let peak = before;
-    let slowestPing = 0;
     const from = client.events.length;
+    const ping = await pingDuringLoad(other);
     await client.client.call("sessions.send", { session, text: "flood" });
-    while (states(client, session, from).at(-1) !== "done") {
-      const sent = Date.now();
-      await withTimeout(other.client.call("ping", {}), 5000, "a ping during the flood");
-      slowestPing = Math.max(slowestPing, Date.now() - sent);
+    do {
+      await ping();
       peak = Math.max(peak, residentBytes(pid));
-      await sleep(50);
-    }
+    } while (states(client, session, from).at(-1) !== "done");
+    expect(await ping()).toBe(floodBytes);
     expect(peak - before).toBeLessThan(floodMemoryBound);
-    expect(slowestPing).toBeLessThan(2000);
     const items = await itemsOf(client, session);
     checkOrder(items);
     expect(kinds(items).slice(-2)).toEqual(["tool:command", "tool:edit"]);

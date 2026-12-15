@@ -34,6 +34,13 @@ while :; do
       i=0
       while [ "$i" -lt 2500 ]; do printf '\360\235\205\247'; i=$((i + 1)); done
       ;;
+    held-flood)
+      i=0
+      while [ "$i" -lt 100 ]; do printf '%s\n' "$chunk"; i=$((i+1)); done
+      printf 'waiting for release\n'
+      IFS= read -r release || exit 0
+      while :; do printf '%s\n' "$chunk"; done
+      ;;
     flood) while :; do printf '%s\n' "$chunk"; done ;;
     exit) exit "$2" ;;
     signal) kill -s "$2" $$ ;;

@@ -37,8 +37,9 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
-import { residentBytes, withTimeout, type ProtocolClient } from "./test-support.ts";
+import { residentBytes, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -46,8 +47,8 @@ useSessionServers();
 const launch = (setup = "opencode", env: Record<string, string> = {}) =>
   start(setup, { WHALESHARK_TERMINAL_HOST: "detached", ...env });
 
-async function conversation(mode: PermissionMode = "full-access") {
-  const server = await launch();
+async function conversation(mode: PermissionMode = "full-access", setup = "opencode") {
+  const server = await launch(setup);
   const client = await connect();
   const session = await startSession(client, "opencode", undefined, mode);
   return { server, client, session };
@@ -706,7 +707,7 @@ test("SIGTERM interrupts the turn and a restart leaves the conversation stopped 
   await waitForAgentItem(client, session);
   const [pid] = agentPids(server, session);
   const saved = reference(session);
-  await withTimeout(stop(server), 5000, "shutdown during a turn");
+  await stop(server);
   await waitUntilGone(pid);
   const next = await launch();
   const again = await connect();
@@ -759,25 +760,27 @@ test("stopping a deaf server ends its process after five seconds", async () => {
 });
 
 test("a flood keeps all text and the end of command output while another client gets a reply", async () => {
-  const { server, client, session } = await conversation();
+  const { server, client, session } = await conversation("full-access", "flood-opencode");
   const other = await connect();
   const pid = server.child.pid as number;
   const before = residentBytes(pid);
+  const from = client.events.length;
+  const bytes = 27 * 1024 * 1024;
+  const ping = await pingDuringLoad(other, home, bytes / 2);
   await client.client.call("sessions.send", { session, text: "flood" });
-  await waitForAgentItem(client, session);
   let peak = before;
   do {
-    await withTimeout(other.client.call("ping", {}), 5000, "ping during flood");
+    await ping();
     peak = Math.max(peak, residentBytes(pid));
-  } while (states(client, session).at(-1) === "working");
+  } while (!states(client, session, from).includes("done"));
+  expect(await ping()).toBe(bytes);
   expect(peak - before).toBeLessThan(512 * 1024 * 1024);
-  await waitForState(client, session, "done");
   const items = known(await timeline(client, session));
   checkOrder(items);
   const replies = items.filter((item) => item.kind === "agent");
   expect(replies.length).toBeGreaterThan(1);
   expect(replies.every((reply) => !reply.streaming && /^x+$/.test(reply.text))).toBe(true);
-  expect(replies.reduce((sum, reply) => sum + reply.text.length, 0)).toBe(9 * 1024 * 1024);
+  expect(replies.reduce((sum, reply) => sum + reply.text.length, 0)).toBe(bytes);
   const last = items.at(-1);
   if (last?.kind !== "tool" || last.tool.kind !== "command") throw new Error("No command");
   expect(last.tool.outputTruncated).toBe(true);

@@ -1,3 +1,4 @@
+import { floodWriter } from "../apps/server/src/test-load.ts";
 import { testTitle } from "../apps/server/src/test-title.ts";
 import { digest, loadExtension, playTools } from "./pi-stand-in-tools.ts";
 import { fstatSync, closeSync } from "node:fs";
@@ -205,10 +206,12 @@ async function play(script: string, args: string[], history: number) {
       process.stdout.write("x".repeat(17 * 1024 * 1024) + "\n");
       message("recovered");
       break;
-    case "flood":
+    case "flood": {
+      const wrotePayload = await floodWriter(64 * 1024 * 1024);
       for (let i = 0; i < 1024; i++) {
         if (!update("text_delta", { delta: "a".repeat(65536) }))
           await once(process.stdout, "drain");
+        wrotePayload(65536);
       }
       tool("bash", { command: "print" }, "x".repeat(2 * 1024 * 1024) + "end");
       tool(
@@ -220,6 +223,7 @@ async function play(script: string, args: string[], history: number) {
         "changed",
       );
       break;
+    }
     case "env":
       message(JSON.stringify({ args, folder: process.cwd(), names: Object.keys(process.env) }));
       break;

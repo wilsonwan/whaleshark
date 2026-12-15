@@ -27,6 +27,7 @@ import {
   outdatedMessage,
   signedOutMessage,
   tooOldText,
+  unansweredText,
   unreadableAnswerText,
   unreadableStatusMessage,
   unreadableVersionMessage,
@@ -1076,6 +1077,29 @@ describe("open", () => {
         () => expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(count),
         wait,
       );
+    test("an unanswered turn request expires at 30 seconds", async () => {
+      const clock = new TestClock();
+      const { session, events, raw } = await open(
+        harness(),
+        { FAKE_TURN_WAIT: join(root, "hold") },
+        {},
+        clock,
+      );
+      await session.startTurn("x", []);
+      await vi.waitFor(() => expect(raw.at(-1)).toContain("turn/start"), wait);
+      clock.advance(29999);
+      expect(clock.pending).toBe(1);
+      expect(events.some((e) => e.type === "turn-ended")).toBe(false);
+      clock.advance(1);
+      expect(clock.pending).toBe(0);
+      await ended(events);
+      expect(events).toContainEqual({
+        type: "turn-ended",
+        outcome: "failed",
+        error: unansweredText,
+      });
+    });
+
     test.each(["start", "end", "only"])(
       "an older turn cannot claim a manual compaction (%s)",
       async (mode) => {

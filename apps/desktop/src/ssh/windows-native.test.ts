@@ -21,6 +21,21 @@ const windows = platformFor("win32");
 const question = '-some spaces & % " ^ trailing\\';
 const secret = randomBytes(32).toString("hex");
 
+async function checkNativeClient<T extends { gate: OpenSshGate }>(
+  env: NodeJS.ProcessEnv,
+  open: () => T,
+) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const target = open();
+    const program = join(env.SystemRoot!, "System32", "OpenSSH", "ssh.exe");
+    expect(await target.gate.current()).toEqual({ ok: true, program });
+    return { target, program };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
   const { path, remove } = await temporaryFolder();
   const program = join(path, "prompt helper.exe");
@@ -176,11 +191,9 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
     onTestFinished,
   }) => {
     const { path, run, env, listen } = await fixture(onTestFinished);
-    const ssh = join(env.SystemRoot, "System32", "OpenSSH", "ssh.exe");
-    expect(await new OpenSshGate(env, spawn, windows).current()).toEqual({
-      ok: true,
-      program: ssh,
-    });
+    const { program: ssh } = await checkNativeClient(env, () => ({
+      gate: new OpenSshGate(env, spawn, windows),
+    }));
     const version = await run(ssh, ["-V"], Buffer.alloc(0));
     const line = (version.err + version.out.toString()).trim();
     console.log("ssh.exe -V", line);
@@ -257,17 +270,17 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
       TEST_PORTS: ports.join(","),
       TEST_ATTACH: createHash("sha256").update(remoteCommand).digest("hex"),
     });
-    const links = sshLinks({
-      platform: windows,
-      app: { name: "app", version: "1.0.0" },
-      env,
-      prompts: server,
-      extraArgs: ["-F", config],
-      log: () => {},
-    });
-    const gate = await links.gate.current();
-    if (!gate.ok || !gate.program) throw Error("No checked OpenSSH client");
-    const version = await run(gate.program, ["-V"], Buffer.alloc(0));
+    const { target: links, program } = await checkNativeClient(env, () =>
+      sshLinks({
+        platform: windows,
+        app: { name: "app", version: "1.0.0" },
+        env,
+        prompts: server,
+        extraArgs: ["-F", config],
+        log: () => {},
+      }),
+    );
+    const version = await run(program, ["-V"], Buffer.alloc(0));
     console.log("ssh.exe -V", (version.err + version.out.toString()).trim());
     const store = new MachineStore(path, Date.now, windows);
     store.write({ machines: [{ ...entry, host, user: "tester", connectAtStart: false }] });

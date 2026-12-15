@@ -20,6 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
+import { pingDuringReads } from "./test-session-server.ts";
 import { fewProjects } from "./test-setups.ts";
 import { maxRunningListings } from "./folders.ts";
 import {
@@ -607,7 +608,7 @@ describe("many listings", () => {
     for (let index = 0; index < 20_000; index++) {
       mkdirSync(join(big, String(index).padStart(5, "0")));
     }
-    const server = await start();
+    const server = await start("count-reads");
     const pid = server.child.pid;
     if (pid === undefined) throw new Error("The server has no pid");
     const other = await connect();
@@ -631,15 +632,10 @@ describe("many listings", () => {
     );
     const replies = () => client.messages.filter((message) => message.type === "reply");
     let peak = before;
-    let slowestPing = 0;
-    const startedAt = Date.now();
+    const ping = pingDuringReads(other, home);
     while (replies().length < count) {
-      expect(Date.now() - startedAt).toBeLessThan(120_000);
-      const sentAt = Date.now();
-      expect(await withTimeout(other.client.call("ping"), 2000, "a ping")).toEqual({});
-      slowestPing = Math.max(slowestPing, Date.now() - sentAt);
+      await ping();
       peak = Math.max(peak, residentBytes(pid));
-      await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const outcomes = replies().map((reply) => {
       if (reply.type !== "reply") throw new Error("Not a reply");
@@ -650,9 +646,9 @@ describe("many listings", () => {
       return "listed";
     });
     for (const outcome of outcomes) expect(["listed", "timed_out"]).toContain(outcome);
+    expect(await ping()).toBe(outcomes.filter((result) => result === "listed").length);
     expect(outcomes).toContain("listed");
     expect(maxRunningListings).toBe(8);
-    expect(slowestPing).toBeLessThan(2000);
     expect(peak - before).toBeLessThan(manyListingsMemoryBound);
     client.destroy();
   }, 180_000);
