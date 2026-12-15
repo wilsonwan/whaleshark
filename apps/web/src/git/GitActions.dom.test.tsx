@@ -274,11 +274,11 @@ describe("the commit box", () => {
     const { user } = await start();
     await user.type(field(), "For Alpha");
     await openSession("s2");
-    await screen.findByText("beta");
+    await within(screen.getByRole("complementary", { name: "Tools" })).findByText("beta");
     expect(field().value).toBe("");
     await user.type(field(), "For Beta");
     await openSession("s1");
-    await screen.findByText("main");
+    await within(screen.getByRole("complementary", { name: "Tools" })).findByText("main");
     expect(field().value).toBe("For Alpha");
     expect(getCommitDraft("s2")).toBe("For Beta");
   });
@@ -556,7 +556,7 @@ describe("a session that is no longer open", () => {
     await user.click(button("Push"));
     await waitFor(() => expect(git.pending()).toHaveLength(1));
     await openSession("s2");
-    await screen.findByText("beta");
+    await within(screen.getByRole("complementary", { name: "Tools" })).findByText("beta");
     expect(disabled("Push")).toBe(false);
     act(() => git.pending()[0]!.release());
     await Promise.resolve();
@@ -564,7 +564,7 @@ describe("a session that is no longer open", () => {
     expect(screen.queryByText("Pushed main to origin/main.")).toBeNull();
     expect(screen.queryByText(/^Pushed/)).toBeNull();
     await openSession("s1");
-    await screen.findByText("main");
+    await within(screen.getByRole("complementary", { name: "Tools" })).findByText("main");
     expect(screen.queryByText(/^Pushed/)).toBeNull();
   });
 });

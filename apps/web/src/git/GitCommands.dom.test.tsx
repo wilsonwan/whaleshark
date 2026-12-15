@@ -84,6 +84,7 @@ describe("Show Git", () => {
     const { git, user } = withSession();
     await openSession("s1");
     expect(tools()).toBeNull();
+    expect(statusReads(git)).toBe(1);
     await user.keyboard("{Control>}{Shift>}g{/Shift}{/Control}");
     expect(getLayout().state.tools).toBe(true);
     expect(getToolsTab()).toBe("git");
@@ -92,7 +93,7 @@ describe("Show Git", () => {
       expect(document.activeElement?.getAttribute("aria-label")).toBe("docs/guide.md, modified"),
     );
     expect(document.activeElement!.closest("ul")!.getAttribute("aria-label")).toBe("Staged, 3");
-    expect(statusReads(git)).toBe(1);
+    expect(statusReads(git)).toBe(2);
   });
 
   test("it moves focus into the file list when the pane is already open", async () => {
@@ -176,10 +177,11 @@ describe("Git: Refresh, Fetch, Pull and Push", () => {
   test("Refresh with the pane hidden shows it, which reads the status once", async () => {
     const { git, user } = withSession();
     await openSession("s1");
+    expect(statusReads(git)).toBe(1);
     await runFromPalette(user, "Git: Refresh");
     await loaded();
     expect(getLayout().state.tools).toBe(true);
-    expect(statusReads(git)).toBe(1);
+    expect(statusReads(git)).toBe(2);
   });
 
   test("Fetch, Pull and Push do what their buttons do", async () => {
@@ -196,8 +198,13 @@ describe("Git: Refresh, Fetch, Pull and Push", () => {
 
   test("with the pane hidden an action waits for the first read, then runs", async () => {
     const { git, user } = withSession();
+    git.setHold(["status"]);
     await openSession("s1");
     await runFromPalette(user, "Git: Fetch");
+    expect(getLayout().state.tools).toBe(true);
+    expect(actionCalls(git)).toEqual([]);
+    git.setHold([]);
+    act(() => git.pending()[0]!.release());
     expect(await screen.findByText("Fetched.")).toBeTruthy();
     expect(
       git.calls

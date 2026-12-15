@@ -70,7 +70,7 @@ test("the keyboard hands focus from the palette to Cancel and back to the origin
   await user.keyboard("{Control>}k{/Control}");
   const palette = await screen.findByRole("dialog", { name: "Command palette" });
   await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
-  await user.keyboard("cleanup{Enter}");
+  await user.keyboard("clean up worktrees{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
   expect(check).toHaveBeenCalledTimes(1);
   const first = remove("Session a");
@@ -82,11 +82,11 @@ test("the keyboard hands focus from the palette to Cancel and back to the origin
   expect(clean).not.toHaveBeenCalled();
 });
 
-test("General keeps Settings open, drops cancelled plans and restores the button after Escape and Close", async () => {
+test("the Worktrees page keeps Settings open, drops cancelled plans and restores the button after Escape and Close", async () => {
   const { user, check, clean } = setup();
   const late = deferred<Outcome<CleanupPlan>>();
   check.mockReturnValueOnce(late.promise).mockResolvedValueOnce(ok({ ...plan, proposed: [] }));
-  act(() => openSettings("general"));
+  act(() => openSettings("worktrees"));
   const opener = await screen.findByRole("button", { name: command.title });
   await user.click(opener);
   expect(await screen.findByText("Checking worktrees…")).toBeTruthy();
@@ -99,7 +99,7 @@ test("General keeps Settings open, drops cancelled plans and restores the button
   expect(dialog().textContent).not.toContain("Session a");
   await user.click(within(dialog()).getByText("Close"));
   await waitFor(() => expect(document.activeElement).toBe(opener));
-  expect(screen.getByRole("dialog", { name: "General" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Worktrees" })).toBeTruthy();
   expect(clean).not.toHaveBeenCalled();
 });
 
