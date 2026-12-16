@@ -12,7 +12,6 @@ import {
 } from "react";
 import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
-import { Agents } from "../agents/Agents";
 import { MachineChoice } from "../machines/MachineChoice";
 import { ConnectionNotice } from "../connection/ConnectionNotice";
 import { inSentence } from "../machines/name";
@@ -44,15 +43,14 @@ import {
   useConnection,
   useSource,
   useSourceState,
-  type Agent,
   type Model,
   type StartRequest,
 } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
-import { useOfferedAgents, useListAgentsWhenShown, type AgentList } from "./agents";
-import { canRun, startingProject } from "./choose";
+import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
+import { pickable, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
 import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
@@ -79,48 +77,6 @@ function StartContent() {
         <Shortcut commandId="session.new" />
         <Shortcut commandId="palette.open" />
       </div>
-    </div>
-  );
-}
-
-const agentItems = (agents: readonly Agent[]) =>
-  agents.map((agent) => ({
-    value: agent.id,
-    label: agent.name,
-    disabled: !canRun(agent),
-    detail: canRun(agent) ? undefined : (agent.message ?? undefined),
-  }));
-
-export function AgentPicker({
-  list,
-  chosen,
-  onChoose,
-  onRetry,
-}: {
-  list: AgentList;
-  chosen: string | null;
-  onChoose: (agent: string) => void;
-  onRetry: () => void;
-}) {
-  if (list.status === "failed") {
-    return (
-      <div className="flex min-w-0 items-center gap-2 text-small">
-        <span className="min-w-0 text-error wrap-anywhere">{list.message}</span>
-        <Button onClick={onRetry}>Try again</Button>
-      </div>
-    );
-  }
-  const listed = list.status === "listed";
-  return (
-    <div className="@container w-56 max-w-full min-w-0">
-      <Select
-        aria-label="Agent"
-        items={listed ? agentItems(list.agents) : []}
-        value={chosen}
-        onValueChange={onChoose}
-        placeholder={listed ? "No agent can run" : "Loading agents"}
-        disabled={!listed || list.agents.length === 0}
-      />
     </div>
   );
 }
@@ -205,7 +161,7 @@ export function NewSessionView() {
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
-  const agents = list.status === "listed" ? list.agents : [];
+  const agents = list.status === "listed" ? pickable(list.agents, rememberedAgent) : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
   const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
   const agent = choice?.agent ?? null;
@@ -278,8 +234,6 @@ export function NewSessionView() {
     project !== null &&
     agent !== null &&
     !starting;
-  const unavailable = list.status === "listed" ? agents[0]?.message : undefined;
-
   const send = (again?: StartRequest) => {
     if (!canStart || (source.forMachine && !ready(source.getConnection()))) return;
     inputs.update({ failure: null });
@@ -385,9 +339,6 @@ export function NewSessionView() {
               </Button>
             )}
           </div>
-          {unavailable && agent === null ? (
-            <p className="px-3 text-small text-muted">{unavailable}</p>
-          ) : null}
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1">
             <MachineChoice compact onChoose={chooseTarget} />
             {source.forMachine && !target ? (
@@ -465,7 +416,6 @@ export function NewSessionView() {
               {switchedNote}
             </p>
           )}
-          {live && <Agents compact />}
         </div>
       </div>
     </div>

@@ -113,20 +113,40 @@ test("a server without the setting asks for an update", async () => {
   expect(page.queryByRole("button", { name: /^Agent and model/ })).toBeNull();
 });
 
+const passedOver = /Agent and model, Claude Code Opus/;
+
 test.each([
-  ["an agent that is not listed", { ...small, agent: "gone" }, /^gone is not available on/],
-  ["an agent that cannot run", small, /^Codex cannot run on .*: Sign in first\./],
-  ["a model that is not listed", { ...small, model: "old" }, /^Codex on .* lists the model old\./],
-])("%s is named, kept, and passed over", async (title, set, line) => {
-  const signedOut = agent("codex", "Codex", { state: "signed-out", message: "Sign in first." });
-  const codex = title.endsWith("cannot run") ? signedOut : agent("codex", "Codex");
-  const { source, update } = app(set, [agent("claudecode", "Claude Code"), codex]);
-  expect(await picker(/Agent and model, Claude Code Opus/)).toBeTruthy();
-  const page = await settingsPage();
-  expect(await page.findByText(line)).toBeTruthy();
-  expect(update).not.toHaveBeenCalled();
-  expect(source.getState()?.settings?.newSessionAgent).toEqual(set);
-});
+  [
+    "an agent that is not listed",
+    { ...small, agent: "gone" },
+    /^gone is not available on/,
+    passedOver,
+  ],
+  [
+    "an agent that cannot run",
+    small,
+    /^Codex cannot run on .*: Sign in first\./,
+    /Agent and model, Codex Small High/,
+  ],
+  [
+    "a model that is not listed",
+    { ...small, model: "old" },
+    /^Codex on .* lists the model old\./,
+    passedOver,
+  ],
+])(
+  "%s is named and kept, and New session starts with what it can",
+  async (title, set, line, used) => {
+    const signedOut = agent("codex", "Codex", { state: "signed-out", message: "Sign in first." });
+    const codex = title.endsWith("cannot run") ? signedOut : agent("codex", "Codex");
+    const { source, update } = app(set, [agent("claudecode", "Claude Code"), codex]);
+    expect(await picker(used)).toBeTruthy();
+    const page = await settingsPage();
+    expect(await page.findByText(line)).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+    expect(source.getState()?.settings?.newSessionAgent).toEqual(set);
+  },
+);
 
 test("a session starts with what is set, a pick is for one session, and the next goes back", async () => {
   const { user, start } = app(small);

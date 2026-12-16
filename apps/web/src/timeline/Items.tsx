@@ -29,7 +29,9 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { openAgentSettings } from "../agents/open";
 import { AgentSwitchLine } from "./AgentSwitchLine";
+import { useSessionAgent } from "./session-agent";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -163,6 +165,7 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
 };
 
 function TurnEndView({ item }: { item: TurnEnd }) {
+  const agent = useSessionAgent();
   return (
     <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
       <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
@@ -174,6 +177,15 @@ function TurnEndView({ item }: { item: TurnEnd }) {
       {item.outcome === "failed" && item.limit && <LimitStop {...item.limit} />}
       {item.outcome === "failed" ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
+      ) : null}
+      {item.outcome === "failed" && !item.limit && agent ? (
+        <button
+          type="button"
+          className="self-start text-small text-muted underline hover:text-primary"
+          onClick={() => openAgentSettings(agent.id)}
+        >
+          Open {agent.name} in Settings
+        </button>
       ) : null}
     </article>
   );

@@ -9,7 +9,7 @@ import { resetHistory, showView } from "../history/history";
 import { initLayout } from "../layout/layout";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "../sessions/mock";
 import type { Session } from "../sessions/model";
-import { resetOverlays } from "../shell/overlays";
+import { getOverlays, resetOverlays } from "../shell/overlays";
 import { newSessionView, setWindowSize } from "../test/app";
 import { session, T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
@@ -203,8 +203,21 @@ describe("the conversation", () => {
       "Interrupted",
     );
     const failed = within(region).getByRole("article", { name: "Failed" });
-    expect(failed.textContent).toBe("FailedOut of memory");
+    expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
     expect(failed.querySelector(".text-error")).not.toBeNull();
+  });
+
+  test("a failed turn links to the session's agent in Settings", async () => {
+    setUp({
+      items: [{ id: "t3", kind: "turn-end", outcome: "failed", error: "Please sign in", time: T0 }],
+    });
+    const region = await open();
+    const failed = within(region).getByRole("article", { name: "Failed" });
+    fireEvent.click(within(failed).getByRole("button", { name: "Open Sample agent in Settings" }));
+    expect(getOverlays()).toMatchObject({
+      settings: "agents",
+      setting: { name: "agent:sample-ready" },
+    });
   });
 
   test("shows Running below the last item while the session is working", async () => {

@@ -233,47 +233,84 @@ describe("the agent picker", () => {
     expect(pickerName()).toContain("Agent b");
   });
 
-  test("keeps the agent chosen while it is ready, and falls back when it is not", async () => {
+  test("keeps the chosen agent when it signs out, and keeps it when it is no longer installed", async () => {
     const { user, source } = start({ sessions: [session("s1")] });
     await listed();
     await chooseAgent(user, "Agent b");
     await leaveAndReturn();
-    expect(pickerName()).toContain("Agent b");
-    vi.spyOn(source, "listAgents").mockResolvedValue(ok([agent("a"), agent("b", "signed-out")]));
+    expect(pickerName()).toContain("model, Agent b");
+    const list = vi.spyOn(source, "listAgents");
+    list.mockResolvedValue(ok([agent("a"), agent("b", "signed-out")]));
     await leaveAndReturn();
-    await waitFor(() => expect(pickerName()).toContain("Agent a"));
+    expect(pickerName()).toContain("model, Agent b");
+    list.mockResolvedValue(ok([agent("a"), agent("b", "missing", "b is not installed.")]));
+    await leaveAndReturn();
+    expect(pickerName()).toContain("model, Agent b");
+    const dialog = await openPicker(user);
+    expect(dialog.getByRole("note", { name: "Agent b problem" }).textContent).toContain(
+      "b is not installed.",
+    );
   });
 
-  test("lists an agent that is not ready as a disabled button described by its message", async () => {
+  test("leaves out an agent that is not installed and is not in use", async () => {
     const { user } = start({
-      agents: [agent("a"), agent("b", "signed-out", "Sign in to b, then try again.")],
+      agents: [agent("a", "missing", "a is not installed."), agent("b"), agent("c", "outdated")],
+    });
+    await listed();
+    const dialog = await openPicker(user);
+    expect(dialog.queryByRole("button", { name: "Agent a" })).toBeNull();
+    expect(agentButton("Agent b")).toBeTruthy();
+    expect(agentButton("Agent c")).toBeTruthy();
+  });
+
+  test("lists an installed agent that cannot run with a warning mark, its reason and a link to it in Settings, and lets it be picked", async () => {
+    const { user } = start({
+      agents: [agent("a"), agent("b", "signed-out", "Sign in to b, then try again.\nMore detail.")],
     });
     await listed();
     await openPicker(user);
     const button = agentButton("Agent b");
-    expect(button.disabled).toBe(true);
+    expect(button.disabled).toBe(false);
     expect(button.title).toContain("Sign in to b, then try again.");
+    expect(button.querySelector('[aria-label="Signed out"]')).toBeTruthy();
+    expect(agentButton("Agent a").querySelector('[aria-label="Signed out"]')).toBeNull();
     await user.click(button);
-    expect(pickerName()).toContain("Agent a");
+    expect(pickerName()).toContain("model, Agent b");
+    const note = screen.getByRole("note", { name: "Agent b problem" });
+    expect(note.textContent).toContain("Sign in to b, then try again.");
+    expect(note.textContent).not.toContain("More detail.");
+    await user.click(within(note).getByRole("button", { name: "Open in Settings" }));
+    expect(getOverlays().settings).toBe("agents");
+    const row = await screen.findByRole("group", { name: "Agent b" });
+    await waitFor(() =>
+      expect(
+        within(row).getByRole("button", { name: "Agent b settings and models" }).ariaExpanded,
+      ).toBe("true"),
+    );
   });
 
-  test("counts a state the app does not know as not ready", async () => {
-    start({ agents: [agent("a", "unknown", "Could not check a.")] });
-    await listed();
-    expect(pickerName()).toContain("No agent available");
-    expect(screen.getByText("Could not check a.")).toBeTruthy();
-  });
-
-  test("with no ready agent, says so, shows the first agent's message below the composer and disables Send", async () => {
+  test("shows no agent notice or setup button by the composer, and does not block Send", async () => {
     const { user } = start({
-      agents: [agent("a", "missing", "Claude Code is not installed."), agent("b", "outdated")],
+      agents: [agent("a", "missing", "Claude Code is not installed."), agent("b", "signed-out")],
     });
     await listed();
-    expect(pickerName()).toContain("No agent available");
-    expect(screen.getByText("Claude Code is not installed.")).toBeTruthy();
+    expect(pickerName()).toContain("model, Agent b");
+    expect(screen.queryByText("Claude Code is not installed.")).toBeNull();
     expect(screen.queryByText("b cannot run")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Install|Sign in|Update|Check/ })).toBeNull();
     await user.type(field(), "Hello");
-    expect(send().disabled).toBe(true);
+    expect(send().disabled).toBe(false);
+  });
+
+  test("counts a state the app does not know as not ready, and still picks it", async () => {
+    const { user } = start({ agents: [agent("a", "unknown", "Could not check a.")] });
+    await listed();
+    expect(pickerName()).toContain("model, Agent a");
+    expect(screen.queryByText("Could not check a.")).toBeNull();
+    await openPicker(user);
+    expect(screen.getByRole("note", { name: "Agent a problem" }).textContent).toContain(
+      "Could not check a.",
+    );
   });
 
   test("says it is loading while the list is on its way", async () => {

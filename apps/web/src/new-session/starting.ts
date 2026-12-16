@@ -2,7 +2,7 @@ import type { NewSessionAgent } from "@whaleshark/protocol";
 import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions/modes";
 import { findModel } from "../agent-line/choices";
 import { useSourceState, type Agent, type SessionSource } from "../sessions/data";
-import { canRun, startingAgent } from "./choose";
+import { canRun, newSessionAgent } from "./choose";
 import type { NewSessionMemory } from "./memory";
 import { useModelList, type ModelList } from "./models";
 
@@ -77,17 +77,18 @@ export function useModelsOf(
 
 /**
   What a new session starts with: the pick for the session being prepared, then what is set while it
-  can be used, then the last pick, and at last the first agent that can run with its own default.
+  is listed, then the last pick, and at last the first agent that can run with its own default.
 */
 export function startingChoice(
   agents: readonly Agent[],
   { agent, pickedModel, prepared }: Pick<NewSessionMemory, "agent" | "pickedModel" | "prepared">,
   { choice, problem }: Pick<Preset, "choice" | "problem">,
 ): AgentChoice | null {
-  const picked = prepared && agents.some((entry) => entry.id === agent && canRun(entry));
-  if (!picked && choice && !problem && agents.some((entry) => entry.id === choice.agent))
+  const picked = prepared && agents.some((entry) => entry.id === agent);
+  const usable = problem === null || problem === "cannot-run";
+  if (!picked && choice && usable && agents.some((entry) => entry.id === choice.agent))
     return choice;
-  const id = startingAgent(agents, agent);
+  const id = newSessionAgent(agents, agent);
   if (id === null) return null;
   const last = pickedModel?.agent === id ? pickedModel : undefined;
   return {

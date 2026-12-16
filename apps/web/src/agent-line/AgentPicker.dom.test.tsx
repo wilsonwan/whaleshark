@@ -51,7 +51,7 @@ const agentButtons = async (user: User) => {
   return [...rail.parentElement!.querySelectorAll("button")].slice(1);
 };
 
-test("lists arbitrary agents by name and says why one cannot run, and marks hidden text and clips a name before a switch", async () => {
+test("lists arbitrary agents by name, leaves out one not installed, says why one cannot run, and marks hidden text and clips a name before a switch", async () => {
   const long = "a".repeat(79);
   const { user, source } = start([
     { ...second, name: long + "🐋\u202ex" },
@@ -67,10 +67,10 @@ test("lists arbitrary agents by name and says why one cannot run, and marks hidd
   const buttons = await agentButtons(user);
   expect(buttons.map((button) => [button.ariaLabel, button.disabled, button.title])).toEqual([
     [long + "🐋\u202ex", false, long + "🐋\u202ex"],
-    ["Missing", true, "Missing · Install it"],
-    ["Other", true, "Other"],
+    ["Other", false, "Other"],
     ["Quill", false, "Quill"],
   ]);
+  expect(buttons[1]!.querySelector('[aria-label="Unknown"]')).toBeTruthy();
   await user.click(agentButton("Quill"));
   expect(screen.queryByRole("dialog", { name: /^Switch to/ })).toBeNull();
   await user.click(buttons[0]!);

@@ -6,10 +6,10 @@ import { SourceProvider, noCapabilities, type Agent } from "../sessions/data";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
-import { agentButton, closePicker, openPicker, pickerName } from "../test/composer-picker";
+import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { listAgents } from "../new-session/agents";
-import { getHistory } from "../history/history";
+import { getHistory, showView } from "../history/history";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { AgentsPage } from "./Agents";
 import { sampleSetup } from "./mock";
@@ -111,7 +111,7 @@ test("the palette opens Agents and Cancel and Escape never start a command", asy
 });
 
 test.each([true, false])(
-  "New session keeps the draft and makes a new agent choosable (already ready %s)",
+  "New session keeps the draft while a signed-out agent is picked and signed in from Settings (another ready %s)",
   async (ready) => {
     const source = sample(
       ready ? [{ ...target, name: "Chosen", id: "other", state: "ready" }, target] : [target],
@@ -120,11 +120,17 @@ test.each([true, false])(
     const { user } = renderApp({ source });
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     await user.type(field, "Keep this");
-    expect(pickerName()).toContain(ready ? "Chosen" : "No agent available");
+    await waitFor(() => expect(pickerName()).toContain(ready ? "Chosen" : "Future"));
+    expect(screen.queryByRole("button", { name: "Sign in to Future" })).toBeNull();
     await openPicker(user);
-    expect(agentButton("Future").disabled).toBe(true);
-    await closePicker(user);
-    await user.click(button("Sign in to Future"));
+    expect(agentButton("Future").disabled).toBe(false);
+    await user.click(agentButton("Future"));
+    expect(pickerName()).toContain("Future");
+    const note = screen.getByRole("note", { name: "Future problem" });
+    expect(note.textContent).toContain("Please sign in.");
+    await user.click(within(note).getByRole("button", { name: "Open in Settings" }));
+    const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+    await user.click(await page.findByRole("button", { name: "Sign in to Future" }));
     expect(screen.queryByRole("link")).toBeNull();
     await user.click(button("Start"));
     expect(start.mock.calls).toEqual([[{ agent: "future", action: "signIn" }]]);
@@ -135,9 +141,12 @@ test.each([true, false])(
     await user.type(line, "abc{Enter}");
     expect(await screen.findByText("Future: Ready")).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(pickerName()).toContain(ready ? "Chosen" : "Future"));
+    await waitFor(() => expect(screen.queryByText("Future: Ready")).toBeNull());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull());
+    expect(pickerName()).toContain("Future");
     await openPicker(user);
-    expect(agentButton("Future").disabled).toBe(false);
+    expect(screen.queryByRole("note", { name: "Future problem" })).toBeNull();
     expect(field.value).toBe("Keep this");
   },
 );
@@ -669,9 +678,11 @@ test.each(["keyboard back", "keyboard forward", "mouse back", "mouse forward"])(
     );
     const stop = vi.spyOn(source, "setupStop");
     const { user } = renderApp({ source });
+    const gettingStarted = () => act(() => showView({ kind: "start" }));
+    gettingStarted();
     await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
     const back = how.endsWith("back");
-    if (back) await user.keyboard("{Control>}n{/Control}");
+    if (back) gettingStarted();
     else await user.click(button("Go back"));
     await user.click(await screen.findByRole("button", { name: "Sign in to Future" }));
     await user.click(button("Start"));
@@ -749,16 +760,21 @@ test("replacing the connection cancels approval even for the same install comman
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("New session follows offers even when familiar names have different actions", async () => {
+test("Settings follows offers even when familiar names have different actions, and New session offers none", async () => {
   const source = sample([
     { ...target, name: "Antigravity", id: "antigravity" },
     { ...target, name: "Claude Code", id: "claudecode", setup: undefined },
     { ...missing, name: "Codex", id: "codex", setup: { ...sampleSetup, install: null } },
   ]);
-  renderApp({ source });
-  expect(await screen.findByRole("button", { name: "Sign in to Antigravity" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Sign in to Claude Code" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Install Codex" })).toBeNull();
+  const { user } = renderApp({ source });
+  await waitFor(() => expect(pickerName()).toContain("Antigravity"));
+  expect(screen.queryByRole("button", { name: /^(Sign in|Install|Update)/ })).toBeNull();
+  await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "Agents" }));
+  const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+  expect(await page.findByRole("button", { name: "Sign in to Antigravity" })).toBeTruthy();
+  expect(page.queryByRole("button", { name: "Sign in to Claude Code" })).toBeNull();
+  expect(page.queryByRole("button", { name: "Install Codex" })).toBeNull();
 });
 
 const piAgent = {

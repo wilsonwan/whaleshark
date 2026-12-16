@@ -18,7 +18,10 @@ import { Badge } from "../ui/Badge";
 import { agentPreferences } from "../settings/machine-settings";
 import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
 import { useSetting } from "../settings/setting";
+import { settingNameMark } from "../settings/reveal";
+import { useOverlays } from "../shell/overlays";
 import { AgentDetail } from "./AgentDetail";
+import { agentOfSetting, agentSettingName } from "./open";
 import { isOff } from "./preferences";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -53,7 +56,7 @@ export function AgentsPage() {
   );
 }
 
-export function Agents({ compact = false }: { compact?: boolean }) {
+export function Agents() {
   const source = useSource();
   const connection = useConnection();
   const server = connection.source === "server" ? connection : null;
@@ -65,32 +68,32 @@ export function Agents({ compact = false }: { compact?: boolean }) {
     setups = new Setups(source, machine);
     stores.set(source, setups);
   }
-  return <AgentList key={machine} setups={setups} compact={compact} name={name ?? machine} />;
+  return <AgentList key={machine} setups={setups} name={name ?? machine} />;
 }
 
-function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean; name: string }) {
+function AgentList({ setups, name }: { setups: Setups; name: string }) {
   useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
   const { list, reload } = useAgentList(setups.source);
   const [selection, select] = useState<Selection | null>(null);
-  const [opened, setOpened] = useState<string | null>(null);
+  const asked = useOverlays().setting;
+  const [opened, setOpened] = useState<string | null>(() => agentOfSetting(asked?.name));
+  const [answered, setAnswered] = useState(asked);
+  if (asked !== answered) {
+    setAnswered(asked);
+    const wanted = agentOfSetting(asked?.name);
+    if (wanted) setOpened(wanted);
+  }
   const preferences = useSetting(agentPreferences, true);
   const detailIds = useId();
   const active = setups.active();
   function actions(agent: Agent) {
-    const check = agent.state === "unknown" && (
-      <Button onClick={reload}>{compact ? `Check ${agent.name} again` : "Check again"}</Button>
-    );
+    const check = agent.state === "unknown" && <Button onClick={reload}>Check again</Button>;
     if (setups.status === "unsupported") return check;
     const run = active.find((item) => item.summary.agent === agent.id);
     if (run) {
       const { action } = run.summary;
       const label = action === "install" ? "Installing…" : "Signing in…";
-      return (
-        <Button onClick={() => select({ agent, action, run })}>
-          {compact ? agent.name + " · " : null}
-          {label}
-        </Button>
-      );
+      return <Button onClick={() => select({ agent, action, run })}>{label}</Button>;
     }
     const { install, signIn } = offers(agent);
     function start(action: Action) {
@@ -98,10 +101,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
       const open = () => select({ agent, action });
       const title = titleFor(agent, action);
       return (
-        <div
-          className={compact ? "flex flex-col items-start gap-1" : "row-action flex items-center"}
-          title={reason ?? undefined}
-        >
+        <div className="row-action flex items-center" title={reason ?? undefined}>
           {agent.state === "ready" ? (
             <Menu
               align="end"
@@ -117,16 +117,9 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
             </Menu>
           ) : (
             <Button disabled={!!reason} onClick={open} aria-label={title}>
-              {compact
-                ? title
-                : action === "signIn"
-                  ? "Sign in"
-                  : agent.state === "outdated"
-                    ? "Update"
-                    : "Install"}
+              {action === "signIn" ? "Sign in" : agent.state === "outdated" ? "Update" : "Install"}
             </Button>
           )}
-          {compact && reason && <span className="text-small text-muted">{reason}</span>}
         </div>
       );
     }
@@ -161,20 +154,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
         </div>
       )}
       {offline ? (
-        !compact && <p>Connect to {inSentence(name)} to see its agents.</p>
-      ) : compact ? (
-        <div className="flex max-h-36 flex-wrap items-start gap-2 overflow-y-auto empty:hidden">
-          {agents
-            .filter(
-              (agent) =>
-                agent.state !== "ready" || active.some((run) => run.summary.agent === agent.id),
-            )
-            .map((agent) => (
-              <div className="flex flex-wrap items-start gap-2 empty:hidden" key={agent.id}>
-                {actions(agent)}
-              </div>
-            ))}
-        </div>
+        <p>Connect to {inSentence(name)} to see its agents.</p>
       ) : list.status === "loading" ? (
         <p role="status">Loading agents…</p>
       ) : list.status === "failed" ? (
@@ -188,7 +168,12 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
             const off = isOff(preferences.value, agent.id);
             const detailId = `${detailIds}-${agent.id}`;
             return (
-              <div key={agent.id} role="group" aria-label={agent.name}>
+              <div
+                key={agent.id}
+                role="group"
+                aria-label={agent.name}
+                {...{ [settingNameMark]: agentSettingName(agent.id) }}
+              >
                 <div className="action-row flex flex-wrap items-center gap-3 px-3.5 py-1.5">
                   <div className="min-w-0 flex-1 basis-48 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-2">

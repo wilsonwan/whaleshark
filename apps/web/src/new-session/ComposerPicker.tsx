@@ -9,6 +9,7 @@ import {
   Search,
   Shield,
   Star,
+  TriangleAlert,
   Zap,
 } from "lucide-react";
 import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
@@ -31,7 +32,9 @@ import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
-import { canRun } from "./choose";
+import { openAgentSettings } from "../agents/open";
+import { states } from "../agents/setup";
+import { canRun, pickable } from "./choose";
 import { isFavorite, useModelFavorites } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
 import type { ModelList } from "./models";
@@ -153,7 +156,7 @@ export function ComposerPicker({
   const offered = offeredAgents(list, preferences, agent?.id);
   const agents =
     offered.status === "listed"
-      ? offered.agents.toSorted((a, b) =>
+      ? pickable(offered.agents, agent?.id).toSorted((a, b) =>
           agentName(a).localeCompare(agentName(b), undefined, { sensitivity: "base" }),
         )
       : [];
@@ -236,7 +239,6 @@ export function ComposerPicker({
     const hears = owner === agent && !!findModel(models, toChoice(item.model))?.audio;
     const available =
       owner &&
-      canRun(owner) &&
       owner.capabilities.models &&
       (owner !== agent ||
         models.status !== "listed" ||
@@ -361,11 +363,7 @@ export function ComposerPicker({
                       (item.message ? agentName(item) + " · " + item.message : agentName(item))
                     }
                     aria-label={agentName(item)}
-                    disabled={
-                      disabled ||
-                      !canRun(item) ||
-                      (!!controls?.switchReason && item.id !== agent?.id)
-                    }
+                    disabled={disabled || (!!controls?.switchReason && item.id !== agent?.id)}
                     aria-pressed={!stars && item.id === agent?.id}
                     onClick={() => {
                       setStars(false);
@@ -375,7 +373,15 @@ export function ComposerPicker({
                         choose(item.id, preferences?.[item.id]?.startWith ?? null);
                     }}
                   >
-                    <AgentMark agent={item.id} />
+                    <span className="relative">
+                      <AgentMark agent={item.id} />
+                      {!canRun(item) && (
+                        <TriangleAlert
+                          aria-label={states[item.state]}
+                          className="absolute -right-1.5 -bottom-1 size-2.5! fill-surface text-amber-600"
+                        />
+                      )}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -399,6 +405,7 @@ export function ComposerPicker({
                     }}
                   />
                 </label>
+                {agent && !canRun(agent) && <AgentProblem agent={agent} />}
                 <div
                   key={String(stars) + agent?.id + query + models.status}
                   ref={openList}
@@ -558,6 +565,28 @@ export function ComposerPicker({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+function AgentProblem({ agent }: { agent: Agent }) {
+  const reason = agent.message?.split("\n")[0] || states[agent.state];
+  return (
+    <div
+      role="note"
+      aria-label={agentName(agent) + " problem"}
+      className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-muted"
+    >
+      <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-amber-600" />
+      <span className="min-w-0 flex-1 truncate" title={agent.message ?? undefined}>
+        {reason}
+      </span>
+      <Popover.Close
+        className="shrink-0 underline hover:text-primary"
+        onClick={() => openAgentSettings(agent.id)}
+      >
+        Open in Settings
+      </Popover.Close>
+    </div>
   );
 }
 
