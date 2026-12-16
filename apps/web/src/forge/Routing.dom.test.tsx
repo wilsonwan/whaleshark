@@ -83,6 +83,9 @@ async function start() {
   await vi.advanceTimersByTimeAsync(1);
   const app = renderApp({ source: merged.root });
   cleanup.unshift(app.unmount);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  here.bind.mockClear();
+  there.bind.mockClear();
   return { here, there, machines, merged };
 }
 const tick = () => act(() => vi.advanceTimersByTimeAsync(101));

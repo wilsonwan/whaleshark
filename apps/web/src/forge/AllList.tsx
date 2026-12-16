@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { replaceView, showView } from "../history/history";
 import { useSource } from "../sessions/data";
 import type { Project } from "../sessions/model";
-import { failed, type Failure, type Outcome } from "../sessions/project-actions";
+import type { Failure } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
@@ -23,30 +23,17 @@ import {
 } from "./navigation";
 import { outsideGitHub, Problem } from "./Problem";
 import { defaultFields } from "./show";
-import type { Reply } from "./source";
+import { forgetForgeAnswers, readProjectPage, type Page } from "./all-reads";
 
-type Page = Reply<"issues" | "runs" | "pullRequests">;
 type Result =
   | { state: "reading" }
   | { state: "read"; page: Page; rows: Row[] }
   | { state: "failed"; failure: Failure };
 
-/** At most this many projects are read at once. */
-export const concurrentReads = 4;
-/** An answer younger than this is shown again instead of being read anew. */
-export const reuseAnswersMs = 60_000;
-/** After GitHub refuses for its limit, the connection is not asked again for this long. */
-export const limitPauseMs = 60_000;
-
-const limitReached =
-  "GitHub's rate limit for this sign-in is used up. Nothing more is asked for a minute.";
-const answers = new Map<string, { at: number; outcome: Outcome<Page> }>();
-const limited = new Map<string, number>();
 const filters: Partial<Record<Tab, Fields>> = {};
 
 export function forgetAllProjectsAnswers() {
-  answers.clear();
-  limited.clear();
+  forgetForgeAnswers();
   for (const tab of Object.keys(filters) as Tab[]) delete filters[tab];
 }
 
@@ -84,52 +71,30 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
       for (const p of targets) next[p.id] = { state: "reading" };
       return next;
     });
-    const queue = [...targets];
-    async function readOne(p: Project) {
+    for (const p of targets) {
       const earlier = more?.[p.id];
       const cursor = earlier?.state === "read" ? earlier.page.next : null;
-      const key = JSON.stringify([p.machine, p.id, filter!.tab, filter!.value, cursor]);
-      const kept = answers.get(key);
-      let outcome: Outcome<Page>;
-      if (Date.now() < (limited.get(p.machine) ?? 0))
-        outcome = failed(limitReached, "forge_rate_limited");
-      else if (!refresh && kept && Date.now() - kept.at < reuseAnswersMs) outcome = kept.outcome;
-      else {
-        const forge = source.forge(p.id);
-        const params = {
-          limit: 30,
-          ...(cursor && { cursor }),
-          ...(refresh && { refresh: true }),
-        };
-        outcome =
-          filter!.tab === "runs"
-            ? await forge.runs({ ...params, filter: filter!.value })
-            : filter!.tab === "issues"
-              ? await forge.issues({ ...params, filter: filter!.value })
-              : await forge.pullRequests({ ...params, filter: filter!.value });
-        answers.set(key, { at: Date.now(), outcome });
-        if (!outcome.ok && outcome.failure.code === "forge_rate_limited")
-          limited.set(p.machine, Date.now() + limitPauseMs);
-      }
-      if (serial.current !== id) return;
-      setResults((previous) => ({
-        ...previous,
-        [p.id]: outcome.ok
-          ? {
-              state: "read",
-              page: outcome.value,
-              rows: [
-                ...(earlier?.state === "read" ? earlier.rows : []),
-                ...(outcome.value.items as Row[]),
-              ],
-            }
-          : { state: "failed", failure: outcome.failure },
-      }));
+      void readProjectPage(source, p, filter, {
+        cursor,
+        refresh,
+        wanted: () => serial.current === id,
+      }).then((outcome) => {
+        if (serial.current !== id) return;
+        setResults((previous) => ({
+          ...previous,
+          [p.id]: outcome.ok
+            ? {
+                state: "read",
+                page: outcome.value,
+                rows: [
+                  ...(earlier?.state === "read" ? earlier.rows : []),
+                  ...(outcome.value.items as Row[]),
+                ],
+              }
+            : { state: "failed", failure: outcome.failure },
+        }));
+      });
     }
-    async function worker() {
-      for (let p = queue.shift(); p && serial.current === id; p = queue.shift()) await readOne(p);
-    }
-    for (let i = 0; i < concurrentReads; i++) void worker();
   }
 
   function change(next: Fields, delay = false) {

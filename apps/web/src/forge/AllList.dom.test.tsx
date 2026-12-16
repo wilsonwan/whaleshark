@@ -6,7 +6,8 @@ import { createMockSource } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
-import { forgetAllProjectsAnswers, reuseAnswersMs } from "./AllList";
+import { reuseAnswersMs } from "./all-reads";
+import { forgetAllProjectsAnswers } from "./AllList";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { ForgeSource } from "./source";
@@ -38,13 +39,14 @@ function setup(ids: string[], forges: Record<string, Partial<ForgeSource>> = {})
 }
 
 test("All projects lists every project's pull requests waiting for my review, newest first", async () => {
-  const { forge } = setup(["alpha", "beta", "gamma"], {
+  const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
+  setup(["alpha", "beta", "gamma"], {
+    alpha: { pullRequests: reads },
     gamma: { pullRequests: async () => failed("No remote.", "no_remote") },
   });
-  const reads = vi.spyOn(forge("alpha"), "pullRequests");
   await act(async () => showView(allView));
   await settle();
-  expect(reads).toHaveBeenCalledWith({
+  expect(reads).toHaveBeenCalledExactlyOnceWith({
     limit: 30,
     filter: { state: "open", sort: "updated", review: "requested-from-me" },
   });
@@ -139,8 +141,8 @@ test("when GitHub's limit is reached the connection is not asked again for a min
   const limited = vi.fn<ForgeSource["pullRequests"]>(async () =>
     failed("Limit used up until 12:00.", "forge_rate_limited"),
   );
-  const { forge } = setup(["alpha", "beta"], { alpha: { pullRequests: limited } });
-  const other = vi.spyOn(forge("beta"), "pullRequests");
+  const other = vi.fn(createMockForgeSource("beta").pullRequests);
+  setup(["alpha", "beta"], { alpha: { pullRequests: limited }, beta: { pullRequests: other } });
   await act(async () => showView(allView));
   await settle();
   expect(within(region()).getByRole("alert").textContent).toBe("Limit used up until 12:00.");
