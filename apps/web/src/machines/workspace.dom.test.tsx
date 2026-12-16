@@ -61,13 +61,13 @@ test("a limit to one connection filters the sidebar alone without leaving a conv
   expect(state.machines.map((m) => m.name)).toEqual(["workstation", "build-linux", "vps-eu"]);
   expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
   const stale = row("000000000002/s03")!;
-  expect(stale.textContent).toContain("On vps-eu, Reconnecting, last known");
+  expect(stale.textContent).toContain("On vps-eu, reconnecting (last known state)");
   expect(stale.className).toContain("text-muted");
   const id = build + "/s05";
   const entry = row(id)!;
   expect(entry.getAttribute("aria-label")).not.toContain("build-linux");
   expect(document.getElementById(entry.getAttribute("aria-describedby")!)?.textContent).toContain(
-    "On build-linux, Connected",
+    "On build-linux, connected",
   );
   const remote = workspace.tools.get(build)!.dictation;
   const begin = vi.spyOn(remote, "begin"),
@@ -149,7 +149,7 @@ test("a link loss keeps a disabled conversation and retirement prunes its histor
     machines.set([local, { ...remote, state: lost }]);
   });
   await screen.findByText("Forge is not connected");
-  await waitFor(() => expect(row(key)?.textContent).toContain("Reconnecting, last known"));
+  await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
   expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
@@ -734,7 +734,7 @@ test("a filtered-out conversation looks up and opens its own archived launcher w
   const description = () =>
     document.getElementById(row(key)!.getAttribute("aria-describedby")!)!.textContent;
   await waitFor(() => expect(description()).toContain("Started by another session"));
-  expect(description()).toContain("On Forge, Connected");
+  expect(description()).toContain("On Forge, connected");
   await user.click(row(key)!);
   act(() => machines.set([{ ...local, selection: 1 }, remote]));
   expect(row(key)).toBeNull();
