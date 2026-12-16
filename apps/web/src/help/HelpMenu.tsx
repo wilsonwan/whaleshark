@@ -56,7 +56,7 @@ function serverLine(status: ConnectionStatus, place: number) {
   const name = `connection ${place}`;
   if (status.source === "sample") return `${name}: sample data`;
   return status.live && status.state.state === "connected"
-    ? `${name}: server ${status.state.server.version}`
+    ? `${name}: server ${status.state.server.version || "version unknown"}`
     : `${name}: Not connected`;
 }
 
