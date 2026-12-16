@@ -74,6 +74,7 @@ export const startedLine = "Working on it. I will read the answer when it is don
 export const stoppedLine = "The turn stopped.";
 export const failedLine = "The turn failed. The reason is on screen.";
 export const onScreenLine = "Answer on screen.";
+export const clickNote = "Answer on screen to go on.";
 const startMs = 160;
 const strictStartMs = 400;
 const prerollMs = 600;
@@ -229,6 +230,7 @@ export function createConversation(options: ConversationOptions) {
       asked.unclear++;
       if (asked.unclear >= maxUnclear) {
         awaiting = undefined;
+        waitForClick(asked.request);
         return say(line(onScreenLine), "working");
       }
       return say(line(askAgain(asked.answer)), "listening");
@@ -260,6 +262,12 @@ export function createConversation(options: ConversationOptions) {
       if (state.phase === "working") void say(line(startedLine), "working");
     });
     if (state.phase !== "speaking" && state.phase !== "writing") set({ phase: "working" });
+  }
+
+  function waitForClick(request: string) {
+    blockedBy = request;
+    shut();
+    set({ note: clickNote });
   }
 
   function end(note?: string) {
@@ -317,16 +325,14 @@ export function createConversation(options: ConversationOptions) {
       awaiting = spoken.answer
         ? { request: request.id, answer: spoken.answer, unclear: 0 }
         : undefined;
-      if (!spoken.answer) {
-        blockedBy = request.id;
-        shut();
-      }
+      if (!spoken.answer) waitForClick(request.id);
       void say(line(spoken.text), spoken.answer ? "listening" : "working");
     },
     requestClosed(id: string) {
       if (awaiting?.request === id) awaiting = undefined;
       if (blockedBy !== id) return;
       blockedBy = undefined;
+      if (state.note === clickNote) set({ note: null });
       if (state.phase !== "speaking") set({ phase: restingPhase() });
       void listen();
     },

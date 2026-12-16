@@ -336,7 +336,9 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         </p>
       )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
-      {conversing && <ConversationPanel session={session} capabilities={capabilities} />}
+      {conversing && (
+        <ConversationPanel session={session} capabilities={capabilities} onSent={onSent} />
+      )}
       {deafChip && (
         <DeafNotice
           model={hearing.model}

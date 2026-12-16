@@ -4,6 +4,7 @@ import type { Answer } from "../requests/model";
 import { approvalRequest, trustRequest } from "../test/requests";
 import { chunks, hush, joined, voice } from "../test/sound";
 import {
+  clickNote,
   createConversation,
   longWorkMs,
   onScreenLine,
@@ -198,7 +199,7 @@ describe("a voice conversation", () => {
     expect(t.log).toEqual([]);
   });
 
-  test("after two unclear answers the request is left to the screen", async () => {
+  test("after two unclear answers the request is left to the screen, with the microphone closed", async () => {
     const t = setup({ running: true, heard: ["hmm", "what", "yes"] });
     await settle();
     t.conversation.requestOpened(
@@ -211,8 +212,15 @@ describe("a voice conversation", () => {
     await settle();
     await t.speak(t.saying());
     expect(t.said[2]!.text).toBe(onScreenLine);
+    expect(t.ears().open).toBe(false);
+    expect(t.conversation.state().note).toBe(clickNote);
     t.said[2]!.finish("done");
     await settle();
+    expect(t.phase()).toBe("working");
+    t.conversation.requestClosed("r1");
+    await settle();
+    expect(t.ears().open).toBe(true);
+    expect(t.conversation.state().note).toBeNull();
     await t.speak(t.saying());
     expect(t.answers).toEqual([]);
     expect(t.log).toEqual(["send yes"]);
@@ -224,6 +232,7 @@ describe("a voice conversation", () => {
     t.conversation.requestOpened(approvalRequest("r1"));
     expect(t.said[0]!.text).toBe("It asks to run a command. Answer on screen.");
     expect(t.ears().open).toBe(false);
+    expect(t.conversation.state().note).toBe(clickNote);
     t.said[0]!.finish("done");
     await settle();
     expect(t.phase()).toBe("working");
