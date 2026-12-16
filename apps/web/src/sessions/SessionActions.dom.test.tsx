@@ -364,6 +364,25 @@ test("Tab goes from a row to its quick actions", async () => {
   }
 });
 
+test("a row reached by keyboard keeps its quick actions shown while focus moves into them", async () => {
+  const style = document.createElement("style");
+  style.textContent =
+    ".quick-actions { display: none } [data-actions] .quick-actions { display: flex }";
+  document.head.append(style);
+  try {
+    const { user } = start([session("a", { title: "First" })]);
+    screen.getByRole("button", { name: "Automations" }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(row("First"));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Snooze" }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+  } finally {
+    style.remove();
+  }
+});
+
 describe("keyboard, with the quick actions hidden", () => {
   beforeEach(() => {
     const style = document.createElement("style");
