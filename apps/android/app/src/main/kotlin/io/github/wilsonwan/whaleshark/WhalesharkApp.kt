@@ -44,6 +44,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
     internal lateinit var phone: PhoneSettings
+    internal lateinit var reading: ReadingSettings
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
@@ -96,6 +97,8 @@ open class WhalesharkApp : Application() {
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
         phone = PhoneSettings(scope, this)
         scope.launch { phone.load() }
+        reading = ReadingSettings(scope, this)
+        scope.launch { reading.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =

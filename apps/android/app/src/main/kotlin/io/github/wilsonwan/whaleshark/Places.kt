@@ -135,9 +135,10 @@ private fun PlaceBar(frame: Frame) {
     BoxWithConstraints(
         Modifier.fillMaxWidth().testTag("places").padding(start = 4.dp, top = 4.dp, end = 4.dp)
     ) {
-        val labelSize = placeLabelSize(maxWidth / Place.entries.size - placeLabelGap)
+        val places = LocalReading.current.places
+        val labelSize = placeLabelSize(maxWidth / places.size - placeLabelGap)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            for (place in Place.entries) PlaceItem(place, frame, labelSize, Modifier.weight(1f))
+            for (place in places) PlaceItem(place, frame, labelSize, Modifier.weight(1f))
         }
     }
 }
@@ -160,7 +161,12 @@ internal fun PlaceRail(frame: Frame) {
             MenuButton(frame)
         }
         val labelSize = placeLabelSize(width - railLabelInset * 2)
-        for (place in Place.entries) PlaceItem(place, frame, labelSize, Modifier.fillMaxWidth())
+        for (place in LocalReading.current.places) PlaceItem(
+            place,
+            frame,
+            labelSize,
+            Modifier.fillMaxWidth(),
+        )
     }
 }
 

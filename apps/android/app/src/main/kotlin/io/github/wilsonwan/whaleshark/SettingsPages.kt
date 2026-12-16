@@ -43,7 +43,7 @@ internal val trustNames =
     )
 
 @Composable
-private fun Group(title: String, caption: String? = null) {
+internal fun Group(title: String, caption: String? = null) {
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp)) {
         Text(
             title,
@@ -132,6 +132,7 @@ internal fun AppearancePage(back: (() -> Unit)?) {
             ) {
                 icon.choose(SessionIcon.entries[it])
             }
+            ReadingSection()
         }
     }
 }

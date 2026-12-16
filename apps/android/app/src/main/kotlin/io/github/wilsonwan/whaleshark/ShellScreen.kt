@@ -236,6 +236,7 @@ internal fun ShellScreen(shell: Shell) {
     CompositionLocalProvider(
         LocalSessionIcon provides (app?.sessionIcon ?: LocalSessionIcon.current),
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
+        LocalReading provides (app?.reading ?: LocalReading.current),
     ) {
         Surface(Modifier.fillMaxSize()) {
             if (all != null)

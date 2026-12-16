@@ -203,38 +203,41 @@ internal fun Conversation(
         if (near) seen = state.appended
     }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("timeline"),
-            state = list,
-        ) {
-            if (displayed.showStart)
-                item {
-                    val date =
-                        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                            .withZone(ZoneId.systemDefault())
-                    Text(
-                        "Started ${date.format(Instant.ofEpochMilli(session.created))}",
-                        Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    if (state.current && rows.isEmpty())
-                        Quiet(LineIcons.messagesSquare, "No messages yet.")
+        MessageText {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("timeline"),
+                state = list,
+            ) {
+                if (displayed.showStart)
+                    item {
+                        val date =
+                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                                .withZone(ZoneId.systemDefault())
+                        Text(
+                            "Started ${date.format(Instant.ofEpochMilli(session.created))}",
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        if (state.current && rows.isEmpty())
+                            Quiet(LineIcons.messagesSquare, "No messages yet.")
+                    }
+                items(rows, key = { it.key }, contentType = { it.item.content::class }) { row ->
+                    ConversationItem(
+                        row,
+                        agent,
+                        cache,
+                        openPage,
+                        row.key in open,
+                        { open = if (row.key in open) open - row.key else open + row.key },
+                    ) {
+                        if (near && !page.snapshot.detached)
+                            list.requestScrollToItem(page.end(open))
+                    }
                 }
-            items(rows, key = { it.key }, contentType = { it.item.content::class }) { row ->
-                ConversationItem(
-                    row,
-                    agent,
-                    cache,
-                    openPage,
-                    row.key in open,
-                    { open = if (row.key in open) open - row.key else open + row.key },
-                ) {
-                    if (near && !page.snapshot.detached) list.requestScrollToItem(page.end(open))
-                }
+                item { Spacer(Modifier.height(0.dp)) }
             }
-            item { Spacer(Modifier.height(0.dp)) }
         }
         if (state.detached || !near && !returning) {
             val fresh = if (state.detached) 0 else (state.appended - seen).coerceAtLeast(0)
