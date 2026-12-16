@@ -455,6 +455,7 @@ test("teardown before the support answer starts no subscription and clears a lon
 
 test("keeping the real sign-in dialog open after a notification click leaves the session unread", async () => {
   const { fake, click, part } = await page();
+  act(() => showView({ kind: "start" }));
   const signedOut = { ...agent("fake", "Fake agent"), state: "signed-out", setup: sampleSetup };
   await act(async () => fake.replyTo("agents.list", result({ agents: [signedOut] })));
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));

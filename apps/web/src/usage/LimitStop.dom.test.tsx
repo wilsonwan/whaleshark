@@ -75,7 +75,7 @@ test("recorded limits, the server notice, automatic messages and another session
   vi.spyOn(source, "listAgents").mockResolvedValue(ok([agentWith(sampleAgents[0]!.id, {})]));
   await act(async () => listAgents(source, true));
   const failures = screen.getAllByRole("article", { name: "Failed" });
-  expect(failures[0]?.textContent).toBe("FailedOrdinary failure");
+  expect(failures[0]?.textContent).toBe("FailedOrdinary failureOpen Sample agent in Settings");
   expect(failures[1]?.textContent).toContain(
     "A usage limit stopped this turn. The reset time is not known.",
   );
