@@ -55,6 +55,7 @@ internal fun ForgeScreen(
                     peek.item.orEmpty(),
                 )
         }
+    val leave: (() -> Unit) -> Unit = { go -> store?.leaving(go) ?: go() }
     val home: @Composable () -> Unit = {
         ForgeHome(
             frame,
@@ -68,14 +69,18 @@ internal fun ForgeScreen(
                 )
             else null,
             { chosen, source, key ->
-                pick(chosen)
-                chosen.sessions?.forge?.open(source.project, overview.tab, key)
+                leave {
+                    pick(chosen)
+                    chosen.sessions?.forge?.open(source.project, overview.tab, key)
+                }
             },
         ) { chosen, source ->
-            pick(chosen)
-            val target = chosen.sessions?.forge ?: return@ForgeHome
-            target.open(source.project, ForgeTab.ISSUES)
-            target.creating = true
+            leave {
+                pick(chosen)
+                val target = chosen.sessions?.forge ?: return@leave
+                target.open(source.project, ForgeTab.ISSUES)
+                target.creating = true
+            }
         }
     }
     Box(Modifier.fillMaxSize().testTag("forge")) {

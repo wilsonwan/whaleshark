@@ -1613,6 +1613,50 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun anotherRowAsksBeforeDroppingAPendingReview() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        val first = page.getValue("items").jsonArray.first().jsonObject
+        val other = first.changed { put("number", 43) }
+        repeat(4) {
+            fake.forge.enqueue(
+                "pullRequests",
+                page.changed { put("items", JsonArray(listOf(first, other))) },
+            )
+        }
+        op("forge-refresh")
+        flush()
+        loaded("forge-row-43")
+        pullScreen(fake)
+        openReviewPatch()
+        tap("diff-line-0")
+        op("write-LINE")
+        fill("body", "Pending")
+        tap("pend-line")
+        flush()
+        tap("back")
+        flush()
+        loaded("forge-row-43")
+        tap("forge-row-43")
+        flush()
+        tap("stay")
+        flush()
+        assertEquals(
+            "42",
+            shell.machines.value!!.single().sessions!!.forge.store!!.state.value.item,
+        )
+        tap("forge-row-43")
+        flush()
+        tap("discard-leave")
+        flush()
+        assertEquals(
+            "43",
+            shell.machines.value!!.single().sessions!!.forge.store!!.state.value.item,
+        )
+    }
+
+    @Test
     @Config(qualifiers = "w599dp-h1000dp")
     fun reviewHeadAndEachPendingLineNeedExplicitReplacement() = runTest {
         val fake = browser()
