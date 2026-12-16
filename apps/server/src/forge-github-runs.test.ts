@@ -451,6 +451,9 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
     url: job.html_url,
     run: "97",
     job: "23",
+    result: "failed",
+    startedAt: null,
+    completedAt: null,
   });
   expect(checks.items[1]).toMatchObject({ url: "https://example.org", run: "97", job: long });
   expect(checks.items[2]).toMatchObject({ run: long, job: "23" });

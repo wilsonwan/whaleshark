@@ -47,7 +47,7 @@ function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
       <Icon aria-hidden className="size-3.5 stroke-[1.75]" />
       {name}
       {waiting && (
-        <span aria-hidden className="ml-auto rounded-full bg-surface-2 px-1.5 text-meta text-muted">
+        <span aria-hidden className="ml-auto rounded-full bg-accent px-1.5 text-meta font-medium text-accent-fg">
           {count}
         </span>
       )}

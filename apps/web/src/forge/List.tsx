@@ -9,18 +9,20 @@ import { Input } from "../ui/Input";
 import { Filters, filterFor } from "./Filters";
 import {
   anchors,
+  listFor,
   type Tab,
   registerActions,
   rowId,
   repositoryKey,
-  tabs,
   type Fields,
   type Row,
 } from "./navigation";
 import { useForge, useRead } from "./reads";
-import { Empty, readingText, searchText, ShowSelect } from "./ListParts";
-import { ListRowContent, listRowName, RowSessions } from "./ListRow";
-import { defaultFields } from "./show";
+import { Empty, ListBar, readingText, searchText } from "./ListParts";
+import { RowList } from "./ListRow";
+import { groupRows, isAsked, usePeople } from "./groups";
+import { useSource } from "../sessions/data";
+import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
 
 type Page = Omit<Reply<"issues">, "items"> & { items: Row[]; pages: number };
@@ -45,12 +47,23 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => memory[tab] ?? defaultFields(tab));
   const [page, setPage] = useState<Page & { fields: Fields }>();
+  const [filtering, setFiltering] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useRead();
   const restore = useRef(anchors.get(view));
   const valid = filterFor(tab, fields);
+  const source = useSource();
+  const project = source
+    .getState()
+    ?.projects.find((p) => p.id === view.project && p.machine === view.machine);
+  const show = tab === "runs" ? undefined : showOf(fields);
+  const people = usePeople(
+    source,
+    project ? [project] : [],
+    tab === "pullRequests" && show === "everything",
+  );
   function fetchPage(values: Fields, previous?: Page, refresh = false) {
     clearTimeout(timer.current);
     const filter = filterFor(tab, values);
@@ -133,37 +146,33 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   }, [page, current]);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {tab !== "runs" && (
-          <Input
-            ref={search}
-            className="max-w-80"
-            aria-label="Search"
-            placeholder="Search"
-            value={fields.query ?? ""}
-            onChange={(e) =>
-              change(
-                {
-                  ...fields,
-                  query: searchText(e.currentTarget.value),
-                },
-                true,
-              )
-            }
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !blockedKey(e)) {
-                e.preventDefault();
-                fetchPage(fields);
+      <ListBar
+        tab={tab}
+        onTab={(next) => showView(listFor(view, next))}
+        search={
+          tab !== "runs" && (
+            <Input
+              ref={search}
+              className="pl-7"
+              aria-label="Search"
+              placeholder="Search"
+              value={fields.query ?? ""}
+              onChange={(e) =>
+                change({ ...fields, query: searchText(e.currentTarget.value) }, true)
               }
-            }}
-          />
-        )}
-        <ShowSelect tab={tab} fields={fields} change={change} />
-        <Button disabled={!valid} onClick={refresh}>
-          Refresh
-        </Button>
-        <Filters fields={fields} change={change} />
-      </div>
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !blockedKey(e)) {
+                  e.preventDefault();
+                  fetchPage(fields);
+                }
+              }}
+            />
+          )
+        }
+        filter={{ open: filtering, toggle: () => setFiltering(!filtering) }}
+        refresh={{ run: refresh, disabled: !valid }}
+      />
+      <Filters fields={fields} change={change} open={filtering} />
       {tab === "issues" && page && (
         <Writes
           target={page}
@@ -186,39 +195,35 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             : "Check the filter values and their lengths."}
         </p>
       )}
-      <ul
-        data-focus=""
-        tabIndex={-1}
-        ref={list}
-        aria-label={tabs[tab] + " (" + (page?.items.length ?? 0) + ")"}
-        className=""
-      >
-        {page?.items.map((row) => (
-          <li
-            key={rowId(row)}
-            className="flex items-start gap-1 rounded-lg px-2 py-1.5 hover:bg-hover"
-          >
-            <button
-              type="button"
-              data-row={rowId(row)}
-              aria-label={listRowName(row)}
-              className="block min-w-0 flex-1 text-left"
-              onClick={() => {
+      {project && (
+        <RowList
+          tab={tab}
+          listRef={list}
+          count={page?.items.length ?? 0}
+          showProject={false}
+          groups={groupRows(
+            (page?.items ?? []).map((row) => ({
+              key: rowId(row),
+              id: rowId(row),
+              row,
+              project,
+              asked: show === "needs-review" || isAsked(people, project.id, row),
+              open: () => {
                 const item = {
                   ...view,
                   item: rowId(row),
-                  repository: repositoryKey(page.repository),
+                  repository: repositoryKey(page!.repository),
                 };
-                anchors.set(view, { id: item.item, pages: page.pages });
+                anchors.set(view, { id: item.item, pages: page!.pages });
                 showView(item);
-              }}
-            >
-              <ListRowContent row={row} />
-            </button>
-            {"sessions" in row && <RowSessions ids={row.sessions} />}
-          </li>
-        ))}
-      </ul>
+              },
+            })),
+            tab,
+            show,
+            people,
+          )}
+        />
+      )}
       {page && (
         <>
           {!page.items.length && <Empty tab={tab} fields={fields} change={change} />}

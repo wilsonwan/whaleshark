@@ -1,4 +1,15 @@
-import { MessageSquare, SquareTerminal } from "lucide-react";
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleX,
+  Diamond,
+  MessageSquare,
+  SquareTerminal,
+} from "lucide-react";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import type { Project } from "../sessions/model";
+import type { Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
 import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
@@ -6,8 +17,9 @@ import { agoText } from "../sessions/time";
 import { displayTitle } from "../sessions/title";
 import { linkColors } from "../ui/github";
 import { Revealed } from "../ui/Revealed";
-import { date, resultTone, RowTitle } from "./Rows";
-import type { Row } from "./navigation";
+import { date, resultTone, RowIcon } from "./Rows";
+import type { Grouped } from "./groups";
+import { tabs, type Row, type Tab } from "./navigation";
 
 type Pull = ForgePullRequestSummary;
 
@@ -19,8 +31,10 @@ export function checksCell({ checks }: Pull) {
   if (summary === "pending") return { text: "Running", tone: "pending" };
   return { text: "Passed", tone: "passed" };
 }
-export function reviewCell({ review, state }: Pull) {
+export function reviewCell({ review, state }: Pull, asked = false) {
   if (state === "merged" || state === "closed" || !review) return null;
+  if (asked && review !== "approved" && review !== "changes-requested")
+    return { text: "You", tone: "you" };
   return review === "approved"
     ? { text: "Approved", tone: "approved" }
     : review === "changes-requested"
@@ -45,10 +59,10 @@ export function mergeCell({ mergeable, state }: Pull) {
   };
 }
 
-export function pullCells(row: Pull) {
+export function pullCells(row: Pull, asked = false) {
   return [
     { name: "Checks", cell: checksCell(row) },
-    { name: "Review", cell: reviewCell(row) },
+    { name: "Review", cell: reviewCell(row, asked) },
     { name: "Merge", cell: mergeCell(row) },
   ];
 }
@@ -85,92 +99,209 @@ function Tags({ row }: { row: ForgeIssueSummary | Pull }) {
   );
 }
 
-function Cells({ row }: { row: Pull }) {
+const cellIcons = {
+  passed: CircleCheck,
+  approved: CircleCheck,
+  failed: CircleX,
+  "changes-requested": CircleX,
+  pending: CircleDot,
+  you: Diamond,
+} as const;
+const cellColumns = ["@3xl:col-start-3", "@3xl:col-start-4", "@3xl:col-start-5"];
+const rowGrid =
+  "grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-2.5 @3xl:grid-cols-[1rem_minmax(0,1fr)_7rem_7rem_7rem_2.5rem]";
+
+function cellTone(tone: string | null) {
+  if (tone === "you") return "text-appr-badge-fg";
+  if (tone === "pending") return "text-working";
+  return tone ? resultTone(tone) : "text-muted";
+}
+
+type CellValue = { text: string; tone: string | null } | null;
+
+function Cell({ cell, column }: { cell: CellValue; column: string }) {
+  const Icon = cell?.tone ? cellIcons[cell.tone as keyof typeof cellIcons] : CircleDashed;
   return (
-    <span className="ml-auto flex shrink-0 gap-2 text-meta">
-      {pullCells(row).map(({ name, cell }) => (
-        <span
-          key={name}
-          title={name}
-          className={"w-24 truncate text-right " + (cell?.tone ? resultTone(cell.tone) : "")}
-        >
-          {cell?.text}
-        </span>
-      ))}
+    <span
+      className={
+        "flex min-w-0 items-center gap-1 text-small @3xl:row-span-2 @3xl:row-start-1 @3xl:self-center " +
+        column +
+        " " +
+        cellTone(cell?.tone ?? null)
+      }
+    >
+      {cell && (
+        <>
+          <Icon aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">{cell.text}</span>
+        </>
+      )}
     </span>
   );
 }
 
-function Details({ row, project }: { row: Row; project?: string }) {
-  const parts =
-    "workflow" in row ? (
-      <>
-        <span>
-          <Revealed
-            controls
-            text={[row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
-              .filter(Boolean)
-              .join(" · ")}
-          />
-        </span>
-        <Ago time={row.createdAt} />
-      </>
-    ) : (
-      <>
-        <span>
-          <Revealed controls text={row.author?.login ?? "ghost"} />
-        </span>
-        {"checks" in row ? (
-          <span className="min-w-0 truncate">
-            <Revealed controls text={row.head + " → " + row.base} />
+function Meta({ row, project }: { row: Row; project?: Project }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-small text-muted @3xl:col-start-2 @3xl:row-start-2">
+      {project && (
+        <>
+          <ProjectIcon project={project.id} name={project.name} size="size-3.5" />
+          <span className="truncate">
+            <Revealed controls text={project.name} />
           </span>
-        ) : (
-          row.assignees.length > 0 && (
-            <span>
-              <Revealed
-                controls
-                text={
-                  "Assigned to " +
+        </>
+      )}
+      <span className="shrink-0">#{row.number}</span>
+      <span className="min-w-0 truncate">
+        <Revealed
+          controls
+          text={
+            "workflow" in row
+              ? [row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "checks" in row || row.assignees.length === 0
+                ? (row.author?.login ?? "ghost")
+                : (row.author?.login ?? "ghost") +
+                  " · assigned to " +
                   row.assignees.map((a) => a.login).join(", ") +
                   (row.assigneesMore ? " and others" : "")
-                }
-              />
-            </span>
-          )
-        )}
-        <Tags row={row} />
-        {"stateReason" in row && row.comments > 0 && (
-          <span className="flex items-center gap-0.5">
-            <MessageSquare aria-hidden className="size-3" />
-            {row.comments}
-          </span>
-        )}
-        <Ago time={row.updatedAt} />
-      </>
-    );
-  return (
-    <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-small text-muted">
-      {project && (
-        <span className="font-medium">
-          <Revealed controls text={project} />
+          }
+        />
+      </span>
+      {"stateReason" in row && row.comments > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5">
+          <MessageSquare aria-hidden className="size-3" />
+          {row.comments}
         </span>
       )}
-      {parts}
     </span>
   );
 }
 
-export function ListRowContent({ row, project }: { row: Row; project?: string }) {
+export function ListRowContent({
+  row,
+  project,
+  asked = false,
+}: {
+  row: Row;
+  project?: Project;
+  asked?: boolean;
+}) {
+  const cells = "checks" in row ? pullCells(row, asked) : null;
   return (
-    <>
-      <span className="flex min-w-0 items-center gap-2 font-medium">
-        <span className="min-w-0 flex-1">
-          <RowTitle row={row} plain />
+    <span className={rowGrid + " items-center"}>
+      <RowIcon row={row} className="row-span-2 self-start mt-0.5" />
+      <span className="col-start-2 flex min-w-0 items-center gap-1.5 font-medium">
+        <span className="min-w-0 truncate">
+          <Revealed controls text={row.title} />
         </span>
-        {"checks" in row && <Cells row={row} />}
+        {"labels" in row && <Tags row={row} />}
       </span>
-      <Details row={row} project={project} />
-    </>
+      <span className="col-start-3 row-start-1 text-right text-small text-muted @3xl:col-start-6 @3xl:row-span-2">
+        <Ago time={"workflow" in row ? row.createdAt : row.updatedAt} />
+      </span>
+      <span className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-x-3 @3xl:contents">
+        <Meta row={row} project={project} />
+        {cells?.map(({ name, cell }, i) => (
+          <Cell key={name} cell={cell} column={cellColumns[i]!} />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+export function GroupHeading({
+  title,
+  count,
+  columns,
+}: {
+  title: string;
+  count: number;
+  columns: boolean;
+}) {
+  return (
+    <li className="mt-4 flex gap-1 border-b border-line px-2 pb-1.5 text-small text-muted first:mt-0">
+      <span className={rowGrid + " flex-1"}>
+        <h3 className="col-span-2 col-start-1 font-medium">
+          {title} <span className="ml-1 font-normal">{count}</span>
+        </h3>
+        {columns &&
+          ["Checks", "Review", "Merge"].map((name, i) => (
+            <span
+              key={name}
+              aria-hidden
+              className={"hidden @3xl:block @3xl:row-start-1 " + cellColumns[i]}
+            >
+              {name}
+            </span>
+          ))}
+      </span>
+      <span className="w-7 shrink-0" />
+    </li>
+  );
+}
+
+export interface Listed {
+  key: string;
+  row: Row;
+  project: Project;
+  asked: boolean;
+  id: string;
+  open: () => void;
+}
+
+export function RowList({
+  tab,
+  groups,
+  count,
+  listRef,
+  showProject = true,
+}: {
+  tab: Tab;
+  groups: Grouped<Listed>[];
+  count: number;
+  listRef?: Ref<HTMLUListElement>;
+  showProject?: boolean;
+}) {
+  return (
+    <ul
+      data-focus=""
+      tabIndex={-1}
+      ref={listRef}
+      aria-label={tabs[tab] + " (" + count + ")"}
+      className="@container"
+    >
+      {groups.flatMap((group) => [
+        tab !== "runs" && (
+          <GroupHeading
+            key={"group:" + group.title}
+            title={group.title}
+            count={group.items.length}
+            columns={tab === "pullRequests"}
+          />
+        ),
+        ...group.items.map((item) => (
+          <li
+            key={item.key}
+            className="flex items-center gap-1 border-b border-line px-2 py-2 hover:bg-hover"
+          >
+            <button
+              type="button"
+              data-row={item.id}
+              aria-label={listRowName(item.row, showProject ? item.project.name : undefined)}
+              className="block min-w-0 flex-1 text-left"
+              onClick={item.open}
+            >
+              <ListRowContent row={item.row} project={item.project} asked={item.asked} />
+            </button>
+            <span className="flex w-7 shrink-0 flex-col">
+              {"sessions" in item.row && <RowSessions ids={item.row.sessions} />}
+            </span>
+          </li>
+        )),
+      ])}
+    </ul>
   );
 }
 

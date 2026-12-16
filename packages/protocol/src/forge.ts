@@ -4,7 +4,7 @@ import { forgeChangedFileSchema, forgeFileDiffSchema, forgeFilePathSchema } from
 import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
+import { forgeResultSchema, pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
 import { byteLength, codePointsUpTo } from "./worktrees.ts";
 
 const repository = pullRequestMethods["pullRequests.get"].result.shape.repository.unwrap();
@@ -193,9 +193,7 @@ const runFilter = z
   .refine(({ branch, pullRequest }) => branch === undefined || pullRequest === undefined);
 const progress = {
   status: z.enum(["queued", "waiting", "running", "completed"]),
-  result: z
-    .enum(["passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral"])
-    .nullable(),
+  result: forgeResultSchema.nullable(),
   startedAt: safeCount().nullable(),
 };
 const task = {

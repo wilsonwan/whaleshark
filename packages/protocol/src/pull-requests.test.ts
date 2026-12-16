@@ -283,3 +283,19 @@ test("generation bounds the input, output and largest escaped reply", () => {
   });
   expect(encodeMessage({ type: "reply", id: max, result: largest }).length).toBeLessThan(64 * 1024);
 });
+
+test("a check may say how it ended and when it started and finished, and an older one without them still reads", () => {
+  const timed = { ...check, result: "cancelled", startedAt: 1, completedAt: max };
+  const pending = { ...check, result: null, startedAt: null, completedAt: null };
+  for (const item of [check, timed, pending]) {
+    const valid = { ...pullRequest, checks: { ...checks, items: [item] } };
+    expect(pullRequestSchema.parse(valid)).toEqual(valid);
+  }
+  for (const invalid of [{ result: "other" }, { startedAt: -1 }, { completedAt: 1.5 }])
+    expect(
+      pullRequestSchema.safeParse({
+        ...pullRequest,
+        checks: { ...checks, items: [{ ...check, ...invalid }] },
+      }).success,
+    ).toBe(false);
+});
