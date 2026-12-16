@@ -311,6 +311,35 @@ describe("a voice conversation", () => {
     expect(t.log).toContain("stop");
   });
 
+  test("ending mid-sentence cancels what was heard and sends nothing", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(joined(hush(600), voice(800)));
+    t.conversation.end("The screen locked or the computer went to sleep.");
+    await settle();
+    expect(t.log).toContain("cancelled");
+    expect(t.log.some((line) => line.startsWith("send"))).toBe(false);
+    expect(t.ears().open).toBe(false);
+  });
+
+  test("ending while the microphone is still opening closes it as soon as it opens", async () => {
+    let opened!: (release: () => void) => void;
+    const release = { closed: false };
+    const conversation = createConversation({
+      running: false,
+      settings: () => ({ pauseMs: 800, read: "full" }),
+      ears: { open: () => new Promise((resolve) => (opened = resolve)) },
+      transcriber: { begin: () => ({ audio() {}, finish: async () => "", cancel() {} }) },
+      mouth: { say: async () => "done", stop() {}, pause() {}, resume() {} },
+      session: { send: async () => null, answer: async () => null },
+      timer: { after: () => () => {} },
+    });
+    conversation.end();
+    opened(() => (release.closed = true));
+    await settle();
+    expect(release.closed).toBe(true);
+  });
+
   test("a turn that stops or fails says so", async () => {
     const t = setup();
     await settle();
