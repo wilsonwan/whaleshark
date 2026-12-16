@@ -3,7 +3,7 @@ import { createServer, get, type IncomingMessage, type ServerResponse } from "no
 import type { AddressInfo } from "node:net";
 import type { SessionClock } from "../timeline.ts";
 import type { DownloadReply, DownloadSource } from "./download-source.ts";
-import { modelFileUrl, type ModelFile } from "./models.ts";
+import { modelFileUrl, type HubFile, type ModelFile } from "./models.ts";
 
 export class TestClock implements SessionClock {
   time = 0;
@@ -41,7 +41,7 @@ export class TestClock implements SessionClock {
   }
 }
 
-export function testFile(name: string, content: Buffer): ModelFile {
+export function testFile(name: string, content: Buffer): HubFile {
   return {
     repository: `test/${name}`,
     file: `${name}.gguf`,

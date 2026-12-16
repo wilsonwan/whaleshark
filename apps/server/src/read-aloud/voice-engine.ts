@@ -51,6 +51,20 @@ interface Live {
 export class VoiceError extends Error {}
 
 /**
+ * The environment of the voice's process. The dynamic loader reads `LD_LIBRARY_PATH` only when a
+ * process starts, and searches it before the add-on's own folder, which in the bundle holds no
+ * runtime.
+ */
+export function voiceEnvironment(
+  env: NodeJS.ProcessEnv,
+  runtime: string | undefined,
+): NodeJS.ProcessEnv {
+  if (runtime === undefined) return env;
+  const paths = [runtime, ...(env.LD_LIBRARY_PATH ? [env.LD_LIBRARY_PATH] : [])];
+  return { ...env, LD_LIBRARY_PATH: paths.join(":") };
+}
+
+/**
  * The voice runs in a child process, started at the first call and ended when idle, on `close`,
  * or when a call breaks its limit. Text goes to the child only, and is never logged.
  */
@@ -110,7 +124,7 @@ export class VoiceEngine {
   }
 
   async #loaded(paths: VoicePaths): Promise<Live> {
-    const live = this.#live ?? this.#start();
+    const live = this.#live ?? this.#start(paths);
     await live.ready;
     if (!live.loaded) {
       this.#options.onState({ state: "loading" });
@@ -131,7 +145,7 @@ export class VoiceEngine {
     return live;
   }
 
-  #start(): Live {
+  #start(paths: VoicePaths): Live {
     const program = this.#options.program();
     const args = program.backend === "real" ? ["real"] : ["fake", JSON.stringify(program.script)];
     this.#options.onState({ state: "starting" });
@@ -139,6 +153,7 @@ export class VoiceEngine {
       serialization: "advanced",
       stdio: ["ignore", "ignore", "pipe", "ipc"],
       execArgv: [],
+      env: voiceEnvironment(process.env, paths.runtime),
     });
     let ready!: () => void;
     let failed!: (error: Error) => void;

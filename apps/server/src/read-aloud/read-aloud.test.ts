@@ -1,11 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { maxReadings, maxReadingsPerConnection, type ReadAloudState } from "@whaleshark/protocol";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { FakeVoiceScript } from "./fake-voice.ts";
+import type { ReadAloudFiles } from "./files.ts";
 import { ReadAloud } from "./read-aloud.ts";
-import { testVoiceFiles as files, testVoiceSource as source } from "./test-voice.ts";
+import {
+  testVoiceFiles as files,
+  testVoiceRuntime,
+  testVoiceSource as source,
+} from "./test-voice.ts";
 
 const folders: string[] = [];
 const opened: ReadAloud[] = [];
@@ -17,14 +22,17 @@ afterEach(() => {
 const owner = {};
 const other = {};
 
-function setup(script: FakeVoiceScript = {}) {
-  const dataDir = mkdtempSync(join(tmpdir(), "read-aloud-"));
+function setup(
+  script: FakeVoiceScript = {},
+  voiceFiles: ReadAloudFiles = files,
+  dataDir = mkdtempSync(join(tmpdir(), "read-aloud-")),
+) {
   folders.push(dataDir);
   const logs: string[] = [];
   const states: ReadAloudState[] = [];
   const readAloud = new ReadAloud({
     dataDir,
-    files,
+    files: voiceFiles,
     program: () => ({ backend: "fake", script: { samplesPerCharacter: 2, ...script } }),
     source,
     freeSpace: () => Promise.resolve(undefined),
@@ -165,4 +173,74 @@ test("a second ask for the same reading while one waits is refused", async () =>
     code: "conflict",
   });
   await expect(first).resolves.toMatchObject({ piece: 0 });
+});
+
+describe("a voice with a runtime to download", () => {
+  const settled = async (readAloud: ReadAloud) =>
+    vi.waitFor(() => expect(["ready", "failed"]).toContain(readAloud.state().model.download.state));
+
+  test("downloads its archive with the model, unpacks the library beside it and drops the archive", async () => {
+    const runtime = testVoiceRuntime("runtime library");
+    const dataDir = mkdtempSync(join(tmpdir(), "read-aloud-"));
+    const models = join(dataDir, "read-aloud", "models");
+    const { readAloud, states, logs } = setup(
+      { libraryPath: models },
+      { ...files, runtime },
+      dataDir,
+    );
+    expect(readAloud.state().model.bytes).toBe(15 + runtime.archive.bytes);
+    await readAloud.download();
+    await settled(readAloud);
+    expect(readAloud.state().model.download).toEqual({ state: "ready" });
+    expect(states.map((state) => state.model.download).at(-2)).toEqual({
+      state: "downloading",
+      received: 15 + runtime.archive.bytes,
+      total: 15 + runtime.archive.bytes,
+    });
+    expect(readFileSync(join(models, "libonnxruntime.so.1"), "utf8")).toBe("runtime library");
+    expect(readdirSync(models)).not.toContain(runtime.archive.file);
+    expect(logs).toContain("Unpacked libonnxruntime.so.1");
+    const { reading } = readAloud.start(owner, { text: "Hi.", voice: "one", speed: 1 }, () => {});
+    expect(await readAloud.next(owner, reading, undefined)).toMatchObject({ last: true });
+  });
+
+  test("a model downloaded before needs only the runtime, and deleting removes the library", async () => {
+    const before = await ready();
+    before.readAloud.close();
+    const runtime = testVoiceRuntime();
+    const { readAloud, states } = setup({}, { ...files, runtime }, before.dataDir);
+    expect(readAloud.state().model.download).toEqual({ state: "absent" });
+    await readAloud.download();
+    expect(states[0]?.model.download).toEqual({
+      state: "downloading",
+      received: 0,
+      total: runtime.archive.bytes,
+    });
+    await settled(readAloud);
+    expect(readAloud.state().model.download).toEqual({ state: "ready" });
+    readAloud.deleteModel();
+    expect(existsSync(join(before.dataDir, "read-aloud", "models", "libonnxruntime.so.1"))).toBe(
+      false,
+    );
+  });
+
+  test("a library that does not match leaves read-aloud off with a message and keeps no part of it", async () => {
+    const runtime = testVoiceRuntime("runtime library", "another library");
+    const { readAloud, dataDir } = setup({}, { ...files, runtime });
+    await readAloud.download();
+    await settled(readAloud);
+    expect(readAloud.state().model.download).toEqual({
+      state: "failed",
+      code: "checksum_mismatch",
+      message: "The archive's libonnxruntime.so.1 does not match its checksum",
+    });
+    expect(
+      readdirSync(join(dataDir, "read-aloud", "models")).filter(
+        (name) => name.startsWith("lib") || name.startsWith("runtime"),
+      ),
+    ).toEqual([]);
+    expect(() => readAloud.start(owner, { text: "Hi.", voice: "one", speed: 1 }, () => {})).toThrow(
+      expect.objectContaining({ code: "model_missing" }),
+    );
+  });
 });

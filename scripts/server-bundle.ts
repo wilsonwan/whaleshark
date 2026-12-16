@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -15,7 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { build, type Plugin } from "vite-plus";
 import {
   hashFile,
@@ -26,7 +27,7 @@ import {
   type BundleArch,
   type BundleManifest,
 } from "../apps/server/src/bundle/manifest.ts";
-import { keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
+import { isUnloaded, keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
 import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/release.ts";
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
@@ -136,6 +137,18 @@ export function parseBundleArgs(
     return "The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -";
   }
   return { platform: machine, buildId: values.build };
+}
+
+const run = promisify(execFile);
+const stripTimeoutMs = 2 * 60_000;
+
+/**
+ * Removes the symbol table and debug sections of the ELF program at `path` in place. It keeps the
+ * dynamic symbols, which native add-ons link against, and the build id, which names the unstripped
+ * program in Node's release archive.
+ */
+export async function stripProgram(path: string): Promise<void> {
+  await run("strip", ["--strip-all", path], { timeout: stripTimeoutMs });
 }
 
 const executableMode = 0o755;
@@ -290,12 +303,14 @@ function findPackage(from: string, name: string): string {
 
 function copyPackage(source: string, destination: string, skip: readonly string[]): void {
   const copy = (relative: string) => {
-    mkdirSync(join(destination, relative), { recursive: true });
     for (const entry of readdirSync(join(source, relative), { withFileTypes: true })) {
       const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (skip.includes(path)) continue;
       if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && !skip.includes(path)) copy(path);
+        if (entry.name !== "node_modules") copy(path);
       } else if (entry.isFile()) {
+        if (isUnloaded(path)) continue;
+        mkdirSync(dirname(join(destination, path)), { recursive: true });
         copyFileSync(join(source, path), join(destination, path));
         chmodSync(join(destination, path), fileMode);
       } else {
@@ -309,7 +324,8 @@ function copyPackage(source: string, destination: string, skip: readonly string[
 /**
  * Copies each package into `<into>/node_modules/<name>`. A package is found from the real folder
  * of the package that depends on it, or from `serverDir`, the way Node would find it. Links are
- * not followed, nested `node_modules` folders and each package's `skip` folders are left out.
+ * not followed. Nested `node_modules` folders, each package's `skip` paths and every file the
+ * server never loads are left out.
  */
 export function copyKeptPackages(
   packages: readonly KeptPackage[],
@@ -371,6 +387,7 @@ export interface BuildOptions {
   cacheDir: string;
   maxBytes?: number;
   log?: (line: string) => void;
+  strip?: (path: string) => Promise<void>;
 }
 
 export interface BuildResult {
@@ -405,6 +422,8 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       const files = await extractNode(archive, options.node.version, options.platform, extracted);
       copyFileSync(files.node, join(partial, "node"));
       chmodSync(join(partial, "node"), executableMode);
+      log("Stripping Node");
+      await (options.strip ?? stripProgram)(join(partial, "node"));
       copyFileSync(files.license, join(partial, "NODE-LICENSE"));
       chmodSync(join(partial, "NODE-LICENSE"), fileMode);
     } finally {

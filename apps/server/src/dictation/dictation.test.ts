@@ -31,7 +31,7 @@ import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import { fakeGpu, fakeLibraryVersion, type FakeScript } from "./fake-backend.ts";
 import { createDictationHandlers } from "./handlers.ts";
-import { modelList, type ModelEntry, type ModelFile, type ModelList } from "./models.ts";
+import { modelList, type HubFile, type ModelEntry, type ModelList } from "./models.ts";
 import { StepServer } from "./engine-test-support.ts";
 import { EngineClosed, EngineError } from "./speech-engine.ts";
 import {
@@ -49,7 +49,7 @@ const contents = {
   voice: randomContent(1024),
 };
 
-const entry = (id: string, file: ModelFile, liveText = false): ModelEntry => ({
+const entry = (id: string, file: HubFile, liveText = false): ModelEntry => ({
   ...file,
   id,
   name: `Model ${id}`,

@@ -6,8 +6,33 @@ export interface KeptPackage {
   /** The package that depends on it, which it is found from; the server when absent. */
   dependent?: string;
   reason: string;
-  /** Folders of the package, relative to it, that are left out. */
+  /** Folders and files of the package, relative to it, that are left out. */
   skip?: readonly string[];
+}
+
+const unloadedFolders: ReadonlySet<string> = new Set([
+  "doc",
+  "docs",
+  "vendor",
+  "include",
+  "third_party",
+]);
+const unloadedFile =
+  /(?:\.(?:[cm]?ts|map|h|hh|hpp|c|cc|cpp|inc|s|asm|def|gyp|gypi|md|markdown)|^CMakeLists\.txt)$/i;
+const notice = /^(?:licen[cs]e|notice|copying)/i;
+
+/**
+ * Whether the server never loads the file at `path`, relative to its package: documentation,
+ * headers and sources of native code, vendored source trees, build files, type declarations,
+ * TypeScript sources and source maps. Licences and notices are kept, except in those folders.
+ * Node does not strip types from files under `node_modules`, so no TypeScript file there is ever
+ * loaded.
+ */
+export function isUnloaded(path: string): boolean {
+  const parts = path.split("/");
+  const name = parts.at(-1) ?? "";
+  if (parts.slice(0, -1).some((folder) => unloadedFolders.has(folder))) return true;
+  return !notice.test(name) && unloadedFile.test(name);
 }
 
 const nodePtyPrebuilds = [
@@ -47,8 +72,9 @@ export function keptPackages(arch: BundleArch): readonly KeptPackage[] {
     {
       name: "onnxruntime-node",
       reason:
-        "The read-aloud voice's runtime. It loads its prebuilt Node add-on from its bin folder, by a path relative to itself. The other platforms' builds are left out.",
+        "The read-aloud voice's binding. It loads its prebuilt Node add-on from its bin folder, by a path relative to itself. The other platforms' builds are left out, and so is the runtime library, which the voice downloads.",
       skip: [
+        `bin/napi-v6/linux/${arch}/libonnxruntime.so.1`,
         "bin/napi-v6/darwin",
         "bin/napi-v6/win32",
         `bin/napi-v6/linux/${arch === "x64" ? "arm64" : "x64"}`,

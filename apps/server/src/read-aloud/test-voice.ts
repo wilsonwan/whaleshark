@@ -3,8 +3,12 @@ import type { DownloadSource } from "../dictation/download-source.ts";
 import { modelFileUrl, type ModelFile } from "../dictation/models.ts";
 import type { ReadAloudFiles } from "./files.ts";
 import type { ReadAloudHandlerOptions } from "./handlers.ts";
+import type { VoiceRuntime } from "./runtime.ts";
+import { tgzOf } from "./test-tar.ts";
 
 const contents = new Map<string, Buffer>();
+
+const sha256 = (content: Buffer | string) => createHash("sha256").update(content).digest("hex");
 
 function file(name: string, text: string): ModelFile {
   const content = Buffer.from(text);
@@ -13,7 +17,7 @@ function file(name: string, text: string): ModelFile {
     revision: "a".repeat(40),
     file: name,
     bytes: content.length,
-    sha256: createHash("sha256").update(content).digest("hex"),
+    sha256: sha256(content),
   };
   contents.set(modelFileUrl(entry), content);
   return entry;
@@ -33,6 +37,29 @@ export const testVoiceFiles: ReadAloudFiles = {
     { id: "two", name: "Two", file: file("two.bin", "two") },
   ],
 };
+
+/**
+ * A runtime whose archive downloads from `testVoiceSource`. Its archive holds `held`, so a
+ * `held` other than `library` makes a library that does not match its checksum.
+ */
+export function testVoiceRuntime(library = "runtime library", held = library): VoiceRuntime {
+  const member = "rt/lib/libonnxruntime.so.1.0.0";
+  const archive = tgzOf([
+    { name: "rt/LICENSE", content: "MIT" },
+    { name: member, content: held },
+  ]);
+  const url = `https://example.test/runtime-${contents.size}.tgz`;
+  contents.set(url, archive);
+  return {
+    archive: { file: "runtime.tgz", url, bytes: archive.length, sha256: sha256(archive) },
+    library: {
+      file: "libonnxruntime.so.1",
+      member,
+      bytes: Buffer.byteLength(library),
+      sha256: sha256(library),
+    },
+  };
+}
 
 export const testVoiceSource: DownloadSource = {
   get(url) {

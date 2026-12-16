@@ -1,4 +1,5 @@
 import type { ModelFile } from "../dictation/models.ts";
+import { voiceRuntimeFor, type VoiceRuntime } from "./runtime.ts";
 
 export interface VoiceEntry {
   id: string;
@@ -18,12 +19,15 @@ export interface ReadAloudFiles {
   lexicons: readonly ModelFile[];
   /** The first is the default. */
   voices: readonly VoiceEntry[];
+  /** The native runtime it downloads, when it does not use the one its Node package ships. */
+  runtime?: VoiceRuntime;
 }
 
 const kokoro = {
   repository: "onnx-community/Kokoro-82M-v1.0-ONNX",
   revision: "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
 };
+const runtime = voiceRuntimeFor(process.platform, process.arch);
 const lexicon = {
   repository: "datasets/hexgrad/misaki",
   revision: "7a6093fd11124188077f2dc16397cc465466d59a",
@@ -156,6 +160,7 @@ export const kokoroFiles: ReadAloudFiles = {
       },
     },
   ],
+  ...(runtime && { runtime }),
 };
 
 export function allFiles(files: ReadAloudFiles): ModelFile[] {

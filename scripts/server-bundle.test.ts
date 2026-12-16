@@ -2,6 +2,7 @@ import { checkPiExtension } from "./pi-extension-check.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -17,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parseManifest, readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
-import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import {
@@ -31,6 +32,7 @@ import {
   machinePlatform,
   parseBundleArgs,
   replaceFolder,
+  stripProgram,
   testModules,
   writeManifest,
   type BuiltFile,
@@ -212,6 +214,53 @@ describe("the built server", () => {
   });
 });
 
+test("the files the server never loads are documentation, native sources, types and maps", () => {
+  for (const path of [
+    "README.md",
+    "CHANGELOG.markdown",
+    "doc/index.html",
+    "docs/a.js",
+    "vendor/node-api-headers/LICENSE",
+    "lib/include/x.js",
+    "node-pty/third_party/x.js",
+    "index.d.ts",
+    "dist/esm/index.d.mts",
+    "lib/inference-session.ts",
+    "lib/index.js.map",
+    "src/a.cc",
+    "src/a.h",
+    "src/a.hpp",
+    "src/primitives.inc",
+    "src/abi/x64sysv_asm.S",
+    "src/abi/x64win_asm.asm",
+    "src/uv.def",
+    "binding.gyp",
+    "src/koffi/CMakeLists.txt",
+  ])
+    expect(isUnloaded(path), path).toBe(true);
+  for (const path of [
+    "index.js",
+    "src/koffi/index.cjs",
+    "lib/a.mjs",
+    "bin/napi-v6/linux/x64/onnxruntime_binding.node",
+    "libggml-cpu-zen4.so",
+    "package.json",
+    "LICENSE.md",
+    "licenses/LICENSE.ggml",
+    "NOTICE.md",
+  ])
+    expect(isUnloaded(path), path).toBe(false);
+});
+
+test("stripping keeps a program that runs, and a file that is not a program fails", async () => {
+  const program = join(root, "true");
+  copyFileSync("/usr/bin/true", program);
+  await stripProgram(program);
+  expect(() => execFileSync(program)).not.toThrow();
+  put(root, { script: "#!/bin/sh\n" });
+  await expect(stripProgram(join(root, "script"))).rejects.toThrow();
+});
+
 describe("the kept packages", () => {
   function makeStore(): { server: string } {
     const server = join(root, "srv");
@@ -219,6 +268,12 @@ describe("the kept packages", () => {
     put(join(root, "store", "a", "node_modules", "a"), {
       "package.json": '{"name":"a"}',
       "index.js": "a",
+      "index.d.ts": "types",
+      "index.js.map": "map",
+      "README.md": "readme",
+      "LICENSE.md": "licence",
+      "doc/guide.html": "guide",
+      "src/a.cc": "source",
       "sub/x.js": "x",
       "node_modules/nested/package.json": "{}",
     });
@@ -249,7 +304,7 @@ describe("the kept packages", () => {
       readdirSync(join(into, "node_modules", name), { recursive: true }).toSorted((a, b) =>
         a < b ? -1 : 1,
       );
-    expect(files("a")).toEqual(["index.js", "package.json", "sub", "sub/x.js"]);
+    expect(files("a")).toEqual(["LICENSE.md", "index.js", "package.json", "sub", "sub/x.js"]);
     expect(files("b")).toEqual(["b.node", "linux", "linux/b.node", "package.json"]);
     expect(lstatSync(join(into, "node_modules", "b")).isSymbolicLink()).toBe(false);
     expect(statSync(join(into, "node_modules", "a", "index.js")).mode & 0o777).toBe(0o644);
@@ -293,6 +348,19 @@ describe("the kept packages", () => {
       true,
     );
     expect(readdirSync(join(into, "node_modules", "node-pty", "prebuilds"))).toEqual(["linux-x64"]);
+    const onnx = join(into, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux", "x64");
+    expect(readdirSync(onnx)).toEqual(["onnxruntime_binding.node"]);
+    expect(existsSync(join(into, "node_modules", "koffi", "src", "koffi", "index.cjs"))).toBe(true);
+    expect(readdirSync(join(into, "node_modules", "koffi")).sort()).toEqual([
+      "LICENSE.txt",
+      "cnoke.cjs",
+      "index.cjs",
+      "index.js",
+      "indirect.cjs",
+      "indirect.js",
+      "package.json",
+      "src",
+    ]);
   });
 
   test("for arm64 are the arm64 platform packages, and node-pty keeps only its arm64 prebuild", () => {
@@ -430,6 +498,7 @@ describe("building the whole bundle", () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
+    const stripped: string[] = [];
     const result = await buildServerBundle({
       checkout: checkoutRoot,
       outDir,
@@ -437,7 +506,12 @@ describe("building the whole bundle", () => {
       buildId: "abc123",
       node,
       cacheDir,
+      strip: (path) => {
+        stripped.push(readFileSync(path, "utf8"));
+        return Promise.resolve();
+      },
     });
+    expect(stripped).toEqual(["#!/bin/sh\necho v1.2.3\n"]);
     expect(result.version).toMatch(/^\d+\.\d+\.\d+\+abc123$/);
     expect(readdirSync(outDir).sort()).toEqual([
       "DOUBLE-METAPHONE-LICENSE",
@@ -507,6 +581,7 @@ describe("building the whole bundle", () => {
         node,
         cacheDir,
         maxBytes: 1000,
+        strip: () => Promise.resolve(),
       }),
     ).rejects.toThrow("over the limit of 1000");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);

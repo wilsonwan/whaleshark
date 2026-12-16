@@ -4,6 +4,8 @@ export interface VoicePaths {
   lexicons: readonly string[];
   /** The file of each voice, by its id. */
   voices: Readonly<Record<string, string>>;
+  /** The folder of the native runtime, when it is not the one its Node package ships. */
+  runtime?: string;
 }
 
 /** Makes speech in the voice program. Its calls never overlap. */

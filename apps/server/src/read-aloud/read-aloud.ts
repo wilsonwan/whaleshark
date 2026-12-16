@@ -14,9 +14,11 @@ import { httpsSource, type DownloadSource } from "../dictation/download-source.t
 import { DownloadCancelled, DownloadError, Downloader } from "../dictation/downloads.ts";
 import { messageText } from "../dictation/message-text.ts";
 import { ModelFiles } from "../dictation/model-files.ts";
+import type { ModelFile, StoredFile } from "../dictation/models.ts";
 import { MethodError } from "../method-error.ts";
 import { allFiles, type ReadAloudFiles } from "./files.ts";
 import { piecesOf, type Piece } from "./pieces.ts";
+import { unpackLibrary } from "./runtime.ts";
 import type { VoicePaths } from "./voice-backend.ts";
 import { VoiceEngine, VoiceError, type VoiceProgram } from "./voice-engine.ts";
 
@@ -71,7 +73,7 @@ export class ReadAloud {
     this.#folder = new ModelFiles({
       dataDir: options.dataDir,
       directory: join(options.dataDir, "read-aloud", "models"),
-      files: allFiles(options.files),
+      files: [...allFiles(options.files), ...this.#runtimeFiles()],
       log: options.log,
     });
     this.#downloader = new Downloader({
@@ -97,7 +99,10 @@ export class ReadAloud {
       model: {
         id: files.id,
         name: files.name,
-        bytes: allFiles(files).reduce((sum, file) => sum + file.bytes, 0),
+        bytes: [...allFiles(files), ...(files.runtime ? [files.runtime.archive] : [])].reduce(
+          (sum, file) => sum + file.bytes,
+          0,
+        ),
         licence: files.licence,
         download: this.#download,
       },
@@ -112,12 +117,12 @@ export class ReadAloud {
   }
 
   async download(): Promise<void> {
-    const files = allFiles(this.#options.files).filter((file) => !this.#folder.isPresent(file));
-    if (files.length === 0) {
+    if (this.#presence().state === "ready") {
       this.#setDownload({ state: "ready" });
       return;
     }
     if (this.#downloading) return;
+    const files = this.#downloads().filter((file) => !this.#folder.isPresent(file));
     const controller = new AbortController();
     this.#downloading = controller;
     try {
@@ -135,6 +140,7 @@ export class ReadAloud {
         onProgress: (received, all) =>
           this.#setDownload({ state: "downloading", received, total: all }),
       })
+      .then(() => this.#unpackRuntime())
       .then(
         () => this.#setDownload(this.#presence()),
         (error: unknown) => {
@@ -168,7 +174,8 @@ export class ReadAloud {
     this.cancelDownload();
     for (const reading of this.#readings.values()) this.#end(reading);
     this.#engine.close();
-    for (const file of allFiles(this.#options.files)) this.#folder.remove(file);
+    for (const file of [...allFiles(this.#options.files), ...this.#runtimeFiles()])
+      this.#folder.remove(file);
     this.#verified = false;
     this.#setDownload(this.#presence());
   }
@@ -275,7 +282,7 @@ export class ReadAloud {
   async #paths(): Promise<VoicePaths> {
     const { files } = this.#options;
     if (!this.#verified) {
-      for (const file of allFiles(files)) {
+      for (const file of this.#loaded()) {
         if (!(await this.#folder.verify(file))) {
           this.#setDownload(this.#presence());
           throw new VoiceError("A file of the read-aloud model is missing or damaged");
@@ -290,7 +297,42 @@ export class ReadAloud {
       voices: Object.fromEntries(
         files.voices.map((voice) => [voice.id, this.#folder.path(voice.file)]),
       ),
+      ...(files.runtime && { runtime: this.#folder.directory }),
     };
+  }
+
+  #runtimeFiles(): StoredFile[] {
+    const { runtime } = this.#options.files;
+    return runtime ? [runtime.archive, runtime.library] : [];
+  }
+
+  /** The files the voice loads. */
+  #loaded(): StoredFile[] {
+    const { files } = this.#options;
+    return [...allFiles(files), ...(files.runtime ? [files.runtime.library] : [])];
+  }
+
+  /** The files to download: the runtime's archive only while its library is missing. */
+  #downloads(): ModelFile[] {
+    const { runtime } = this.#options.files;
+    const archive = runtime && !this.#folder.isPresent(runtime.library) ? [runtime.archive] : [];
+    return [...allFiles(this.#options.files), ...archive];
+  }
+
+  async #unpackRuntime(): Promise<void> {
+    const { runtime } = this.#options.files;
+    if (!runtime || this.#folder.isPresent(runtime.library)) return;
+    try {
+      await unpackLibrary(
+        this.#folder.path(runtime.archive),
+        runtime.library,
+        this.#folder.path(runtime.library),
+      );
+      this.#folder.record(runtime.library);
+      this.#options.log(`Unpacked ${runtime.library.file}`);
+    } finally {
+      this.#folder.remove(runtime.archive);
+    }
   }
 
   #end(reading: Reading) {
@@ -302,7 +344,7 @@ export class ReadAloud {
   }
 
   #presence(): ModelDownload {
-    return allFiles(this.#options.files).every((file) => this.#folder.isPresent(file))
+    return this.#loaded().every((file) => this.#folder.isPresent(file))
       ? { state: "ready" }
       : { state: "absent" };
   }
