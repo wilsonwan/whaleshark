@@ -107,7 +107,10 @@ export class GitReader {
         });
       const paths = params.oldPath === undefined ? [params.path] : [params.oldPath, params.path];
       const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
-      if (params.side === "unstaged" && (await this.#isUntracked(git, params.path))) {
+      if (
+        params.side !== "staged" &&
+        (await this.#isUntracked(git, params.path, params.side === "base"))
+      ) {
         return this.#untrackedDiff(git, join(repository.root, params.path), params.path, spaces);
       }
       const base =
@@ -190,6 +193,26 @@ export class GitReader {
           change: letter === "A" ? "added" : letter === "D" ? "deleted" : "modified",
         });
       }
+      if (!more) {
+        const untracked = await run({
+          cwd: repository.root,
+          args: ["ls-files", "-z", "--others", "--exclude-standard"],
+          maxStdout: maxSmallOutputBytes,
+          overflow: "cut",
+        });
+        checkExit(untracked, hidden);
+        if (untracked.cut) more = true;
+        for (const record of splitRecords(untracked.stdout)) {
+          const path = decodeLine(record);
+          if (path === undefined || !isGitPath(path)) continue;
+          if (files.length === maxGitBaseFiles) {
+            more = true;
+            break;
+          }
+          files.push({ path, change: "added" });
+        }
+        files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      }
       return { base: base.name, files, more };
     });
   }
@@ -263,7 +286,7 @@ export class GitReader {
     }
   }
 
-  async #isUntracked(git: GitRun, path: string): Promise<boolean> {
+  async #isUntracked(git: GitRun, path: string, missingAllowed = false): Promise<boolean> {
     const output = await git(
       ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--", path],
       maxSmallOutputBytes,
@@ -277,7 +300,7 @@ export class GitReader {
       if (record[0] === 0x3f) untracked = true;
       else tracked = true;
     }
-    if (!untracked && !tracked) {
+    if (!untracked && !tracked && !missingAllowed) {
       throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
     }
     return untracked && !tracked;

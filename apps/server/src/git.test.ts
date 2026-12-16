@@ -1794,6 +1794,7 @@ describe("changes against the base branch", () => {
     write(work, "b.txt", "new\n");
     commitAll(env, work, "topic");
     write(work, "a.txt", "one  \ntwo\n");
+    write(work, "c.txt", "untracked\n");
     const listed = await harness.reader.baseFiles({ target: { project: harness.project } });
     methods["git.baseFiles"].result.parse(listed);
     expect(listed).toEqual({
@@ -1801,9 +1802,13 @@ describe("changes against the base branch", () => {
       files: [
         { path: "a.txt", change: "modified" },
         { path: "b.txt", change: "added" },
+        { path: "c.txt", change: "added" },
       ],
       more: false,
     });
+    const created = await harness.diff("c.txt", "base" as Side);
+    expect(created.diff.change).toBe("added");
+    expect(created.added).toBe(1);
     const full = await harness.diff("a.txt", "base" as Side);
     expect(full.added).toBe(2);
     expect(full.removed).toBe(1);

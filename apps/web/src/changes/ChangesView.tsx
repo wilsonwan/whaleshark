@@ -556,8 +556,8 @@ function AgainstBase({
       {list ? <FileList files={shown} /> : null}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <p className="px-3 py-1.5 text-small text-muted">
-          Compared with where this branch left <PathText text={base} />, uncommitted edits included.
-          New files not yet added are left out.
+          Compared with where this branch left <PathText text={base} />, uncommitted edits and new
+          files included.
         </p>
         {files.map((file) => (
           <DiffSection

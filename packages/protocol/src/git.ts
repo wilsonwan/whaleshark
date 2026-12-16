@@ -172,7 +172,7 @@ export const gitBaseFilesParamsSchema = z.object({ target: gitTargetSchema });
 export const gitBaseFilesResultSchema = z.object({
   /** The branch compared with, such as `origin/main`. Null when the repository names no default branch. */
   base: boundedText(maxPathLength).nullable(),
-  /** The files that differ from where the branch left `base`, uncommitted edits included, by path. */
+  /** The files that differ from where the branch left `base`, uncommitted edits and files not yet added included, by path. */
   files: z
     .array(z.object({ path: gitPathSchema, change: z.enum(["added", "modified", "deleted"]) }))
     .max(maxGitBaseFiles),
