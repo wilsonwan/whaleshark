@@ -614,7 +614,8 @@ function AgainstBase({
 const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
-  const reveal = useReveal();
+  const asked = useReveal();
+  const reveal = asked?.session === session.id ? asked : null;
   const [range, setRange] = useState<ChangeRange>(reveal?.range ?? "session");
   const [shownReveal, setShownReveal] = useState<Reveal | null>(null);
   const body = useRef<HTMLDivElement>(null);
