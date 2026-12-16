@@ -98,7 +98,7 @@ test("unfinished runs, jobs in source order, exact omissions, hidden fields, no 
   expect(within(region()).getByLabelText("running")).toBeTruthy();
   expect(content().indexOf("Build")).toBeLessThan(content().indexOf("Failed"));
   for (const details of region().querySelectorAll("details")) {
-    expect(details.open).toBe(false);
+    expect(details.open).toBe(details.textContent!.includes("failed"));
     details.open = true;
   }
   expect(
