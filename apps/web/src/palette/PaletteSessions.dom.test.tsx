@@ -214,6 +214,22 @@ describe("archived sessions from the server in the palette", () => {
     ).toBe("page");
   });
 
+  test("typing while the archived results arrive keeps one highlight and never loops", async () => {
+    const errors = vi.spyOn(console, "error");
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    await openPalette(user);
+    await user.keyboard("reconn");
+    await user.keyboard("{ArrowDown}");
+    await act(async () => held.release());
+    await user.keyboard("ect");
+    await user.keyboard("{ArrowDown}{ArrowUp}{Backspace}t");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Show all 10" })).toBeTruthy());
+    expect(document.querySelectorAll("[role=option][data-highlighted]")).toHaveLength(1);
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
+    errors.mockRestore();
+  });
+
   test("a result newer than the highlighted session goes above it, and the highlight stays", async () => {
     const held = heldSearches();
     const { user } = start(

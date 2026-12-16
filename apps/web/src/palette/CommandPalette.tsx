@@ -7,6 +7,7 @@ import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
+import { useKeptHighlight } from "./kept-highlight";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
@@ -203,35 +204,6 @@ function useArchivedSearch(
         void source.searchArchived("");
       };
   }, [source, open, query, searchRevision]);
-}
-
-interface Highlight {
-  query: string;
-  key: string | null;
-}
-
-/**
-  Base UI keeps the highlight at its index instead, and offers no way to set it: moving the
-  pointer over an item is the one way it takes, so the item is given that event.
-*/
-function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: string) {
-  const wanted = useRef<Highlight>({ query, key: null });
-  const [, look] = useState<object>();
-  useLayoutEffect(() => {
-    const items = [...(list.current?.querySelectorAll<HTMLElement>("[data-key]") ?? [])];
-    const item = items.find((element) => element.dataset.key === wanted.current.key);
-    if (wanted.current.query !== query || !item) {
-      const shown = items.find((element) => element.hasAttribute("data-highlighted"));
-      wanted.current = { query, key: shown?.dataset.key ?? null };
-    } else if (!item.hasAttribute("data-highlighted")) {
-      item.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, movementX: 1 }));
-    }
-  });
-  return (key: string | null, reason: string) => {
-    if (reason !== "none" || wanted.current.query !== query) wanted.current = { query, key };
-    // Base UI moved it on its own, after the palette's layout effect ran.
-    else if (wanted.current.key !== key) look({});
-  };
 }
 
 function sessionItems(matches: readonly SessionMatch[]): PaletteItem[] {

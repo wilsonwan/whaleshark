@@ -205,6 +205,44 @@ describe("command palette", () => {
   });
 });
 
+describe("highlighting never feeds back into itself", () => {
+  function loops(errors: { mock: { calls: unknown[][] } }) {
+    return errors.mock.calls.flat().join(" ").includes("Maximum update depth");
+  }
+
+  test("the pointer and the arrows take turns moving one highlight", async () => {
+    const errors = vi.spyOn(console, "error");
+    const { user } = renderApp();
+    await openPalette(user);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await user.hover(screen.getByRole("option", { name: /Open projects/ }));
+    expect(highlighted()).toBe("Open projects");
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("Open worktree settings");
+    await user.hover(screen.getByRole("option", { name: /Open about/ }));
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(highlighted()).toBe("Open projects");
+    await user.keyboard("op");
+    await waitFor(() => expect(highlighted()).toBe(titles()[0]));
+    expect(document.querySelectorAll("[role=option][data-highlighted]")).toHaveLength(1);
+    expect(loops(errors)).toBe(false);
+    errors.mockRestore();
+  });
+
+  test("opening and closing it quickly leaves it working", async () => {
+    const errors = vi.spyOn(console, "error");
+    const { user } = renderApp();
+    for (let round = 0; round < 5; round++) {
+      await user.keyboard("{Control>}k{/Control}{ArrowDown}{Escape}");
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openPalette(user);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    expect(loops(errors)).toBe(false);
+    errors.mockRestore();
+  });
+});
+
 test("what is typed right after Ctrl+K goes into the palette, not the field below", () => {
   renderApp();
   const below = document.createElement("input");
