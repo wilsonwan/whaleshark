@@ -180,3 +180,27 @@ test("in a narrow window the keyboard opens the pane, Escape closes it and focus
     window.dispatchEvent(new Event("resize"));
   });
 });
+
+test("in a narrow window Escape closes a menu open in the pane before the pane", async () => {
+  const { user } = await start();
+  const width = window.innerWidth;
+  await act(async () => {
+    window.innerWidth = 900;
+    window.dispatchEvent(new Event("resize"));
+  });
+  const pane = () => screen.queryByRole("complementary", { name: "Tools" });
+  expect(pane()).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Changes" }));
+  await user.click(screen.getByRole("button", { name: "Close Changes" }));
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await screen.findByRole("menu");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(pane()).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(pane()).toBeNull();
+  await act(async () => {
+    window.innerWidth = width;
+    window.dispatchEvent(new Event("resize"));
+  });
+});
