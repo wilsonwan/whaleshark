@@ -175,13 +175,21 @@ internal class ForgeOverview(
                             isActive && source.sessions.link.state.value === connected
                         }
                         val actions = source.sessions.actions
+                        val known = logins[source.machine]
                         val login =
-                            logins[source.machine]
-                                ?: (actions.forge(connected, forgeAccount(), eligible)
-                                        as? SessionResult.Success)
-                                    ?.value
-                                    ?.login
-                                    ?.also { logins[source.machine] = it }
+                            if (known != null && !fresh) known
+                            else
+                                when (
+                                    val account = actions.forge(connected, forgeAccount(), eligible)
+                                ) {
+                                    is SessionResult.Success -> {
+                                        val name = account.value.login
+                                        if (name == null) logins.remove(source.machine)
+                                        else logins[source.machine] = name
+                                        name
+                                    }
+                                    is SessionResult.Failure -> known
+                                }
                         val target = FileTarget.Project(source.project)
                         val list =
                             actions.forge(

@@ -891,7 +891,7 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         issues(false)
-        fake.forge.enqueue("account", account)
+        fake.forge.enqueue("account", account, account)
         fake.forge.enqueue("issues", page, page, page)
         op("forge-refresh")
         flush()
@@ -1610,6 +1610,20 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         tag("diff-line-0").assertIsNotEnabled()
         tag("write-LINE").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullToRefreshReadsTheSignedInNameAgain() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        compose.onNodeWithText("Yours").assertDoesNotExist()
+        val account = fake.forge.example("account").changed { put("login", "river") }
+        repeat(3) { fake.forge.enqueue("account", account) }
+        op("forge-refresh")
+        flush()
+        loaded("forge-row-42")
+        compose.onNodeWithText("Yours").assertExists()
     }
 
     @Test
