@@ -140,7 +140,6 @@ export class GitWriter {
         await git(scene, ["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], {
           input: nulSeparated(params.paths),
           files: params.paths,
-          repositoryFilters: true,
         });
       }
       return { status: await statusAfter(scene) };
@@ -347,7 +346,7 @@ export function checkCommit(before: GitRepository, all: boolean) {
 }
 
 async function stageAll(scene: Scene) {
-  await git(scene, ["add", "--all"], { repositoryFilters: true });
+  await git(scene, ["add", "--all"]);
 }
 
 async function commitStaged(scene: Scene, message: string, ref = "HEAD") {
@@ -390,7 +389,7 @@ async function pushBranch(scene: Scene, remote: string, branch: string, upstream
 async function git(
   scene: Scene,
   args: readonly string[],
-  options: { input?: Uint8Array; files?: readonly string[]; repositoryFilters?: true } = {},
+  options: { input?: Uint8Array; files?: readonly string[] } = {},
 ): Promise<GitOutput> {
   const output = await scene.run({
     cwd: scene.repository.root,
@@ -398,7 +397,6 @@ async function git(
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
     ...(options.input === undefined ? {} : { input: options.input }),
-    ...(options.repositoryFilters ? { repositoryFilters: true } : {}),
   });
   if (output.code !== 0) throw failed(scene, output.stderr, options.files);
   return output;
