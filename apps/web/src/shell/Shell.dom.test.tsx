@@ -21,15 +21,23 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
-  test("Help offers updates, restart and GitHub in the footer", async () => {
+  test("Help offers learning, reporting, the app's own actions and its version, in that order", async () => {
     const restart = vi.fn();
-    const { user } = renderApp({ desktop: { window: { ...fakeDesktopWindow().window, restart } } });
+    const { user } = renderApp({
+      desktop: { window: { ...fakeDesktopWindow().window, restart }, app: { version: "1.2.3" } },
+    });
     await user.click(button("Help", region("Sidebar")!));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Getting started",
+      "Keyboard shortcutsCtrl+/",
+      "What's new",
+      "Documentation",
+      "Report a problem…",
       "Check for updates",
       "Restart",
-      "GitHub",
+      "Whaleshark 1.2.3",
     ]);
+    expect(within(screen.getByRole("menu")).getAllByRole("separator")).toHaveLength(3);
     await user.click(screen.getByRole("menuitem", { name: "Restart" }));
     expect(restart).toHaveBeenCalledOnce();
   });
@@ -40,6 +48,20 @@ describe("regions", () => {
     expect(badge()).toBeTruthy();
     await user.click(button("Sidebar", region("Sidebar")!));
     expect(badge()).toBeTruthy();
+  });
+
+  test("beside an instance badge, the title side of the bar takes the free space and the badge under a third", () => {
+    renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
+    const note = within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
+    const share = note.closest<HTMLElement>("[class*='max-w-[30%]']")!;
+    expect(share.classList.contains("max-w-full")).toBe(false);
+    const growing = [...share.parentElement!.children].filter((child) =>
+      child.classList.contains("flex-1"),
+    );
+    expect(growing).toHaveLength(1);
+    expect(
+      growing[0]!.compareDocumentPosition(share) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   test("a first start shows the sidebar and the New session view, with both panes hidden", () => {

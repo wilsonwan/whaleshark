@@ -616,10 +616,14 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     commit: async () => {
       const current = repository();
       const { message } = snapshot;
-      const allowed = current !== null && commitAvailability(current, message, moment()).enabled;
+      const availability = current === null ? null : commitAvailability(current, message, moment());
+      if (availability && !availability.enabled && snapshot.running === null && !disposed) {
+        set({ commitFailure: noticeLine(availability.reason, true) });
+        return;
+      }
       const outcome = await write(
         "commit",
-        allowed,
+        availability?.enabled === true,
         () => source.commit(session, message),
         (value) => committedText(value.commit),
       );

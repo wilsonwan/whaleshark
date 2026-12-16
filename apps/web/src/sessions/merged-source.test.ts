@@ -207,6 +207,18 @@ test("one visible frame publishes a burst and reuses all unchanged rows across 8
   expect(after.sessions[6000]).toBe(before.sessions[6000]);
 });
 
+test("a session change keeps every machine row that did not change", async () => {
+  const { source, parts } = await mock(3);
+  const before = source.getState()!;
+  parts[1]!.put({ sessions: [session(raw, { title: "edited" })] });
+  await tick();
+  await vi.advanceTimersByTimeAsync(100);
+  const after = source.getState()!;
+  expect(after).not.toBe(before);
+  expect(after.machines).toHaveLength(3);
+  after.machines.forEach((machine, i) => expect(machine).toBe(before.machines[i]));
+});
+
 test("33 directories share a deterministic tie order and progress without painting", async () => {
   const { source, rows, parts } = await mock(33);
   const ids = arrange(source.getState()!.sessions, 0).sessions.map((s) => s.id);

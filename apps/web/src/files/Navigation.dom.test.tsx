@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { ok, type Outcome } from "../sessions/project-actions";
 import { openSession, repositoryOf, startOpen } from "../test/git";
 import {
   click,
@@ -103,39 +103,28 @@ test("the finder keeps only the latest waiting query and an omitted row still op
   expect(tree().textContent).toContain("6,000");
 });
 
-test("ordinary mode keeps the selected command above arriving files and never truncates a query", async () => {
-  const { source, user } = setup();
-  const held = deferred<Outcome<{ paths: string[]; complete: boolean }>>();
-  const findFiles = vi.spyOn(source, "findFiles").mockReturnValueOnce(held.promise);
+test("ordinary mode finds no files and never truncates a query", async () => {
+  const { source } = setup();
+  const findFiles = vi.spyOn(source, "findFiles");
   await openSession("s1");
   await shortcut("k", false);
-  expect(findFiles).not.toHaveBeenCalled();
   fireEvent.change(ordinary(), { target: { value: "show files" } });
-  await user.keyboard("{ArrowDown}");
   const highlighted = () => document.querySelector("[role=option][data-highlighted]")?.textContent;
   expect(highlighted()).toContain("Show files");
-  await act(async () => held.resolve(ok({ paths: ["show files.txt"], complete: true })));
   expect(
     screen
       .getAllByRole("group")
       .filter((group) => group.closest('[role="dialog"]'))
       .map((group) => group.firstElementChild?.textContent),
-  ).toEqual(["Sessions", "Commands", "Files in this session's folder"]);
-  expect(highlighted()).toContain("Show files");
-  expect(highlighted()).not.toContain(".txt");
+  ).toEqual(["Commands", "Sessions"]);
   const query = "😀".repeat(201);
   fireEvent.change(ordinary(), { target: { value: query } });
   expect(ordinary().value).toBe(query);
-  expect(screen.getByText("No file matches.")).toBeTruthy();
-  expect(findFiles).toHaveBeenCalledTimes(1);
-  findFiles.mockResolvedValueOnce(failed("Could not find files"));
-  fireEvent.change(ordinary(), { target: { value: "😀".repeat(200) } });
-  expect(await screen.findByText("Could not find files")).toBeTruthy();
-  findFiles.mockResolvedValueOnce(failed("Finder failed"));
+  expect(screen.queryByText("No file matches.")).toBeNull();
   fireEvent.change(ordinary(), { target: { value: "Search in files" } });
-  await screen.findByText("Finder failed");
   await click(option(/Search in files/));
   await waitFor(() => expect(document.activeElement).toBe(field()));
+  expect(findFiles).not.toHaveBeenCalled();
 });
 
 test("Files commands open the pane, refresh and clear search with overlay and repeat guards", async () => {

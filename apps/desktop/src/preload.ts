@@ -1,7 +1,7 @@
 import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
-import { maxFileBytes } from "@whaleshark/protocol";
+import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   browserChannels,
@@ -10,6 +10,7 @@ import {
   pairingChannels,
   machinesChannels,
   microphoneDeniedChannel,
+  openLogsChannel,
   promptChannels,
   serverChannels,
   startupSwitch,
@@ -96,6 +97,14 @@ contextBridge.exposeInMainWorld("whaleshark", {
   ...(startup?.platform === "windows" && {
     microphoneDenied: async () => (await ipcRenderer.invoke(microphoneDeniedChannel)) === true,
   }),
+  ...(startup?.localServer !== false && {
+    logs: {
+      open: async () => {
+        const failure: unknown = await ipcRenderer.invoke(openLogsChannel);
+        return typeof failure === "string" ? failure : "The logs folder could not be opened.";
+      },
+    },
+  }),
   sshMultiplexing: startup?.sshMultiplexing,
   instance: startup?.instance,
   ...(startup?.localServer !== false &&
@@ -114,6 +123,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+    onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
   },
   ...(startup?.localServer !== false && startup?.pairing
     ? {

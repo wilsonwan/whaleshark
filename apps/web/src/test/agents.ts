@@ -89,6 +89,7 @@ export interface AgentSource extends MockSource {
   compact: ReturnType<typeof vi.fn<MockSource["compact"]>>;
   setQueue: (session: string, entries: readonly QueueEntry[]) => void;
   reconnect: () => void;
+  disconnect: () => void;
 }
 
 export function deferred<T>() {
@@ -133,6 +134,22 @@ export function createAgentSource({
     },
     reconnect() {
       connection = connected(++generation);
+      for (const listener of connectionListeners) listener();
+    },
+    disconnect() {
+      connection = {
+        source: "server",
+        state: {
+          state: "unavailable",
+          message: "Gone",
+          connectedBefore: true,
+          socket: "",
+          machine: "local",
+        },
+        machine: "test machine",
+        live: false,
+        tooOld: false,
+      };
       for (const listener of connectionListeners) listener();
     },
     send: vi.fn(async () => done()),

@@ -212,6 +212,15 @@ test("no repository or commit blocks confirmation, a failed preview still allows
   expect(screen.getByText("docs/guide.md")).toBeTruthy();
   expect(screen.getByText("vendor/theme")).toBeTruthy();
 });
+test("a refused move is announced as an error", async () => {
+  const { start, user, move } = await setup();
+  await start();
+  move.mockResolvedValueOnce(failed("Nothing to move", "invalid_params"));
+  await user.click(button());
+  const alert = await within(dialog()).findByRole("alert");
+  expect(alert.textContent).toBe("Nothing to move");
+  expect(alert.className).toContain("text-error");
+});
 test("a changed checkout requires a fresh preview and confirmation, branch errors focus the field", async () => {
   const { start, user, move, git } = await setup();
   await start();

@@ -128,6 +128,7 @@ describe("on the real server", () => {
           allowPortForwardStreams: true,
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
+          agentPreferences: {},
         },
       },
       {

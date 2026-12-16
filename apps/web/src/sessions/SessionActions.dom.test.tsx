@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { newSessionView, renderApp } from "../test/app";
 import { hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { createMockSource } from "./mock";
+import { maxTitleLength } from "@whaleshark/protocol";
 import type { Session } from "./model";
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
@@ -288,6 +289,14 @@ describe("rename", () => {
     expect(document.activeElement).toBe(row("New name"));
   });
 
+  test("the field takes no more than the longest title a session can have", async () => {
+    const { user, source } = start([session("a", { title: "Old name" })]);
+    const rename = vi.spyOn(source, "rename");
+    row("Old name").focus();
+    await user.keyboard("{F2}" + "x".repeat(maxTitleLength + 20) + "{Enter}");
+    expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
+  });
+
   test("the menu's Rename starts it", async () => {
     const { user } = start([session("a", { title: "Old name" })]);
     await openMenu("Old name");
@@ -361,6 +370,25 @@ test("Tab goes from a row to its quick actions", async () => {
   for (const name of ["Snooze", "Archive", "Settings"]) {
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name }));
+  }
+});
+
+test("a row reached by keyboard keeps its quick actions shown while focus moves into them", async () => {
+  const style = document.createElement("style");
+  style.textContent =
+    ".quick-actions { display: none } [data-actions] .quick-actions { display: flex }";
+  document.head.append(style);
+  try {
+    const { user } = start([session("a", { title: "First" })]);
+    screen.getByRole("button", { name: "Automations" }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(row("First"));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Snooze" }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+  } finally {
+    style.remove();
   }
 });
 

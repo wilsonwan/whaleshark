@@ -9,16 +9,20 @@ import { Input } from "../ui/Input";
 import { Filters, filterFor } from "./Filters";
 import {
   anchors,
+  listFor,
   type Tab,
   registerActions,
   rowId,
   repositoryKey,
-  tabs,
   type Fields,
   type Row,
 } from "./navigation";
 import { useForge, useRead } from "./reads";
-import { rowName, RowTitle, Summary } from "./Rows";
+import { Empty, ListBar, readingText, searchText } from "./ListParts";
+import { RowList } from "./ListRow";
+import { groupRows, isAsked, usePeople } from "./groups";
+import { useSource } from "../sessions/data";
+import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
 
 type Page = Omit<Reply<"issues">, "items"> & { items: Row[]; pages: number };
@@ -41,16 +45,25 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   const { forge, view, current } = useForge();
 
   const { tab } = view;
-  const [fields, setFields] = useState<Fields>(
-    () => memory[tab] ?? (tab === "runs" ? {} : { state: "open", sort: "updated" }),
-  );
+  const [fields, setFields] = useState<Fields>(() => memory[tab] ?? defaultFields(tab));
   const [page, setPage] = useState<Page & { fields: Fields }>();
+  const [filtering, setFiltering] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useRead();
   const restore = useRef(anchors.get(view));
   const valid = filterFor(tab, fields);
+  const source = useSource();
+  const project = source
+    .getState()
+    ?.projects.find((p) => p.id === view.project && p.machine === view.machine);
+  const show = tab === "runs" ? undefined : showOf(fields);
+  const people = usePeople(
+    source,
+    project ? [project] : [],
+    tab === "pullRequests" && show === "everything",
+  );
   function fetchPage(values: Fields, previous?: Page, refresh = false) {
     clearTimeout(timer.current);
     const filter = filterFor(tab, values);
@@ -133,38 +146,33 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   }, [page, current]);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {tab !== "runs" && (
-          <Input
-            ref={search}
-            className="max-w-80"
-            aria-label="Search"
-            placeholder="Search"
-            value={fields.query ?? ""}
-            onChange={(e) =>
-              change(
-                {
-                  ...fields,
-                  query: Array.from(e.currentTarget.value.replace(/[\r\n\u0085\u2028\u2029]/gu, ""))
-                    .slice(0, 256)
-                    .join(""),
-                },
-                true,
-              )
-            }
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !blockedKey(e)) {
-                e.preventDefault();
-                fetchPage(fields);
+      <ListBar
+        tab={tab}
+        onTab={(next) => showView(listFor(view, next))}
+        search={
+          tab !== "runs" && (
+            <Input
+              ref={search}
+              className="pl-7"
+              aria-label="Search"
+              placeholder="Search"
+              value={fields.query ?? ""}
+              onChange={(e) =>
+                change({ ...fields, query: searchText(e.currentTarget.value) }, true)
               }
-            }}
-          />
-        )}
-        <Button disabled={!valid} onClick={refresh}>
-          Refresh
-        </Button>
-        <Filters fields={fields} change={change} />
-      </div>
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !blockedKey(e)) {
+                  e.preventDefault();
+                  fetchPage(fields);
+                }
+              }}
+            />
+          )
+        }
+        filter={{ open: filtering, toggle: () => setFiltering(!filtering) }}
+        refresh={{ run: refresh, disabled: !valid }}
+      />
+      <Filters fields={fields} change={change} open={filtering} />
       {tab === "issues" && page && (
         <Writes
           target={page}
@@ -187,40 +195,38 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             : "Check the filter values and their lengths."}
         </p>
       )}
-      <ul
-        data-focus=""
-        tabIndex={-1}
-        ref={list}
-        aria-label={tabs[tab] + " (" + (page?.items.length ?? 0) + ")"}
-        className=""
-      >
-        {page?.items.map((row) => (
-          <li key={rowId(row)} className="rounded-lg px-2 py-1.5 hover:bg-hover">
-            <button
-              type="button"
-              data-row={rowId(row)}
-              aria-label={rowName(row)}
-              className="block w-full text-left font-medium"
-              onClick={() => {
+      {project && (
+        <RowList
+          tab={tab}
+          listRef={list}
+          count={page?.items.length ?? 0}
+          showProject={false}
+          groups={groupRows(
+            (page?.items ?? []).map((row) => ({
+              key: rowId(row),
+              id: rowId(row),
+              row,
+              project,
+              asked: show === "needs-review" || isAsked(people, project.id, row),
+              open: () => {
                 const item = {
                   ...view,
                   item: rowId(row),
-                  repository: repositoryKey(page.repository),
+                  repository: repositoryKey(page!.repository),
                 };
-                anchors.set(view, { id: item.item, pages: page.pages });
-
+                anchors.set(view, { id: item.item, pages: page!.pages });
                 showView(item);
-              }}
-            >
-              <RowTitle row={row} />
-            </button>
-            <Summary row={row} />
-          </li>
-        ))}
-      </ul>
+              },
+            })),
+            tab,
+            show,
+            people,
+          )}
+        />
+      )}
       {page && (
         <>
-          {!page.items.length && <p>No matching items.</p>}
+          {!page.items.length && <Empty tab={tab} fields={fields} change={change} />}
           {page.unreadable > 0 && <p>{page.unreadable} unreadable</p>}
           {page.capped && (
             <p>Only the first 1,000 results are available. Narrow the search to see others.</p>
@@ -232,7 +238,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           )}
         </>
       )}
-      {load.status}
+      {load.busy && !page ? <p role="status">{readingText(tab)}</p> : load.status}
     </>
   );
 }

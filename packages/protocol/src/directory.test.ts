@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
+  maxPlanStepLength,
+  maxPlanSteps,
   cursorSchema,
   machineIconOf,
   maxModelIdLength,
@@ -381,5 +383,39 @@ describe("a session's hold", () => {
     );
     expect(holds).toContainEqual(expect.objectContaining({ reason: expect.any(String) }));
     expect(holds).toContain(null);
+  });
+});
+
+describe("a session's plan", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+    request: null,
+  };
+  const parse = (plan: unknown) => entityKinds.session.data.safeParse({ ...data, plan });
+
+  test("is absent from an older server, and kept when sent", () => {
+    expect(entityKinds.session.data.parse(data)).not.toHaveProperty("plan");
+    const plan = [
+      { text: "Read the code", state: "done" },
+      { text: "Fix the bug", state: "doing" },
+      { text: "Run the tests", state: "todo" },
+    ];
+    expect(parse(plan)).toMatchObject({ success: true, data: { plan } });
+  });
+
+  test("a state a later server adds still parses", () => {
+    expect(parse([{ text: "Wait", state: "blocked" }]).success).toBe(true);
+  });
+
+  test("steps past the limits fail", () => {
+    const step = { text: "x", state: "todo" };
+    expect(parse(Array.from({ length: maxPlanSteps + 1 }, () => step)).success).toBe(false);
+    expect(parse([{ ...step, text: "x".repeat(maxPlanStepLength + 1) }]).success).toBe(false);
+    expect(parse([{ ...step, text: "" }]).success).toBe(false);
   });
 });

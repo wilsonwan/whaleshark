@@ -19,16 +19,20 @@ export type SettingsPage =
   | "about"
   | "dictation"
   | "read-aloud"
+  | "conversation"
   | "sessions"
   | "word-list"
   | "mcp"
   | "agents";
 
-export type AddProjectFrom = "projects" | "elsewhere";
+/** Where the Add project dialog was opened from. After Getting started, it returns there. */
+export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
+  /** The tab the Add project dialog opens on. */
+  addTab?: "existing" | "clone";
   addOpening?: number;
   revealSource?: SessionSource;
   cloneReview?: { source: SessionSource; input: CloneInput };
@@ -36,6 +40,8 @@ export interface Overlays {
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  /** A single setting the page brings into view and highlights. `at` tells repeated finds apart. */
+  setting?: { name: string; at: number };
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
@@ -58,6 +64,7 @@ const closed: Overlays = {
   focusAddProject: false,
 };
 let opening = 0;
+let finds = 0;
 let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
@@ -142,12 +149,16 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 }
 
 /** Opens settings on a page. Opened from the palette, it closes the palette first. */
-export function openSettings(page: SettingsPage) {
+export function openSettings(page: SettingsPage, setting?: string) {
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, settings: page });
+  publish({
+    ...closed,
+    settings: page,
+    ...(setting !== undefined && { setting: { name: setting, at: ++finds } }),
+  });
 }
 
 export function openWordList(machine: string, project: string | null, route: string | undefined) {
@@ -167,13 +178,23 @@ export function closeSettings() {
   Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
   shows that page again when it closes.
 */
-export function openAddProject(from: AddProjectFrom = "elsewhere", machine?: string) {
+export function openAddProject(
+  from: AddProjectFrom = "elsewhere",
+  machine?: string,
+  tab?: "existing" | "clone",
+) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, addProject: from, addMachine: machine, addOpening: ++opening });
+  publish({
+    ...closed,
+    addProject: from,
+    addMachine: machine,
+    ...(tab && { addTab: tab }),
+    addOpening: ++opening,
+  });
 }
 
 export function closeAddProject() {
@@ -188,6 +209,7 @@ export function closeAddProject() {
 /** Closes the Add project dialog after it added a project, and shows the project's row. */
 export function showAddedProject(id: string, source: SessionSource) {
   if (current.addProject === null) return;
+  if (current.addProject === "start") return publish(closed);
   publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 

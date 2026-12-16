@@ -36,7 +36,11 @@ export function resultTone(result: string | null) {
       ? linkColors.closed
       : linkColors.draft;
 }
-export function RowTitle({ row }: { row: Row }) {
+export function RowIcon({ row, className = "" }: { row: Row; className?: string }) {
+  const { Icon, tone, state } = rowLook(row);
+  return <Icon aria-label={state} className={"size-4 shrink-0 " + tone + " " + className} />;
+}
+function rowLook(row: Row) {
   const run = "status" in row;
   const issue = "stateReason" in row;
   const state = run ? (row.result ?? row.status) : row.state;
@@ -66,14 +70,17 @@ export function RowTitle({ row }: { row: Row }) {
           ? linkColors.merged
           : linkColors.draft
       : linkColors[row.state];
+  return { Icon, tone, state };
+}
+export function RowTitle({ row, plain = false }: { row: Row; plain?: boolean }) {
   return (
     <span className="flex min-w-0 items-center gap-2" title={rowName(row)}>
-      <Icon aria-label={state} className={"size-4 shrink-0 " + tone} />
+      <RowIcon row={row} />
       <span className="shrink-0 text-muted">#{row.number}</span>
       <span className="min-w-0 truncate">
         <Revealed controls text={row.title} />
       </span>
-      {"checks" in row && row.checks.summary !== "none" && (
+      {!plain && "checks" in row && row.checks.summary !== "none" && (
         <span className={"ml-auto shrink-0 text-meta " + resultTone(row.checks.summary)}>
           checks {row.checks.summary}
         </span>

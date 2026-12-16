@@ -21,6 +21,8 @@ import {
   maxSnoozeMs,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
+  turnedOffText,
+  withAddedModels,
   type Attachment,
 } from "@whaleshark/protocol";
 import {
@@ -249,6 +251,7 @@ export const sampleSettings: MachineSettings = {
   worktreeSweep: false,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  agentPreferences: {},
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -1114,7 +1117,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         ? undefined
         : { message: "Expected a model with a thinking level", code: errorCode.invalidParams };
     }
-    const listed = (models[agent] ?? []).find((candidate) => candidate.id === model);
+    const listed = offeredModels(agent).find((candidate) => candidate.id === model);
     if (!listed) {
       return {
         message: `The agent does not list the model ${model}`,
@@ -1139,7 +1142,41 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return refusal(`No agent has the id ${JSON.stringify(agentId)}`, errorCode.unknownAgent);
     }
     if (!listed.capabilities.models) return refusal(unsupportedText, errorCode.unsupported);
-    return Promise.resolve(ok(models[agentId] ?? []));
+    return Promise.resolve(ok(offeredModels(agentId)));
+  }
+
+  function offeredModels(agent: string): readonly Model[] {
+    const listed = models[agent] ?? [];
+    const added = state.settings?.agentPreferences?.[agent]?.added ?? [];
+    if (added.length === 0) return listed;
+    const merged = withAddedModels(
+      listed.map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: model.description,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        default: model.isDefault,
+        thinkingLevels: [],
+        defaultThinkingLevel: null,
+      })),
+      added,
+    );
+    return [
+      ...listed,
+      ...merged.slice(listed.length).map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: null,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        isDefault: false,
+        added: true,
+        levels: [],
+      })),
+    ];
+  }
+
+  function turnedOff(agent: string) {
+    return state.settings?.agentPreferences?.[agent]?.off === true;
   }
 
   function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
@@ -1148,6 +1185,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (entry.agent === agent) return done;
     const block = switchBlock(entry);
     if (block) return refusal(block.message, block.code);
+    if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agent);
     if (!chosen || !canRun(chosen))
       return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
@@ -1263,6 +1301,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No project has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
+    if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agentId);
     if (chosen?.state !== "ready") {
       return notStarted(

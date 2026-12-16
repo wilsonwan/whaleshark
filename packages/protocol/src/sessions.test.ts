@@ -229,6 +229,24 @@ describe("sessions.start with a model", () => {
   });
 });
 
+describe("sessions.start from a forge item", () => {
+  const start = { project: "p", agent: "fake" };
+
+  test("takes an issue or pull request number", () => {
+    for (const kind of ["issue", "pullRequest"]) {
+      const from = { ...start, from: { kind, number: 2 ** 31 - 1 } };
+      expect(sessionsStartParamsSchema.parse(from)).toEqual(from);
+    }
+    for (const from of [
+      { kind: "run", number: 1 },
+      { kind: "issue", number: 0 },
+      { kind: "issue", number: 2 ** 31 },
+      { kind: "issue" },
+    ])
+      expect(sessionsStartParamsSchema.safeParse({ ...start, from }).success).toBe(false);
+  });
+});
+
 describe("sessions.setModel", () => {
   const params = (fields: Record<string, unknown>) =>
     sessionsSetModelParamsSchema.safeParse({

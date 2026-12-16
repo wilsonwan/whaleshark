@@ -242,3 +242,20 @@ test("a new agent replaces slash results and ignores late answers for the same s
   expect(field().value).toBe("/");
   expect(ask).toHaveBeenCalledTimes(3);
 });
+
+test("a long command description keeps to two lines, in the muted colour, and gives the rest on hover", async () => {
+  const { source } = start();
+  const long = "Installs and drives a tool. ".repeat(20).trim();
+  vi.spyOn(source, "listCommands").mockResolvedValue(
+    ok({ known: true, commands: [{ name: "tool", hint: null, description: long }] }),
+  );
+  await openSession();
+  type("/");
+  const [row] = await within(screen.getByRole("listbox", { name: "Commands" })).findAllByRole(
+    "option",
+  );
+  const description = row!.querySelector("div")!;
+  expect(description.className).toContain("line-clamp-2");
+  expect(description.className).toContain("text-muted");
+  expect(description.title).toBe(long);
+});

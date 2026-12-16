@@ -1,7 +1,7 @@
 import { continueAfterLimit, snoozeUntilLimit } from "./machine-settings";
 import { MachineCaption } from "./MachineCaption";
 import { DefaultPermissionMode } from "./MachineSetting";
-import { NewSessionAgentSetting } from "./NewSessionAgent";
+import { openSettings } from "../shell/overlays";
 import { SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -10,7 +10,13 @@ export function SessionsPage() {
     <SettingsPageBody>
       <MachineCaption />
       <SettingsGroup title="New sessions">
-        <NewSessionAgentSetting />
+        <p className="px-3.5 py-1.5 text-small text-muted">
+          The agent and model new sessions start with are set in{" "}
+          <button type="button" className="underline" onClick={() => openSettings("agents")}>
+            Agents
+          </button>
+          .
+        </p>
         <DefaultPermissionMode />
       </SettingsGroup>
       <SettingsGroup title="When a limit stops a turn">

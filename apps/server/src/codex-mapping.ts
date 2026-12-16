@@ -15,6 +15,7 @@ import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapte
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
 import { countCodexDrop, isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
 import { cutString, fitContent } from "./item-size.ts";
+import { codexPlan } from "./plan.ts";
 
 export const codexAuthor = "Codex";
 
@@ -170,7 +171,6 @@ const unshownNotifications: ReadonlySet<string> = new Set([
   "thread/unarchived",
   "turn/diff/updated",
   "turn/moderationMetadata",
-  "turn/plan/updated",
   "turn/started",
   "warning",
   "windows/worldWritableWarning",
@@ -370,6 +370,13 @@ export class CodexMapping {
         return this.#errorReported(params);
       case "turn/completed":
         return this.#turnCompleted(params);
+      case "turn/plan/updated": {
+        if (!isFields(params) || params.threadId !== this.#thread) return;
+        const plan = codexPlan(params);
+        return plan
+          ? this.#sink.report(plan)
+          : this.#sink.drop("a plan from Codex that cannot be read");
+      }
       default: {
         countCodexDrop("method", method);
         if (unshownNotifications.has(method)) return;

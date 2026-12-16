@@ -1,3 +1,4 @@
+import { settingNameMark } from "./reveal";
 import { useId, type ReactNode } from "react";
 
 export function SettingsGroup({
@@ -76,7 +77,10 @@ export function SettingsRow({
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col">
+    <div
+      {...{ [settingNameMark]: name }}
+      className="flex flex-col rounded-md transition-colors duration-500 data-found:bg-accent-soft"
+    >
       <div className="flex items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
           <span id={id} className="text-ui font-medium">

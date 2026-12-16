@@ -2,15 +2,16 @@ import { screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { renderApp } from "../test/app";
+import { asksFirst } from "./confirmations";
 
-test("General holds Appearance and Sidebar, and nothing kept on a machine", async () => {
+test("General holds Appearance, Sidebar and Confirmations, and nothing kept on a machine", async () => {
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   await user.click(screen.getByRole("button", { name: "Settings" }));
   const dialog = await screen.findByRole("dialog", { name: "General" });
   const titles = within(dialog)
     .getAllByRole("heading", { level: 3 })
     .map((heading) => heading.textContent);
-  expect(titles).toEqual(["Appearance", "Sidebar"]);
+  expect(titles).toEqual(["Appearance", "Sidebar", "Confirmations"]);
   const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
   expect(within(sidebar).getByRole("combobox", { name: "Group sessions by" })).toBeTruthy();
   const icon = within(sidebar).getByRole("group", { name: "Icon in session lists" });
@@ -41,4 +42,27 @@ test("Appearance sets the size of message text and of code, and the code font", 
     codeSize: "small",
     codeFont: "jetbrains-mono",
   });
+});
+
+test("Confirmations turn each question off and on, and are kept in this browser", async () => {
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "General" });
+  const group = within(dialog).getByRole("region", { name: "Confirmations" });
+  const switches = within(group).getAllByRole("switch");
+  expect(switches.map((control) => control.getAttribute("aria-checked"))).toEqual([
+    "true",
+    "true",
+    "true",
+    "true",
+  ]);
+  const terminal = within(group).getByRole("switch", {
+    name: "Ask before closing a terminal that is running something",
+  });
+  await user.click(terminal);
+  expect(terminal.getAttribute("aria-checked")).toBe("false");
+  expect(asksFirst("closeTerminal")).toBe(false);
+  expect(asksFirst("archive")).toBe(true);
+  await user.click(terminal);
+  expect(asksFirst("closeTerminal")).toBe(true);
 });

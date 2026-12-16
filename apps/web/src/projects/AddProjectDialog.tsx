@@ -94,9 +94,9 @@ type Tab = "existing" | "clone";
 function AddTarget({ open }: { open: boolean }) {
   const root = useSource();
   const state = useSourceState();
-  const { addMachine, cloneReview } = useOverlays();
+  const { addMachine, addTab, cloneReview } = useOverlays();
   const [machine, select] = useState(addMachine ?? state?.filter ?? "local");
-  const [tab, setTab] = useState<Tab>(cloneReview ? "clone" : "existing");
+  const [tab, setTab] = useState<Tab>(cloneReview ? "clone" : (addTab ?? "existing"));
   const missing = machine !== "local" && !state?.machines.some((m) => m.id === machine);
   if (missing) select("local");
   const source = root.forMachine?.(missing ? "local" : machine) ?? root;

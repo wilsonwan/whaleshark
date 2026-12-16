@@ -57,7 +57,7 @@ export function runStatus(value: unknown): ForgeRunSummary["status"] {
   }
 }
 
-function result(value: unknown): ForgeRunSummary["result"] {
+export function runResult(value: unknown): ForgeRunSummary["result"] {
   if (typeof value !== "string") return null;
   switch (value) {
     case "success":
@@ -82,7 +82,7 @@ function progress(data: Node, start: unknown) {
   const state = runStatus(data.status);
   return {
     status: state,
-    result: state === "completed" ? result(data.conclusion) : null,
+    result: state === "completed" ? runResult(data.conclusion) : null,
     startedAt: nullable(start, time),
   };
 }

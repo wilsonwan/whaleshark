@@ -5,7 +5,8 @@ import type { McpHttpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { claudeCodeId } from "./claude-code.ts";
 import { sinkVariable } from "./fake-tool-scripts.ts";
-import { logsFolderName, rawLogFileName } from "./raw-log.ts";
+import { logsFolderName } from "@whaleshark/server-release";
+import { rawLogFileName } from "./raw-log.ts";
 import {
   addProject,
   agentPids,

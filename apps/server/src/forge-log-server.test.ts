@@ -154,3 +154,41 @@ test.each(["disconnect", "shutdown"])(
     );
   },
 );
+
+test("the end of a job's log comes only on request, without colour codes or tokens, and is neither stored nor logged", async () => {
+  const { gh, env } = prepare();
+  const stdout = [
+    "##[group]Run tests",
+    "FAIL \x1b[31msrc/upload/queue.test.ts\x1b[0m " + token,
+    "expected 3 requests, got 4",
+    "##[endgroup]",
+    "##[error]Process completed with exit code 1.",
+    "Post job cleanup.",
+  ].join("\n");
+  gh.answer(none, { user: account, [endpoint]: metadata, [log]: { status: 200, stdout } });
+  const server = await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  expect(gh.api().filter((call) => call.args[1] === log)).toEqual([]);
+  expect((await refusal(peer.client.call("forge.logEnd", { target, job: "0" }))).code).toBe(
+    "invalid_params",
+  );
+  expect(await peer.client.call("forge.logEnd", { target, job: "23" })).toEqual({
+    lines: [
+      { line: 2, time: null, text: "FAIL src/upload/queue.test.ts ***", cut: false },
+      { line: 3, time: null, text: "expected 3 requests, got 4", cut: false },
+      { line: 5, time: null, text: "##[error]Process completed with exit code 1.", cut: false },
+    ],
+    total: 6,
+  });
+  expect(existsSync(folder()) ? files() : []).toEqual([]);
+  await stop(server);
+  const output = server.stdout() + server.stderr();
+  for (const privateText of [token, "queue.test.ts", "expected 3 requests"])
+    expect(output.includes(privateText)).toBe(false);
+  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true }))
+    if (file.isFile())
+      expect(readFileSync(join(file.parentPath, file.name)).includes("expected 3 requests")).toBe(
+        false,
+      );
+});

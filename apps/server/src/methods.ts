@@ -11,6 +11,7 @@ import {
   type ParsedParams,
   type ProjectTrust,
   type Result,
+  turnedOffText,
 } from "@whaleshark/protocol";
 import { audioFeature } from "./attachments/older-clients.ts";
 import { userInfo } from "node:os";
@@ -291,7 +292,12 @@ function serverHandlers(
     environment: () => environments.get(),
     clock: sessionClock,
     log: parts.log,
+    added: (agent) => settings.values.agentPreferences?.[agent]?.added ?? [],
   });
+  function refuseTurnedOff(agent: string) {
+    if (settings.values.agentPreferences?.[agent]?.off === true)
+      throw new MethodError(errorCode.agentUnavailable, turnedOffText);
+  }
   const attachments = new Attachments({
     db: parts.db,
     dataDir: parts.dataDir,
@@ -537,6 +543,7 @@ function serverHandlers(
   parts.onStop(() => cleanup.close());
   async function checkStart(params: ParsedParams<"sessions.start">) {
     const { adapter } = sessions.checkStart(params);
+    refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
@@ -672,7 +679,10 @@ function serverHandlers(
       models: await models.list(sessions.adapter(params.agent)),
     }),
     "sessions.start": start,
-    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
+    "sessions.switchAgent": (params) => {
+      refuseTurnedOff(params.agent);
+      return sessions.switchAgent(params, checks);
+    },
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>

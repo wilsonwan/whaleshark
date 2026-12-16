@@ -18,6 +18,7 @@ describe("compatibility", () => {
       "audio-attachments",
       "favorites",
       "read-aloud",
+      "automation-notifications",
     ]);
   });
 
@@ -32,6 +33,7 @@ describe("compatibility", () => {
       "audio-attachments",
       "favorites",
       "read-aloud",
+      "automation-notifications",
     ]);
   });
 
@@ -56,6 +58,7 @@ describe("compatibility", () => {
       "audio-attachments",
       "favorites",
       "read-aloud",
+      "automation-notifications",
     ]);
   });
 

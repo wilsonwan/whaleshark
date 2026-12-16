@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installLogsBridge,
   installMicrophoneBridge,
   installSetupBridge,
   installPairingBridge,
@@ -14,6 +15,7 @@ import {
 import {
   pairingChannels,
   microphoneDeniedChannel,
+  openLogsChannel,
   setupChannels,
   promptChannels,
   machinesChannels,
@@ -516,6 +518,17 @@ test("only the main frame can ask for microphone denial without arguments", () =
   window.isDestroyed = () => true;
   expect(send(microphoneDeniedChannel, own)).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("only the main frame can open the logs folder, without arguments", async () => {
+  const { ipc, window, send, own } = setup();
+  const open = vi.fn(async () => "");
+  installLogsBridge(ipc, window, open);
+  expect(send(openLogsChannel, { ...own, senderFrame: {} })).toBeUndefined();
+  expect(send(openLogsChannel, own, "/etc")).toBeUndefined();
+  expect(open).not.toHaveBeenCalled();
+  expect(await send(openLogsChannel, own)).toBe("");
+  expect(open).toHaveBeenCalledOnce();
 });
 
 test("browser commands and changes stay on the live main frame", async () => {

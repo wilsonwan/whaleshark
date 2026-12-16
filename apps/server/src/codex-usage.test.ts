@@ -5,7 +5,8 @@ import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { CodexMapping } from "./codex-mapping.ts";
 import { standInModel } from "./codex-stand-in-scripts.ts";
-import { logsFolderName, rawLogFileName } from "./raw-log.ts";
+import { logsFolderName } from "@whaleshark/server-release";
+import { rawLogFileName } from "./raw-log.ts";
 import { TestClock } from "./test-sessions.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import {

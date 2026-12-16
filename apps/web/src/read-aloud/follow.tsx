@@ -11,9 +11,12 @@ const awayKeys = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", 
 export function ReadingFollower({
   scroller,
   session,
+  leaveEnd,
 }: {
   scroller: RefObject<HTMLElement | null>;
   session: string;
+  /** Stops the conversation keeping its end in view, which would pull the view away. */
+  leaveEnd: () => void;
 }) {
   const state = usePlayerState();
   const following = useRef(true);
@@ -53,11 +56,12 @@ export function ReadingFollower({
     if (!block) return;
     block.setAttribute(reading, "");
     if (following.current) {
+      leaveEnd();
       const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
       block.scrollIntoView?.({ block: "center", behavior: reduced ? "auto" : "smooth" });
     }
     return () => block.removeAttribute(reading);
-  }, [scroller, item, leaf]);
+  }, [scroller, item, leaf, leaveEnd]);
 
   return null;
 }

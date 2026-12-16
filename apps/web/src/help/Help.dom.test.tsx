@@ -1,0 +1,89 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { renderApp } from "../test/app";
+import { closeHelp } from "./dialogs";
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  act(() => closeHelp());
+});
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it", async () => {
+  const { user } = renderApp();
+  act(() => {
+    fireEvent.keyDown(document.body, { key: "/", code: "Slash", ctrlKey: true });
+  });
+  const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  await user.type(within(sheet).getByRole("searchbox", { name: "Search shortcuts" }), "terminal");
+  const found = within(sheet).getByRole("region", { name: "Terminal" });
+  expect(within(found).getByText("New terminal")).toBeTruthy();
+  expect(within(sheet).queryByText("Go back")).toBeNull();
+  expect(within(sheet).getByRole("button", { name: "All shortcuts in Settings" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("after an update the help icon has a dot and What's new is marked New until it is opened", async () => {
+  localStorage.setItem("whaleshark.notes-read", "1.0.0");
+  const { user } = renderApp({ desktop: { app: { version: "1.1.0" } } });
+  await user.click(button("Help, new release notes"));
+  const item = await screen.findByRole("menuitem", { name: /What's new/ });
+  expect(item.textContent).toBe("What's newNew");
+  await user.click(item);
+  const dialog = await screen.findByRole("dialog", { name: "What's new in 1.1.0" });
+  expect(within(dialog).getByRole("button", { name: "Open the release page" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(await screen.findByRole("button", { name: "Help" })).toBeTruthy();
+});
+
+test("a report opens a filled-in new issue only when Open on GitHub is chosen", async () => {
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
+  const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, platform: "linux" } });
+  await user.click(button("Help"));
+  await user.click(await screen.findByRole("menuitem", { name: "Report a problem…" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Report a problem" }));
+  await user.click(dialog.getByRole("button", { name: "Open on GitHub" }));
+  expect(dialog.getByRole("alert").textContent).toBe("Say what happened.");
+  await user.type(dialog.getByLabelText("What happened"), "The list froze");
+  await user.click(dialog.getByRole("button", { name: "Show details" }));
+  const details = dialog.getByLabelText("Details to include").textContent!;
+  expect(details).toContain("App: 1.2.3");
+  expect(details).toContain("System: Linux");
+  expect(details).toMatch(/- connection 1: /);
+  expect(opened).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: "Open on GitHub" }));
+  expect(opened).toHaveBeenCalledOnce();
+  const url = new URL(opened.mock.lastCall![0] as string);
+  expect(url.origin + url.pathname).toBe("https://github.com/wilsonwan/whaleshark/issues/new");
+  expect(url.searchParams.get("title")).toBe("The list froze");
+  expect(url.searchParams.get("body")).toContain(details);
+});
+
+test("the help menu opens the logs folder only where the app has one, and shows About with the reason when it fails", async () => {
+  const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
+  const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
+  expect(open).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog", { name: "About" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
+  const about = await screen.findByRole("dialog", { name: "About" });
+  await waitFor(() =>
+    expect(
+      about.querySelector('[data-setting-name="Open logs folder"]')?.hasAttribute("data-found"),
+    ).toBe(true),
+  );
+  expect(within(about).getByText("No such folder")).toBeTruthy();
+});
+
+test("in a plain browser the help menu has no logs folder", async () => {
+  const { user } = renderApp();
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await screen.findByRole("menuitem", { name: "Getting started" });
+  expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
+});

@@ -18,6 +18,7 @@ export const supportedFeatures: readonly string[] = [
   "audio-attachments",
   "favorites",
   "read-aloud",
+  "automation-notifications",
 ];
 
 /**
@@ -27,7 +28,9 @@ export const supportedFeatures: readonly string[] = [
  * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
  * use, it shows a recording to the client as a `file`. `favorites`: it keeps
  * the starred models, with the `favorites.*` methods and the directory entity of that kind.
- * `read-aloud`: it reads text aloud with the `readAloud.*` methods.
+ * `read-aloud`: it reads text aloud with the `readAloud.*` methods. `automation-notifications`: it
+ * also notifies when an automation's run fails, with a notification that names the automation in
+ * place of a session.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -40,6 +43,7 @@ export const serverFeatures: readonly string[] = [
   "audio-attachments",
   "favorites",
   "read-aloud",
+  "automation-notifications",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

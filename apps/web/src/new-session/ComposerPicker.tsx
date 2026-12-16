@@ -11,16 +11,9 @@ import {
   Star,
   Zap,
 } from "lucide-react";
+import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Fragment,
-  useCallback,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-} from "react";
-import {
+  defaultChoice,
   defaultMark,
   defaultModel,
   findModel,
@@ -33,12 +26,13 @@ import {
 } from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
 import { modeName, type PermissionMode } from "../permissions/modes";
-import { useSource, type Agent } from "../sessions/data";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
+import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
 import { canRun } from "./choose";
-import { browserKey, isFavorite, readBrowserFavorites, toggleBrowserFavorite } from "./favorites";
+import { isFavorite, useModelFavorites } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
 import type { ModelList } from "./models";
 import type { AgentChoice } from "./starting";
@@ -46,8 +40,6 @@ import type { AgentChoice } from "./starting";
 function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
 }
-
-const noFavorites = () => () => {};
 
 const iconButton =
   "grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
@@ -117,6 +109,13 @@ interface Props {
   retryModels: () => void;
 }
 
+function offeredModelItems(listed: readonly Model[], offered: readonly Model[]) {
+  const items = modelItems({ status: "listed", models: [...offered] }, null);
+  const defaultHidden =
+    listed.some((model) => model.isDefault) && !offered.some((model) => model.isDefault);
+  return defaultHidden ? items.filter((item) => item.value !== defaultChoice) : items;
+}
+
 export function ComposerPicker({
   list,
   agent,
@@ -138,13 +137,7 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
-  const key = browserKey(source.machineId);
-  const [kept, setKept] = useState(() => readBrowserFavorites(key));
-  const shared = useSyncExternalStore(source.favorites?.subscribe ?? noFavorites, () =>
-    source.favorites?.models(),
-  );
-  const favorites = shared ?? kept;
-  const [refused, setRefused] = useState<string>();
+  const { favorites, toggleFavorite, refused, setRefused } = useModelFavorites(source);
   const [stars, setStars] = useState(false);
   const [query, setQuery] = useState("");
   const [permissions, setPermissions] = useState(false);
@@ -156,9 +149,11 @@ export function ComposerPicker({
     if (list?.hasAttribute("data-sections")) showSelected(list);
   }, []);
   const headings = useId();
+  const preferences = useSourceState()?.settings?.agentPreferences;
+  const offered = offeredAgents(list, preferences, agent?.id);
   const agents =
-    list.status === "listed"
-      ? list.agents.toSorted((a, b) =>
+    offered.status === "listed"
+      ? offered.agents.toSorted((a, b) =>
           agentName(a).localeCompare(agentName(b), undefined, { sensitivity: "base" }),
         )
       : [];
@@ -187,7 +182,10 @@ export function ComposerPicker({
             : item,
         )
     : agent && agent.capabilities.models && models.status === "listed"
-      ? modelItems(models, null).map((item) => ({
+      ? offeredModelItems(
+          models.models,
+          pickerModels(models.models, preferences?.[agent.id], model ?? current?.id ?? null),
+        ).map((item) => ({
           agent: agent.id,
           model: item.value,
           name: item.label,
@@ -208,15 +206,6 @@ export function ComposerPicker({
       section.provider === undefined ? [] : [[section.provider, isOpen(section)] as const],
     );
     setToggled({ ...Object.fromEntries(open ?? []), ...changes });
-  }
-  async function toggleFavorite(item: ModelRow) {
-    if (!shared || !source.favorites) {
-      setKept(toggleBrowserFavorite(key, kept, item));
-      return;
-    }
-    setRefused(undefined);
-    const reason = await source.favorites.toggle(item);
-    if (reason) setRefused(reason);
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
@@ -318,7 +307,14 @@ export function ComposerPicker({
       <Popover.Trigger
         id={controls?.id}
         disabled={disabled}
-        aria-label={`Agent and model, ${agent ? agentName(agent) : ""} ${title}${provider ? `, ${provider}` : ""} ${effort?.name ?? ""}`}
+        aria-label={[
+          "Agent and model,",
+          agent ? agentName(agent) : "",
+          title + (provider ? `, ${provider}` : ""),
+          effort?.name ?? "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         title={provider ? `${title} · ${provider}` : undefined}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
       >
@@ -334,6 +330,11 @@ export function ComposerPicker({
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup
             aria-label="Agent and model"
+            initialFocus={(openType) =>
+              openType === "mouse" || openType === "keyboard" || openType === "pen"
+                ? (search.current ?? true)
+                : true
+            }
             className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-xl text-small"
           >
             <div className="flex min-h-0 flex-1">
@@ -370,7 +371,8 @@ export function ComposerPicker({
                       setStars(false);
                       setToggled({});
                       setQuery("");
-                      if (item.id !== agent?.id) choose(item.id, null);
+                      if (item.id !== agent?.id)
+                        choose(item.id, preferences?.[item.id]?.startWith ?? null);
                     }}
                   >
                     <AgentMark agent={item.id} />

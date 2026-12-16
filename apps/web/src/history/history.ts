@@ -8,6 +8,7 @@ export type View =
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "new" }
+  | { kind: "start" }
   | { kind: "session"; id: string };
 
 export interface ViewHistory {
@@ -22,6 +23,7 @@ const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
   if (a.kind === "usage") return b.kind === "usage";
+  if (a.kind === "start") return b.kind === "start";
   if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
   if (a.kind === "forge")
     return (
@@ -32,6 +34,7 @@ export function sameView(a: View, b: View) {
       a.item === b.item &&
       a.job === b.job &&
       a.repository === b.repository &&
+      a.all === b.all &&
       a.origin?.session === b.origin?.session &&
       a.origin?.url === b.origin?.url
     );

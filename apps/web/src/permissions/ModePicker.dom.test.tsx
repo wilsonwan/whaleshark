@@ -120,6 +120,19 @@ describe("the session's mode picker", () => {
     await waitFor(() => expect(document.activeElement).toBe(modeButton()));
   });
 
+  test("a choice made while the connection was replaced since the last render still reaches the source", async () => {
+    const { user, source } = start([
+      session("a", { mode: "full-access", agent: "sample-careful" }),
+    ]);
+    const setMode = vi.spyOn(source, "setMode");
+    await open();
+    const modes = await openModes(user);
+    const replaced = { ...source.getConnection() };
+    source.getConnection = () => replaced;
+    await user.click(modes.find((mode) => mode.textContent.startsWith("Ask for everything"))!);
+    await waitFor(() => expect(setMode).toHaveBeenCalledWith("a", "ask"));
+  });
+
   test("a failed switch shows on the composer's failure line, keeps the mode, and lists the agents again", async () => {
     const { user, source } = start([session("a", { mode: "ask", agent: "sample-careful" })]);
     vi.spyOn(source, "setMode").mockResolvedValue({

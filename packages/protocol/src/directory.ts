@@ -132,6 +132,50 @@ export const maxFavoritesBytes = 8 * 1024;
 
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
+/** The most models one agent's preferences name in each list. */
+export const maxPreferredModels = 100;
+/** The most models people add by hand to one agent. */
+export const maxAddedModels = 20;
+/** The most the `agentPreferences` setting takes, encoded, so that settings stay within one frame. */
+export const maxAgentPreferencesBytes = 16 * 1024;
+
+export const addedModelSchema = z.strictObject({
+  id: modelIdSchema,
+  /** Absent shows the id. */
+  name: boundedText(maxModelNameLength).optional(),
+});
+export type AddedModel = z.output<typeof addedModelSchema>;
+
+/** How people set up one agent on a connection. Every field is optional; absent is the default. */
+export const agentPreferenceSchema = z.strictObject({
+  /** A turned-off agent is left out of every picker, and no session or automation starts with it. */
+  off: z.boolean().optional(),
+  /** Models left out of pickers, except where a session already uses one. */
+  hidden: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models in the order people put them; models it does not name follow in the agent's order. */
+  order: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models people added by id, listed with the agent's own. */
+  added: z
+    .array(addedModelSchema)
+    .max(maxAddedModels)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
+      "expected unique ids",
+    )
+    .optional(),
+  /** The model picked when someone switches to the agent. Absent or null for the agent's own. */
+  startWith: modelIdSchema.nullable().optional(),
+});
+export type AgentPreference = z.output<typeof agentPreferenceSchema>;
+
+export const agentPreferencesSchema = z
+  .record(agentIdSchema, agentPreferenceSchema)
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= maxAgentPreferencesBytes,
+    `expected at most ${maxAgentPreferencesBytes} bytes`,
+  );
+export type AgentPreferences = z.output<typeof agentPreferencesSchema>;
+
 export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
 export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
 
@@ -225,6 +269,29 @@ export const sessionContextSchema = z.object({
 });
 
 export type SessionContext = z.output<typeof sessionContextSchema>;
+
+/** The most steps a session's plan holds. */
+export const maxPlanSteps = 30;
+/** The longest text of a plan step, in characters. */
+export const maxPlanStepLength = 200;
+/** The longest state of a plan step, in characters. */
+export const maxPlanStateLength = 32;
+
+/**
+ * One step of the agent's plan. `state` is `todo`, `doing` or `done`, and a later server may send
+ * other lowercase words: read one you do not know as `todo`.
+ */
+export const planStepReadSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: boundedText(maxPlanStateLength),
+});
+
+export const planStepSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: z.enum(["todo", "doing", "done"]),
+});
+
+export type PlanStep = z.output<typeof planStepSchema>;
 
 /** The longest `reason` of a session's `hold`, in characters. */
 export const maxHoldReasonLength = 80;
@@ -329,6 +396,11 @@ export const entityKinds = {
         ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),
+        /**
+         * The agent's latest plan, its steps in order. Absent while the agent has reported none, and
+         * from older servers.
+         */
+        plan: z.array(planStepReadSchema).max(maxPlanSteps).optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**
@@ -395,6 +467,8 @@ export const entityKinds = {
       allowPortForwardStreams: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
+      /** Absent from older servers. */
+      agentPreferences: agentPreferencesSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

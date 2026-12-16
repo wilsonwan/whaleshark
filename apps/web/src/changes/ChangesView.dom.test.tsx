@@ -1,0 +1,97 @@
+import { act, screen, within } from "@testing-library/react";
+import { expect, test } from "vite-plus/test";
+import type { FileChange } from "../diff/model";
+import { createMockGitSource } from "../git/mock-source";
+import { createMockSource } from "../sessions/mock";
+import { showToolsTab } from "../shell/tools-tab";
+import { renderApp } from "../test/app";
+import { openSession, repositoryOf } from "../test/git";
+import { project, session } from "../test/sessions";
+import { toolItem, userItem } from "../test/timeline";
+
+const change = (path: string, text: string): FileChange => ({
+  change: "modified",
+  path,
+  binary: false,
+  hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text }] }],
+});
+
+function start(extra: ReturnType<typeof toolItem>[] = []) {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1", { title: "Alpha" })],
+    timelines: {
+      s1: [
+        userItem(1),
+        toolItem(2, { kind: "edit", changes: [change("src/first.ts", "one")] }),
+        userItem(3),
+        toolItem(4, { kind: "edit", changes: [change("src/second.ts", "two")] }),
+        ...extra,
+      ],
+    },
+  });
+  const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+  return renderApp({ source, git });
+}
+
+async function showChanges() {
+  await openSession("s1");
+  await act(async () => {
+    showToolsTab("changes");
+    await Promise.resolve();
+  });
+  return screen.getByRole("tabpanel");
+}
+
+const files = (panel: HTMLElement) =>
+  within(panel)
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((name) => name?.startsWith("src/"));
+
+test("This session shows both edited files and Last turn only the last edit", async () => {
+  const { user } = start();
+  const panel = await showChanges();
+  await within(panel).findByRole("region", { name: "src/second.ts" });
+  expect(files(panel)).toEqual(["src/first.ts", "src/second.ts"]);
+  expect(within(panel).queryByText(/not listed here/)).toBeNull();
+  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
+  await user.click(await screen.findByRole("option", { name: "Last turn" }));
+  await within(panel).findByRole("region", { name: "src/second.ts" });
+  expect(files(panel)).toEqual(["src/second.ts"]);
+});
+
+test("a command in the range says its files are not listed and leads to Not committed", async () => {
+  const { user } = start([
+    toolItem(5, { kind: "command", command: "touch x", exitCode: 0, output: null }),
+  ]);
+  const panel = await showChanges();
+  await within(panel).findByText("Files changed by commands are not listed here.");
+  await user.click(within(panel).getByRole("button", { name: "See Not committed" }));
+  await within(panel).findByRole("region", { name: "src/app.ts, Staged" });
+  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toContain(
+    "Not committed",
+  );
+});
+
+test("files fold one by one or all at once, and lines can wrap", async () => {
+  const { user } = start();
+  const panel = await showChanges();
+  const first = await within(panel).findByRole("button", { name: /first\.ts/, expanded: true });
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  await user.click(first);
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  await user.click(within(panel).getByRole("button", { name: "Expand all" }));
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
+  expect(
+    within(panel)
+      .getAllByRole("button", { expanded: false })
+      .map((button) => button.textContent),
+  ).toHaveLength(2);
+  await user.click(within(panel).getByRole("button", { name: "Expand all" }));
+  await user.click(within(panel).getByRole("button", { name: "Wrap lines" }));
+  expect(within(panel).getByRole("region", { name: "Diff of src/first.ts" }).innerHTML).toContain(
+    "whitespace-pre-wrap",
+  );
+});

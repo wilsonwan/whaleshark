@@ -1,23 +1,26 @@
 import type { Notification } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
 
-export type Kind = "approval" | "question" | "finished" | "failed";
+export type Kind = "approval" | "question" | "finished" | "failed" | "automation";
 export type Setting = "off" | "quiet" | "sound" | "quiet-away";
 export const defaults: Record<Kind, Setting> = {
   approval: "sound",
   question: "sound",
   finished: "quiet-away",
   failed: "sound",
+  automation: "sound",
 };
 
 function kindOf({ cause, request }: Notification): Kind | undefined {
   if (cause === "needs-you") return request?.kind === "question" ? "question" : "approval";
   if (cause === "finished" || cause === "failed") return cause;
+  if (cause === "automation-failed") return "automation";
 }
 
 function words({ cause, request }: Notification) {
   if (cause === "finished") return "Finished";
   if (cause === "failed") return "Failed";
+  if (cause === "automation-failed") return "Automation failed";
   switch (request?.kind) {
     case "approval":
       return "Needs you: Approval";
@@ -71,5 +74,12 @@ export function lines(title: string, words: string, machine: string, project: st
   return {
     title: shorten(visible(title || "New session", 100), 100),
     body: shorten(`${words} · ${visible(machine, 200)} · ${visible(project, 200)}`, 200),
+  };
+}
+
+export function automationLines(name: string | undefined, words: string, machine: string) {
+  return {
+    title: shorten(visible(name || "An automation", 100), 100),
+    body: shorten(`${words} · ${visible(machine, 200)}`, 200),
   };
 }

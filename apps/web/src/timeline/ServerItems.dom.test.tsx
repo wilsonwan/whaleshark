@@ -67,12 +67,11 @@ describe("thinking", () => {
     expect(document.querySelector("[data-thinking]")).toBeNull();
   });
 
-  test("thinking with no text is not a button, and keeps its name", () => {
+  test("finished thinking with no text is not a button, and says only that the agent thought", () => {
     draw(thinking({ text: "" }));
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByRole("article").querySelector(".sr-only")!.textContent).toBe(
-      "Reasoning summary",
-    );
+    expect(screen.getByRole("article").querySelector(".sr-only")!.textContent).toBe("Thought");
+    expect(screen.getByRole("article").textContent).not.toContain("summary");
   });
 });
 

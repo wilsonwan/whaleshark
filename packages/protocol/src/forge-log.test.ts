@@ -66,3 +66,17 @@ test("displayed line and match limits also apply to received replies", () => {
   for (const invalid of [[0], [max + 1], [1, ...matches]])
     expect(search.result.safeParse({ matches: invalid, more: false }).success).toBe(false);
 });
+
+test("the end of a log takes a job id and holds at most 40 lines in 32 KiB", () => {
+  const end = methods["forge.logEnd"];
+  expect(end.params.parse(common)).toEqual(common);
+  for (const job of ["", "0", "1".repeat(41), 23])
+    expect(end.params.safeParse({ ...common, job }).success).toBe(false);
+  const line = (n: number, text = "x") => ({ line: n, time: null, text, cut: false });
+  const lines = Array.from({ length: 40 }, (_, i) => line(i + 1));
+  expect(end.result.parse({ lines, total: 40 })).toEqual({ lines, total: 40 });
+  expect(end.result.safeParse({ lines: [...lines, line(41)], total: 41 }).success).toBe(false);
+  const wide = Array.from({ length: 5 }, (_, i) => line(i + 1, "🌊".repeat(2000)));
+  expect(end.result.safeParse({ lines: wide, total: 5 }).success).toBe(false);
+  expect(end.result.safeParse({ lines: [line(1, "a\x1b[0m")], total: 1 }).success).toBe(false);
+});

@@ -1,7 +1,7 @@
 import { inSentence, useMachineName } from "../machines/name";
 import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useAgentList, useKnownAgent, type AgentList } from "../new-session/agents";
+import { useOfferedAgents, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { modeName } from "../permissions/modes";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
@@ -101,7 +101,7 @@ export function AgentPicker({ session }: { session: Session }) {
   const source = useSource();
   const connection = connectionId(useConnection());
   const machine = useMachineName(session.machine);
-  const { list, reload } = useAgentList(source);
+  const { list, reload } = useOfferedAgents(source, session.agent);
   const known = useKnownAgent(source, session.agent);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice>();
