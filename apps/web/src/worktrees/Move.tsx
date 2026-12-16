@@ -235,7 +235,7 @@ function MoveDialog({
           </>
         ) : (
           failure && (
-            <p>
+            <p role="alert" className="text-error">
               <PathText text={message(failure)} />
             </p>
           )
