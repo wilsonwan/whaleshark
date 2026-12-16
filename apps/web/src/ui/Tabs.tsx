@@ -1,5 +1,5 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 
 export interface TabItem<Value extends string> {
@@ -10,6 +10,13 @@ export interface TabItem<Value extends string> {
   panel?: ReactNode;
   name?: string;
   after?: ReactNode;
+  /** Shown on hover. */
+  title?: string;
+  /** Drag and drop handlers for the tab. */
+  drag?: Pick<
+    HTMLAttributes<HTMLElement>,
+    "draggable" | "onDragStart" | "onDragOver" | "onDrop" | "onDragEnd"
+  >;
 }
 
 export interface TabsProps<Value extends string> {
@@ -19,6 +26,8 @@ export interface TabsProps<Value extends string> {
   onValueChange?: (value: Value) => void;
   "aria-label"?: string;
   className?: string;
+  /** Shown after the tabs, inside the tab list. */
+  end?: ReactNode;
 }
 
 export function Tabs<Value extends string>({
@@ -27,6 +36,7 @@ export function Tabs<Value extends string>({
   defaultValue,
   onValueChange,
   className,
+  end,
   ...aria
 }: TabsProps<Value>) {
   return (
@@ -44,6 +54,8 @@ export function Tabs<Value extends string>({
           <Fragment key={tab.value}>
             <BaseTabs.Tab
               aria-label={tab.name}
+              title={tab.title}
+              {...tab.drag}
               value={tab.value}
               disabled={tab.disabled}
               className={cx(
@@ -61,6 +73,7 @@ export function Tabs<Value extends string>({
             {tab.after}
           </Fragment>
         ))}
+        {end}
       </BaseTabs.List>
       {tabs.map((tab) =>
         tab.panel === undefined ? null : (
