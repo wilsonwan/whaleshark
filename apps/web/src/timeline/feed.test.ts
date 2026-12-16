@@ -4,7 +4,7 @@ import { createMockSource } from "../sessions/mock";
 import { session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem, version } from "../test/timeline";
 import { announcements, openFeed } from "./feed";
-import type { TimelineItem, TimelinePage } from "./model";
+import { pageSize, type TimelineItem, type TimelinePage } from "./model";
 
 function manualFrames() {
   const pending: Array<() => void> = [];
@@ -177,6 +177,79 @@ describe("a reload", () => {
     await settle();
     expect(feed.getView().loadingOlder).toBe(true);
     expect(pages.map((page) => page.before)).toEqual([undefined, 5, 9]);
+  });
+});
+
+describe("loading every older item", () => {
+  function storedSource(seqs: readonly number[], short: ReadonlyMap<number, number> = new Map()) {
+    const stored = seqs.map((seq) => userItem(seq));
+    const asked: (number | undefined)[] = [];
+    let waiting = 0;
+    let most = 0;
+    const source: Pick<SessionSource, "fetchTimeline" | "subscribeTimeline"> = {
+      subscribeTimeline: () => () => {},
+      fetchTimeline: async (_id, before = Infinity) => {
+        asked.push(Number.isFinite(before) ? before : undefined);
+        most = Math.max(most, ++waiting);
+        await settle();
+        waiting--;
+        const below = stored.filter((item) => item.seq < before);
+        const items = below.slice(-(short.get(before) ?? pageSize));
+        return { items, hasOlder: items.length < below.length };
+      },
+    };
+    return { source, asked, most: () => most };
+  }
+
+  const loadAll = async (feed: ReturnType<typeof openFeed>) => {
+    await settle();
+    feed.loadAll();
+    while (feed.getView().loadingOlder) await settle();
+  };
+
+  test("fetches several pages at once and holds every item once, in order", async () => {
+    const seqs = Array.from({ length: 1000 }, (_, index) => index + 1);
+    const { source, most } = storedSource(seqs);
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    await loadAll(feed);
+    expect(feed.getView().timeline.items.map((item) => item.seq)).toEqual(seqs);
+    expect(feed.getView().timeline.hasOlder).toBe(false);
+    expect(most()).toBe(8);
+  });
+
+  test("a page cut short or a gap in the numbers leaves nothing out", async () => {
+    const gaps = Array.from({ length: 600 }, (_, index) => index * 3 + 1);
+    const gapped = openFeed(storedSource(gaps).source, "a", { frame: manualFrames().frame });
+    await loadAll(gapped);
+    expect(gapped.getView().timeline.items.map((item) => item.seq)).toEqual(gaps);
+
+    const seqs = Array.from({ length: 600 }, (_, index) => index + 1);
+    const { source, asked } = storedSource(seqs, new Map([[501, 7]]));
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    await loadAll(feed);
+    expect(feed.getView().timeline.items.map((item) => item.seq)).toEqual(seqs);
+    expect(asked.slice(0, 4)).toEqual([undefined, 551, 501, 451]);
+    expect(asked).toContain(494);
+  });
+
+  test("a failed page stops it, keeps what arrived, and it can go on", async () => {
+    const seqs = Array.from({ length: 500 }, (_, index) => index + 1);
+    const stored = storedSource(seqs);
+    let fail = true;
+    const source: typeof stored.source = {
+      ...stored.source,
+      fetchTimeline: (id, before) =>
+        before !== undefined && before < 300 && fail
+          ? Promise.reject(new Error("The connection was lost"))
+          : stored.source.fetchTimeline(id, before),
+    };
+    const feed = openFeed(source, "a", { frame: manualFrames().frame });
+    await loadAll(feed);
+    expect(feed.getView().timeline.hasOlder).toBe(true);
+    expect(feed.getView().timeline.items[0]!.seq).toBe(251);
+    fail = false;
+    await loadAll(feed);
+    expect(feed.getView().timeline.items.map((item) => item.seq)).toEqual(seqs);
   });
 });
 

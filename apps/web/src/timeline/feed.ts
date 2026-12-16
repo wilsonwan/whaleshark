@@ -1,6 +1,6 @@
 import type { SessionSource } from "../sessions/data";
 import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
-import { outcomeLabels, type TimelineItem } from "./model";
+import { outcomeLabels, pageSize, type TimelineItem } from "./model";
 
 /*
   It subscribes to the live stream first and then fetches the newest page, so nothing written in
@@ -20,6 +20,11 @@ export interface Feed {
   subscribe(listener: () => void): () => void;
   /** Fetches the page before the oldest loaded item, unless one is running or none is older. */
   loadOlder(): void;
+  /**
+    Fetches every older item, several pages at once, unless a fetch is running or none is older.
+    A page that fails stops it with what arrived so far kept.
+  */
+  loadAll(): void;
   close(): void;
 }
 
@@ -29,6 +34,8 @@ export interface FeedOptions {
   /** Runs a callback on the next animation frame. Returns a way to cancel it. */
   frame?: (callback: () => void) => () => void;
 }
+
+const pagesAtOnce = 8;
 
 function animationFrame(callback: () => void) {
   const id = requestAnimationFrame(callback);
@@ -155,6 +162,53 @@ export function openFeed(
         },
         () => {
           if (view.reloads === reloads) set({ ...view, loadingOlder: false });
+        },
+      );
+    },
+    loadAll() {
+      const { timeline, loadingOlder, reloads } = view;
+      if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
+      set({ ...view, loadingOlder: true });
+      const current = () => !closed && view.reloads === reloads;
+      void (async () => {
+        let covered = view.timeline.from;
+        let older = true;
+        while (older && current()) {
+          const befores: number[] = [];
+          for (let before = covered; before > 1 && befores.length < pagesAtOnce; before -= pageSize)
+            befores.push(before);
+          if (befores.length === 0) befores.push(covered);
+          const pages = await Promise.allSettled(
+            befores.map((before) => source.fetchTimeline(session, before)),
+          );
+          if (!current()) return;
+          const received: TimelineItem[] = [];
+          let failed = false;
+          for (const [index, result] of pages.entries()) {
+            if (befores[index]! < covered) break;
+            if (result.status === "rejected") {
+              failed = true;
+              break;
+            }
+            const page = result.value;
+            received.push(...page.items);
+            const oldest = page.items.reduce((low, item) => Math.min(low, item.seq), covered);
+            older = page.hasOlder;
+            covered = older ? oldest : 0;
+            if (!older) break;
+          }
+          set({
+            ...view,
+            timeline: mergeTimeline(view.timeline, received, { hasOlder: older }),
+          });
+          if (failed) return;
+        }
+      })().then(
+        () => {
+          if (current()) set({ ...view, loadingOlder: false });
+        },
+        () => {
+          if (current()) set({ ...view, loadingOlder: false });
         },
       );
     },
