@@ -1,4 +1,22 @@
-import { Search } from "lucide-react";
+import {
+  AudioWaveform,
+  Bell,
+  BookA,
+  BotMessageSquare,
+  Folder,
+  GitBranch,
+  Info,
+  Keyboard,
+  MessagesSquare,
+  Mic,
+  Plug,
+  Search,
+  Server,
+  SlidersHorizontal,
+  Volume2,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
@@ -34,6 +52,7 @@ import { ShortcutsPage } from "./ShortcutsPage";
 
 interface PageEntry {
   id: SettingsPage;
+  icon: LucideIcon;
   title: string;
   render: () => React.ReactNode;
 }
@@ -51,40 +70,55 @@ export const settingsCategories: readonly Category[] = [
   {
     title: "App",
     pages: [
-      { id: "general", title: "General", render: () => <GeneralPage /> },
-      { id: "notifications", title: "Notifications", render: () => <NotificationsPage /> },
-      { id: "shortcuts", title: "Keyboard shortcuts", render: () => <ShortcutsPage /> },
+      { id: "general", icon: SlidersHorizontal, title: "General", render: () => <GeneralPage /> },
+      {
+        id: "notifications",
+        icon: Bell,
+        title: "Notifications",
+        render: () => <NotificationsPage />,
+      },
+      {
+        id: "shortcuts",
+        icon: Keyboard,
+        title: "Keyboard shortcuts",
+        render: () => <ShortcutsPage />,
+      },
     ],
   },
   {
     title: "Voice",
     pages: [
-      { id: "dictation", title: "Dictation", render: () => <DictationPage /> },
-      { id: "word-list", title: "Word list", render: () => <WordListPage /> },
-      { id: "read-aloud", title: "Read aloud", render: () => <ReadAloudPage /> },
-      { id: "conversation", title: "Voice conversation", render: () => <ConversationPage /> },
+      { id: "dictation", icon: Mic, title: "Dictation", render: () => <DictationPage /> },
+      { id: "word-list", icon: BookA, title: "Word list", render: () => <WordListPage /> },
+      { id: "read-aloud", icon: Volume2, title: "Read aloud", render: () => <ReadAloudPage /> },
+      {
+        id: "conversation",
+        icon: AudioWaveform,
+        title: "Voice conversation",
+        render: () => <ConversationPage />,
+      },
     ],
   },
   {
     title: "Workspace",
     pages: [
-      { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
-      { id: "worktrees", title: "Worktrees", render: () => <WorktreesPage /> },
-      { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
+      { id: "projects", icon: Folder, title: "Projects", render: () => <ProjectsPage /> },
+      { id: "worktrees", icon: GitBranch, title: "Worktrees", render: () => <WorktreesPage /> },
+      { id: "connections", icon: Server, title: "Connections", render: () => <ConnectionsPage /> },
     ],
   },
   {
     title: "Agents",
     pages: [
-      { id: "agents", title: "Agents", render: () => <AgentsPage /> },
-      { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
-      { id: "mcp", title: "MCP servers", render: () => <McpPage /> },
-      { id: "agent-tools", title: "Agent tools", render: () => <AgentTools /> },
+      { id: "agents", icon: BotMessageSquare, title: "Agents", render: () => <AgentsPage /> },
+      { id: "sessions", icon: MessagesSquare, title: "Sessions", render: () => <SessionsPage /> },
+      { id: "mcp", icon: Plug, title: "MCP servers", render: () => <McpPage /> },
+      { id: "agent-tools", icon: Wrench, title: "Agent tools", render: () => <AgentTools /> },
     ],
   },
   {
     title: "",
-    pages: [{ id: "about", title: "About", render: () => <AboutPage /> }],
+    pages: [{ id: "about", icon: Info, title: "About", render: () => <AboutPage /> }],
   },
 ];
 
@@ -226,11 +260,12 @@ function SettingsSidebar({
                     aria-current={entry.id === page ? "page" : undefined}
                     onClick={() => showSettingsPage(entry.id)}
                     className={cx(
-                      "flex h-7.5 w-full items-center rounded-md border border-transparent px-2.5",
+                      "flex h-7.5 w-full items-center gap-2 rounded-md border border-transparent px-2.5",
                       "text-left text-ui text-muted transition-colors select-none hover:text-primary",
                       "aria-[current=page]:border-line aria-[current=page]:bg-active aria-[current=page]:text-primary",
                     )}
                   >
+                    <entry.icon aria-hidden className="size-3.5 shrink-0 stroke-[1.75]" />
                     <span className="min-w-0 truncate">{entry.title}</span>
                   </Button>
                   {items.some((item) => item.page === entry.id) && (

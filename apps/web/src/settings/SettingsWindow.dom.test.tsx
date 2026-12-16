@@ -3,6 +3,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { commands } from "../commands/registry";
 import { renderApp } from "../test/app";
 import { setAppearance } from "../theme/appearance";
+import { settingsCategories } from "./SettingsWindow";
 
 const root = document.documentElement;
 
@@ -19,6 +20,26 @@ function pageButton(name: string) {
 }
 
 describe("settings window", () => {
+  test("each page in the side list has its own hidden icon and keeps its name, and headings stay text", async () => {
+    const { user } = renderApp();
+    await user.keyboard("{Control>},{/Control}");
+    const pages = await screen.findByRole("navigation", { name: "Settings pages" });
+    const buttons = within(pages).getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(
+      settingsCategories.flatMap((category) => category.pages.map((page) => page.title)),
+    );
+    const icons = buttons.map((button) => {
+      const icon = button.querySelector("svg");
+      expect(icon?.getAttribute("aria-hidden")).toBe("true");
+      return icon?.getAttribute("class");
+    });
+    expect(new Set(icons).size).toBe(buttons.length);
+    for (const heading of within(pages).getAllByRole("heading"))
+      expect(heading.querySelector("svg")).toBeNull();
+    await user.type(within(pages).getByRole("searchbox"), "microphone");
+    expect(pageButton("Dictation").querySelector("svg[aria-hidden='true']")).toBeTruthy();
+  });
+
   test("filters settings, opens the first match and clears search with Escape", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
