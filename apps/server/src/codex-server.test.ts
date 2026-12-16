@@ -143,6 +143,12 @@ interface Sent {
   error?: { code?: unknown; message?: unknown };
 }
 
+async function waitForSuggestion(client: ProtocolClient, session: string): Promise<void> {
+  await vi.waitFor(async () => {
+    expect((await entityData(client, "session", session)).suggestion).toBe("Run the tests");
+  }, 10_000);
+}
+
 function sentRequests(session: string): Sent[] {
   return rawEntries(session)
     .filter((entry) => entry.startsWith("sent: "))
@@ -359,6 +365,7 @@ describe("a turn", () => {
     const client = await connect();
     const session = await codex(client);
     expect(await turn(client, session, "default")).toBe("done");
+    await waitForSuggestion(client, session);
     const entries = rawEntries(session);
     const requests = sentRequests(session);
     expect(requests.map((request) => request.method)).toEqual([
@@ -370,6 +377,7 @@ describe("a turn", () => {
       "thread/start",
       "skills/list",
       "turn/start",
+      "thread/sample",
     ]);
     expect(requests[0]?.params).toEqual({
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: expect.any(String) },
@@ -990,6 +998,7 @@ describe("resume", () => {
     await waitForCleanExit(server, session);
     const reference = storedReference(session);
     expect(await turn(client, session, "history")).toBe("done");
+    await waitForSuggestion(client, session);
     expect(lastAgentText(await timeline(client, session))).toBe("Earlier turns: 1");
     expect(storedReference(session)).toBe(reference);
     expect(threadFiles()).toEqual([reference]);
@@ -1003,6 +1012,7 @@ describe("resume", () => {
       "thread/start",
       "skills/list",
       "turn/start",
+      "thread/sample",
       "initialize",
       "initialized",
       "model/list",
@@ -1013,6 +1023,7 @@ describe("resume", () => {
       "thread/resume",
       "skills/list",
       "turn/start",
+      "thread/sample",
     ]);
   });
 
@@ -1940,9 +1951,9 @@ describe("Codex requests", () => {
     await turn(next, session, "mode");
     await next.client.call("sessions.setMode", { session, mode: "accept-edits" });
     expect(await turn(next, session, "mode")).toBe("done");
-    expect(sentRequests(session).at(-1)?.params).toMatchObject({
-      sandboxPolicy: { type: "workspaceWrite" },
-    });
+    expect(
+      sentRequests(session).findLast((request) => request.method === "turn/start")?.params,
+    ).toMatchObject({ sandboxPolicy: { type: "workspaceWrite" } });
     expect(readdirSync(config)).toEqual(["config.toml"]);
     expect(readFileSync(join(config, "config.toml"), "utf8")).toBe("sentinel");
   });
@@ -2275,5 +2286,29 @@ describe("Codex requests", () => {
         expect(
           readFileSync(join(file.parentPath, file.name)).includes("private-stand-in-value"),
         ).toBe(false);
+  });
+});
+
+describe("prompt suggestions", () => {
+  test("a completed turn is sampled once, and its text becomes the session's suggestion", async () => {
+    await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "default")).toBe("done");
+    await waitForSuggestion(client, session);
+    const samples = sentRequests(session).filter((request) => request.method === "thread/sample");
+    expect(samples).toHaveLength(1);
+    expect(samples[0]?.params).toMatchObject({ effort: "low", prompt: expect.any(String) });
+  });
+
+  test("with suggestions off nothing is sampled", async () => {
+    await start("codex");
+    const client = await connect();
+    await client.client.call("settings.update", { promptSuggestions: false });
+    const session = await codex(client);
+    expect(await turn(client, session, "default")).toBe("done");
+    expect(await turn(client, session, "default")).toBe("done");
+    expect(sentRequests(session).map((request) => request.method)).not.toContain("thread/sample");
+    expect((await entityData(client, "session", session)).suggestion).toBeUndefined();
   });
 });

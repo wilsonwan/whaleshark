@@ -246,6 +246,7 @@ describe("settings", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -283,6 +284,7 @@ describe("settings", () => {
             agentSettingsAccess: "default",
             agentAnswerScope: "started",
             agentPreferences: {},
+            promptSuggestions: true,
           },
         }),
       ]);
@@ -311,6 +313,7 @@ describe("settings", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
   });
 
@@ -400,6 +403,7 @@ describe("migration 6", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
     expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(

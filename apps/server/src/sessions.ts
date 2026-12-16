@@ -2824,7 +2824,7 @@ export class Sessions implements ToolSessions {
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
             ...(live.record.ultracode && { ultracode: true }),
-            ...(this.#suggests() && { promptSuggestions: true }),
+            ...(this.#suggestsIn(live) && { promptSuggestions: true }),
             trusted: project.trust === "trusted",
             reference: live.record.reference,
             ...(granted && { tools: granted.tools }),
@@ -4046,8 +4046,12 @@ export class Sessions implements ToolSessions {
     return this.#options.promptSuggestions?.() ?? false;
   }
 
+  #suggestsIn(live: Live): boolean {
+    return this.#suggests() && !live.record.parent && !live.record.startedBy;
+  }
+
   #suggest(live: Live, reported: unknown): void {
-    if (!this.#suggests()) return;
+    if (!this.#suggestsIn(live)) return;
     if (typeof reported !== "string")
       return this.#drop(live, "a prompt suggestion that is not text");
     const text = reported.trim();
@@ -4073,6 +4077,7 @@ export class Sessions implements ToolSessions {
   /** Withdraws every session's suggestion, as when suggestions are switched off. */
   withdrawSuggestions(): void {
     for (const live of this.#sessions.values()) {
+      live.adapter?.stopSuggestions?.();
       if (live.turn) live.turn.suggestion = undefined;
       this.#guard(() => this.#showSuggestion(live, undefined));
     }

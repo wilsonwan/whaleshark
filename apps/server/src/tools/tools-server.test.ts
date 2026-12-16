@@ -38,7 +38,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
-  withoutTitleChanges,
+  withoutTitleOrSuggestionChanges,
 } from "../test-session-server.ts";
 import {
   startTestServer,
@@ -840,7 +840,7 @@ describe("the scripts", () => {
 });
 
 function sessionChanges(client: ProtocolClient, session: string, from = 0) {
-  return withoutTitleChanges(client, from).flatMap((event) =>
+  return withoutTitleOrSuggestionChanges(client, from).flatMap((event) =>
     event.name === "directory.changed"
       ? event.data.entities.flatMap((entity) =>
           entity.kind === "session" && entity.id === session ? [entity.data] : [],

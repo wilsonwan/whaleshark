@@ -229,6 +229,7 @@ const notInitialized = -32002;
 
 const history: string[] = [];
 let initialCapabilities: unknown;
+const standInSuggestion = "Run the tests";
 let initializeAnswered = false;
 let ready = false;
 let client: { name: unknown; title: unknown; experimental: unknown } = {
@@ -779,6 +780,19 @@ function request(id: unknown, method: string, params: Fields): void {
     startTurn(id, params);
   } else if (method === "turn/interrupt") {
     interrupt(id, params);
+  } else if (method === "thread/sample") {
+    if ((initialCapabilities as Fields | null)?.experimentalApi !== true)
+      return void fail(id, invalidRequest, "thread/sample requires experimentalApi capability");
+    void respond(id, {
+      sourceTurnId: params.expectedTurnId,
+      responseId: "stand-in-sample",
+      text: standInSuggestion,
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+    });
+  } else if (method === "thread/sample/cancel") {
+    void respond(id, {});
   } else {
     void fail(id, methodNotFound, `Method not found: ${method}`);
   }

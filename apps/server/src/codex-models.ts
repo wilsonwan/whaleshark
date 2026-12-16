@@ -21,8 +21,9 @@ import type { SessionClock } from "./timeline.ts";
 export const initializeTimeoutMs = 10_000;
 export const requestTimeoutMs = 30_000;
 
-export async function initialise(rpc: CodexRpc, session: boolean): Promise<void> {
-  await rpc.request(
+/** Resolves with the user agent Codex names, or an empty string when it names none. */
+export async function initialise(rpc: CodexRpc, session: boolean): Promise<string> {
+  const result = await rpc.request(
     "initialize",
     {
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
@@ -33,6 +34,7 @@ export async function initialise(rpc: CodexRpc, session: boolean): Promise<void>
     initializeTimeoutMs,
   );
   rpc.notify("initialized");
+  return isFields(result) && typeof result.userAgent === "string" ? result.userAgent : "";
 }
 
 const names = new Map([

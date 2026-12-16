@@ -229,6 +229,8 @@ export interface AdapterSession {
   interrupt(): void;
   /** For agents with stopSubagent. Resolves only on confirmation or failure, never rejects. */
   stopSubagent?(key: string): Promise<SubagentStop>;
+  /** Stops asking the agent for prompt suggestions, and cancels a request for one that runs. */
+  stopSuggestions?(): void;
   /**
    * Hands the user's text and the message's attachments, as `startTurn` takes them, to the
    * agent, to be taken into the running turn, and reports

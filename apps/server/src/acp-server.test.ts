@@ -518,6 +518,7 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(offered.clientInfo).toMatchObject({ name: "whaleshark", title: "Whaleshark" });
     expect(offered.clientCapabilities).toEqual({
       ...clientCapabilities,
+      session: { ...clientCapabilities.session, promptSuggestions: {} },
       ...(hooks.clientMeta && { _meta: hooks.clientMeta }),
     });
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });

@@ -366,6 +366,7 @@ describe("settings.update with the worktree settings", () => {
     agentSettingsAccess: "default",
     agentAnswerScope: "started",
     agentPreferences: {},
+    promptSuggestions: true,
     newSessionAgent: null,
     branchNaming: "prefix",
     branchInstructions: "",

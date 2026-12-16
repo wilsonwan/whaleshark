@@ -47,6 +47,7 @@ import {
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { CodexSteers } from "./codex-steers.ts";
+import { CodexSuggestions } from "./codex-suggestions.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, countCodexDrop, isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -255,6 +256,7 @@ class CodexSession implements AdapterSession {
   #turn: Turn | undefined;
   #failure: string | undefined;
   #over = false;
+  #suggestions: CodexSuggestions | undefined;
 
   static async start(
     open: AdapterOpenOptions,
@@ -356,6 +358,15 @@ class CodexSession implements AdapterSession {
       scrub: this.#tools && ((line) => this.#tools?.output?.scrub(line) ?? line),
       clock,
     });
+    if (open.promptSuggestions)
+      this.#suggestions = new CodexSuggestions(this.#rpc, {
+        report: (text) => this.#report({ type: "prompt-suggestion", text }),
+        log: open.log,
+      });
+  }
+
+  stopSuggestions(): void {
+    this.#suggestions?.stop();
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]): void {
@@ -396,6 +407,7 @@ class CodexSession implements AdapterSession {
   }
 
   #start(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): void {
+    this.#suggestions?.turnStarting();
     this.#turn = turn;
     for (const text of this.#notices.splice(0)) this.#notice(text);
     turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
@@ -599,6 +611,7 @@ class CodexSession implements AdapterSession {
   }
 
   async close(): Promise<void> {
+    this.#suggestions?.stop();
     this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
@@ -806,7 +819,8 @@ class CodexSession implements AdapterSession {
   }
 
   async #openThread(): Promise<void> {
-    await initialise(this.#rpc, true);
+    const agent = await initialise(this.#rpc, true);
+    if (this.#suggestions) this.#suggestions.agent = agent;
     this.#initialized = true;
     const { reference } = this.#open;
     const models = await readModels((params) => this.#request("model/list", params));
@@ -936,6 +950,7 @@ class CodexSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#over) return;
+    const ended = event.type === "turn-ended" ? this.#turn : undefined;
     if (event.type === "turn-ended") {
       if (this.#turn?.interrupt !== "none" || event.outcome === "interrupted")
         this.#mapping.subagents.close();
@@ -946,6 +961,8 @@ class CodexSession implements AdapterSession {
     }
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
+    if (ended && !ended.compact && this.#thread && event.type === "turn-ended")
+      this.#suggestions?.turnEnded(this.#thread, ended.id, event.outcome === "done");
   }
 }
 

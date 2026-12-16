@@ -34,6 +34,7 @@ import {
   untrustedText,
   type CodexProgram,
 } from "./codex.ts";
+import { sampleRefusedText, samplePrompt, sampleTimeoutMs } from "./codex-suggestions.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let root: string;
@@ -171,7 +172,22 @@ if (args[0] === "--version") {
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
-    if (method === "initialize") send({ id, result: { userAgent: "fake" } });
+    if (method === "initialize") send({ id, result: { userAgent: env.FAKE_USER_AGENT ?? "fake" } });
+    else if (method === "thread/sample") {
+      const mode = env.FAKE_SAMPLE ?? "text";
+      const answer = (text, sourceTurnId = message.params.expectedTurnId) => send({id,result:{sourceTurnId,responseId:"response",text,inputTokens:null,cachedInputTokens:null,outputTokens:null}});
+      if (mode === "unsupported") send({id,error:{code:-32600,message:"Invalid request: unknown variant \`thread/sample\`, expected one of \`initialize\`"}});
+      else if (mode === "sentinel") answer(" NO_SUGGESTION\\n");
+      else if (mode === "other-turn") answer("Run the tests", "turn-0");
+      else if (mode === "wait") {
+        const released = setInterval(() => {
+          if (!fs.existsSync(env.FAKE_SAMPLE_WAIT)) return;
+          clearInterval(released);
+          answer("Run the tests");
+        }, 10);
+      } else if (mode !== "hang") answer(" Run the tests\\n");
+    }
+    else if (method === "thread/sample/cancel") send({ id, result: {} });
     else if (method === "model/list") {
       if (env.FAKE_LIST_THREAD) send({method:"thread/started",params:{}});
       const data = ["model-1","model-2"].map(model=>({model,isDefault:model==="model-1",defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"},{reasoningEffort:"high"}]}));
@@ -483,6 +499,162 @@ describe("open", () => {
     sessions.push(session);
     return { session, events: given.events, logs: given.logs, drops: given.drops, raw: given.raw };
   }
+
+  describe("prompt suggestions", () => {
+    const samples = (h: Harness) =>
+      h.received().filter((message) => String(message.method).startsWith("thread/sample"));
+    const suggestions = (events: AdapterEvent[]) =>
+      events.filter((event) => event.type === "prompt-suggestion");
+    const ended = async (events: AdapterEvent[], count = 1) =>
+      vi.waitFor(
+        () => expect(events.filter((event) => event.type === "turn-ended")).toHaveLength(count),
+        wait,
+      );
+
+    test("a completed turn is sampled once with its id, and the trimmed text is reported", async () => {
+      const h = harness();
+      const { session, events } = await open(h, {}, { promptSuggestions: true });
+      await session.startTurn("hello there", []);
+      await ended(events);
+      await vi.waitFor(() => expect(suggestions(events)).toHaveLength(1), wait);
+      expect(suggestions(events)).toEqual([{ type: "prompt-suggestion", text: "Run the tests" }]);
+      expect(samples(h)).toEqual([
+        {
+          id: expect.any(Number),
+          method: "thread/sample",
+          params: {
+            threadId: "thread-1",
+            expectedTurnId: "turn-1",
+            prompt: samplePrompt,
+            effort: "low",
+          },
+        },
+      ]);
+    });
+
+    test("the sentinel withdraws the suggestion", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "sentinel" },
+        { promptSuggestions: true },
+      );
+      await session.startTurn("hello there", []);
+      await vi.waitFor(() => expect(suggestions(events)).toHaveLength(1), wait);
+      expect(suggestions(events)).toEqual([{ type: "prompt-suggestion", text: "" }]);
+    });
+
+    test("a sample of another turn is dropped", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "other-turn" },
+        { promptSuggestions: true },
+      );
+      await session.startTurn("hello there", []);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
+      await session.startTurn("again", []);
+      await ended(events, 2);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(2), wait);
+      expect(suggestions(events)).toEqual([]);
+    });
+
+    test("a sample still running after 45 seconds is cancelled and gives nothing", async () => {
+      const h = harness();
+      const clock = new TestClock();
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "hang" },
+        { promptSuggestions: true },
+        clock,
+      );
+      await session.startTurn("hello there", []);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
+      clock.advance(sampleTimeoutMs - 1);
+      expect(samples(h)).toHaveLength(1);
+      clock.advance(1);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(2), wait);
+      const [sample, cancel] = samples(h);
+      expect(cancel).toMatchObject({
+        method: "thread/sample/cancel",
+        params: { requestId: sample!.id },
+      });
+      expect(suggestions(events)).toEqual([]);
+    });
+
+    test("a new turn cancels the running sample, and its late answer is dropped", async () => {
+      const h = harness();
+      const release = join(root, "release-sample");
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "wait", FAKE_SAMPLE_WAIT: release },
+        { promptSuggestions: true },
+      );
+      await session.startTurn("one", []);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
+      await session.startTurn("two", []);
+      await vi.waitFor(
+        () => expect(samples(h).map((message) => message.method)).toContain("thread/sample/cancel"),
+        wait,
+      );
+      expect(samples(h)[1]).toMatchObject({ params: { requestId: samples(h)[0]!.id } });
+      await ended(events, 2);
+      writeFileSync(release, "");
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(3), wait);
+      await vi.waitFor(() => expect(suggestions(events)).toHaveLength(1), wait);
+      expect(samples(h)[2]).toMatchObject({ params: { expectedTurnId: "turn-2" } });
+    });
+
+    test("a Codex that refuses sampling is logged once and not asked again for its version", async () => {
+      const h = harness();
+      const env = { FAKE_SAMPLE: "unsupported", FAKE_USER_AGENT: "refusing/0.1.0 (test)" };
+      const first = await open(h, env, { promptSuggestions: true });
+      await first.session.startTurn("one", []);
+      await vi.waitFor(
+        () => expect(first.logs).toContain(sampleRefusedText("refusing/0.1.0")),
+        wait,
+      );
+      await first.session.startTurn("two", []);
+      await ended(first.events, 2);
+      const second = await open(h, env, { promptSuggestions: true });
+      await second.session.startTurn("three", []);
+      await ended(second.events);
+      expect(samples(h)).toHaveLength(1);
+      expect(
+        [...first.logs, ...second.logs].filter((line) => line.includes("cannot sample")),
+      ).toHaveLength(1);
+      expect(suggestions([...first.events, ...second.events])).toEqual([]);
+    });
+
+    test("with suggestions off no sample is asked for", async () => {
+      const h = harness();
+      const { session, events } = await open(h);
+      await session.startTurn("hello there", []);
+      await ended(events);
+      await session.startTurn("again", []);
+      await ended(events, 2);
+      expect(samples(h)).toEqual([]);
+    });
+
+    test("stopping suggestions cancels the running sample and asks for no more", async () => {
+      const h = harness();
+      const { session, events } = await open(
+        h,
+        { FAKE_SAMPLE: "hang" },
+        { promptSuggestions: true },
+      );
+      await session.startTurn("one", []);
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(1), wait);
+      session.stopSuggestions?.();
+      await vi.waitFor(() => expect(samples(h)).toHaveLength(2), wait);
+      await session.startTurn("two", []);
+      await ended(events, 2);
+      expect(samples(h).map((message) => message.method)).toEqual([
+        "thread/sample",
+        "thread/sample/cancel",
+      ]);
+    });
+  });
 
   describe("before anything is started", () => {
     test("a project that is not trusted fails with the untrusted text, with the program not even looked for", async () => {
