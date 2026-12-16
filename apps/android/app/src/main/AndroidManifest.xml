@@ -60,10 +60,17 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".TapActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity-alias
             android:name=".NoticeTap"
             android:exported="false"
-            android:targetActivity=".MainActivity" />
+            android:targetActivity=".TapActivity" />
         <receiver android:name=".NoticeDismissed" android:exported="false" />
         <service
             android:name=".WatchService"

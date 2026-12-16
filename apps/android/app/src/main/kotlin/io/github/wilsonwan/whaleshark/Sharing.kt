@@ -80,7 +80,10 @@ internal fun visibleText(raw: String): String = buildString {
 }
 
 /** What another app shared, read and checked, until the message box takes it. */
-internal class Shared(val text: String, val files: List<PickedFile>, val problems: List<String>)
+internal class Shared(val text: String, val files: List<PickedFile>, val problems: List<String>) {
+    val empty
+        get() = text.isEmpty() && files.isEmpty() && problems.isEmpty()
+}
 
 internal const val HIDDEN_LEFT_OUT = "Hidden characters were left out of the shared text."
 internal const val NOT_THEIRS =
@@ -120,6 +123,11 @@ internal class Sharing(private val context: Context, private val scope: Coroutin
                         held.problems + next.problems,
                     )
         }
+    }
+
+    /** Opens an empty message box, as the launcher's New session shortcut asks. */
+    fun startNew() {
+        if (waiting == null) waiting = Shared("", emptyList(), emptyList())
     }
 
     fun taken(shared: Shared) {
@@ -261,7 +269,7 @@ internal fun TakeShared(sharing: Sharing, starting: Machine?, compose: (Machine)
 /** Says in the list that something waits, for as long as no connection can take it. */
 @Composable
 internal fun SharedLine(sharing: Sharing) {
-    val shared = sharing.waiting ?: return
+    val shared = sharing.waiting?.takeUnless { it.empty } ?: return
     SlimLine(
         "What you shared opens here once a connection works.",
         "Discard",

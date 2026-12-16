@@ -19,7 +19,7 @@ private const val STOPPED = 4
 private const val REFUSAL = 5
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
-private const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
+internal const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
 internal data class NoticeDestination(val machine: String, val session: String) {

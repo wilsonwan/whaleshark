@@ -64,7 +64,10 @@ class ManifestTest {
                 .also {
                     assertEquals("false", it.getAttributeNS(ANDROID, "exported"))
                 }
-        assertEquals("activity-alias", component("NoticeTap").tagName)
+        val tap = component("NoticeTap")
+        assertEquals("activity-alias", tap.tagName)
+        assertTrue(tap.getAttributeNS(ANDROID, "targetActivity").endsWith(".TapActivity"))
+        assertEquals("activity", component("TapActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
         val service = component("WatchService")
         assertEquals("service", service.tagName)

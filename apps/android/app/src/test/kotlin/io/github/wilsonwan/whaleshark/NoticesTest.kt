@@ -209,24 +209,29 @@ class NoticesTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         post("s")
         val cold = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
-        val controller =
-            org.robolectric.Robolectric.buildActivity(MainActivity::class.java, cold).create()
+        fun tap(intent: Intent) =
+            org.robolectric.Robolectric.buildActivity(TapActivity::class.java, intent)
+                .create()
+                .destroy()
+        tap(cold)
+        assertEquals(NoticeDestination("m", "s"), app.watch.opening.value?.target)
+        assertTrue(active.isEmpty())
+        app.watch.opening.value = null
+        val main =
+            org.robolectric.Robolectric.buildActivity(
+                    MainActivity::class.java,
+                    Intent(app, MainActivity::class.java).putExtras(checkNotNull(cold.extras)),
+                )
+                .create()
         try {
-            assertEquals(NoticeDestination("m", "s"), app.watch.opening.value?.target)
-            assertTrue(active.isEmpty())
-            app.watch.opening.value = null
-            controller.newIntent(
-                Intent(app, MainActivity::class.java).putExtras(checkNotNull(cold.extras))
-            )
             assertNull(app.watch.opening.value)
-            controller.newIntent(Intent(cold).putExtra("session", "x".repeat(201)))
+            tap(Intent(cold).putExtra("session", "x".repeat(201)))
             assertNull(app.watch.opening.value)
             post("second")
-            val warm = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
-            controller.newIntent(warm)
+            tap(shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent)
             assertEquals(NoticeDestination("m", "second"), app.watch.opening.value?.target)
         } finally {
-            controller.destroy()
+            main.destroy()
         }
     }
 

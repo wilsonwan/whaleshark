@@ -45,12 +45,15 @@ class IncomingTest {
 
     @Test
     fun hiddenAndReorderingCharactersAreLeftOut() {
-        assertEquals("abc", visibleText("a‮b⁦c⁩"))
-        assertEquals("ab", visibleText("a​﻿⁠b"))
+        assertEquals("abc", visibleText("a\u202eb\u2066c\u2069"))
+        assertEquals("ab", visibleText("a\u200b\ufeff\u2060b"))
         assertEquals("ab", visibleText("a" + String(Character.toChars(0xE0041)) + "b"))
         assertEquals("a\nb\tc", visibleText("a\r\nb\tc\u0007"))
-        assertEquals("👨‍👩‍👧 ok", visibleText("👨‍👩‍👧 ok"))
-        val read = Incoming("a‮b", emptyList()).read(RuntimeEnvironment.getApplication())
+        assertEquals(
+            "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 ok",
+            visibleText("\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 ok"),
+        )
+        val read = Incoming("a\u202eb", emptyList()).read(RuntimeEnvironment.getApplication())
         assertEquals("ab", read.text)
         assertEquals(listOf(HIDDEN_LEFT_OUT), read.problems)
     }
@@ -112,7 +115,7 @@ class SharingShellTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("message").performTextReplacement("Mine")
         tap("shade")
-        share(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Look ‮at this"))
+        share(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Look \u202eat this"))
         testScheduler.runCurrent()
         awaitTag("start-composer")
         tag("message").assertTextEquals("Mine\n\nLook at this")

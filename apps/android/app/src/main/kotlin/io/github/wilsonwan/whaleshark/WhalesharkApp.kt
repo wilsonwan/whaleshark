@@ -93,6 +93,7 @@ open class WhalesharkApp : Application() {
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
         scope.launch { shell.load() }
+        Shortcuts(this).follow(scope, shell.machines)
         sessionIcon = SessionIconSetting(scope, this)
         scope.launch { sessionIcon.load() }
     }
