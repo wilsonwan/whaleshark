@@ -308,7 +308,7 @@ export function NewSessionView() {
         <StartContent />
       </div>
       <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-        <div data-column className={`${composerColumn} flex flex-col gap-1 pb-2`}>
+        <div data-column className={`${composerColumn} flex flex-col gap-2 pb-2`}>
           {source.forMachine && dictation && (
             <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
           )}

@@ -10,13 +10,11 @@ export const filesTarget = () => focusTarget("files");
 export const commitTarget = () => focusTarget("commit");
 
 export function showGitFiles() {
-  openedGit()?.store.cancelPublish();
   showToolsTab("git");
   requestFocus("files");
 }
 
 export function showGitCommit() {
-  openedGit()?.store.cancelPublish();
   showToolsTab("git");
   requestFocus("commit");
 }
@@ -61,7 +59,7 @@ export const pullRequestUrl = () =>
 export function showPublish() {
   const store = currentPullRequestStore();
   if (!store?.canPublish()) return;
-  showToolsTab("git");
+  showToolsTab("pull-request");
   store.openPublish();
   requestFocus("publish");
 }
@@ -69,7 +67,7 @@ export function showPublish() {
 export function refreshPullRequest() {
   const store = currentPullRequestStore();
   if (!store?.canRefreshPullRequest()) return;
-  showToolsTab("git");
+  showToolsTab("pull-request");
   store.readPullRequest("force");
 }
 

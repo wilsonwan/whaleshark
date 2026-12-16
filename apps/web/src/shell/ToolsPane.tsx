@@ -1,5 +1,6 @@
 import { Browser, BrowserLabel } from "../browser/Browser";
 import { ChangesView } from "../changes/ChangesView";
+import { DetailsView } from "../details/DetailsView";
 import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -10,6 +11,7 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { useSyncExternalStore, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { GitView } from "../git/GitView";
+import { PullRequestView } from "../git/PullRequestView";
 import { retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
 import { useSourceState } from "../sessions/data";
@@ -45,6 +47,30 @@ const toolsTabs: readonly ToolsTabEntry[] = [
         <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
+      ),
+  },
+  {
+    value: "pull-request",
+    label: "Pull request",
+    panel: (session, branch) =>
+      session ? (
+        <PullRequestView
+          key={JSON.stringify([session.id, branch])}
+          session={session}
+          branch={branch}
+        />
+      ) : (
+        <div className="m-auto p-4 text-muted">Open a session to see its pull request</div>
+      ),
+  },
+  {
+    value: "details",
+    label: "Details",
+    panel: (session, branch) =>
+      session ? (
+        <DetailsView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+      ) : (
+        <div className="m-auto p-4 text-muted">Open a session to see its details</div>
       ),
   },
   {

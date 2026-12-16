@@ -2,12 +2,11 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { getDraft, setDraft } from "../composer/drafts";
 import type { FilesReadResult } from "../files/source";
-import { focusTarget } from "../git/focus";
 import { openedGit } from "../git/holder";
 import { fileLists } from "../git/model";
 import { ok, type Outcome } from "../sessions/project-actions";
 import { click, deferred, field, item, page, start, type } from "../test/files";
-import { showGitTab, startOpen } from "../test/git";
+import { showGitTab, startOpen, startPullRequest } from "../test/git";
 import { session } from "../test/sessions";
 
 afterEach(() => vi.useRealTimers());
@@ -137,7 +136,7 @@ test.each([true, false])(
 test.each(["row", "composer"])(
   "restoring a publish draft after a move leaves focus on the %s",
   async (target) => {
-    const { sessions, git, user } = await startOpen();
+    const { sessions, git, user } = await startPullRequest();
     await user.click(await screen.findByRole("button", { name: "Publish" }));
     const row = document.querySelector<HTMLButtonElement>('[data-row-id="s1"]')!;
     const invoker = target === "row" ? row : screen.getByPlaceholderText("Send a message");
@@ -156,8 +155,8 @@ test.each(["row", "composer"])(
       await user.click(await screen.findByRole("button", { name: "Move" }));
       await waitFor(() => expect(document.activeElement).toBe(row));
     } else invoker.focus();
-    const root = focusTarget("files");
-    expect(root?.isConnected).toBe(true);
+    const root = screen.getByRole("form", { name: "Publish pull request" });
+    expect(root.isConnected).toBe(true);
     git.setHold(["status"]);
     await act(async () => sessions.put({ sessions: [moved] }));
     await act(async () => git.pending()[0]!.release());
@@ -165,6 +164,6 @@ test.each(["row", "composer"])(
     expect(document.activeElement).toBe(
       target === "row" ? document.querySelector('[data-row-id="s1"]') : invoker,
     );
-    expect(root?.isConnected).toBe(false);
+    expect(root.isConnected).toBe(false);
   },
 );

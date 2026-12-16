@@ -6,7 +6,7 @@ import { createMockForgeSource } from "../forge/mock-source";
 import { showView } from "../history/history";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
-import { head, openSession, repositoryOf, startOpen } from "../test/git";
+import { head, openSession, repositoryOf, startPullRequest } from "../test/git";
 import { session } from "../test/sessions";
 import { userItem } from "../test/timeline";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
@@ -26,7 +26,7 @@ const click = async (el = control()) => {
   });
 };
 const start = (change: MockRepositoryInit = {}) =>
-  startOpen({
+  startPullRequest({
     repositories: {
       s1: repositoryOf({ pullRequest, linkedRepository: repository, ...change }),
       s2: repositoryOf({ pullRequest }),
