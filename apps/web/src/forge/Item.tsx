@@ -241,7 +241,7 @@ export function Item({
               onClick={() => showListOf(view)}
             />
           )}
-          <div className="min-w-0 flex-1 basis-64">
+          <div className="min-w-0 flex-1 basis-0">
             <h2 data-focus="" tabIndex={-1} className="w-fit max-w-full text-title font-semibold">
               {row ? (
                 <>
@@ -255,7 +255,7 @@ export function Item({
               )}
             </h2>
           </div>
-          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+          <div className="order-3 flex basis-full flex-wrap items-center gap-2 @2xl:order-none @2xl:ml-auto @2xl:shrink-0 @2xl:basis-auto">
             {startable && proposal.controls(claimed === 0)}
             <span ref={setPrimary} className="contents" />
             <MoreActions register={setMore}>
@@ -295,8 +295,12 @@ export function Item({
               </div>
             </MoreActions>
           </div>
+          {row && (
+            <div className="order-2 min-w-0 basis-full @2xl:order-none">
+              <ItemMeta row={row} indent={!scoped} />
+            </div>
+          )}
         </div>
-        {row && <ItemMeta row={row} indent={!scoped} />}
         {extras}
       </header>
       {load.status}
