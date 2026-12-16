@@ -6,6 +6,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
 import { PathText } from "../git/PathText";
+import { createQueue, type Queue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
 import { useGitSource, type DiffRequest, type GitDiff, type GitSource } from "../git/source";
 import { shownHunks } from "../requests/model";
@@ -271,7 +272,9 @@ type DiffRead =
   | { kind: "gone" }
   | { kind: "read"; result: GitDiff };
 
-function useRowDiff(source: GitSource, session: string, row: FileRow) {
+const diffReadsAtOnce = 8;
+
+function useRowDiff(source: GitSource, session: string, row: FileRow, queue: Queue) {
   const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const staged = row.list === "staged";
@@ -284,7 +287,9 @@ function useRowDiff(source: GitSource, session: string, row: FileRow) {
   const stamp = JSON.stringify([row.entry, asked, attempt]);
   useEffect(() => {
     let live = true;
-    void source.diff(session, JSON.parse(asked) as DiffRequest).then((outcome) => {
+    const gone = new AbortController();
+    const read = () => source.diff(session, JSON.parse(asked) as DiffRequest);
+    void queue.run(read, gone.signal).then((outcome) => {
       if (!live) return;
       setRead({
         stamp,
@@ -297,8 +302,9 @@ function useRowDiff(source: GitSource, session: string, row: FileRow) {
     });
     return () => {
       live = false;
+      gone.abort();
     };
-  }, [source, session, asked, stamp]);
+  }, [source, session, asked, stamp, queue]);
   return {
     read: read?.stamp === stamp ? read.value : ({ kind: "reading" } as const),
     retry: () => setAttempt((n) => n + 1),
@@ -359,13 +365,15 @@ function RowSection({
   session,
   row,
   look,
+  queue,
 }: {
   source: GitSource;
   session: string;
   row: FileRow;
   look: Look;
+  queue: Queue;
 }) {
-  const { read, retry } = useRowDiff(source, session, row);
+  const { read, retry } = useRowDiff(source, session, row, queue);
   const shown = read.kind === "read" ? contentOf(read.result, row.path, look.wrap) : null;
   const file: Shown = {
     key: row.key,
@@ -400,6 +408,7 @@ function Uncommitted({
 }) {
   const source = useGitSource();
   const store = gitStoreFor(source, session.id, branch);
+  const [queue] = useState(() => createQueue(diffReadsAtOnce));
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   useEffect(() => store.attach(), [store]);
   const { status } = snapshot;
@@ -430,7 +439,14 @@ function Uncommitted({
       {list ? <FileList files={shown} /> : null}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {rows.map((row) => (
-          <RowSection key={row.key} source={source} session={session.id} row={row} look={look} />
+          <RowSection
+            key={row.key}
+            source={source}
+            session={session.id}
+            row={row}
+            look={look}
+            queue={queue}
+          />
         ))}
       </div>
     </div>

@@ -95,3 +95,42 @@ test("files fold one by one or all at once, and lines can wrap", async () => {
     "whitespace-pre-wrap",
   );
 });
+
+test("Not committed reads the diffs of many files a few at a time, from the top", async () => {
+  const files = Array.from({ length: 40 }, (_, index) => ({
+    path: `src/part${String(index).padStart(2, "0")}.ts`,
+    head: "one\n",
+    index: "one\n",
+    worktree: "one\ntwo\n",
+  }));
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1", { title: "Alpha" })],
+    timelines: { s1: [userItem(1)] },
+  });
+  const git = createMockGitSource({ repositories: { s1: repositoryOf({ files }) } });
+  const read = git.diff;
+  const held: (() => void)[] = [];
+  const asked: string[] = [];
+  git.diff = (id, request) => {
+    asked.push(request.path);
+    return new Promise((resolve) => held.push(() => resolve(read(id, request))));
+  };
+  const { user } = renderApp({ source, git });
+  const panel = await showChanges();
+  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
+  await user.click(await screen.findByRole("option", { name: "Not committed" }));
+  await within(panel).findByRole("region", { name: "src/part39.ts" });
+  let most = 0;
+  while (held.length > 0) {
+    most = Math.max(most, held.length);
+    await act(async () => {
+      for (const release of held.splice(0)) release();
+      await Promise.resolve();
+    });
+  }
+  expect(most).toBe(8);
+  expect(asked).toEqual(files.map((file) => file.path));
+  expect(within(panel).queryByText("Reading the diff…")).toBeNull();
+  expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(40);
+});
