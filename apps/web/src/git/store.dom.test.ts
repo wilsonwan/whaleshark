@@ -419,6 +419,18 @@ describe("commit", () => {
     expect(store.getSnapshot().notice).toBeNull();
   });
 
+  test("a refused Ctrl+Enter is forgotten once the message changes, but a failed commit is not", async () => {
+    const { source, store } = await started();
+    await store.commit();
+    expect(store.getSnapshot().commitFailure).not.toBeNull();
+    store.setMessage("Work");
+    expect(store.getSnapshot().commitFailure).toBeNull();
+    source.fail({ action: "commit", code: errorCode.gitFailed, message: "The hook said no." });
+    await store.commit();
+    store.setMessage("Work, again");
+    expect(store.getSnapshot().commitFailure).toMatchObject({ text: "The hook said no." });
+  });
+
   test("a new attempt clears the failure", async () => {
     const { source, store } = await started();
     const remove = source.fail({ action: "commit", code: "x", message: "No." });

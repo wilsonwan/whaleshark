@@ -27,6 +27,6 @@ test("control characters become spaces and empty steps are left out", () => {
 test("what cannot be read gives nothing", () => {
   expect(acpPlan({ entries: "no" })).toBeNull();
   expect(codexPlan({ plan: [{ step: 1, status: "pending" }] })).toBeNull();
-  expect(todoWritePlan({ todos: [{ content: "x", status: "cancelled" }] })).toBeNull();
+  expect(todoWritePlan({ todos: [{ content: "x", status: "blocked" }] })).toBeNull();
   expect(todoWritePlan(null)).toBeNull();
 });

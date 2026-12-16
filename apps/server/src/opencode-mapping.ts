@@ -2,6 +2,7 @@ import { z } from "zod";
 import { fields as isObject } from "./opencode-http.ts";
 import { OpenCodeUsage } from "./opencode-usage.ts";
 import { OpenCodeCompactions } from "./opencode-compaction.ts";
+import { todoWritePlan } from "./plan.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { cutString, fitContent, maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
@@ -324,6 +325,8 @@ export class OpenCodeTurn {
     if (typeof data.executed !== "boolean")
       return this.#sink.drop("an invalid OpenCode tool event");
     if (type === "session.tool.called") {
+      const plan = call.name === "todowrite" ? todoWritePlan(data.input) : null;
+      if (plan) this.#sink.report(plan);
       return this.#tool(key, call.name, startTool(call.name, fields(data.input)), "running");
     }
     this.#result(key, call, type === "session.tool.success", data);

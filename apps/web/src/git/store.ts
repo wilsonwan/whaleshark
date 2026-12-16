@@ -142,6 +142,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   const listeners = new Set<() => void>();
   const waiting = new Set<() => void>();
   let disposed = false;
+  let commitRefused = false;
   let attached = 0;
   let removeListeners: (() => void) | null = null;
   let agentWasRunning: boolean | null = null;
@@ -424,6 +425,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     succeeded: (value: T) => string | null,
   ): Promise<Outcome<T> | null> {
     if (disposed || !allowed) return null;
+    if (action === "commit") commitRefused = false;
     set({
       running: action,
       notice: null,
@@ -567,7 +569,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     },
     setMessage: (text) => {
       setCommitDraft(session, text);
-      set({ message: text });
+      set({ message: text, ...(commitRefused && { commitFailure: null }) });
+      commitRefused = false;
     },
     choose: (row) => {
       if (row === null) {
@@ -619,6 +622,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       const availability = current === null ? null : commitAvailability(current, message, moment());
       if (availability && !availability.enabled && snapshot.running === null && !disposed) {
         set({ commitFailure: noticeLine(availability.reason, true) });
+        commitRefused = true;
         return;
       }
       const outcome = await write(

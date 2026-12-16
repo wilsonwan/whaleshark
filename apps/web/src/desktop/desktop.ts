@@ -199,7 +199,9 @@ function readLogs(value: unknown): Desktop["logs"] {
   if (!callable(open)) return undefined;
   return {
     open: async () => {
-      const failure: unknown = await open();
+      const failure: unknown = await Promise.resolve()
+        .then(() => open())
+        .catch(() => undefined);
       return typeof failure === "string" ? failure : "The logs folder could not be opened.";
     },
   };
