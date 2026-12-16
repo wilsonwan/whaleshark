@@ -5,6 +5,7 @@ import { agentRunning, openedSession } from "../sessions/current";
 import type { SessionSource } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { asksFirst } from "../settings/confirmations";
 import { machineOf, sessionDraft } from "./drafts";
 
 let ask: ((source: SessionSource, id: string, hold: string) => void) | null = null;
@@ -47,8 +48,9 @@ export function stopAgent() {
   if (!opened) return;
   const { source, session } = opened;
   const hold = heldWork(source, source.getConnection(), session.id);
-  if (hold === null) stop(source, session.id);
-  else if (hold) ask?.(source, session.id, hold);
+  if (hold === undefined) return;
+  if (hold !== null && asksFirst("stopAgent")) ask?.(source, session.id, hold);
+  else stop(source, session.id);
 }
 
 export function StopDialog({ session, machine }: { session: string; machine: string }) {

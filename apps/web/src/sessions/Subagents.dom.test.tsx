@@ -7,6 +7,7 @@ import { secretRequest } from "../test/requests";
 import { needing, openItem, session, T0 } from "../test/sessions";
 import { failed } from "./project-actions";
 import { archivedEntity, liveSource, result, sessionEntity } from "../test/server";
+import { setAsksFirst } from "../settings/confirmations";
 
 const row = (id: string) =>
   screen.getByRole("button", { name: new RegExp("^Session " + id + ",") });
@@ -428,4 +429,14 @@ test("Archive rechecks the connection when Confirm is clicked before redraw", as
     confirm.click();
   });
   expect(archive).not.toHaveBeenCalled();
+});
+
+test("archive takes subagents along without asking when asking first is turned off", async () => {
+  setAsksFirst("archive", false);
+  const { source, user } = startApp({ sessions: [session("a"), child] });
+  const archive = vi.spyOn(source, "archive");
+  fireEvent.contextMenu(row("a"));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
+  expect(screen.queryByRole("dialog", { name: /Archive this session/ })).toBeNull();
 });

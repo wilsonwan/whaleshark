@@ -1,4 +1,5 @@
 import type { SettingsPage } from "../shell/overlays";
+import { confirmations } from "./confirmations";
 
 /** A single setting that Settings search finds, by the name its row shows. */
 export interface SettingsItem {
@@ -17,6 +18,11 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code size" },
   { page: "general", name: "Group sessions by", terms: "sidebar" },
   { page: "general", name: "Icon in session lists", terms: "sidebar" },
+  ...Object.values(confirmations).map(({ name }) => ({
+    page: "general" as const,
+    name,
+    terms: "confirm question dialog",
+  })),
   { page: "notifications", name: "Approval", terms: "alert" },
   { page: "notifications", name: "Question", terms: "alert" },
   { page: "notifications", name: "Finished", terms: "alert done" },

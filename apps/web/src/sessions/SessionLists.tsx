@@ -39,6 +39,7 @@ import { RowMenuItems } from "./RowMenu";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { RenamingRow, SessionRow } from "./SessionRow";
+import { asksFirst } from "../settings/confirmations";
 
 const minute = 60_000;
 const levelIndent = 14;
@@ -555,7 +556,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const left = chosen.filter(
       (session) => !along.has(session) && !targets.some((target) => target.id === session.id),
     ).length;
-    if (targets.some(takesOthersAlong)) setArchive({ targets, left });
+    if (asksFirst("archive") && targets.some(takesOthersAlong)) setArchive({ targets, left });
     else void actOnAll(action, targets, left, until);
   };
   const takesOthersAlong = (target: MenuState) => {
@@ -566,7 +567,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const archiveSession = (target: MenuState) => {
     if (!currentRoute(target) || !archiveTree(target)) return;
-    if (takesOthersAlong(target)) setArchive({ targets: [target], left: 0 });
+    if (asksFirst("archive") && takesOthersAlong(target))
+      setArchive({ targets: [target], left: 0 });
     else perform(target);
   };
 

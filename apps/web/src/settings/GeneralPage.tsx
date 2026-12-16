@@ -22,6 +22,8 @@ import {
   type UiScale,
 } from "../theme/appearance";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Switch } from "../ui/Switch";
+import { confirmations, setAsksFirst, useAsksFirst, type Confirmation } from "./confirmations";
 import { Select } from "../ui/SearchSelect";
 import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
@@ -159,6 +161,27 @@ export function GeneralPage() {
           )}
         />
       </SettingsGroup>
+      <SettingsGroup title="Confirmations">
+        {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
+          <ConfirmationSetting key={confirmation} confirmation={confirmation} />
+        ))}
+      </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
+  const asks = useAsksFirst(confirmation);
+  return (
+    <SettingsRow
+      {...confirmations[confirmation]}
+      control={(id) => (
+        <Switch
+          aria-labelledby={id}
+          checked={asks}
+          onCheckedChange={(checked) => setAsksFirst(confirmation, checked)}
+        />
+      )}
+    />
   );
 }

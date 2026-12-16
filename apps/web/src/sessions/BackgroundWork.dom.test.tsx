@@ -8,6 +8,7 @@ import { secretRequest } from "../test/requests";
 import { connectedState, liveSource, result, sessionEntity } from "../test/server";
 import { day, minute, needing, openItem, session, T0, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
+import { setAsksFirst } from "../settings/confirmations";
 
 const hold = { reason: "Build\u202e here", until: T0 + minute };
 const working = (id = "a") => session(id, { state: "working", hold });
@@ -216,4 +217,14 @@ test("the Stop confirmation hides native contents until cancellation", async () 
   } finally {
     off();
   }
+});
+
+test("Stop stops held work at once when asking first is turned off", async () => {
+  setAsksFirst("stopAgent", false);
+  const { source, user } = startApp({ sessions: [working()] });
+  const action = vi.spyOn(source, "stop");
+  await openSession();
+  await user.click(stop());
+  expect(action).toHaveBeenCalledExactlyOnceWith("a");
+  expect(screen.queryByRole("dialog", { name: title })).toBeNull();
 });

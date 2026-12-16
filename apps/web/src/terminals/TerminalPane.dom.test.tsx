@@ -13,6 +13,7 @@ import { createMockTerminalSource } from "./mock-source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
+import { setAsksFirst } from "../settings/confirmations";
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, "getAnimations", {
@@ -766,3 +767,13 @@ test.each([
     expect(within(pane).getByText(text)).toBeTruthy();
   },
 );
+
+test("a running terminal closes without asking when asking first is turned off", async () => {
+  setAsksFirst("closeTerminal", false);
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
+  await user.click(button("Close Terminal 1"));
+  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
+});

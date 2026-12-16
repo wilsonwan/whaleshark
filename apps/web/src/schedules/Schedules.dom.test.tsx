@@ -22,6 +22,7 @@ import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { aheadText } from "../sessions/time";
 import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
+import { setAsksFirst } from "../settings/confirmations";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
@@ -858,4 +859,13 @@ test("a connection without automations says so", async () => {
   await user.click(button("Automations"));
   const list = await screen.findByRole("region", { name: "Automations" });
   expect(list.textContent).toBe("No automations on this connection yet.");
+});
+
+test("delete sends at once when asking first is turned off", async () => {
+  setAsksFirst("deleteAutomation", false);
+  const { user, requests } = await start();
+  await user.click(button(/Actions for/));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  expect(screen.queryByRole("dialog", { name: "Delete automation" })).toBeNull();
+  expect(requests()).toMatchObject([{ method: "schedules.delete", params: { id } }]);
 });
