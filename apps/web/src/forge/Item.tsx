@@ -77,7 +77,10 @@ export function Item({
   const number = Number(view.item);
   const row = detail?.row;
   const shown = !!row;
-  useEffect(() => onShown?.(shown), [onShown, shown]);
+  useEffect(() => {
+    onShown?.(shown);
+    return () => onShown?.(false);
+  }, [onShown, shown]);
   useEffect(() => {
     if (row) setShownNumber(view, row.number);
   }, [view, row]);
