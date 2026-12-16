@@ -122,6 +122,25 @@ class ModelPreferencesTest {
 }
 
 class AgentPageTest : ShellFixture() {
+    @Test
+    fun theAgentPageAndItsTypedModelStayWhileTheAgentsAreReadAgain() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        tag("add-model-id").performTextInput("mine/two")
+        val held = fake.hold("agents.list")
+        val sessions = shell.machines.value!!.single().sessions!!
+        compose.runOnIdle {
+            sessions.agents.refresh(checkNotNull(sessions.connection), fresh = true)
+        }
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+        held.complete(Unit)
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+    }
+
     private suspend fun TestScope.connected(settings: JsonObject): FakeMachine {
         val fake =
             FakeMachine(
