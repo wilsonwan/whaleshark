@@ -61,6 +61,7 @@ const noCapabilities = {
   commands: false,
   images: false,
   files: false,
+  audio: false,
 };
 
 function listing(

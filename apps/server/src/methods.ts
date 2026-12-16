@@ -12,6 +12,7 @@ import {
   type ProjectTrust,
   type Result,
 } from "@whaleshark/protocol";
+import { audioFeature } from "./attachments/older-clients.ts";
 import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
@@ -27,6 +28,7 @@ import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Favorites } from "./favorites.ts";
+import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -151,6 +153,7 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  readAloud?: ReadAloudHandlerOptions;
   /**
    * Whether the server may start its terminal host as a user unit when it runs under the service
    * manager.
@@ -648,6 +651,7 @@ function serverHandlers(
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...dictation.handlers,
+    ...createReadAloudHandlers(parts, options.readAloud),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
@@ -781,7 +785,12 @@ function serverHandlers(
     "browser.announce": (params, call) => browser.announce(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
-    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
+    "attachments.upload": (params, call) =>
+      attachments.upload(
+        { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
+        call.transfers,
+      ),
+    "attachments.read": (params) => attachments.read(params.id),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>

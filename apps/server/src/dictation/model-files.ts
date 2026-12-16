@@ -31,13 +31,15 @@ interface Checked {
 
 export interface ModelFilesOptions {
   dataDir: string;
+  /** The folder of the files, when it is not `<data>/dictation/models`. */
+  directory?: string;
   /** Every file the folder may hold. The record of checked files holds no others. */
   files: readonly ModelFile[];
   log: (line: string) => void;
 }
 
 /**
- * The model files in `<data>/dictation/models`. It touches only the files of its list, and the
+ * The model files, in `<data>/dictation/models` unless given another folder. It touches only the files of its list, and the
  * record `checked.json` of the size and time of each file it has checked.
  */
 export class ModelFiles {
@@ -49,7 +51,7 @@ export class ModelFiles {
   #checked: Map<string, Checked> | undefined;
 
   constructor(options: ModelFilesOptions) {
-    this.directory = join(options.dataDir, "dictation", "models");
+    this.directory = options.directory ?? join(options.dataDir, "dictation", "models");
     this.#known = new Set(options.files.map((file) => file.file));
     this.#log = options.log;
     this.#checkedPath = join(this.directory, "checked.json");

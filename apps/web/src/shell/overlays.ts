@@ -18,6 +18,7 @@ export type SettingsPage =
   | "worktrees"
   | "about"
   | "dictation"
+  | "read-aloud"
   | "sessions"
   | "word-list"
   | "mcp"

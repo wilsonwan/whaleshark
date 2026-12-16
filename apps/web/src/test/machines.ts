@@ -11,6 +11,8 @@ import type {
   MachineResult,
   MachineSummary,
   MachineView,
+  CheckStep,
+  StepResult,
 } from "../machines/interface";
 import { connectedState, fakeServer, socket } from "./server";
 
@@ -71,6 +73,15 @@ export function fakeMachines(
     choose: vi.fn((_id: string | null) => {}),
     chosen: vi.fn(async () => "local"),
     describe: vi.fn(async (_id: string) => view),
+    check: vi.fn(async (_id: string, step: CheckStep): Promise<StepResult> =>
+      step === "port"
+        ? {
+            outcome: "failed",
+            detail: "No answer from forge.example.com on port 22.",
+            advice: "Check that the computer is on, and that no firewall blocks SSH.",
+          }
+        : { outcome: "passed", detail: `${step} passed.` },
+    ),
     storeProblem: vi.fn(async () => options.storeProblem ?? null),
   };
   const servers = new Map<string, ReturnType<typeof fakeServer>>();

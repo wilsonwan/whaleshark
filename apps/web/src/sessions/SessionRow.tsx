@@ -29,6 +29,7 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { requestLabels } from "../requests/model";
 import type { Section, Session } from "./model";
+import type { SelectKey } from "./selection";
 import { useOrigin } from "./Origin";
 import { displayTitle, newSessionTitle } from "./title";
 import { sinceText, untilText } from "./time";
@@ -128,11 +129,19 @@ export interface RowKeys {
   onRename: () => void;
   /** Shift+F10 or the Menu key. */
   onMenuKey: (row: HTMLElement) => void;
+  /** Ctrl+Space or Ctrl+Enter on the row. */
+  onToggleSelected: () => void;
+  /** Shift with Up or Down on the row. */
+  onExtendSelection: (key: string) => void;
+  onSelectAll: () => void;
+  /** Escape. Returns whether there was a selection to clear. */
+  onClearSelection: () => boolean;
 }
 
 const rowBase =
   "flex w-full min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2.5 text-left transition-colors outline-offset-[-2px]";
-function rowLook(current: boolean) {
+function rowLook(current: boolean, selected = false) {
+  if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
   return current ? "bg-active shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
 }
 
@@ -258,9 +267,12 @@ export interface SessionRowProps {
   section: Section;
   now: number;
   current: boolean;
+  /** One of the sessions chosen to act on together. */
+  selected?: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
   onOpen: () => void;
+  onSelect: (how: SelectKey) => void;
   onContextMenu: (point: { x: number; y: number }) => void;
   keys: RowKeys;
 }
@@ -274,8 +286,10 @@ export function SessionRow({
   section,
   now,
   current,
+  selected = false,
   tabbable,
   onOpen,
+  onSelect,
   onContextMenu,
   keys,
 }: SessionRowProps) {
@@ -285,8 +299,28 @@ export function SessionRow({
   const started = launcher && `Started by ${launcher.name}`;
   const tree = session.worktree ? "Worktree · " + plainText(session.worktree.branch) : undefined;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    if (command && (event.key === " " || event.key === "Enter")) {
+      event.preventDefault();
+      if (!event.repeat) keys.onToggleSelected();
+      return;
+    }
+    if (command && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      keys.onSelectAll();
+      return;
+    }
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!plain) return;
+    if (event.key === "Escape" && keys.onClearSelection()) {
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      keys.onExtendSelection(event.key);
+      return;
+    }
     if (
       !event.shiftKey &&
       keys.onExpand &&
@@ -309,21 +343,29 @@ export function SessionRow({
     <button
       type="button"
       data-row-id={session.id}
-      aria-label={rowName(session, project)}
+      aria-label={rowName(session, project) + (selected ? ", selected" : "")}
       aria-describedby={
         machine || session.pullRequest || tree || started || subagents ? descriptionId : undefined
       }
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
-      onClick={onOpen}
+      onClick={(event) => {
+        if (event.shiftKey) onSelect("range");
+        else if (event.ctrlKey || event.metaKey) onSelect("toggle");
+        else onOpen();
+      }}
       onKeyDown={onKeyDown}
+      onKeyUp={(event) => {
+        // Space presses a button when it is released.
+        if (event.key === " " && (event.ctrlKey || event.metaKey)) event.preventDefault();
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         onContextMenu({ x: event.clientX, y: event.clientY });
       }}
       className={cx(
         rowBase,
-        rowLook(current),
+        rowLook(current, selected),
         "cursor-default select-none",
         machine && directorySummary(machine).tone !== "connected" && "text-muted [&_*]:text-muted",
       )}
@@ -403,7 +445,10 @@ export function RenamingRow({
   current,
   onSave,
   onCancel,
-}: Omit<SessionRowProps, "tabbable" | "onOpen" | "onContextMenu" | "keys"> & {
+}: Omit<
+  SessionRowProps,
+  "tabbable" | "selected" | "onOpen" | "onSelect" | "onContextMenu" | "keys"
+> & {
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {

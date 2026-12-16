@@ -122,6 +122,7 @@ test.each([
         steer: true,
         images: true,
         files: true,
+        audio: false,
         commands: true,
       },
       state,

@@ -288,10 +288,52 @@ describe("a connection's actions", () => {
     await user.click(local.getByRole("button", { name: "Actions for This computer" }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
       "Name and icon…",
+      "Check the connection…",
     ]);
     await user.keyboard("{Escape}");
     await user.click(local.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith("local");
+  });
+
+  test("Check the connection goes step by step and says which one fails and what to do", async () => {
+    const { user, machines } = await renderDesktop([
+      localSummary(),
+      sshSummary(
+        forgeId,
+        "Forge",
+        sshState(forgeId, { state: "unavailable", message: "Timed out", connectedBefore: false }),
+      ),
+    ]);
+    await openPage(user);
+    await chooseAction(user, "Forge", "Check the connection…");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Check the connection to Forge" }),
+    );
+    expect(await dialog.findByText("The step that fails: Reach forge.example.")).toBeTruthy();
+    const steps = within(dialog.getByRole("list", { name: "Steps" }))
+      .getAllByRole("listitem")
+      .map((item) => item.getAttribute("aria-label"));
+    expect(steps).toEqual([
+      "SSH on this computer: Passed",
+      "Find forge.example: Passed",
+      "Reach forge.example: Failed",
+      "Sign in to Forge: Not checked",
+      "Whaleshark server on Forge: Not checked",
+      "The server is running: Not checked",
+      "This app and the server work together: Not checked",
+    ]);
+    expect(
+      dialog.getByText("Check that the computer is on, and that no firewall blocks SSH."),
+    ).toBeTruthy();
+    expect(machines.mocks.retry).not.toHaveBeenCalled();
+    const write = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: write },
+      configurable: true,
+    });
+    await user.click(dialog.getByRole("button", { name: "Copy log" }));
+    expect(write.mock.calls[0]![0]).toContain("Reach forge.example: FAILED.");
+    expect(write.mock.calls[0]![0]).not.toContain("Timed out");
   });
 
   test("Remove asks first, and Cancel leaves the connection", async () => {

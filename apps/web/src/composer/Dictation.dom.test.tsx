@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { unavailableLines } from "../dictation/display";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { microphoneKey, type Microphone } from "../dictation/microphone";
+import { chooseSpeechMachine, chooseSpeechUse } from "../dictation/place";
 import { saveShortcutMode } from "../dictation/shortcut-mode";
 import { createAgentSource, openSession, deferred, done, queueEntry } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -323,8 +324,8 @@ test.each(["archive", "remove"])("%s cancels the recording", async (action) => {
 });
 
 test.each([
-  ["not-connected", "Dictation needs a connection to test machine"],
-  ["no-dictation", "This server has no dictation"],
+  ["not-connected", "Dictation runs on test machine, which is not connected."],
+  ["no-dictation", "test machine has no dictation. Update its server."],
   ["subscribing", unavailableLines.subscribing],
   ["unreadable", unavailableLines.unreadable],
 ] as const)("%s blocks the microphone and announces why", async (reason, message) => {
@@ -342,11 +343,17 @@ test("first use downloads with progress, can cancel, then waits for a fresh star
   const { tick, start, dictation } = await setup();
   await dictation.deleteModel("cohere-2-nano");
   await press();
+  expect(bar().textContent).toContain(
+    "Cohere Transcribe 2 Nano is not downloaded on test machine.",
+  );
+  expect(button("Choose another")).toBeTruthy();
+  await click("Download");
   await tick(4);
   expect(bar().textContent).toContain("Downloading Cohere Transcribe 2 Nano: 40% of 528 MB");
   await click("Cancel");
   idle();
   await click("Dictate");
+  await click("Download");
   await tick(10);
   expect(announced()).toContain("Ready. Press Ctrl+Shift+D to dictate.");
   expect(start).not.toHaveBeenCalled();
@@ -398,6 +405,8 @@ test("model_missing drops held audio and goes back to downloading", async () => 
   await click("Dictate");
   expect(release).toHaveBeenCalledOnce();
   expect(audio).not.toHaveBeenCalled();
+  expect(bar().textContent).toContain("is not downloaded");
+  await click("Download");
   expect(bar().textContent).toContain("Downloading");
   await click("Cancel");
 });
@@ -758,6 +767,8 @@ test("model_missing downloads the model selected while waiting for permission", 
     await dictation.configure({ model: "cohere-2" });
   });
   await act(async () => permission.resolve(release));
+  expect(bar().textContent).toContain("Cohere Transcribe 2 is not downloaded");
+  await click("Download");
   expect(download).toHaveBeenCalledExactlyOnceWith("cohere-2");
   await tick();
   expect(bar().textContent).toContain("Downloading Cohere Transcribe 2: 10%");
@@ -771,6 +782,7 @@ test("a failed download cancellation keeps showing progress and offers another t
     await dictation.configure({ model: "cohere-2" });
   });
   await click("Dictate");
+  await click("Download");
   const reply = deferred<Outcome<void>>();
   vi.spyOn(dictation, "cancelDownload").mockReturnValueOnce(reply.promise);
   await click("Cancel");
@@ -841,6 +853,7 @@ async function cloudSetup() {
     await dictation.consent({ provider: "groq", given: true });
     await dictation.setKey({ provider: "groq", key: "dummy" });
   });
+  chooseSpeechUse("local", { cloud: true, provider: "groq" });
   return { ...context, download: vi.spyOn(dictation, "download") };
 }
 
@@ -1019,14 +1032,15 @@ test.each(["shortcut", "button"])(
       await dictation.deleteModel("cohere-2-nano");
     });
     await click("Dictate");
+    await click("Download");
     await tick();
     expect(bar().textContent).toContain("Downloading");
     expect(button("Dictate").disabled).toBe(true);
     await act(async () => {
       await dictation.consent({ provider: "groq", given: true });
       await dictation.setKey({ provider: "groq", key: "dummy" });
-      await dictation.configure({ provider: "groq", cloudFallback: true });
     });
+    act(() => chooseSpeechUse("local", { cloud: true, provider: "groq" }));
     if (how === "shortcut") await press();
     else {
       expect(button("Dictate").disabled).toBe(false);
@@ -1093,7 +1107,11 @@ test("the current agent and project start recording, and changing agent before S
   const begin = vi.spyOn(dictation, "begin");
   act(() => source.put({ sessions: [session("a", { agent: "newagent" })] }));
   await click("Dictate");
-  expect(begin).toHaveBeenCalledWith(expect.any(Function), { project: "p1", agent: "newagent" });
+  expect(begin).toHaveBeenCalledWith(expect.any(Function), {
+    project: "p1",
+    agent: "newagent",
+    engine: "local",
+  });
   await tick();
   act(() => source.put({ sessions: [session("a", { agent: "changed" })] }));
   await enter();
@@ -1428,7 +1446,8 @@ test("pending saves survive a change of session and cannot run twice", async () 
   expect(button("Try again").disabled).toBe(false);
 });
 
-test("a filtered-out remote conversation uses its own machine and only server project ids", async () => {
+test("a filtered-out remote conversation dictated on its own machine sends only server project ids", async () => {
+  chooseSpeechMachine("000000000001");
   const workspace = createWorkspace({});
   renderApp({ workspace });
   await machinesConnected(workspace.source, 2);
@@ -1456,6 +1475,7 @@ test("a filtered-out remote conversation uses its own machine and only server pr
   expect(begin).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
     agent: current.agent,
     project: "whaleshark",
+    engine: "local",
   });
   act(() => workspace.store.desktop.choose("local"));
   await waitFor(() => expect(workspace.source.getState()?.filter).toBe("local"));

@@ -1,3 +1,4 @@
+import { chooseSpeechMachine } from "../dictation/place";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
@@ -165,6 +166,7 @@ test("late setup, model, agent and base listings cannot repopulate an abandoned 
 });
 
 test("audio and text stay on the selected machine when dictation is interrupted by a switch", async () => {
+  chooseSpeechMachine(build);
   const { workspace, user, remote, local } = await sample();
   const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
   const voice = workspace.tools.get(build)!.dictation;
@@ -177,6 +179,7 @@ test("audio and text stay on the selected machine when dictation is interrupted 
   expect(begin.mock.calls[0]?.[1]).toEqual({
     agent: "sample-ready",
     project: picker("Project").textContent!.split(" · ")[0],
+    engine: "local",
   });
   expect(send().disabled).toBe(true);
   await local();

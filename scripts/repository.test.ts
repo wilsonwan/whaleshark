@@ -49,6 +49,7 @@ const allowBuilds = {
   "electron-winstaller": false,
   koffi: false,
   "node-pty": false,
+  "onnxruntime-node": false,
   ssh2: false,
 };
 function settings(

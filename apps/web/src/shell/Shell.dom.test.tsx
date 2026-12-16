@@ -54,11 +54,12 @@ describe("regions", () => {
     expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
   });
 
-  test("Schedules opens from the row below Forge", async () => {
+  test("Automations opens from the row below Bots, which is below Forge", async () => {
     const { user } = renderApp();
     const sidebar = region("Sidebar")!;
     const schedules = button("Automations", sidebar);
-    expect(button("Forge", sidebar).nextElementSibling).toBe(schedules);
+    expect(button("Forge", sidebar).nextElementSibling).toBe(button("Bots", sidebar));
+    expect(button("Bots", sidebar).nextElementSibling).toBe(schedules);
     await user.click(schedules);
     expect(within(region("Main")!).getAllByText("Automations").length).toBeGreaterThan(0);
   });
@@ -77,7 +78,9 @@ describe("regions", () => {
     const search = button("Search", sidebar);
     expect(search.textContent).toContain("Ctrl+K");
     expect(search.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(search.parentElement?.nextElementSibling).toBe(button("Forge", sidebar));
+    expect(search.parentElement?.nextElementSibling).toBe(
+      screen.getByRole("navigation", { name: "Pages" }),
+    );
     expect(button("Settings", sidebar)).toBeTruthy();
     expect(button("Help", sidebar)).toBeTruthy();
   });

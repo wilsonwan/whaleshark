@@ -9,7 +9,14 @@ import {
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
+import {
+  connectedState,
+  fakeServer,
+  machine,
+  onLocal,
+  result as resultOf,
+  type FakeServer,
+} from "../test/server";
 import { chooseSource } from "./choose";
 import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
@@ -1250,6 +1257,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
               subagents: true,
               stopSubagent: true,
               relayedServers: true,
+              audio: true,
             },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
@@ -1273,6 +1281,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         subagents: true,
         stopSubagent: true,
         relayedServers: true,
+        audio: true,
       },
       {
         steer: true,
@@ -1288,6 +1297,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         subagents: false,
         stopSubagent: false,
         relayedServers: false,
+        audio: false,
       },
       noCapabilities,
     ]);
@@ -1391,7 +1401,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
     });
   });
 
-  test("listing models maps each model, with the slow-call timeout", async () => {
+  test("listing models maps each model, with whether it hears recordings, with the slow-call timeout", async () => {
     const { fake, result } = await call((source) => source.listModels("fake"));
     expect(fake.requests[0]).toMatchObject({
       method: "agents.models",
@@ -1419,6 +1429,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
             { id: "high", name: "High" },
           ],
           defaultThinkingLevel: "low",
+          audio: true,
         },
       ],
     });
@@ -1437,9 +1448,42 @@ describe("the queue, models, compaction and the session's new fields", () => {
             { id: "high", name: "High" },
           ],
           defaultLevel: "low",
+          audio: true,
         },
       ],
     });
+  });
+
+  test("a recording uploads asked for as audio, and reading one gives back its bytes", async () => {
+    const attachment = {
+      id: "r1",
+      kind: "audio",
+      name: "Recording.wav",
+      size: 3,
+      mediaType: "audio/wav",
+      durationMs: 1000,
+    };
+    const bytes = Uint8Array.of(1, 2, 3);
+    const signal = new AbortController().signal;
+    const { fake, source } = await connected();
+    fake.upload.mockResolvedValueOnce(resultOf({ attachment }));
+    expect(await source.uploadRecording("Recording.wav", bytes, signal)).toEqual({
+      ok: true,
+      value: attachment,
+    });
+    expect(fake.upload).toHaveBeenCalledWith(
+      { name: "Recording.wav", size: 3, audio: true },
+      bytes,
+      signal,
+    );
+
+    const read = await call((source) => source.readRecording("r1"));
+    expect(read.fake.requests[0]).toMatchObject({
+      method: "attachments.read",
+      params: { id: "r1" },
+    });
+    reply(read.fake, { mediaType: "audio/wav", data: "AQID" });
+    expect(await read.result).toEqual({ ok: true, value: Uint8Array.of(1, 2, 3) });
   });
 
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {

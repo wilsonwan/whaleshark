@@ -2,6 +2,7 @@ import type { MachineIcon } from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine } from "../server-state";
+import { checkSteps, type CheckStep, type StepResult } from "./check";
 import type { MachineView } from "./describe";
 import {
   checkEntry,
@@ -53,6 +54,8 @@ export interface Machines {
   choose(id: unknown): void;
   chosen(): string | null;
   describe(id: unknown): Promise<MachineView>;
+  /** One step of the check of an SSH connection. The local server has none to check. */
+  check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
 }
 
@@ -65,6 +68,7 @@ export interface RegistryOptions {
   /** Returns a connection that is not started. */
   connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
   describe(entry: MachineEntry): Promise<MachineView>;
+  check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
   online?: () => boolean;
   pollMs?: number;
   log?: (line: string) => void;
@@ -377,6 +381,13 @@ export class MachineRegistry {
     return this.#options.describe(entry);
   }
 
+  async check(id: unknown, step: unknown): Promise<StepResult> {
+    const entry = this.#link(id)?.entry;
+    if (!entry || !checkSteps.includes(step as CheckStep) || !this.#options.check)
+      return { outcome: "skipped", detail: gone };
+    return this.#options.check(entry, step as CheckStep);
+  }
+
   target(id: string) {
     const link = this.#links.get(id);
     if (!link || this.#closed) return;
@@ -494,6 +505,7 @@ export class MachineRegistry {
       choose: (id) => this.choose(id),
       chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
+      check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
     };
   }

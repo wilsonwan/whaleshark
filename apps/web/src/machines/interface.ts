@@ -65,8 +65,19 @@ export interface DesktopMachines {
   choose(id: string | null): void;
   chosen(): Promise<string | null>;
   describe(id: string): Promise<MachineView>;
+  /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
+  check?(id: string, step: CheckStep): Promise<StepResult>;
   storeProblem(): Promise<string | null>;
 }
+
+export const checkSteps = ["ssh", "address", "port"] as const;
+export type CheckStep = (typeof checkSteps)[number];
+
+/** `detail` and `advice` are for a person, and hold no key, password or remote output. */
+export type StepResult =
+  | { outcome: "passed"; detail: string }
+  | { outcome: "failed"; detail: string; advice: string }
+  | { outcome: "skipped"; detail: string };
 
 export const unreadableResultText = "The desktop app gave an answer this page cannot read.";
 
@@ -165,6 +176,18 @@ function readResult(value: unknown): MachineResult {
   return { ok: false, ...(field ? { field } : {}), message: result.message };
 }
 
+function readStep(value: unknown): StepResult {
+  const step = record(value);
+  const detail = step && isText(step.detail) ? cut(step.detail) : undefined;
+  if (step && detail !== undefined) {
+    if (step.outcome === "passed" || step.outcome === "skipped")
+      return { outcome: step.outcome, detail };
+    if (step.outcome === "failed" && isText(step.advice))
+      return { outcome: "failed", detail, advice: cut(step.advice) };
+  }
+  return { outcome: "skipped", detail: unreadableResultText };
+}
+
 function readView(value: unknown): MachineView {
   const view = record(value);
   if (
@@ -191,7 +214,17 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
+  const check = source.check;
   return {
+    ...(typeof check === "function" && {
+      check: async (id: string, step: CheckStep) => {
+        try {
+          return readStep(await (check as (...args: unknown[]) => unknown).call(source, id, step));
+        } catch {
+          return { outcome: "skipped" as const, detail: unreadableResultText };
+        }
+      },
+    }),
     list: async () => {
       try {
         return readList(await raw.list!(), localServer);

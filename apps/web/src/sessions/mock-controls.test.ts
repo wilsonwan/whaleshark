@@ -393,14 +393,15 @@ describe("the context figure", () => {
 describe("models", () => {
   const ready = "sample-ready";
 
-  test("the ready agent lists two models, one the default and with three levels, one with none", async () => {
+  test("the ready agent lists three models, one the default and with three levels, and one that hears recordings", async () => {
     const { source } = setUp();
     const listed = await source.listModels(ready);
     expect(listed).toEqual({ ok: true, value: sampleModels[ready] });
     const models = listed.ok ? listed.value : [];
-    expect(models).toHaveLength(2);
+    expect(models).toHaveLength(3);
     expect(models.filter((model) => model.isDefault)).toHaveLength(1);
-    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 3]);
+    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 0, 3]);
+    expect(models.filter((model) => model.audio).map((model) => model.id)).toEqual(["sample-ear"]);
   });
 
   test("an agent without models fails as unsupported, and an unknown agent as unknown", async () => {
@@ -650,7 +651,7 @@ describe("the sample set", () => {
   const sample = sampleSet(T0);
   const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
 
-  test("the ready agent offers all capabilities and the other samples offer at most limits", () => {
+  test("the ready agent offers all capabilities but recordings, which only one of its models hears, and the other samples offer at most limits", () => {
     expect(ready.capabilities).toEqual({
       steer: true,
       models: true,
@@ -665,6 +666,7 @@ describe("the sample set", () => {
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
+      audio: false,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
       expect(agent.capabilities).toEqual({
@@ -674,9 +676,9 @@ describe("the sample set", () => {
     }
   });
 
-  test("the sample models are two, one the default with three levels and one with none", () => {
+  test("the sample models are three, one the default with three levels and two with none", () => {
     const models = sampleModels[ready.id]!;
-    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 3]);
+    expect(models.map((model) => model.levels.length).toSorted((a, b) => a - b)).toEqual([0, 0, 3]);
     expect(models.filter((model) => model.isDefault)).toHaveLength(1);
   });
 

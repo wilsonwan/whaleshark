@@ -59,7 +59,8 @@ test("the chooser takes several files, announces readiness, and the server decid
   await openSession();
   const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
   const open = vi.spyOn(input, "click");
-  await user.click(button(attach));
+  await user.click(button("Add"));
+  await user.click(await screen.findByRole("menuitem", { name: attach }));
   expect(open).toHaveBeenCalledOnce();
   expect(input.multiple).toBe(true);
   await user.upload(input, [note("false.png", "image/png"), note("a\u202eb")]);
@@ -156,14 +157,17 @@ test("a failed upload explains itself and blocks Send until removed and attached
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Title", "start", ["notes"]);
 });
 
-test("no attachment capability hides the button and refuses paste and drop", async () => {
-  const { source } = startApp({
+test("no attachment capability leaves attaching out of the menu and refuses paste and drop", async () => {
+  const { source, user } = startApp({
     sessions: [session("a")],
     agents: [agentWith("sample-ready", {})],
   });
   const upload = vi.spyOn(source, "upload");
   await openSession();
-  expect(screen.queryByRole("button", { name: attach })).toBeNull();
+  await user.click(button("Add"));
+  expect(await screen.findByRole("menuitem", { name: "Saved prompts" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: attach })).toBeNull();
+  await user.keyboard("{Escape}");
   for (const add of [drop, paste]) {
     add(note());
     expect(screen.getByText("The agent does not take attachments.")).toBeTruthy();
@@ -182,7 +186,7 @@ test.each([
   });
   const upload = vi.spyOn(source, "upload");
   await openSession();
-  expect(button(attach)).toBeTruthy();
+  expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
   drop(note("thing", type));
   expect(screen.getByText(`thing: The agent does not take ${kind}.`)).toBeTruthy();
   expect(upload).not.toHaveBeenCalled();
@@ -322,7 +326,7 @@ test("a machine switch drops an upload and keeps the same session id's drafts ap
   change("remote");
   expect(upload.mock.calls[0]![2].aborted).toBe(true);
   expect(screen.queryByText("notes.txt")).toBeNull();
-  expect(screen.queryByRole("button", { name: attach })).toBeNull();
+  expect(screen.queryByLabelText("Choose files or images")).toBeNull();
   await act(async () => commands.resolve(ok({ known: false, commands: [] })));
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(field().value).toBe("");
@@ -337,7 +341,7 @@ test("a first message can be attachment-only, and a failed first send moves its 
     .spyOn(source, "startSession")
     .mockResolvedValue({ outcome: "not-sent", session: "a", failure: { message: "Busy" } });
   vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
-  await screen.findByRole("button", { name: attach });
+  await screen.findByLabelText("Choose files or images");
   drop(note("dot.png", "image/png"));
   await chip(/dot.png.*ready/);
   enter();
@@ -444,12 +448,12 @@ test("changing the chosen agent keeps ready chips but cannot start an unsupporte
     agents: [agentWith("first", { files: true }), agentWith("second", {})],
   });
   const start = vi.spyOn(source, "startSession");
-  await screen.findByRole("button", { name: attach });
+  await screen.findByLabelText("Choose files or images");
   drop(note());
   await chip(/notes.txt.*ready/);
   await chooseAgent(user, "second");
   await closePicker(user);
-  expect(screen.queryByRole("button", { name: attach })).toBeNull();
+  expect(screen.queryByLabelText("Choose files or images")).toBeNull();
   expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   enter();
   expect(start).not.toHaveBeenCalled();
@@ -468,7 +472,10 @@ test("while an edit is being taken a second edit and a drop cannot replace its c
   const upload = vi.spyOn(source, "upload");
   await openSession();
   await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]!);
-  expect(button(attach).hasAttribute("data-disabled")).toBe(true);
+  await user.click(button("Add"));
+  const item = await screen.findByRole("menuitem", { name: attach });
+  expect(item.hasAttribute("data-disabled")).toBe(true);
+  await user.keyboard("{Escape}");
   drop(note());
   fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
   await user.type(field(), "afterwards");
@@ -507,7 +514,7 @@ test("the first send is blocked until the upload finishes and while the session 
   const file = deferred<Outcome<Attachment>>();
   const upload = vi.spyOn(source, "upload").mockReturnValue(file.promise);
   const startSession = vi.spyOn(source, "startSession").mockReturnValue(new Promise(() => {}));
-  await screen.findByRole("button", { name: attach });
+  await screen.findByLabelText("Choose files or images");
   drop(note());
   await chip(/notes.txt.*uploading/);
   enter();
@@ -608,7 +615,7 @@ test.each(["ready", "uploading", "text"])(
       .spyOn(source, "upload")
       .mockResolvedValueOnce(ok(stored))
       .mockReturnValueOnce(next.promise);
-    await screen.findByRole("button", { name: attach });
+    await screen.findByLabelText("Choose files or images");
     fireEvent.change(field(), { target: { value: "first" } });
     drop(note());
     await chip(/notes.txt.*ready/);
@@ -646,12 +653,12 @@ test.each(["send", "clear", "replace"])(
       .spyOn(source, "startSession")
       .mockResolvedValue({ outcome: "started", session: "a" });
     vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
-    await screen.findByRole("button", { name: attach });
+    await screen.findByLabelText("Choose files or images");
     fireEvent.change(field(), { target: { value: "first" } });
     drop(note());
     await chip(/notes.txt.*ready/);
     change("remote");
-    await screen.findByRole("button", { name: attach });
+    await screen.findByLabelText("Choose files or images");
     expect(field().value).toBe("first");
     expect(screen.queryByText("notes.txt")).toBeNull();
     if (action === "send") {
@@ -662,7 +669,7 @@ test.each(["send", "clear", "replace"])(
     } else if (action === "clear") fireEvent.change(field(), { target: { value: "" } });
     else fireEvent.change(field(), { target: { value: "second" } });
     change("local");
-    await screen.findByRole("button", { name: attach });
+    await screen.findByLabelText("Choose files or images");
     expect(field().value).toBe(action === "replace" ? "second" : "");
     expect(screen.queryByText("notes.txt")).toBeNull();
     if (!field().value) fireEvent.change(field(), { target: { value: "second" } });
@@ -678,7 +685,7 @@ test("clearing the New session text cancels an upload and drops the whole chip r
     .spyOn(source, "upload")
     .mockResolvedValueOnce(ok(stored))
     .mockReturnValueOnce(new Promise(() => {}));
-  await screen.findByRole("button", { name: attach });
+  await screen.findByLabelText("Choose files or images");
   fireEvent.change(field(), { target: { value: "first" } });
   drop(note(), note("new.txt"));
   await chip(/notes.txt.*ready/);
@@ -737,7 +744,7 @@ test("Send now reserves the field through unqueue and send, then releases it wit
 test("editing the shared text keeps this machine's chips through a round trip without other edits", async () => {
   const { source, change } = withMachines();
   vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
-  await screen.findByRole("button", { name: attach });
+  await screen.findByLabelText("Choose files or images");
   drop(note());
   await chip(/notes.txt.*ready/);
   fireEvent.change(field(), { target: { value: "with notes" } });
@@ -783,4 +790,13 @@ test("a switch in another client keeps text and attachments and blocks unsupport
   enter();
   expect(source.send).not.toHaveBeenCalled();
   expect(button("Remove notes.txt")).toBeTruthy();
+});
+
+test("Saved prompts opens from the + menu and says it is coming", async () => {
+  const { user } = start();
+  await openSession();
+  await user.click(button("Add"));
+  await user.click(await screen.findByRole("menuitem", { name: "Saved prompts" }));
+  const dialog = await screen.findByRole("dialog", { name: "Saved prompts" });
+  expect(within(dialog).getByText("Coming soon")).toBeTruthy();
 });

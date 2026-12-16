@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  agentCapabilitiesSchema,
   encodeDataFrame,
   type Attachment,
   type ParsedParams,
@@ -162,6 +163,26 @@ function refusedAtOnce(start: () => unknown): MethodError {
     throw error;
   }
   throw new Error("expected a refusal at once");
+}
+
+function recording(sampleBytes: number, byteRate = 32_000): Uint8Array {
+  const bytes = new Uint8Array(44 + sampleBytes);
+  const view = new DataView(bytes.buffer);
+  const put = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at);
+  put(0, "RIFF");
+  view.setUint32(4, bytes.length - 8, true);
+  put(8, "WAVE");
+  put(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, byteRate / 2, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  put(36, "data");
+  view.setUint32(40, sampleBytes, true);
+  return bytes;
 }
 
 function serial(index: number): string {
@@ -345,6 +366,62 @@ describe("an upload", () => {
       message: "The attachment could not be written",
     });
     expect(entries()).toEqual([]);
+  });
+});
+
+describe("a recording", () => {
+  test("is a WAV upload asked for as audio, with its length; the same WAV without the ask is a file", async () => {
+    const { upload, client, attachments } = setup();
+    const wav = recording(80_000);
+    const asked = upload({ name: "note.wav", size: wav.length, transfer: 1, audio: true });
+    client.send(1, wav);
+    const audio = await stored(asked.outcome, asked.settled);
+    expect(audio).toMatchObject({
+      kind: "audio",
+      mediaType: "audio/wav",
+      size: wav.length,
+      durationMs: 2500,
+    });
+    expect(Buffer.from(attachments.read(audio.id).data, "base64")).toEqual(Buffer.from(wav));
+    expect(attachments.read(audio.id).mediaType).toBe("audio/wav");
+
+    const plain = upload({ name: "note.wav", size: wav.length, transfer: 2 });
+    client.send(2, wav);
+    const file = await stored(plain.outcome, plain.settled);
+    expect(file).toMatchObject({ kind: "file", mediaType: null });
+    expect(file).not.toHaveProperty("durationMs");
+    expect(() => attachments.read(file.id)).toThrow(expect.objectContaining({ code: "not_found" }));
+  });
+
+  test("is refused when it is not a WAV, or is over 5 MiB, and leaves no file", async () => {
+    const { upload, client, entries } = setup();
+    const notes = upload({ name: "notes.wav", size: png.length, transfer: 1, audio: true });
+    client.send(1, png);
+    expect(await refused(notes.settled, notes.outcome)).toMatchObject({
+      code: "invalid_params",
+      message: "A recording is a WAV file with its format and its sound in its first 4 KiB",
+    });
+    const error = refusedAtOnce(() =>
+      upload({ name: "long.wav", size: 5 * mebibyte + 1, transfer: 2, audio: true }),
+    );
+    expect(error).toMatchObject({
+      code: "invalid_params",
+      message: "A recording is at most 5 MiB",
+    });
+    expect(entries()).toEqual([]);
+  });
+
+  test("goes only to an agent that takes recordings, and keeps its length when it is checked", async () => {
+    const { upload, client, attachments } = setup();
+    const wav = recording(16_000);
+    const sent = upload({ name: "note.wav", size: wav.length, transfer: 1, audio: true });
+    client.send(1, wav);
+    const audio = await stored(sent.outcome, sent.settled);
+    const takes = agentCapabilitiesSchema.parse({ steer: false, files: true, images: true });
+    expect(() => attachments.check([audio.id], "plain", takes)).toThrow(/does not take recordings/);
+    expect(attachments.check([audio.id], "hearing", { ...takes, audio: true })).toMatchObject([
+      { id: audio.id, kind: "audio", durationMs: 500 },
+    ]);
   });
 });
 

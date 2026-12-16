@@ -111,7 +111,10 @@ describe("hello and ping", () => {
         "clientRequests",
         "browserActions",
         "project-icons",
+        "dictation-engines",
+        "audio-attachments",
         "favorites",
+        "read-aloud",
       ],
       app: { name: "whaleshark-server", version },
     };

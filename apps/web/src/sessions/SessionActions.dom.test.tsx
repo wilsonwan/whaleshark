@@ -132,7 +132,13 @@ describe("row menu", () => {
       session("x", { title: "Gone", archivedAt: T0 }),
     ]);
     await openMenu("Asking");
-    expect(menuItems()).toEqual(["Pin", "Rename", "Mark as unread", "Move to worktree…"]);
+    expect(menuItems()).toEqual([
+      "Pin",
+      "Rename",
+      "Mark as unread",
+      "Move to worktree…",
+      "Continue in…",
+    ]);
     await closeMenu(user);
     await openMenu("Listed");
     expect(menuItems()).toEqual([
@@ -140,6 +146,7 @@ describe("row menu", () => {
       "Rename",
       "Mark as read",
       "Move to worktree…",
+      "Continue in…",
       "Snooze",
       "Archive",
     ]);
@@ -153,6 +160,7 @@ describe("row menu", () => {
       "Rename",
       "Mark as unread",
       "Move to worktree…",
+      "Continue in…",
       "Wake now",
       "Archive",
     ]);

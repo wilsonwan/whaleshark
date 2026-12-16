@@ -215,6 +215,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       },
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     async cleanUp(request) {

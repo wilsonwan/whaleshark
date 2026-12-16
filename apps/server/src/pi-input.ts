@@ -70,7 +70,7 @@ export function piInput(
     else if (
       kind === "image" &&
       mediaType &&
-      imageMediaTypes.includes(mediaType) &&
+      imageMediaTypes.some((type) => type === mediaType) &&
       bytes <= maxImageBytes
     ) {
       if (!supportsImages) throw new Error("The model this Pi session uses does not take images.");

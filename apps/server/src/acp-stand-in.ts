@@ -913,7 +913,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         loadSession: capabilities.has("load"),
         promptCapabilities: {
           image: capabilities.has("image") && startScript !== "no-image",
-          audio: false,
+          audio: capabilities.has("audio"),
           embeddedContext: false,
         },
         mcpCapabilities: { http: capabilities.has("http"), sse: false },

@@ -179,8 +179,12 @@ export class Dictation {
   }
 
   /** Checks cloud access before accepting audio. Only a local choice needs files in advance. */
-  nextModel(): { offer: ModelOffer; name: string; present: boolean } {
-    const choice = this.#cloud.choice(this.#settings);
+  nextModel(engine?: DictationSettings["provider"]): {
+    offer: ModelOffer;
+    name: string;
+    present: boolean;
+  } {
+    const choice = this.#cloud.choice(this.#withEngine(engine));
     if (choice)
       return {
         offer: cloudOffer(choice.provider),
@@ -353,8 +357,13 @@ export class Dictation {
   }
 
   /** Holds the selected model or the voice detector until release. Cloud access is checked before loading. */
-  async open(events?: CloudEvents, fallbackWords?: readonly string[]): Promise<DictationHold> {
-    const settings = this.#settings;
+  /** With an `engine`, uses it in place of the setting, and never falls back to the local model. */
+  async open(
+    events?: CloudEvents,
+    fallbackWords?: readonly string[],
+    engine?: DictationSettings["provider"],
+  ): Promise<DictationHold> {
+    const settings = this.#withEngine(engine);
     const choice = this.#cloud.choice(settings);
     if (!choice) return this.#engineHold(settings);
     return this.#cloud.hold(
@@ -362,6 +371,7 @@ export class Dictation {
       this.#engineHold(settings, cloudOffer(choice.provider), fallbackWords),
       async () => {
         if (
+          engine !== undefined ||
           !settings.cloudFallback ||
           this.#presence(this.#entry(settings.model)).state !== "ready"
         )
@@ -376,6 +386,10 @@ export class Dictation {
       },
       events,
     );
+  }
+
+  #withEngine(engine?: DictationSettings["provider"]): DictationSettings {
+    return engine === undefined ? this.#settings : { ...this.#settings, provider: engine };
   }
 
   openLocal(model: string, device: DictationSettings["device"]): Promise<DictationHold> {

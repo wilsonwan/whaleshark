@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
-import { useDictation } from "../dictation/source";
+import { useDictationOf, useDictationSource } from "../dictation/source";
 import { openSettings } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -34,16 +34,19 @@ function line(bar: Bar, loading: boolean) {
       return loading ? `Loading ${bar.model}…` : `Listening · ${bar.model} · ${bar.machine}`;
     case "transcribing":
       return `Transcribing… · ${bar.model}`;
+    case "recording":
+      return "Recording to send as it is";
     default:
       return bar.message;
   }
 }
 
 export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void }) {
-  const status = useDictation();
+  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
+  const own = useDictationSource();
+  const status = useDictationOf(active?.source ?? own);
   const engine = status.status === "available" && status.state.engine.state;
   const loading = engine === "starting" || engine === "loading";
-  const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
   const preview = active?.preview;
   const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
   const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
@@ -65,15 +68,38 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
             >
               <Revealed text={message} />
             </span>
-            {bar.kind === "error" && bar.code && (
-              <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+            {bar.kind === "error" && bar.connect && (
+              <Button variant="primary" onClick={bar.connect}>
+                Connect
+              </Button>
+            )}
+            {bar.kind === "missing" && (
+              <Button variant="primary" onClick={bar.download}>
+                Download
+              </Button>
+            )}
+            {(bar.kind === "error" || bar.kind === "missing") && bar.choose ? (
+              <Button onClick={() => openSettings("dictation")}>Choose another</Button>
+            ) : (
+              bar.kind === "error" &&
+              bar.code && (
+                <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+              )
             )}
             {bar.kind === "listening" && !loading && <Elapsed since={bar.since} />}
+            {bar.kind === "recording" && (
+              <>
+                <Elapsed since={bar.since} />
+                <Button onClick={bar.stop}>Stop</Button>
+              </>
+            )}
             {bar.kind === "listening" && (
               <Button onClick={() => bar.recording.finish()}>Stop</Button>
             )}
             {active ? (
               <Button onClick={active.recording.cancel}>Cancel</Button>
+            ) : bar.kind === "recording" ? (
+              <Button onClick={bar.cancel}>Cancel</Button>
             ) : bar.kind === "downloading" ? (
               <Button onClick={bar.cancel}>Cancel</Button>
             ) : (

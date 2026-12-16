@@ -1,9 +1,13 @@
+import { createElement } from "react";
+import { AudioLines } from "lucide-react";
 import type { Model } from "../sessions/data";
 import type { ModelList } from "../new-session/models";
 import { cut } from "../ui/cut";
 import type { SelectItem } from "../ui/Select";
 
 export const defaultChoice = "";
+
+export const hearsMark = "Hears recordings";
 
 /** Beside the model or the level that runs when the person has picked none. */
 export const defaultMark = "Default";
@@ -55,6 +59,9 @@ export function modelItems(list: ModelList, current: string | null): SelectItem<
       value: model.id,
       label: named(model.name),
       note: providers.get(model.id),
+      ...(model.audio && {
+        mark: { icon: createElement(AudioLines, { "aria-hidden": true }), label: hearsMark },
+      }),
       detail:
         [
           ...(model.isDefault ? [defaultMark] : []),

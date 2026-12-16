@@ -1,4 +1,4 @@
-import type { AttachmentKind, ImageMediaType } from "@whaleshark/protocol";
+import type { AttachmentKind, AudioMediaType, ImageMediaType } from "@whaleshark/protocol";
 
 const anyByte = null;
 
@@ -20,10 +20,10 @@ function ascii(text: string): number[] {
   return Array.from(Buffer.from(text, "latin1"));
 }
 
-/** The kind and media type of an attachment, from its first `signatureLength` bytes. */
+/** The kind and media type of an attachment, from its first `signatureLength` bytes. A WAV file is a `file`: only an upload asked to be a recording is `audio`. */
 export function kindOf(head: Uint8Array): {
   kind: AttachmentKind;
-  mediaType: ImageMediaType | null;
+  mediaType: ImageMediaType | AudioMediaType | null;
 } {
   const match = signatures.find(
     ({ bytes }) =>

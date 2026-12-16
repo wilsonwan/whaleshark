@@ -119,6 +119,57 @@ const favoritesExamples = {
   "favorites.add": { params: favoriteModels, result: [{}] },
   "favorites.remove": { params: [{ agent: "fake", model: "fake-small" }], result: [{}] },
 } as const;
+const readAloudState = {
+  model: {
+    id: "kokoro-82m",
+    name: "Kokoro 82M",
+    bytes: 103_000_000,
+    licence: "Apache-2.0",
+    download: { state: "ready" },
+  },
+  voices: [
+    { id: "af_heart", name: "Heart", language: "American English" },
+    { id: "am_michael", name: "Michael", language: "American English" },
+  ],
+  engine: { state: "stopped" },
+};
+const readAloudStates = [
+  { ...readAloudState, model: { ...readAloudState.model, download: { state: "absent" } } },
+  {
+    ...readAloudState,
+    model: {
+      ...readAloudState.model,
+      download: { state: "downloading", received: 1_000_000, total: 103_000_000 },
+    },
+  },
+  readAloudState,
+];
+const readAloudExamples = {
+  "readAloud.subscribe": { params: [{}], result: readAloudStates },
+  "readAloud.download": { params: [{}], result: [{}] },
+  "readAloud.cancelDownload": { params: [{}], result: [{}] },
+  "readAloud.deleteModel": { params: [{}], result: [{}] },
+  "readAloud.start": {
+    params: [{ text: "The build passed.\nTwo tests were slow.", voice: "af_heart", speed: 1 }],
+    result: [
+      {
+        reading: "r1",
+        pieces: [
+          { start: 0, end: 17 },
+          { start: 18, end: 38 },
+        ],
+      },
+    ],
+  },
+  "readAloud.next": {
+    params: [{ reading: "r1" }, { reading: "r1", speed: 1.25 }],
+    result: [
+      { piece: 0, audio: "AAAAAP//AQA=", last: false },
+      { piece: 1, audio: "", last: true },
+    ],
+  },
+  "readAloud.stop": { params: [{ reading: "r1" }], result: [{}] },
+} as const;
 const mcpSource = { agent: "claudecode", file: ".claude.json" };
 const offered = {
   name: "notes",
@@ -380,6 +431,15 @@ const screenshot = {
   mediaType: "image/png",
 };
 const logFile = { id: logFileId, kind: "file", name: "build.log", size: 20971520, mediaType: null };
+const recordingId = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
+const recording = {
+  id: recordingId,
+  kind: "audio",
+  name: "Recording.wav",
+  size: 128044,
+  mediaType: "audio/wav",
+  durationMs: 4000,
+};
 const emptyFile = {
   id: "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b",
   kind: "file",
@@ -399,7 +459,7 @@ const attachmentOnlyEntry = {
   kind: "steer",
   text: "",
   at: 1765451104000,
-  attachments: [screenshot],
+  attachments: [screenshot, recording],
 };
 
 const directorySubscribe = {
@@ -1154,6 +1214,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1176,6 +1237,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1202,6 +1264,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1224,6 +1287,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1250,6 +1314,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1272,6 +1337,7 @@ const agentsList = {
             steer: true,
             images: true,
             files: true,
+            audio: false,
             commands: true,
           },
         },
@@ -1294,6 +1360,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: true,
+            audio: false,
             commands: false,
           },
         },
@@ -1517,6 +1584,7 @@ const sessionsSend = {
       attachments: [screenshotId, logFileId],
     },
     { session: sessionId, text: "", attachments: [screenshotId] },
+    { session: sessionId, text: "Listen to this", attachments: [recordingId] },
     { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
     { session: sessionId, text: "No attachments", attachments: [] },
   ],
@@ -1823,6 +1891,7 @@ export const itemExamples: readonly unknown[] = [
     attachments: [screenshot, logFile],
   },
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
+  { ...envelope(1), kind: "user", text: "", attachments: [recording] },
   { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
@@ -2540,8 +2609,24 @@ const attachmentsUpload = {
     { name: "screenshot.png", size: 183204, transfer: 1 },
     { name: "build.log", size: 20971520, transfer: 2147483647 },
     { name: "empty.txt", size: 0, transfer: 7 },
+    { name: "Recording.wav", size: 128044, transfer: 8, audio: true },
   ],
-  result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
+  result: [
+    { attachment: screenshot },
+    { attachment: logFile },
+    { attachment: emptyFile },
+    { attachment: recording },
+  ],
+};
+
+const attachmentsRead = {
+  params: [{ id: recordingId }],
+  result: [
+    {
+      mediaType: "audio/wav",
+      data: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=",
+    },
+  ],
 };
 
 const refusal = (id: number, code: string, message: string) => ({
@@ -3031,7 +3116,12 @@ const addHeardAs = {
 
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
-  params: [{}, { project: apiId, agent: "claudecode" }],
+  params: [
+    {},
+    { project: apiId, agent: "claudecode" },
+    { project: apiId, agent: "claudecode", engine: "local" },
+    { engine: "openai", terms: [{ term: "Whaleshark", heardAs: ["whale shark"] }] },
+  ],
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
@@ -4240,6 +4330,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("attachments.read", 795, attachmentsRead.params),
     ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
@@ -4280,6 +4371,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("settings.update", 3280, [agentAccess]),
     ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8300 + index * 10, examples.params),
+    ),
+    ...Object.entries(readAloudExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8400 + index * 10, examples.params),
     ),
   ],
   reply: [
@@ -4507,6 +4601,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(favoritesExamples).flatMap((examples, index) =>
       replies(8300 + index * 10, examples.result),
     ),
+    ...Object.values(readAloudExamples).flatMap((examples, index) =>
+      replies(8400 + index * 10, examples.result),
+    ),
+    refusal(8441, "model_missing", "The voice model is not downloaded."),
+    refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
   ],
   event: [
@@ -4516,6 +4615,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...readAloudStates.map((data) => ({ type: "event", name: "readAloud.changed", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -5268,6 +5368,7 @@ export const methodExamples: Record<
   },
   ...mcpExamples,
   ...favoritesExamples,
+  ...readAloudExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -5342,6 +5443,7 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,
   "browser.announce": announce,
@@ -5369,6 +5471,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
+  "readAloud.changed": readAloudStates,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

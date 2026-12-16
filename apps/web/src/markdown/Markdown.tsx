@@ -108,16 +108,18 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
     switch (node.type) {
       case "paragraph":
         return node.tight ? (
-          <span key={index} className="block">
+          <span key={index} data-leaf className="block">
             {inlines(node.children, options)}
           </span>
         ) : (
-          <p key={index}>{inlines(node.children, options)}</p>
+          <p key={index} data-leaf>
+            {inlines(node.children, options)}
+          </p>
         );
       case "heading": {
         const Tag = `h${node.level}` as const;
         return (
-          <Tag key={index} className={headingClass(node.level)}>
+          <Tag key={index} data-leaf className={headingClass(node.level)}>
             {inlines(node.children, options)}
           </Tag>
         );
@@ -171,7 +173,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
           <div key={index} className="max-w-full overflow-x-auto">
             <table className="border-collapse wrap-normal">
               <thead className="bg-surface">
-                <tr>
+                <tr data-leaf>
                   {node.head.map((cell, column) => (
                     <th
                       key={column}
@@ -187,7 +189,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
               </thead>
               <tbody>
                 {node.rows.map((row, line) => (
-                  <tr key={line}>
+                  <tr key={line} data-leaf>
                     {node.head.map((_, column) => (
                       <td
                         key={column}

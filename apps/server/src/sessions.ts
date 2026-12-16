@@ -50,6 +50,7 @@ import type {
   AgentAdapter,
   ModeSwitch,
 } from "./adapter.ts";
+import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -1317,7 +1318,7 @@ export class Sessions implements ToolSessions {
     const attachments = this.#options.attachments.check(
       params.attachments ?? [],
       adapter.id,
-      adapter.capabilities,
+      takenKinds(adapter),
     );
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;

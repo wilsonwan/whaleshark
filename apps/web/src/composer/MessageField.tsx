@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { ArrowUp, Clock, Paperclip, Quote, X } from "lucide-react";
+import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, X } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -20,6 +20,9 @@ import { addFiles } from "./attachments";
 import type { Draft } from "./drafts";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
+import { SavedPrompts } from "./SavedPrompts";
+import { Menu, MenuItem } from "../ui/Menu";
+import { useAppearance } from "../theme/appearance";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
@@ -112,6 +115,7 @@ export function MessageField({
     target?.session && capabilities.commands ? agent : undefined,
   );
   const canAttach = capabilities.images || capabilities.files;
+  const [prompts, setPrompts] = useState(false);
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;
     const error = addFiles(source, draft, files, capabilities);
@@ -125,6 +129,14 @@ export function MessageField({
     },
     [field, focusKey],
   );
+
+  const appearance = useAppearance();
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [field, appearance]);
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -228,27 +240,34 @@ export function MessageField({
         />
         <div className="flex items-end gap-2">
           {canAttach && (
-            <>
-              <input
-                hidden
-                ref={chooser}
-                aria-label="Choose files or images"
-                type="file"
-                multiple
-                disabled={readOnly}
-                onChange={(event) => {
-                  add(event.currentTarget.files);
-                  event.currentTarget.value = "";
-                }}
-              />
-              <IconButton
-                label="Attach files or images"
-                icon={<Paperclip />}
-                disabled={readOnly || taking !== null}
-                onClick={() => chooser.current?.click()}
-              />
-            </>
+            <input
+              hidden
+              ref={chooser}
+              aria-label="Choose files or images"
+              type="file"
+              multiple
+              disabled={readOnly}
+              onChange={(event) => {
+                add(event.currentTarget.files);
+                event.currentTarget.value = "";
+              }}
+            />
           )}
+          <Menu trigger={<IconButton label="Add" icon={<Plus />} disabled={readOnly} />}>
+            {canAttach && (
+              <MenuItem
+                icon={<Paperclip />}
+                disabled={taking !== null}
+                onClick={() => chooser.current?.click()}
+              >
+                Attach files or images
+              </MenuItem>
+            )}
+            <MenuItem icon={<BookMarked />} onClick={() => setPrompts(true)}>
+              Saved prompts
+            </MenuItem>
+          </Menu>
+          <SavedPrompts open={prompts} onOpenChange={setPrompts} />
           <textarea
             ref={ref}
             aria-label="Message"

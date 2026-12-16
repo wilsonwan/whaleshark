@@ -74,6 +74,7 @@ describe("agents.list", () => {
       steer: true,
       images: false,
       files: false,
+      audio: false,
     };
     expect(agentSchema.parse({ ...entry, capabilities: { steer: true, fork: true } })).toEqual({
       ...entry,
@@ -156,6 +157,7 @@ describe("capabilities", () => {
       steer: true,
       images: false,
       files: false,
+      audio: false,
     });
   });
 
@@ -174,6 +176,7 @@ describe("capabilities", () => {
       steer: false,
       images: true,
       files: true,
+      audio: false,
     };
     expect(agentCapabilitiesSchema.parse(capabilities)).toEqual(capabilities);
     expect(agentCapabilitiesSchema.safeParse({ steer: true, models: "yes" }).success).toBe(false);
