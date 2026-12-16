@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import * as paths from "../git/paths";
-import { display, lines } from "./display";
+import { automationLines, defaults, display, lines } from "./display";
 
 const base = { id: "a", session: "b", at: 0 };
 const request = (kind: string) => ({
@@ -41,6 +41,7 @@ test("settings distinguish question from every other request and cannot unmute t
     question: "sound",
     finished: "sound",
     failed: "quiet",
+    automation: "off",
   } as const;
   expect(display(request("secret"), false, false, false, settings)).toBeUndefined();
   expect(display(request("future"), false, false, false, settings)).toBeUndefined();
@@ -68,4 +69,27 @@ test("visible single-line text preserves literal markup and cuts by code point a
   } finally {
     plain.mockRestore();
   }
+});
+
+test("a failed automation run is shown unless switched off, and not on first connecting", () => {
+  const automation = {
+    id: "n",
+    schedule: "a".repeat(22),
+    cause: "automation-failed",
+    request: null,
+    at: 0,
+  };
+  expect(display(automation, true, false, false)).toEqual({
+    words: "Automation failed",
+    silent: false,
+    urgency: "low",
+  });
+  expect(display(automation, false, false, true)).toBeUndefined();
+  expect(
+    display(automation, false, false, false, { ...defaults, automation: "off" }),
+  ).toBeUndefined();
+  expect(automationLines("Nightly", "Automation failed", "Test machine")).toEqual({
+    title: "Nightly",
+    body: "Automation failed · Test machine",
+  });
 });

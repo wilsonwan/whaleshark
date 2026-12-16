@@ -25,6 +25,7 @@ function load(): Preferences {
       question: choice("question"),
       finished: choice("finished"),
       failed: choice("failed"),
+      automation: choice("automation"),
       badge: typeof value.badge === "boolean" ? value.badge : initial.badge,
     };
   } catch {

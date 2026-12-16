@@ -279,3 +279,23 @@ test("a superseding directory call discards the held batch on the same connectio
   await settle();
   expect(receive.mock.calls).toEqual([[item("current"), false]]);
 });
+
+test("an automation's notification needs no session, and its standing one is not repeated", async () => {
+  const { fake, receive } = await start();
+  await directory(fake);
+  const automation: Notification = {
+    id: "auto",
+    schedule: "a".repeat(22),
+    cause: "automation-failed",
+    request: null,
+    at: 1,
+  };
+  list(fake, [automation]);
+  await settle();
+  sent(fake, automation);
+  sent(fake, { ...automation, id: "next", at: 2 });
+  expect(receive.mock.calls.map(([notification]) => (notification as Notification).id)).toEqual([
+    "auto",
+    "next",
+  ]);
+});

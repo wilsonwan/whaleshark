@@ -9,8 +9,11 @@ import type {
 import { maxEntityIdLength } from "@whaleshark/protocol";
 import { quote } from "./log.ts";
 
+type ScheduleEntity = Extract<Entity, { kind: "schedule" }>;
+
 interface SessionObserver {
   changed(previous: SessionEntity | undefined, current: SessionEntity): void;
+  scheduleChanged?(previous: ScheduleEntity | undefined, current: ScheduleEntity): void;
   log(line: string): void;
 }
 
@@ -87,6 +90,8 @@ export class Directory {
     const entity = { ...change, seq } as Entity;
     const name = key(entity.kind, entity.id);
     const previous = entity.kind === "session" ? this.get("session", entity.id) : undefined;
+    const previousSchedule =
+      entity.kind === "schedule" ? this.get("schedule", entity.id) : undefined;
     this.#entities.delete(name);
     if (entity.kind === "schedule" && "removed" in entity.data) this.#forgotten = seq;
     else this.#entities.set(name, entity);
@@ -104,6 +109,13 @@ export class Directory {
     // A listener may end its own or another subscription while it is called; a Set visits only
     // the entries still in it.
     for (const entry of this.#listeners) entry.listener(event);
+    if (this.#observer?.scheduleChanged && entity.kind === "schedule") {
+      try {
+        this.#observer.scheduleChanged(previousSchedule, entity);
+      } catch {
+        this.#observer.log(`Could not observe the change to schedule ${entity.id}`);
+      }
+    }
     if (this.#observer && entity.kind === "session") {
       try {
         this.#observer.changed(previous, entity);

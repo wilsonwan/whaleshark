@@ -142,7 +142,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). With `audio-attachments`, a client can send [recordings](#recordings).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). With `audio-attachments`, a client can send [recordings](#recordings).
 
 ## Methods and events
 
@@ -289,6 +289,10 @@ When you subscribe again on the same connection, an event already in flight from
 The reply includes only notifications that still stand. Reading, snoozing or archiving the session ends one permanently. A `needs-you` also ends when its request is no longer the oldest open request. A new notification replaces the session's previous one. Starting another turn alone leaves the previous finish or failure in place. Follow the directory to dismiss notifications. There is no withdrawal event or acknowledgement.
 
 The server keeps the latest 100 standing notifications in memory. The 101st displaces the oldest. On reconnect within the same `epoch`, compare the ids with those already handled to find missed notifications. A new `epoch` starts empty and includes only changes since the restart. One notification fits in 3 KiB of JSON, an event in 4 KiB and a reply in 300 KiB. The usual 32 MiB limit on unsent output applies.
+
+### Automation notifications
+
+Where the `automation-notifications` feature is in use, the server also makes a notification when an automation's run fails: when the automation's `lastRun` in the directory becomes `failed`. Such a notification has the cause `automation-failed`, a `schedule` field with the automation's id in place of `session`, and `request` null. The automation's next run ending, or its removal, ends the notification. Automations already in the directory when the server starts make none. On a connection without the feature the server leaves these notifications out of the reply and the events, so a notification there always has a `session`. Every notification has exactly one of `session` and `schedule`.
 
 ## Paths a client sends
 
