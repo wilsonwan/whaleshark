@@ -33,6 +33,7 @@ export const lucideIcons = {
   circleArrowUp: "circle-arrow-up",
   circleCheck: "circle-check",
   circleDot: "circle-dot",
+  circleHelp: "circle-question-mark",
   circlePlay: "circle-play",
   circleX: "circle-x",
   clock: "clock",

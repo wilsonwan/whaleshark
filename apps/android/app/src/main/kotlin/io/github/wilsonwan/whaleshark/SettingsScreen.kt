@@ -241,6 +241,7 @@ internal fun ConnectionPage(
             }
             NavRow("Name and icon", "identify", LineIcons.pencil, onClick = identify)
             NavRow("Connection settings", "configure", LineIcons.settings) { open("edit") }
+            NavRow("Connection help", "check-connection", LineIcons.circleHelp) { open("help") }
             if (panel != null && !offersServer)
                 NavRow("Server", "server", LineIcons.terminal) { open("server") }
         }

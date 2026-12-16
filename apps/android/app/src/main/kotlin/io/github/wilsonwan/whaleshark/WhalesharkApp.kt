@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -164,6 +165,11 @@ internal class Shell(
 
     val keys
         get() = engine.phoneKeys
+
+    fun network() = engine.network()
+
+    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog) =
+        engine.check(entry, address, log)
 
     private val known
         get() = engine.knownHosts

@@ -854,6 +854,7 @@ private fun SettingsPage(
                                 onEdited = edited,
                             )
                         "server" -> ServerScreen(machine, dialogs, back)
+                        "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
                         "projects" -> ProjectsScreen(machine, back, leave, choose)
                         "agents" -> AgentsScreen(machine, back, choose)
                     }
