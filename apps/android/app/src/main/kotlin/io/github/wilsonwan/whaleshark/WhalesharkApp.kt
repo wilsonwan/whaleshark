@@ -42,6 +42,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
+    internal lateinit var phone: PhoneSettings
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
@@ -80,17 +81,20 @@ open class WhalesharkApp : Application() {
         project: MutableStateFlow<String?>,
     ) =
         MachineSessions(
-            ConnectionLink(connection),
-            connection.entry.name,
-            scope,
-            project,
-            machineId = connection.entry.id,
-            drafts = drafts,
-        )
+                ConnectionLink(connection),
+                connection.entry.name,
+                scope,
+                project,
+                machineId = connection.entry.id,
+                drafts = drafts,
+            )
+            .also { sessions -> sessions.fetchFirst = { phone.fetchBeforeWorktree } }
 
     override fun onCreate() {
         super.onCreate()
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
+        phone = PhoneSettings(scope, this)
+        scope.launch { phone.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =

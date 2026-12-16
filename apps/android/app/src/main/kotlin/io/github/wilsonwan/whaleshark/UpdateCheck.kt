@@ -6,9 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -206,10 +204,11 @@ internal fun Context.openRelease(version: String) {
     }
 }
 
+/** The update check on the About page. */
 @Composable
-internal fun AboutPage(back: (() -> Unit)?) {
+internal fun UpdateSection() {
     val app = LocalContext.current.applicationContext as? WhalesharkApp ?: return
-    AboutScreen(app.updates, back)
+    UpdateSection(app.updates)
 }
 
 /** Says on the list that a newer version is out. */
@@ -229,83 +228,62 @@ internal fun UpdateLine(updates: Updates) {
     }
 }
 
-/** The About page in Settings: the version and the update check. */
 @Composable
-internal fun AboutScreen(updates: Updates, back: (() -> Unit)?) {
+internal fun UpdateSection(updates: Updates) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = updates.state
     val time = remember { DateFormat.getTimeFormat(context) }
-    Page("About", back, Modifier.testTag("about")) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            Arrangement.spacedBy(4.dp),
-        ) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(state.automatic, role = Role.Switch, onValueChange = updates::automatic)
+            .testTag("update-automatic")
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Check for updates", style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Whaleshark ${updates.running}",
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
+                "Once a day. The app opens the release page and installs nothing.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
             )
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .toggleable(
-                        state.automatic,
-                        role = Role.Switch,
-                        onValueChange = updates::automatic,
-                    )
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .testTag("update-automatic"),
-                Arrangement.spacedBy(16.dp),
-                Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Check for updates", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Once a day. The app opens the release page and installs nothing.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                Switch(state.automatic, null)
-            }
-            val checked = state.checked?.let { " Checked " + time.format(Date(it)) + "." } ?: ""
-            val words =
-                when {
-                    state.checking -> "Checking for updates."
-                    state.result == UpdateResult.AVAILABLE && state.version != null ->
-                        "Version ${state.version} is available."
-                    state.result == UpdateResult.CURRENT -> "This is the newest version.$checked"
-                    state.result == UpdateResult.OFFLINE ->
-                        "Could not check: no connection.$checked"
-                    state.result == UpdateResult.UNREADABLE ->
-                        "Could not check: the release could not be read.$checked"
-                    !release(updates.running) -> "This build has no release to compare with."
-                    else -> null
-                }
-            words?.let {
-                Text(
-                    it,
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("update-status"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
-                Action(
-                    "Check now",
-                    "update-check",
-                    enabled = !state.checking && release(updates.running),
-                ) {
-                    scope.launch { updates.check() }
-                }
-                state.version
-                    ?.takeIf { newer(it, updates.running) }
-                    ?.let { version ->
-                        Action("Release page", "update-release", look = Look.FILLED) {
-                            context.openRelease(version)
-                        }
-                    }
-            }
         }
+        Switch(state.automatic, null)
+    }
+    val checked = state.checked?.let { " Checked " + time.format(Date(it)) + "." } ?: ""
+    val words =
+        when {
+            state.checking -> "Checking for updates."
+            state.result == UpdateResult.AVAILABLE && state.version != null ->
+                "Version ${state.version} is available."
+            state.result == UpdateResult.CURRENT -> "This is the newest version.$checked"
+            state.result == UpdateResult.OFFLINE -> "Could not check: no connection.$checked"
+            state.result == UpdateResult.UNREADABLE ->
+                "Could not check: the release could not be read.$checked"
+            !release(updates.running) -> "This build has no release to compare with."
+            else -> null
+        }
+    words?.let {
+        Text(
+            it,
+            Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("update-status"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+        Action("Check now", "update-check", enabled = !state.checking && release(updates.running)) {
+            scope.launch { updates.check() }
+        }
+        state.version
+            ?.takeIf { newer(it, updates.running) }
+            ?.let { version ->
+                Action("Release page", "update-release", look = Look.FILLED) {
+                    context.openRelease(version)
+                }
+            }
     }
 }

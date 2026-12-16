@@ -105,10 +105,16 @@ internal fun ForgeDetailPane(
     fun Comment(original: ForgeComment) {
         val expanded = view.expanded?.takeIf { it.id == original.id }
         val note = expanded ?: original
-        Column(Modifier.fillMaxWidth().testTag("comment-${note.id}")) {
-            HorizontalDivider()
-            Revealed("${note.author?.login ?: "ghost"} · ${forgeDate(note.createdAt)}")
-            if (note.fromApp == true) Text("Sent from Whaleshark")
+        Column(
+            Modifier.fillMaxWidth().testTag("comment-${note.id}"),
+            Arrangement.spacedBy(4.dp),
+        ) {
+            HorizontalDivider(Modifier.padding(bottom = 8.dp))
+            ForgeByline(
+                note.author?.login ?: "ghost",
+                note.createdAt,
+                "Sent from Whaleshark".takeIf { note.fromApp == true },
+            )
             Markdown(
                 source(
                     "comment/${note.id}/${expanded!=null}",
@@ -208,7 +214,7 @@ internal fun ForgeDetailPane(
         LazyColumn(
             Modifier.fillMaxSize().testTag("forge-detail"),
             state = position,
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
@@ -235,13 +241,18 @@ internal fun ForgeDetailPane(
                 )
                     Text("This item is no longer in the list.")
                 if (row != null) {
-                    Text(
-                        revealHidden(row.description().forgePlain()),
+                    val description = row.description().forgePlain()
+                    ForgeHeader(
+                        row,
+                        remember(row) { System.currentTimeMillis() },
                         Modifier.testTag("forge-title")
                             .focusRequester(focus)
                             .focusable()
-                            .semantics { heading() },
-                        inlineContent = marks,
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = revealHidden(description).text
+                                heading()
+                            }
+                            .padding(bottom = 4.dp),
                     )
                     LaunchedEffect(row.key) {
                         if (
@@ -274,13 +285,19 @@ internal fun ForgeDetailPane(
             if (pull != null && selection.runId == null) {
                 item {
                     val pr = pull.summary
-                    Revealed("Created ${forgeDate(pr.createdAt)} · ${pr.headCommit}")
-                    pr.milestone?.let { Revealed("Milestone ${it.title}".forgePlain()) }
-                    Revealed(
-                        "Requested reviewers " +
-                            pull.requestedReviewers.joinToString { it.login }.ifEmpty { "none" }
+                    ForgeFacts(
+                        listOfNotNull(
+                            "Created" to forgeDate(pr.createdAt),
+                            "Head" to pr.headCommit.take(12),
+                            pr.milestone?.let { "Milestone" to it.title },
+                            "Reviewers" to
+                                pull.requestedReviewers
+                                    .joinToString { it.login }
+                                    .ifEmpty { "None requested" },
+                            "Assignees" to
+                                pr.assignees.joinToString { it.login }.ifEmpty { "None" },
+                        )
                     )
-                    Text("Automatic merging " + if (pr.autoMerge) "on" else "off")
                     Action(
                         "Start session",
                         "forge-start",
@@ -290,19 +307,17 @@ internal fun ForgeDetailPane(
                     }
                     ForgeStatus(store, view, Part.START, enabled)
                     proposal.warning?.let { Revealed(it) }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        for (tab in PullTab.entries) TextButton(
-                            onClick = { store.section(tab) },
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (tab in PullTab.entries) Chip(
+                            tab.name,
+                            "pull-$tab",
+                            selected = selection.section == tab,
                             enabled = interactive,
-                            modifier =
-                                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("pull-$tab")
-                                    .semantics {
-                                        role = Role.Tab
-                                        selected = selection.section == tab
-                                    },
                         ) {
-                            Text(tab.name)
+                            store.section(tab)
                         }
                     }
                 }
@@ -313,17 +328,21 @@ internal fun ForgeDetailPane(
                             if (pull.cut) Text("Description shortened")
                             ForgeStatus(store, view, Part.EXPAND, enabled)
                         }
+                        if (pull.reviews.isNotEmpty()) item { ForgeHeading("Reviews") }
                         items(pull.reviews) {
-                            Revealed(
-                                "${it.author?.login?:"ghost"} · ${it.state} · ${forgeDate(it.submittedAt)}"
+                            ForgeByline(
+                                it.author?.login ?: "ghost",
+                                it.submittedAt,
+                                it.state.replace('-', ' ').replaceFirstChar(Char::uppercase),
                             )
                         }
                         item {
-                            Text("Review threads")
-                            if (pull.threadsMore) Text("More threads on GitHub")
+                            ForgeHeading("Review threads")
+                            if (pull.threads.isEmpty()) ForgeQuiet("No review threads.")
+                            if (pull.threadsMore) ForgeQuiet("More threads on GitHub")
                         }
                         items(pull.threads.sortedBy { it.resolved }) { ThreadCard(it) }
-                        item { Text("Conversation comments") }
+                        item { ForgeHeading("Comments") }
                     }
                     PullTab.Commits -> commitItems(pull)
                     PullTab.Checks -> checkItems(store, pull, interactive)
@@ -332,8 +351,14 @@ internal fun ForgeDetailPane(
             }
             if (detail != null) {
                 item {
-                    Revealed(
-                        "Created ${forgeDate(detail.createdAt)} ${detail.stateReason.orEmpty()}"
+                    ForgeFacts(
+                        listOfNotNull(
+                            "Created" to forgeDate(detail.createdAt),
+                            detail.stateReason?.let { "Reason" to it },
+                            detail.milestone?.let { "Milestone" to it.title },
+                            "Assignees" to
+                                detail.assignees.joinToString { it.login }.ifEmpty { "None" },
+                        )
                     )
                     Action(
                         "Start session",

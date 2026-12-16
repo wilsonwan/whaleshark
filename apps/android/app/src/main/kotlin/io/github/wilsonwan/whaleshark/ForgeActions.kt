@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalContext
@@ -118,7 +119,12 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
             if (view.anchor != null) Control(ForgeOperation.LINE)
             for (action in ForgeOperation.entries.filter(view::offers)) {
                 if (action == ForgeOperation.REMOVE) {

@@ -7,12 +7,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+
+private fun filterWords(value: String) = value.replaceFirstChar { it.uppercase() }.replace('-', ' ')
 
 @Composable
 private fun Options(
@@ -21,11 +24,15 @@ private fun Options(
     selected: String?,
     update: (String?) -> Unit,
 ) {
-    Text(name)
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        for (value in values) Action(
-            (if (selected == value) "✓ " else "") + value,
+    ForgeHeading(name)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (value in values) Chip(
+            filterWords(value),
             "filter-$name-$value",
+            selected = selected == value,
         ) {
             update(value.takeUnless { value == selected })
         }
@@ -67,12 +74,13 @@ private fun FilterField(
         label = { Text(label) },
         lineLimits = TextFieldLineLimits.SingleLine,
     )
-    LazyRow {
-        itemsIndexed(suggestions) { i, text ->
-            ForgeButton(text, "suggest-$label-$i") { change(text) }
+    if (suggestions.isNotEmpty())
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(suggestions) { i, text ->
+                Chip(fileLabel(text).text, "suggest-$label-$i", label = text) { change(text) }
+            }
         }
-    }
-    if (more) Text("More choices are available. Type a value.")
+    if (more) ForgeQuiet("More choices are available. Type a value.")
 }
 
 @Composable
@@ -87,122 +95,137 @@ internal fun ForgeFilters(store: ForgeStore, view: Browser, enabled: Boolean, cl
     val people = choices?.assignable?.items.orEmpty().map { it.login }
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("Filters") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).testTag("filter-fields")) {
-                if (tab == ForgeTab.RUNS) {
-                    FilterField("Branch", filter.branch) { filter = filter.copy(branch = it) }
-                    FilterField("Pull request number", number) {
-                        number = it.orEmpty()
-                        filter = filter.copy(pullRequest = it?.toIntOrNull())
-                    }
-                    Text("Choose either a branch or a pull request.")
-                    FilterField("Event", filter.event) { filter = filter.copy(event = it) }
-                    Options(
-                        "Status",
-                        listOf("queued", "running", "completed", "failed", "passed"),
-                        filter.status,
-                    ) {
-                        filter = filter.copy(status = it)
-                    }
-                    FilterField("Actor", filter.actor) { filter = filter.copy(actor = it) }
-                } else {
-                    ForgeStatus(store, view, Part.CHOICES, enabled)
-                    Options(
-                        "State",
-                        listOf("open", "closed", "all") +
-                            if (pulls) listOf("merged") else emptyList(),
-                        filter.state ?: "open",
-                    ) {
-                        filter = filter.copy(state = it)
-                    }
-                    Options(
-                        "Sort",
-                        listOf("updated", "created", "comments"),
-                        filter.sort ?: "updated",
-                    ) {
-                        filter = filter.copy(sort = it)
-                    }
-                    Action("Me as author", "author-me") { filter = filter.copy(author = "@me") }
-                    FilterField("Author", filter.author, people, more) {
-                        filter = filter.copy(author = it)
-                    }
-                    Action("Me as assignee", "assignee-me") {
+    Sheet("Filters", close, tall = true) {
+        Column(
+            Modifier.weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("filter-fields"),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            if (tab == ForgeTab.RUNS) {
+                FilterField("Branch", filter.branch) { filter = filter.copy(branch = it) }
+                FilterField("Pull request number", number) {
+                    number = it.orEmpty()
+                    filter = filter.copy(pullRequest = it?.toIntOrNull())
+                }
+                ForgeQuiet("Choose either a branch or a pull request.")
+                FilterField("Event", filter.event) { filter = filter.copy(event = it) }
+                Options(
+                    "Status",
+                    listOf("queued", "running", "completed", "failed", "passed"),
+                    filter.status,
+                ) {
+                    filter = filter.copy(status = it)
+                }
+                FilterField("Actor", filter.actor) { filter = filter.copy(actor = it) }
+            } else {
+                ForgeStatus(store, view, Part.CHOICES, enabled)
+                Options(
+                    "State",
+                    listOf("open", "closed", "all") + if (pulls) listOf("merged") else emptyList(),
+                    filter.state ?: "open",
+                ) {
+                    filter = filter.copy(state = it)
+                }
+                Options(
+                    "Sort",
+                    listOf("updated", "created", "comments"),
+                    filter.sort ?: "updated",
+                ) {
+                    filter = filter.copy(sort = it)
+                }
+                Chip("Me as author", "author-me", selected = filter.author == "@me") {
+                    filter = filter.copy(author = "@me")
+                }
+                FilterField("Author", filter.author, people, more) {
+                    filter = filter.copy(author = it)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Me as assignee", "assignee-me", selected = filter.assignee == "@me") {
                         filter = filter.copy(assignee = "@me")
                     }
-                    Action("Unassigned", "assignee-none") {
+                    Chip("Unassigned", "assignee-none", selected = filter.assignee == "none") {
                         filter = filter.copy(assignee = "none")
                     }
-                    FilterField("Assignee", filter.assignee, people, more) {
-                        filter = filter.copy(assignee = it)
-                    }
-                    val labels = filter.labels.orEmpty()
-                    for (i in 0 until minOf(5, labels.size + 1)) {
-                        FilterField(
-                            "Label ${i+1}",
-                            labels.getOrNull(i),
-                            choices?.labels?.items.orEmpty().map { it.name },
-                            choices?.labels?.more == true,
-                        ) { name ->
-                            val next = labels.toMutableList()
-                            if (name == null) {
-                                if (i < next.size) next.removeAt(i)
-                            } else if (i == next.size) next.add(name) else next[i] = name
-                            filter = filter.copy(labels = next.ifEmpty { null })
-                        }
-                    }
-                    if (!pulls)
-                        Action("No milestone", "milestone-none") {
-                            filter = filter.copy(milestone = "none")
-                        }
+                }
+                FilterField("Assignee", filter.assignee, people, more) {
+                    filter = filter.copy(assignee = it)
+                }
+                val labels = filter.labels.orEmpty()
+                for (i in 0 until minOf(5, labels.size + 1)) {
                     FilterField(
-                        "Milestone",
-                        filter.milestone,
-                        choices?.milestones?.items.orEmpty().map { it.title },
-                        choices?.milestones?.more == true,
-                    ) {
-                        filter = filter.copy(milestone = it)
-                    }
-                    if (pulls) {
-                        Options(
-                            "Review",
-                            listOf(
-                                "required",
-                                "approved",
-                                "changes-requested",
-                                "requested-from-me",
-                            ),
-                            filter.review,
-                        ) {
-                            filter = filter.copy(review = it)
-                        }
-                        Options("Checks", listOf("passed", "failed", "pending"), filter.checks) {
-                            filter = filter.copy(checks = it)
-                        }
-                        Options(
-                            "Draft",
-                            listOf("Yes", "No"),
-                            filter.draft?.let { if (it) "Yes" else "No" },
-                        ) { value ->
-                            filter = filter.copy(draft = value?.let { it == "Yes" })
-                        }
+                        "Label ${i+1}",
+                        labels.getOrNull(i),
+                        choices?.labels?.items.orEmpty().map { it.name },
+                        choices?.labels?.more == true,
+                    ) { name ->
+                        val next = labels.toMutableList()
+                        if (name == null) {
+                            if (i < next.size) next.removeAt(i)
+                        } else if (i == next.size) next.add(name) else next[i] = name
+                        filter = filter.copy(labels = next.ifEmpty { null })
                     }
                 }
-                Action("Clear filters", "clear-filters") {
-                    filter = ForgeFilter(query = filter.query)
-                    number = ""
+                if (!pulls)
+                    Chip("No milestone", "milestone-none", selected = filter.milestone == "none") {
+                        filter = filter.copy(milestone = "none")
+                    }
+                FilterField(
+                    "Milestone",
+                    filter.milestone,
+                    choices?.milestones?.items.orEmpty().map { it.title },
+                    choices?.milestones?.more == true,
+                ) {
+                    filter = filter.copy(milestone = it)
+                }
+                if (pulls) {
+                    Options(
+                        "Review",
+                        listOf(
+                            "required",
+                            "approved",
+                            "changes-requested",
+                            "requested-from-me",
+                        ),
+                        filter.review,
+                    ) {
+                        filter = filter.copy(review = it)
+                    }
+                    Options("Checks", listOf("passed", "failed", "pending"), filter.checks) {
+                        filter = filter.copy(checks = it)
+                    }
+                    Options(
+                        "Draft",
+                        listOf("Yes", "No"),
+                        filter.draft?.let { if (it) "Yes" else "No" },
+                    ) { value ->
+                        filter = filter.copy(draft = value?.let { it == "Yes" })
+                    }
                 }
             }
-        },
-        confirmButton = {
-            if (!valid) Text("Check the filter values.", color = MaterialTheme.colorScheme.error)
+        }
+        if (!valid)
+            Text(
+                "Check the filter values.",
+                Modifier.padding(horizontal = 20.dp),
+                color = MaterialTheme.colorScheme.error,
+            )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            Action("Clear filters", "clear-filters") {
+                filter = ForgeFilter(query = filter.query)
+                number = ""
+            }
+            Spacer(Modifier.weight(1f))
+            Action("Cancel", "cancel-filters", onClick = close)
             Action("Apply", "apply-filters", enabled = valid && enabled, look = Look.FILLED) {
                 store.filter(filter)
                 close()
             }
-        },
-        dismissButton = { Action("Cancel", "cancel-filters", onClick = close) },
-    )
+        }
+    }
 }

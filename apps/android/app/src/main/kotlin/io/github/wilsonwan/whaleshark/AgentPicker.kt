@@ -39,6 +39,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal const val AGENT_DEFAULT = "Agent's default"
+internal const val SET_BY_AGENT = "Set by the agent"
 internal const val DEFAULT_MARK = "Default"
 internal const val SWITCHES_SPEED = "claudecode"
 
@@ -63,6 +64,8 @@ internal class AgentChoices(
     val stars: Stars? = null,
     val chooseFavorite: (FavoriteModel) -> Unit = {},
     val switching: AgentSwitching? = null,
+    val ultracode: Boolean = true,
+    val chosen: Boolean = true,
 ) {
     val read
         get() =

@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.util.Base64
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -242,12 +244,22 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "projects.icon" ->
+                if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
+                else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)
             "settings.update" ->
-                if (p.keys.any { it != "displayName" && it != "displayIcon" }) null
-                else
+                if (p.keys.all { it == "displayName" || it == "displayIcon" })
                     updateIdentity(
                         p["displayName"]?.jsonPrimitive?.content,
                         p["displayIcon"]?.jsonPrimitive?.content,
+                    )
+                else settingsChange(p)?.let(::changeSettings)
+            "mcp.update" ->
+                if (p.keys != setOf("id", "enabled")) null
+                else
+                    enableMcpServer(
+                        p.getValue("id").jsonPrimitive.content,
+                        p.getValue("enabled").jsonPrimitive.boolean,
                     )
             "notifications.subscribe" -> subscribeNotifications()
             "agents.list" -> listAgents()
@@ -509,7 +521,9 @@ class SessionExamplesTest {
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
+                "projects.icon",
                 "settings.update",
+                "mcp.update",
                 "sessions.setModel",
                 "sessions.compact",
                 "pages.list",
@@ -618,6 +632,16 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("reset"), result.reset)
                         assertEquals(raw.flag("older"), result.older)
                     }
+                    is ProjectIconImage -> {
+                        val icon = raw.obj("icon")
+                        assertEquals(icon.str("version"), result.version)
+                        assertEquals(icon.str("type"), result.type)
+                        assertEquals(
+                            icon["data"]?.jsonPrimitive?.content,
+                            result.data?.let(Base64.getEncoder()::encodeToString),
+                        )
+                    }
+                    null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(raw["run"], result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
@@ -963,4 +987,55 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
             )
         }
     }
+}
+
+private val changeKeys =
+    setOf(
+        "defaultPermissionMode",
+        "defaultProjectTrust",
+        "newSessionAgent",
+        "branchPrefix",
+        "branchNaming",
+        "branchInstructions",
+        "continueAfterLimit",
+        "snoozeUntilLimit",
+        "worktreeSweep",
+        "worktreeIdleDays",
+    )
+
+private fun settingsChange(p: JsonObject): SettingsChange? {
+    if (!changeKeys.containsAll(p.keys)) return null
+    fun text(key: String) = p[key]?.jsonPrimitive?.content
+    fun flag(key: String) = p[key]?.jsonPrimitive?.boolean
+    val agent = p["newSessionAgent"]
+    return SettingsChange(
+        defaultPermissionMode =
+            text("defaultPermissionMode")?.let { wire ->
+                PermissionMode.entries.first { it.wire == wire }
+            },
+        defaultProjectTrust =
+            text("defaultProjectTrust")?.let { wire ->
+                ProjectTrust.entries.first { it.wire == wire }
+            },
+        newSessionAgent =
+            (agent as? JsonObject)?.let {
+                NewSessionAgent(
+                    it.getValue("agent").jsonPrimitive.content,
+                    it["model"]?.jsonPrimitive?.contentOrNull,
+                    it["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                    it.getValue("fast").jsonPrimitive.boolean,
+                )
+            },
+        clearNewSessionAgent = agent is JsonNull,
+        branchPrefix = text("branchPrefix"),
+        branchNaming =
+            text("branchNaming")?.let { wire ->
+                BranchNaming.entries.first { it.wire == wire }
+            },
+        branchInstructions = text("branchInstructions"),
+        continueAfterLimit = flag("continueAfterLimit"),
+        snoozeUntilLimit = flag("snoozeUntilLimit"),
+        worktreeSweep = flag("worktreeSweep"),
+        worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
+    )
 }

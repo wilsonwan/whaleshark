@@ -77,6 +77,7 @@ internal fun ColumnScope.ModelOptions(
     models: List<AgentModel>,
     choice: ModelChoice,
     query: String,
+    marked: Boolean = true,
     stars: ModelStars? = null,
     choose: (AgentModel?) -> Unit,
 ) {
@@ -117,7 +118,11 @@ internal fun ColumnScope.ModelOptions(
             items(rows, key = { it.key }) { row ->
                 when (row) {
                     ModelRow.AgentDefault ->
-                        Option(AGENT_DEFAULT, "model-default", selected = choice.model == null) {
+                        Option(
+                            AGENT_DEFAULT,
+                            "model-default",
+                            selected = marked && choice.model == null,
+                        ) {
                             choose(null)
                         }
                     is ModelRow.Gone ->
@@ -134,7 +139,7 @@ internal fun ColumnScope.ModelOptions(
                         Option(
                             model.name.oneLine(),
                             "model-id-${model.id}",
-                            selected = model == running,
+                            selected = marked && model == running,
                             mark = DEFAULT_MARK.takeIf { model.default },
                             detail =
                                 listOfNotNull(provider, model.ownDescription)

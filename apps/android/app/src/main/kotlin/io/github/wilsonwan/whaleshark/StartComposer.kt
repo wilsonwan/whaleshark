@@ -239,7 +239,7 @@ private fun ProjectChip(
         icon = {
             if (current == null)
                 Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp))
-            else ProjectIcon(current.name, size = 20.dp)
+            else ProjectMark(machine.sessions, current.id, current.name, size = 20.dp)
         },
         opens = true,
         enabled = enabled,
@@ -289,7 +289,7 @@ private fun ProjectSheet(
                     "new-project-$id",
                     selected = here != null && id == current,
                     detail = project.places.joinToString { it.first.name }.takeIf { several },
-                    icon = { ProjectIcon(project.name) },
+                    icon = { ProjectMark(target.sessions, id, project.name) },
                 ) {
                     close()
                     if (here != null) machine.sessions?.newSession?.chooseProject(id)

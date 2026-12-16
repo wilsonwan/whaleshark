@@ -727,4 +727,29 @@ class NewSessionTest {
         assertSame(submitted, machine.drafts[DraftKey(machine.machineId, id)])
         assertTrue(input.draft.empty)
     }
+
+    @Test
+    fun theServerPresetChoosesAgentAndModelUntilThePersonChooses() = runTest {
+        val preset = buildJsonObject {
+            put("agent", "two")
+            put("model", "big")
+            put("thinkingLevel", "high")
+            put("fast", false)
+        }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.settings("newSessionAgent" to preset)),
+                agents = catalogue(agentEntry("one"), agentEntry("two")),
+            )
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals("two", machine.choices().agent?.id)
+        assertEquals(ModelChoice("big", "high"), machine.choices().choice)
+        machine.newSession.chooseAgent("one")
+        machine.tap()
+        machine.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals("one", machine.choices().agent?.id)
+    }
 }

@@ -83,7 +83,12 @@ import kotlin.math.sin
 private const val STARRED = "*"
 
 @Composable
-internal fun AgentSheet(choices: AgentChoices, running: Running, close: () -> Unit) {
+internal fun AgentSheet(
+    choices: AgentChoices,
+    running: Running,
+    automatic: Automatic? = null,
+    close: () -> Unit,
+) {
     val agent = choices.agent
     val search = rememberTextFieldState()
     val query = search.text.toString().take(ProtocolLimits.MAX_MODEL_NAME_LENGTH)
@@ -97,6 +102,16 @@ internal fun AgentSheet(choices: AgentChoices, running: Running, close: () -> Un
         if (modes) {
             PermissionPage(choices) { modes = false }
             return@Sheet
+        }
+        if (automatic != null) {
+            Option(
+                "Automatic",
+                "preset-automatic",
+                automatic.selected,
+                detail = automatic.detail,
+                choose = automatic.choose,
+            )
+            HorizontalDivider()
         }
         SheetSearch(search, "Search models", "model-search")
         HorizontalDivider()
@@ -124,10 +139,13 @@ internal fun AgentSheet(choices: AgentChoices, running: Running, close: () -> Un
                 }
             }
         }
-        if (query.isBlank() && (shown == agent?.id || shown == STARRED))
+        if (choices.chosen && query.isBlank() && (shown == agent?.id || shown == STARRED))
             SheetEnd(choices, running) { modes = true }
     }
 }
+
+/** A choice above the agents that leaves the agent and the model to someone else. */
+internal class Automatic(val selected: Boolean, val detail: String, val choose: () -> Unit)
 
 private val Agent.reason
     get() = message?.oneLine()?.takeIf { it.isNotBlank() } ?: state.name
@@ -232,11 +250,13 @@ private fun ColumnScope.AgentModels(choices: AgentChoices, query: String) {
                             read.value,
                             choices.choice,
                             query,
-                            choices.stars?.let { stars ->
-                                ModelStars(stars) {
-                                    FavoriteModel(agent.id, it.id, it.name, it.provider)
-                                }
-                            },
+                            marked = choices.chosen,
+                            stars =
+                                choices.stars?.let { stars ->
+                                    ModelStars(stars) {
+                                        FavoriteModel(agent.id, it.id, it.name, it.provider)
+                                    }
+                                },
                         ) {
                             choices.chooseModel(choices.pick(it))
                         }
@@ -302,7 +322,7 @@ private fun ColumnScope.StarShelf(
             Option(
                 (model?.name ?: star.name).oneLine(),
                 "starred-${star.agent}-${star.model}",
-                selected = mine && running?.id == star.model,
+                selected = choices.chosen && mine && running?.id == star.model,
                 detail = (model?.provider ?: star.provider)?.oneLine(),
                 icon = { AgentIcon(star.agent, size = 20.dp) },
                 trailing = { StarToggle(true, star.name) { stars.toggle(star) } },
@@ -365,7 +385,7 @@ private fun SwitchPanel(choices: AgentChoices, switching: AgentSwitching, target
 private fun SheetEnd(choices: AgentChoices, running: Running, permissions: () -> Unit) {
     val model = running.model
     val speed = model?.fast == true && (choices.starting || choices.agent?.id == SWITCHES_SPEED)
-    val ultracode = choices.agent?.id == ULTRACODE_AGENT
+    val ultracode = choices.ultracode && choices.agent?.id == ULTRACODE_AGENT
     val modes = choices.mode != null && choices.offers.isNotEmpty()
     val levels = running.levels.takeIf { model != null }.orEmpty()
     if (levels.isEmpty() && !speed && !ultracode && !modes && choices.failure == null) return
@@ -380,12 +400,16 @@ private fun SheetEnd(choices: AgentChoices, running: Running, permissions: () ->
                 else
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append("Thinking") }
-                        running.levelName?.let {
-                            append(" ")
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                append(revealHidden(it))
+                        append(" ")
+                        val level = running.levelName
+                        if (level == null)
+                            withStyle(SpanStyle(color = colors.onSurfaceVariant)) {
+                                append(SET_BY_AGENT)
                             }
-                        }
+                        else
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                append(revealHidden(level))
+                            }
                     },
                 Modifier.weight(1f)
                     .then(
@@ -477,7 +501,7 @@ private fun LevelSlider(
                 stateDescription =
                     when {
                         index >= 0 || moved -> revealHidden(levels[at].name).text
-                        current == null -> AGENT_DEFAULT
+                        current == null -> SET_BY_AGENT
                         else -> "Not offered"
                     }
             },

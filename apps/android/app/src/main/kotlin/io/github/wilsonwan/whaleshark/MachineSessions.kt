@@ -39,6 +39,9 @@ internal class MachineSessions(
     val actions = SessionActions(link, { this.name }, scope, worker)
     val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
+
+    /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
+    var fetchFirst: () -> Boolean = { true }
     val selected = MutableStateFlow<String?>(null)
 
     val connection
@@ -50,12 +53,14 @@ internal class MachineSessions(
     val watching = PullWatchActions(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
+    val serverSettings = ServerSettings(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val stars = ServerStars(this)
+    val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()

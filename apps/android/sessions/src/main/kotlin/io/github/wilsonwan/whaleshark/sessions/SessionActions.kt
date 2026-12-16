@@ -19,13 +19,16 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
+import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
@@ -42,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
@@ -291,6 +295,11 @@ class SessionActions(
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
 
+    suspend fun projectIcon(connection: Connected, project: String, version: String?) =
+        withContext(dispatcher) {
+            client.call(projectIconCall(project, version), writeOn = connection)
+        }
+
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
 
@@ -450,6 +459,12 @@ class SessionActions(
 
         suspend fun identify(name: String?, icon: String?) =
             client.call(updateIdentity(name, icon), writeOn = connection)
+
+        suspend fun changeSettings(change: SettingsChange) =
+            client.call(settingsCall(change), writeOn = connection)
+
+        suspend fun enableMcp(id: String, enabled: Boolean) =
+            client.call(enableMcpServer(id, enabled), writeOn = connection)
 
         suspend fun rename(session: String, title: String) =
             client.call(renameSession(session, title), writeOn = connection)

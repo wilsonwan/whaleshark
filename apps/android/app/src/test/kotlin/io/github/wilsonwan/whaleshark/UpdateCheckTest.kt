@@ -232,7 +232,6 @@ class UpdateShellTest : ShellFixture() {
     fun aboutShowsTheVersionAndChecksOnRequest() {
         openSettings("about")
         awaitTag("about")
-        compose.onNodeWithText("Whaleshark 1.0.0").assertExists()
         tag("update-automatic").assertIsOn()
         app.latestRelease = { latestFrom(302, listOf(RELEASES)) }
         compose.waitUntil(5000) { !updates.state.checking }

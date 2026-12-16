@@ -337,4 +337,84 @@ class DirectoryTest {
         assertTrue(change(3, 3).isFailure)
         assertTrue(change(4, 3).isFailure)
     }
+
+    @Test
+    fun readsServerSettingsAndTheirAbsenceFromOlderServers() {
+        val full =
+            read(
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"auto","defaultProjectTrust":"trusted",
+                        "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
+                        "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
+                        "branchInstructions":"Say why","continueAfterLimit":true,
+                        "snoozeUntilLimit":false,"worktreeSweep":false,"worktreeIdleDays":14,
+                        "later":1}""",
+                    )
+                )
+                .getOrThrow()
+                .single()
+                .data as EntityData.Settings
+        assertEquals(
+            EntityData.Settings(
+                "auto",
+                ProjectTrust.TRUSTED,
+                knowsNewSessionAgent = true,
+                newSessionAgent = NewSessionAgent("codex", "m", null, true),
+                branchPrefix = "",
+                branchNaming = BranchNaming.SEMANTIC,
+                branchInstructions = "Say why",
+                continueAfterLimit = true,
+                snoozeUntilLimit = false,
+                worktreeSweep = false,
+                worktreeIdleDays = 14,
+            ),
+            full,
+        )
+        val old =
+            read(
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"ask","defaultProjectTrust":"x"}""",
+                    )
+                )
+                .getOrThrow()
+                .single()
+                .data
+        assertEquals(EntityData.Settings("ask", ProjectTrust.ASK), old)
+        assertFails(
+            entity(
+                "settings",
+                """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask","worktreeIdleDays":0}""",
+            )
+        )
+    }
+
+    @Test
+    fun readsMcpServers() {
+        val servers =
+            (read(
+                        entity(
+                            "mcp",
+                            """{"servers":[
+                            {"id":"a","name":"files","enabled":true,"status":"ok","createdAt":1,"updatedAt":1,
+                            "transport":{"kind":"command","command":"npx","args":[],"env":{},"secretEnv":[]}},
+                            {"id":"b","name":"docs","enabled":false,"status":"later","createdAt":1,"updatedAt":1,
+                            "transport":{"kind":"http","url":"https://example.com/mcp","headers":{},"auth":"none","secretHeaders":[]}}
+                            ],"switches":[]}""",
+                            id = "\"machine\"",
+                        )
+                    )
+                    .getOrThrow()
+                    .single()
+                    .data as EntityData.Mcp)
+                .servers
+        assertEquals(
+            listOf(
+                McpServer("a", "files", true, McpStatus.OK, false, "npx"),
+                McpServer("b", "docs", false, null, true, "https://example.com/mcp"),
+            ),
+            servers,
+        )
+    }
 }
