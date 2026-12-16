@@ -2,17 +2,22 @@ import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxTransfer } from "./frame.ts";
 
-const mebibyte = 1024 * 1024;
+import {
+  maxAudioBytes,
+  maxFileBytes,
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+  mebibyte,
+} from "./attachment-limits.ts";
 
-/** The largest image a message carries. */
-export const maxImageBytes = 5 * mebibyte;
-/** The largest recording a message carries: the limit of an image. */
-export const maxAudioBytes = maxImageBytes;
-/** The largest file a message carries. */
-export const maxFileBytes = 20 * mebibyte;
-export const maxMessageAttachments = 10;
-/** The most bytes of every attachment on one message together. */
-export const maxMessageAttachmentBytes = 50 * mebibyte;
+export {
+  maxAudioBytes,
+  maxFileBytes,
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+};
 /** The most uploads open at once on one connection. */
 export const maxConnectionUploads = 4;
 /** The most uploads open at once on the server. */

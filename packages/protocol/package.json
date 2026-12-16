@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./attachment-limits": "./src/attachment-limits.ts",
     "./timeline-limits": "./src/timeline-limits.ts"
   },
   "dependencies": {

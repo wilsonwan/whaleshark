@@ -1,7 +1,7 @@
 import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
-import { maxFileBytes } from "@whaleshark/protocol";
+import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   browserChannels,
