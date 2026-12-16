@@ -58,6 +58,7 @@ test("All projects lists every project's pull requests waiting for my review, ne
   expect(names.some((n) => n?.endsWith("· beta"))).toBe(true);
   expect(names[0]).toMatch(/review waiting/);
   expect(within(region()).getByText("Not on GitHub, so left out: gamma.")).toBeTruthy();
+  await act(async () => fireEvent.click(within(region()).getByRole("button", { name: "Filters" })));
   expect(within(region()).getByRole("combobox", { name: "Show" }).textContent).toContain(
     "Needs my review",
   );

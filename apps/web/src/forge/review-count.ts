@@ -2,17 +2,11 @@ import { useEffect, useState } from "react";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { readProjectPage } from "./all-reads";
-import { filterFor } from "./Filters";
+import { waitingForMe } from "./groups";
 import { eligible, repositoryKey } from "./navigation";
-import { withShow } from "./show";
 
 /** How often the sidebar asks again while the window is in front. */
 export const reviewCountEveryMs = 10 * 60_000;
-
-const waitingForMe = filterFor(
-  "pullRequests",
-  withShow({ state: "open", sort: "updated" }, "needs-review"),
-)!;
 
 /** Open pull requests waiting for my review across the listed projects, or null before the first answer. */
 export function useReviewCount() {
