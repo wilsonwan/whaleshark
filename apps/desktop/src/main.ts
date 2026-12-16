@@ -17,6 +17,7 @@ import {
   Notification,
   ipcMain,
   net,
+  powerMonitor,
   screen,
   shell,
   systemPreferences,
@@ -54,7 +55,7 @@ import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions, guardNavigation } from "./window";
 import { restartDevExitCode } from "./window-channels";
-import { installWindowControls } from "./window-controls";
+import { installWindowControls, reportScreenLock } from "./window-controls";
 
 registerPageScheme();
 const smoke = process.argv.includes("--smoke");
@@ -258,6 +259,7 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
+  window.once("closed", reportScreenLock(window, powerMonitor));
   installWindowControls(ipcMain, window, () => {
     if (smoke) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {

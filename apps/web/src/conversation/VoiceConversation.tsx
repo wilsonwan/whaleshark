@@ -1,0 +1,322 @@
+import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useDesktop } from "../connection/ServerSetup";
+import { localMachine } from "../desktop/server";
+import { unavailableLines } from "../dictation/display";
+import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
+import { useDictationSource, type DictationSource } from "../dictation/source";
+import { useReadAloudChoice } from "../read-aloud/choice";
+import { useReadAloud } from "../read-aloud/context";
+import { useVoiceReady } from "../read-aloud/ReadAloudButton";
+import { agentRunning } from "../sessions/current";
+import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
+import type { Session } from "../sessions/model";
+import { splitId } from "../sessions/whole-id";
+import { openSettings } from "../shell/overlays";
+import { IconButton } from "../ui/IconButton";
+import { begin as beginActivity } from "../update/current";
+import {
+  createConversation,
+  type Conversation,
+  type ConversationState,
+  type Phase,
+} from "./conversation";
+import { dictationTranscriber, microphoneEars, playerMouth } from "./ports";
+import { readConversationSettings } from "./settings";
+
+const listeners = new Set<() => void>();
+let active: string | null = null;
+
+function setActive(session: string | null) {
+  active = session;
+  for (const listener of listeners) listener();
+}
+
+function subscribeActive(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The session with a voice conversation on, if any. One runs at a time. */
+export function useConversationSession(): string | null {
+  return useSyncExternalStore(
+    subscribeActive,
+    () => active,
+    () => active,
+  );
+}
+
+export const phaseLabels: Record<Phase, string> = {
+  listening: "Listening",
+  writing: "Writing",
+  working: "Working",
+  speaking: "Speaking",
+};
+
+type Ready =
+  | { ok: true; source: DictationSource; machine: string; engine?: SpeechEngine }
+  | { ok: false; message: string; page: "dictation" | "read-aloud" };
+
+/** Whether dictation can turn speech into text where it is set to run. */
+export function dictationReady(target: SpeechTarget): Ready {
+  if (!target.ok) return { ok: false, message: target.message, page: "dictation" };
+  const status = target.source.state();
+  if (status.status === "unavailable")
+    return { ok: false, message: unavailableLines[status.reason], page: "dictation" };
+  const provider = target.engine ?? status.state.cloud?.provider ?? "local";
+  if (provider === "local") {
+    const chosen = status.state.models.find((model) => model.id === status.state.model);
+    if (chosen?.download.state !== "ready")
+      return { ok: false, message: "Download a dictation model first.", page: "dictation" };
+  }
+  return {
+    ok: true,
+    source: target.source,
+    machine: target.name,
+    ...(target.engine && { engine: target.engine }),
+  };
+}
+
+/** The button in a session's message box that starts a voice conversation, or leads to what is missing. */
+export function ConversationButton({ session }: { session: Session }) {
+  const source = useSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
+  const tools = useReadAloud();
+  const choice = useReadAloudChoice();
+  const voiceReady = useVoiceReady(tools?.sourceFor(choice.from), choice.from);
+  if (!tools) return null;
+  return (
+    <IconButton
+      label="Voice conversation"
+      icon={<AudioLines />}
+      onClick={() => {
+        const dictation = dictationReady(speech());
+        if (!dictation.ok) return openSettings("dictation");
+        if (!voiceReady) return openSettings("read-aloud");
+        setActive(session.id);
+      }}
+    />
+  );
+}
+
+function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
+  const start = items.findLastIndex((item) => item.kind === "user");
+  const turn = start < 0 ? [] : items.slice(start + 1);
+  const ended = turn.findLast((item) => item.kind === "turn-end");
+  const answer = turn.findLast((item) => item.kind === "agent" && item.text.trim());
+  return {
+    answer: answer?.kind === "agent" ? { text: answer.text, item: answer.id } : null,
+    outcome:
+      ended?.kind === "turn-end"
+        ? ended.outcome === "failed"
+          ? ("failed" as const)
+          : ("stopped" as const)
+        : ("done" as const),
+  };
+}
+
+function follow(
+  conversation: Conversation,
+  source: SessionSource,
+  id: string,
+  onScreenLock: ((listener: () => void) => () => void) | undefined,
+) {
+  const find = () => source.getState()?.sessions.find((item) => item.id === id);
+  let running = !!find() && agentRunning(find()!);
+  let request: string | null = null;
+  let closed = false;
+  const check = () => {
+    const session = find();
+    if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
+    const now = agentRunning(session);
+    if (now && !running) conversation.turnStarted();
+    if (!now && running)
+      void source.fetchTimeline(id).then((page) => {
+        if (!closed) conversation.turnEnded(lastAnswer(page.items));
+      });
+    running = now;
+    const open = session.state === "needs-you" ? session.request.id : null;
+    if (open === request) return;
+    if (request) conversation.requestClosed(request);
+    request = open;
+    if (open)
+      void source.requestDetails(id, open).then((outcome) => {
+        if (!closed && request === open && outcome.ok) conversation.requestOpened(outcome.value);
+      });
+  };
+  const connection = () => {
+    const status = source.getConnection();
+    if (status.source === "server" && !status.live) conversation.end("Lost the connection.");
+  };
+  const stops = [
+    source.subscribe(check),
+    source.subscribeConnection(connection),
+    onScreenLock?.(() => conversation.end("The screen locked.")),
+  ];
+  check();
+  return () => {
+    closed = true;
+    for (const stop of stops) stop?.();
+  };
+}
+
+/** The quiet panel above the message box while a voice conversation is on in `session`. */
+export function ConversationPanel({
+  session,
+  capabilities,
+}: {
+  session: Session;
+  capabilities: AgentCapabilities;
+}) {
+  const source = useSource();
+  const own = useDictationSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
+  const tools = useReadAloud();
+  const desktop = useDesktop();
+  const steer = useRef(capabilities.steer);
+  steer.current = capabilities.steer;
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const id = session.id;
+
+  useEffect(() => {
+    const ready = dictationReady(speech());
+    if (!tools || !ready.ok) {
+      setActive(null);
+      if (!ready.ok) openSettings(ready.page);
+      return;
+    }
+    const finished = beginActivity("dictation");
+    const current = source.getState()?.sessions.find((item) => item.id === id);
+    const project =
+      current?.project && (source.forMachine ? splitId(current.project)!.id : current.project);
+    const conversation = createConversation({
+      running: !!current && agentRunning(current),
+      settings: readConversationSettings,
+      ears: microphoneEars(ready.source.microphone, ready.source),
+      transcriber: dictationTranscriber(ready.source, ready.machine, () => ({
+        ...(current?.agent && { agent: current.agent }),
+        ...(project && ready.source === own && { project }),
+        ...(ready.engine && { engine: ready.engine }),
+      })),
+      mouth: playerMouth(tools.player, id),
+      timer: {
+        after(ms, run) {
+          const timer = setTimeout(run, ms);
+          return () => clearTimeout(timer);
+        },
+      },
+      session: {
+        async send(text) {
+          const now = source.getState()?.sessions.find((item) => item.id === id);
+          const delivery = now && agentRunning(now) ? (steer.current ? "steer" : "queue") : "start";
+          const outcome = await source.send(id, text, delivery);
+          return outcome.ok ? null : outcome.failure.message;
+        },
+        async answer(request, answer) {
+          const outcome = await source.answer(id, request, answer);
+          return outcome.ok ? null : outcome.failure.message;
+        },
+      },
+    });
+    setConversation(conversation);
+    const unfollow = follow(conversation, source, id, desktop.window?.onScreenLock);
+    const ended = conversation.subscribe(() => {
+      if (conversation.state().ended && !conversation.state().note) setActive(null);
+    });
+    return () => {
+      ended();
+      unfollow();
+      conversation.end();
+      finished?.();
+      setConversation(null);
+      if (active === id) setActive(null);
+    };
+  }, [id, source, own, speech, tools, desktop]);
+
+  const state = useSyncExternalStore(
+    conversation?.subscribe ?? subscribeActive,
+    () => conversation?.state() ?? null,
+    () => conversation?.state() ?? null,
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("[role=dialog],[role=alertdialog],[role=menu],[role=listbox]"))
+        return;
+      setActive(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  return <Panel state={state} conversation={conversation} />;
+}
+
+function Panel({
+  state,
+  conversation,
+}: {
+  state: ConversationState | null;
+  conversation: Conversation | null;
+}) {
+  if (!state) return null;
+  const label = state.ended ? "Ended" : state.paused ? "Paused" : phaseLabels[state.phase];
+  return (
+    <section
+      aria-label="Voice conversation"
+      data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
+      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"
+    >
+      <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="shrink-0 font-medium">{label}</span>
+        {state.phase === "listening" && !state.paused && !state.muted && !state.ended && (
+          <span
+            role="meter"
+            aria-label="Microphone level"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(state.level * 100)}
+            className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-line"
+          >
+            <span
+              className="block h-full rounded-full bg-primary"
+              style={{ width: `${Math.round(state.level * 100)}%` }}
+            />
+          </span>
+        )}
+        {state.muted && !state.ended && <span className="text-muted">Muted</span>}
+        {state.note && (
+          <span
+            className={state.ended ? "min-w-0 truncate text-error" : "min-w-0 truncate text-muted"}
+            title={state.note}
+          >
+            {state.note}
+          </span>
+        )}
+      </span>
+      {!state.ended && (
+        <>
+          <IconButton
+            label={state.muted ? "Unmute" : "Mute"}
+            icon={state.muted ? <MicOff /> : <Mic />}
+            pressed={state.muted}
+            onPressedChange={(muted) => (muted ? conversation?.mute() : conversation?.unmute())}
+          />
+          <IconButton
+            label={state.paused ? "Resume" : "Pause"}
+            icon={state.paused ? <Play /> : <Pause />}
+            onClick={() => (state.paused ? conversation?.resume() : conversation?.pause())}
+          />
+        </>
+      )}
+      <IconButton
+        label={state.ended ? "Close" : "End"}
+        icon={<X />}
+        onClick={() => setActive(null)}
+      />
+    </section>
+  );
+}
