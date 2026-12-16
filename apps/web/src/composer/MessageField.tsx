@@ -253,7 +253,15 @@ export function MessageField({
               }}
             />
           )}
-          <Menu trigger={<IconButton label="Add" icon={<Plus />} disabled={readOnly} />}>
+          <Menu
+            trigger={
+              <IconButton
+                label={canAttach ? "Add files, images or a saved prompt" : "Add a saved prompt"}
+                icon={<Plus />}
+                disabled={readOnly}
+              />
+            }
+          >
             {canAttach && (
               <MenuItem
                 icon={<Paperclip />}

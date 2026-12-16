@@ -59,7 +59,7 @@ test("the chooser takes several files, announces readiness, and the server decid
   await openSession();
   const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
   const open = vi.spyOn(input, "click");
-  await user.click(button("Add"));
+  await user.click(button("Add files, images or a saved prompt"));
   await user.click(await screen.findByRole("menuitem", { name: attach }));
   expect(open).toHaveBeenCalledOnce();
   expect(input.multiple).toBe(true);
@@ -164,7 +164,7 @@ test("no attachment capability leaves attaching out of the menu and refuses past
   });
   const upload = vi.spyOn(source, "upload");
   await openSession();
-  await user.click(button("Add"));
+  await user.click(button("Add a saved prompt"));
   expect(await screen.findByRole("menuitem", { name: "Saved prompts" })).toBeTruthy();
   expect(screen.queryByRole("menuitem", { name: attach })).toBeNull();
   await user.keyboard("{Escape}");
@@ -472,7 +472,7 @@ test("while an edit is being taken a second edit and a drop cannot replace its c
   const upload = vi.spyOn(source, "upload");
   await openSession();
   await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]!);
-  await user.click(button("Add"));
+  await user.click(button("Add files, images or a saved prompt"));
   const item = await screen.findByRole("menuitem", { name: attach });
   expect(item.hasAttribute("data-disabled")).toBe(true);
   await user.keyboard("{Escape}");
@@ -795,7 +795,7 @@ test("a switch in another client keeps text and attachments and blocks unsupport
 test("Saved prompts opens from the + menu and says it is coming", async () => {
   const { user } = start();
   await openSession();
-  await user.click(button("Add"));
+  await user.click(button("Add files, images or a saved prompt"));
   await user.click(await screen.findByRole("menuitem", { name: "Saved prompts" }));
   const dialog = await screen.findByRole("dialog", { name: "Saved prompts" });
   expect(within(dialog).getByText("Coming soon")).toBeTruthy();
