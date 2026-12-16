@@ -231,7 +231,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
               showView({ kind: "new" });
             }}
           >
-            Set up later
+            {next === null ? "Close" : "Set up later"}
           </Button>
           <Button
             variant="primary"
