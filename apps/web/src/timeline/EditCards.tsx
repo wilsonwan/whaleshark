@@ -66,6 +66,19 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
     tool.kind === "read" ? [tool.path] : tool.changes.map((change) => change.path),
   );
   const unique = [...new Set(paths)];
+  const firstEdits = new Set(
+    calls
+      .flatMap(({ id, tool }) =>
+        tool.kind === "read"
+          ? []
+          : tool.changes.map((change, i) => ({ key: id + ":" + i, change })),
+      )
+      .filter(
+        ({ change }, index, all) =>
+          all.findIndex((each) => each.change.path === change.path) === index,
+      )
+      .map(({ key }) => key),
+  );
   const shown = unique.slice(0, read ? 2 : 1);
   const label = shown.map((path) => path.split(/[\\/]/).at(-1)).join(", ");
   return (
@@ -106,7 +119,7 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
                     <Revealed text={changeSubject(change)} />
                   </span>
                   <Counts changes={[change]} />
-                  <ShowInChanges path={change.path} />
+                  {firstEdits.has(id + ":" + i) && <ShowInChanges path={change.path} />}
                 </div>
               ))
             ),

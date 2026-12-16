@@ -4,7 +4,8 @@ import { describe, expect, test } from "vite-plus/test";
 import type { FileChange, Hunk } from "../diff/model";
 import { T0 } from "../test/sessions";
 import { toolItem } from "../test/timeline";
-import { EditCards, type EditCall } from "./EditCards";
+import { EditCards, FileActivity, type EditCall } from "./EditCards";
+import type { FileCall } from "./reader";
 import { TimelineEntry } from "./Items";
 
 const lines = (added: number, removed: number): Hunk => ({
@@ -125,5 +126,14 @@ describe("the line of an edit", () => {
     expect(line.getAttribute("aria-expanded")).toBe(String(status === "failed"));
     if (status !== "failed") await userEvent.click(line);
     expect(screen.getByRole("article").textContent).toContain("packages/ssh/src/tunnel.ts+48−12");
+  });
+
+  test("an activity that edits one file twice offers Show in Changes once for it", () => {
+    const edit = (id: number) =>
+      toolItem(id, { kind: "edit", changes: [changes[0]!] }, "done") as FileCall;
+    render(<FileActivity calls={[edit(1), edit(2)]} full />);
+    expect(
+      screen.getAllByRole("button", { name: "Show packages/ssh/src/tunnel.ts in Changes" }),
+    ).toHaveLength(1);
   });
 });

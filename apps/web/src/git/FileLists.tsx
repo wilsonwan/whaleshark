@@ -171,7 +171,7 @@ function Row({
       {row.tooltip === undefined ? button : <Tooltip content={row.tooltip}>{button}</Tooltip>}
       <IconButton
         className="row-action"
-        label={"Show " + plainText(row.path) + " in Changes"}
+        label={"Show " + (staged ? "staged " : "") + plainText(row.path) + " in Changes"}
         icon={<FileDiff />}
         onClick={() => showInChanges(row.path, "uncommitted")}
       />
