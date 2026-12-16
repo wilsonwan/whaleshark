@@ -68,6 +68,8 @@ interface Base {
   commit: string;
 }
 
+const remotesPrefix = "refs/remotes/";
+
 export class GitReader {
   #options: GitReaderOptions;
 
@@ -219,20 +221,31 @@ export class GitReader {
 
   async #base(run: Run, root: string, hidden: Hidden): Promise<Base | null> {
     const small = { cwd: root, maxStdout: maxSmallOutputBytes, overflow: "fail" as const };
-    const ref = await run({
-      ...small,
-      args: ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
-    });
-    if (ref.code === 1) return null;
-    checkExit(ref, hidden);
-    const [name] = outputLines(ref.stdout, 1);
-    if (!name) return null;
-    const merge = await run({ ...small, args: ["merge-base", "HEAD", "refs/remotes/" + name] });
-    if (merge.code === 1) return null;
-    checkExit(merge, hidden);
-    const [commit] = outputLines(merge.stdout, 1);
-    if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return null;
-    return { name, commit };
+    const head = await run({ ...small, args: ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"] });
+    if (head.code !== 1) checkExit(head, hidden);
+    const [named] = head.code === 0 ? outputLines(head.stdout, 1) : [];
+    const candidates = [
+      ...(named?.startsWith(remotesPrefix) ? [named] : []),
+      `${remotesPrefix}origin/main`,
+      `${remotesPrefix}origin/master`,
+    ];
+    for (const ref of candidates) {
+      const found = await run({
+        ...small,
+        args: ["rev-parse", "-q", "--verify", `${ref}^{commit}`],
+      });
+      if (found.code !== 0) continue;
+      const name = ref.slice(remotesPrefix.length);
+      const merge = await run({ ...small, args: ["merge-base", "HEAD", ref] });
+      if (merge.code === 1)
+        throw new MethodError(errorCode.notFound, `This branch shares no history with ${name}.`);
+      if (merge.code === 128) return null;
+      checkExit(merge, hidden);
+      const [commit] = outputLines(merge.stdout, 1);
+      if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return null;
+      return { name, commit };
+    }
+    return null;
   }
 
   async #logged<T>(
