@@ -8,6 +8,7 @@ import { readerRows, turnNames } from "./reader";
 import { ReaderControls, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
 import { FileActivity, EditCards } from "./EditCards";
+import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { Revealed } from "../ui/Revealed";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
@@ -59,6 +60,7 @@ export interface TimelineHandle {
 }
 
 export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
+  const folder = useSessionFolder(session);
   const { view, feed, said, loadOlder } = useFeed(session.id);
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items, loaded } = view.timeline;
@@ -409,65 +411,67 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                 Loading earlier messages
               </p>
             ) : null}
-            <KeepInPlaceContext.Provider value={keepInPlace}>
-              <ScrollRootContext.Provider value={scrollRoot}>
-                <QuoteContext.Provider value={canQuote ? quote : null}>
-                  <ReadingSession.Provider value={reading}>
-                    <SubagentStopContext.Provider value={stop}>
-                      {rows.map((row) => {
-                        if (row.kind === "changes")
-                          return (
-                            <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />
-                          );
-                        if (row.kind === "files") {
-                          const first = row.calls[0]!;
-                          return (
-                            <div
-                              key={"files:" + first.id}
-                              data-seq={first.seq}
-                              className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
-                            >
-                              <FileActivity
-                                key={reader.mode}
-                                calls={row.calls}
-                                full={reader.mode === "Full"}
-                              />
-                            </div>
-                          );
-                        }
-                        const { item, tight, divider } = row;
-                        return (
-                          <Fragment key={"entry:" + item.id}>
-                            {divider && (
-                              <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-                                <span className="max-w-[80%] truncate">
-                                  <Revealed text={divider} />
-                                </span>
+            <SessionFolderProvider value={folder}>
+              <KeepInPlaceContext.Provider value={keepInPlace}>
+                <ScrollRootContext.Provider value={scrollRoot}>
+                  <QuoteContext.Provider value={canQuote ? quote : null}>
+                    <ReadingSession.Provider value={reading}>
+                      <SubagentStopContext.Provider value={stop}>
+                        {rows.map((row) => {
+                          if (row.kind === "changes")
+                            return (
+                              <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />
+                            );
+                          if (row.kind === "files") {
+                            const first = row.calls[0]!;
+                            return (
+                              <div
+                                key={"files:" + first.id}
+                                data-seq={first.seq}
+                                className={row.tight ? "-mt-3 min-w-0" : "min-w-0"}
+                              >
+                                <FileActivity
+                                  key={reader.mode}
+                                  calls={row.calls}
+                                  full={reader.mode === "Full"}
+                                />
                               </div>
-                            )}
-                            <TimelineEntry
-                              key={
-                                item.kind === "thinking"
-                                  ? String(reader.reasoning)
-                                  : item.kind === "tool"
-                                    ? reader.mode
-                                    : item.id
-                              }
-                              item={item}
-                              tight={tight}
-                              now={now}
-                              full={reader.mode === "Full"}
-                              reasoning={reader.reasoning}
-                              target={item.seq === target}
-                            />
-                          </Fragment>
-                        );
-                      })}
-                    </SubagentStopContext.Provider>
-                  </ReadingSession.Provider>
-                </QuoteContext.Provider>
-              </ScrollRootContext.Provider>
-            </KeepInPlaceContext.Provider>
+                            );
+                          }
+                          const { item, tight, divider } = row;
+                          return (
+                            <Fragment key={"entry:" + item.id}>
+                              {divider && (
+                                <div className="flex items-center gap-3 text-meta text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                                  <span className="max-w-[80%] truncate">
+                                    <Revealed text={divider} />
+                                  </span>
+                                </div>
+                              )}
+                              <TimelineEntry
+                                key={
+                                  item.kind === "thinking"
+                                    ? String(reader.reasoning)
+                                    : item.kind === "tool"
+                                      ? reader.mode
+                                      : item.id
+                                }
+                                item={item}
+                                tight={tight}
+                                now={now}
+                                full={reader.mode === "Full"}
+                                reasoning={reader.reasoning}
+                                target={item.seq === target}
+                              />
+                            </Fragment>
+                          );
+                        })}
+                      </SubagentStopContext.Provider>
+                    </ReadingSession.Provider>
+                  </QuoteContext.Provider>
+                </ScrollRootContext.Provider>
+              </KeepInPlaceContext.Provider>
+            </SessionFolderProvider>
             {indicator}
             <Jobs session={session.id} />
           </div>

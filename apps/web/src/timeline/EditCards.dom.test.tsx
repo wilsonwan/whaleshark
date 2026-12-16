@@ -6,6 +6,7 @@ import { T0 } from "../test/sessions";
 import { toolItem } from "../test/timeline";
 import { EditCards, type EditCall } from "./EditCards";
 import { TimelineEntry } from "./Items";
+import { pathInside, SessionFolderProvider } from "./session-folder";
 
 const lines = (added: number, removed: number): Hunk => ({
   oldStart: 1,
@@ -126,4 +127,38 @@ describe("the line of an edit", () => {
     if (status !== "failed") await userEvent.click(line);
     expect(screen.getByRole("article").textContent).toContain("packages/ssh/src/tunnel.ts+48−12");
   });
+});
+
+test("a changed file inside the session's folder shows its path from there, and its full path on hover", () => {
+  const list: FileChange[] = [
+    { change: "modified", path: "/work/notes/src/notes.js", binary: false, hunks: [lines(1, 0)] },
+    {
+      change: "renamed",
+      oldPath: "/work/notes/a.md",
+      path: "/work/notes/docs/a.md",
+      binary: false,
+      hunks: [lines(1, 1)],
+    },
+    { change: "modified", path: "/work/notes-old/x.js", binary: false, hunks: [lines(1, 0)] },
+    { change: "modified", path: "/etc/hosts", binary: false, hunks: [lines(1, 0)] },
+  ];
+  render(
+    <SessionFolderProvider value="/work/notes">
+      <EditCards edits={[toolItem(1, { kind: "edit", changes: list }, "done") as EditCall]} />
+    </SessionFolderProvider>,
+  );
+  expect(paths()).toEqual([
+    "src/notes.js",
+    "a.md → docs/a.md",
+    "/work/notes-old/x.js",
+    "/etc/hosts",
+  ]);
+  expect(file(/^src\/notes\.js/).getAttribute("title")).toBe("/work/notes/src/notes.js");
+});
+
+test("paths are cut at the session's folder only on a whole folder name", () => {
+  expect(pathInside("/work/notes/src/a.ts", "/work/notes/")).toBe("src/a.ts");
+  expect(pathInside("/work/notes2/a.ts", "/work/notes")).toBe("/work/notes2/a.ts");
+  expect(pathInside("C:\\work\\notes\\a.ts", "C:\\work\\notes")).toBe("a.ts");
+  expect(pathInside("relative/a.ts", null)).toBe("relative/a.ts");
 });

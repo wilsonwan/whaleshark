@@ -9,6 +9,7 @@ import type { EditTool, ToolCall } from "./model";
 import type { FileCall } from "./reader";
 import { changeSubject, statusWords } from "./tools";
 import { StatusIcon } from "./ToolLine";
+import { useShownPath } from "./session-folder";
 
 export type EditCall = ToolCall & { tool: EditTool };
 
@@ -63,8 +64,9 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
     tool.kind === "read" ? [tool.path] : tool.changes.map((change) => change.path),
   );
   const unique = [...new Set(paths)];
-  const shown = unique.slice(0, read ? 2 : 1);
-  const label = shown.map((path) => path.split(/[\\/]/).at(-1)).join(", ");
+  const named = unique.slice(0, read ? 2 : 1);
+  const label = named.map((path) => path.split(/[\\/]/).at(-1)).join(", ");
+  const shown = useShownPath();
   return (
     <article className="-mx-1.5 min-w-0 text-small">
       <button
@@ -78,8 +80,8 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
         <span className="truncate font-code text-meta text-muted">
           <Revealed text={label} />
         </span>
-        {unique.length > shown.length && (
-          <span className="text-meta text-muted">+{unique.length - shown.length}</span>
+        {unique.length > named.length && (
+          <span className="text-meta text-muted">+{unique.length - named.length}</span>
         )}
         {first.status !== "done" && (
           <span className="ml-auto flex items-center gap-1 text-meta text-muted">
@@ -92,15 +94,15 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
         <div className="my-1 ml-3 border-l border-line pl-3 font-code text-meta text-muted">
           {calls.map(({ id, tool }) =>
             tool.kind === "read" ? (
-              <div className="wrap-anywhere" key={id}>
-                <Revealed text={tool.path} />
+              <div className="wrap-anywhere" key={id} title={tool.path}>
+                <Revealed text={shown(tool.path)} />
                 {tool.lines && " · " + tool.lines.first + "–" + tool.lines.last}
               </div>
             ) : (
               tool.changes.map((change, i) => (
-                <div className="flex gap-2" key={id + ":" + i}>
+                <div className="flex gap-2" key={id + ":" + i} title={changeSubject(change)}>
                   <span className="wrap-anywhere">
-                    <Revealed text={changeSubject(change)} />
+                    <Revealed text={changeSubject(change, shown)} />
                   </span>
                   <Counts changes={[change]} />
                 </div>
@@ -124,12 +126,13 @@ function FileRow({ changes }: { changes: FileChange[] }) {
     (change) => change.binary || change.hunks.length || change.linesOmitted,
   );
   const label = first.change === "added" ? "New" : first.change === "deleted" ? "Deleted" : null;
+  const shown = useShownPath();
   const content = (
     <>
       {expandable ? <Arrow open={open} /> : <span className="size-3" />}
       <span dir="rtl" className="min-w-0 truncate text-left font-code text-meta">
         <bdi dir="ltr">
-          <Revealed text={changeSubject(first)} />
+          <Revealed text={changeSubject(first, shown)} />
         </bdi>
       </span>
       {label && <span className="text-meta text-muted">{label}</span>}
@@ -149,7 +152,9 @@ function FileRow({ changes }: { changes: FileChange[] }) {
           {content}
         </button>
       ) : (
-        <div className={row}>{content}</div>
+        <div className={row} title={changeSubject(first)}>
+          {content}
+        </div>
       )}
       {open &&
         changes.map((change, i) => (

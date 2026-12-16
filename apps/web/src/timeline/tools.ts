@@ -70,9 +70,11 @@ export function toolSubject(tool: Exclude<Tool, { kind: "edit" }>): SubjectPart[
   }
 }
 
-/** The subject of an edit card: the path, or "<old path> → <path>" for a rename. */
-export function changeSubject(change: FileChange): string {
-  return change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
+/** The subject of an edit card: the path, or "<old path> → <path>" for a rename, each shown by `show`. */
+export function changeSubject(change: FileChange, show = (path: string) => path): string {
+  return change.change === "renamed"
+    ? `${show(change.oldPath)} → ${show(change.path)}`
+    : show(change.path);
 }
 
 /** "12 results", "1 result" or "No results". */
