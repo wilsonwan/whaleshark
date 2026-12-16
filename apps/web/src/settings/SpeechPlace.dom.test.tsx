@@ -75,8 +75,6 @@ test("the app remembers the chosen connection and, for each connection, local or
   expect(readSpeechChoices().machine).toBe(build);
   expect(heading()).toBe("On build-linux, use");
   await user.click(button("Cloud"));
-  await screen.findByRole("dialog", { name: "Set the OpenAI key" });
-  await user.click(button("Cancel"));
   line("Until OpenAI has a key and is allowed, the local model on build-linux is used.");
   expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
   await user.click(place(/^workstation/));
@@ -84,14 +82,13 @@ test("the app remembers the chosen connection and, for each connection, local or
   expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
   await user.click(place(/^build-linux/));
   expect(button("Cloud").getAttribute("aria-pressed")).toBe("true");
-  expect(screen.queryByRole("dialog", { name: "Set the OpenAI key" })).toBeNull();
   expect(readSpeechChoices()).toEqual({ machine: build, uses: { [build]: { cloud: true } } });
   await user.click(button("Local model"));
   line("Sound goes to build-linux and no further.");
   expect(screen.getByRole("region", { name: "Models" })).toBeTruthy();
 });
 
-test("choosing Cloud where no key is saved leads to adding one, then consent naming the connection", async () => {
+test("choosing Cloud where no key is saved opens nothing, and the local model stays in use until a key and consent are given", async () => {
   const { user, here, there } = await open();
   await user.click(place(/^build-linux/));
   const setKey = vi.spyOn(there, "setKey");
@@ -99,7 +96,15 @@ test("choosing Cloud where no key is saved leads to adding one, then consent nam
   const configure = vi.spyOn(there, "configure");
   const elsewhere = vi.spyOn(here, "consent");
   await user.click(button("Cloud"));
-  const keyDialog = await screen.findByRole("dialog", { name: "Set the OpenAI key" });
+  expect(screen.queryByRole("dialog", { name: /^(?!Dictation$)/ })).toBeNull();
+  expect(document.activeElement).toBe(button("Cloud"));
+  expect(screen.getByText("No key yet. Add a key to use OpenAI.")).toBeTruthy();
+  expect(screen.getByText("Not allowed")).toBeTruthy();
+  const local = "Until OpenAI has a key and is allowed, the local model on build-linux is used.";
+  line(local);
+
+  await user.click(button("Add key"));
+  const keyDialog = await screen.findByRole("dialog", { name: "Add the OpenAI key" });
   await user.type(within(keyDialog).getByLabelText("API key"), "dummy");
   await user.click(button("Save"));
   expect(setKey).toHaveBeenCalledExactlyOnceWith({ provider: "openai", key: "dummy" });
@@ -107,6 +112,7 @@ test("choosing Cloud where no key is saved leads to adding one, then consent nam
   expect(ask.textContent).toContain(
     "build-linux sends your recorded audio and the terms of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
   );
+  line(local);
   await user.click(button("Allow"));
   expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "openai", given: true });
   line("Sound goes to build-linux, and from there to OpenAI.");
@@ -114,14 +120,19 @@ test("choosing Cloud where no key is saved leads to adding one, then consent nam
   expect(configure).not.toHaveBeenCalled();
 });
 
-test("choosing Cloud where a key is saved asks only for consent, and Cancel keeps the local model", async () => {
+test("choosing Cloud where a key is saved shows it saved and opens nothing, and Allow asks for consent", async () => {
   const { user, there } = await open();
   await there.setKey({ provider: "groq", key: "dummy" });
   await user.click(place(/^build-linux/));
   await user.click(button("Cloud"));
+  expect(screen.queryByRole("dialog", { name: "Send dictation to Groq?" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe("Groq");
+  expect(screen.getByText("Key saved on build-linux")).toBeTruthy();
+  expect(button("Replace key")).toBeTruthy();
+  expect(button("Remove key")).toBeTruthy();
+  await user.click(button("Allow…"));
   await screen.findByRole("dialog", { name: "Send dictation to Groq?" });
   await user.click(button("Cancel"));
-  expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe("Groq");
   line("Until Groq has a key and is allowed, the local model on build-linux is used.");
   expect(screen.getByText("Not allowed")).toBeTruthy();
 });

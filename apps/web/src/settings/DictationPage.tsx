@@ -186,7 +186,6 @@ function DictationControls({
 
   const downloading = state.models.find((model) => model.download.state === "downloading");
   const use = useSpeechChoices().uses[machineId];
-  const [settingUp, setSettingUp] = useState(false);
   const { cloud } = state;
   const onCloud = !!cloud && !!use?.cloud;
   const provider = cloud && providerLabel(shownProvider(use, cloud));
@@ -211,17 +210,16 @@ function DictationControls({
                 aria-labelledby={id}
                 options={useOptions}
                 value={onCloud ? "cloud" : "local"}
-                onValueChange={(next) => {
-                  setSettingUp(next === "cloud");
-                  chooseSpeechUse(machineId, { ...use, cloud: next === "cloud" });
-                }}
+                onValueChange={(next) =>
+                  chooseSpeechUse(machineId, { ...use, cloud: next === "cloud" })
+                }
               />
             )}
           />
         )}
         <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">{reach}</p>
         {onCloud ? (
-          <Transcription cloud={cloud} machine={machine} machineId={machineId} setup={settingUp} />
+          <Transcription cloud={cloud} machine={machine} machineId={machineId} />
         ) : (
           <>
             <SettingsRow

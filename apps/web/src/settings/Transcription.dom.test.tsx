@@ -124,7 +124,7 @@ test("the provider shown first is the one with a key", async () => {
   await source.setKey({ provider: "xai", key: "dummy" });
   await open(source);
   expect(viewed().textContent).toBe("xAI");
-  expect(screen.getByText("Saved on this server")).toBeTruthy();
+  expect(screen.getByText("Key saved on this server")).toBeTruthy();
 });
 
 test("the cloud group is absent on an older machine", async () => {
@@ -161,8 +161,8 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   const setKey = vi.spyOn(source, "setKey");
   const removeKey = vi.spyOn(source, "removeKey");
   const secret = "d".repeat(1024);
-  expect(screen.getByText("No key")).toBeTruthy();
-  await user.click(button("Set key…"));
+  expect(screen.getByText(/^No key yet\./)).toBeTruthy();
+  await user.click(button("Add key"));
   const field = input("API key");
   expect(field.type).toBe("password");
   expect(field.autocomplete).toBe("off");
@@ -187,16 +187,16 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   expect(document.body.innerHTML.includes(secret)).toBe(false);
   expect(JSON.stringify(localStorage).includes(secret)).toBe(false);
   expect(JSON.stringify(source.state()).includes(secret)).toBe(false);
-  await user.click(button("Set key…"));
+  await user.click(button("Add key"));
   const next = input("API key");
   fireEvent.change(next, { target: { value: "x" } });
   await user.click(button("Save"));
   expect(next.value).toBe("");
-  expect(screen.getByText(/^Saved on /)).toBeTruthy();
+  expect(screen.getByText(/^Key saved on /)).toBeTruthy();
   await view(user, "Groq");
-  expect(screen.getByText("No key")).toBeTruthy();
+  expect(screen.getByText(/^No key yet\./)).toBeTruthy();
   await view(user, "OpenAI");
-  expect(screen.getByText(/^Saved on /)).toBeTruthy();
+  expect(screen.getByText(/^Key saved on /)).toBeTruthy();
   await user.click(button("Remove key"));
   await dialog("Remove the OpenAI key from this server?");
   await user.keyboard("{Escape}");
@@ -204,7 +204,7 @@ test("key entry is write-only, clears on every attempt and asks before removal",
   await user.click(button("Remove key"));
   await user.click(button("Remove"));
   expect(removeKey).toHaveBeenCalledExactlyOnceWith({ provider: "openai" });
-  expect(screen.getByText("No key")).toBeTruthy();
+  expect(screen.getByText(/^No key yet\./)).toBeTruthy();
   expect(screen.getByText("Allowed")).toBeTruthy();
   expect(setKey).toHaveBeenCalledTimes(2);
 });
@@ -213,17 +213,17 @@ test("Escape and Cancel discard the password without sending it", async () => {
   const { source, user } = await shown();
   const setKey = vi.spyOn(source, "setKey");
   for (const action of ["escape", "cancel"]) {
-    await user.click(button("Set key…"));
+    await user.click(button("Add key"));
     const field = input("API key");
     fireEvent.change(field, { target: { value: "dummy-password" } });
     if (action === "escape") await user.keyboard("{Escape}");
     else await user.click(button("Cancel"));
-    await waitFor(() => expect(document.activeElement).toBe(button("Set key…")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add key")));
     expect(field.value).toBe("");
     expect(screen.queryByLabelText("API key")).toBeNull();
   }
   expect(setKey).not.toHaveBeenCalled();
-  expect(screen.getByText("No key")).toBeTruthy();
+  expect(screen.getByText(/^No key yet\./)).toBeTruthy();
 });
 
 test("model saves on blur, keeps refused text and sends only this provider", async () => {
@@ -396,11 +396,11 @@ test("the user can tab from the model to the key buttons and withdrawal and see 
   const { source, user } = await shown();
   act(() => input("Model").focus());
   await user.tab();
-  expect(document.activeElement).toBe(button("Set key…"));
+  expect(document.activeElement).toBe(button("Add key"));
   await user.keyboard("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(input("API key")));
   await user.keyboard("dummy{Enter}");
-  await waitFor(() => expect(document.activeElement).toBe(button("Set key…")));
+  await waitFor(() => expect(document.activeElement).toBe(button("Replace key")));
   await user.tab();
   expect(document.activeElement).toBe(button("Remove key"));
   source.failNext("dummy");
@@ -409,7 +409,7 @@ test("the user can tab from the model to the key buttons and withdrawal and see 
   await user.tab();
   await user.keyboard("{Enter}");
   expect(screen.getByText("Could not remove the key.")).toBeTruthy();
-  expect(screen.getByText(/^Saved on /)).toBeTruthy();
+  expect(screen.getByText(/^Key saved on /)).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(button("Remove key")));
   await user.tab();
   expect(document.activeElement).toBe(button("Withdraw"));
@@ -465,7 +465,7 @@ test.each(["editing", "saving"])(
         }),
       );
     await subscribe();
-    await user.click(button("Set key…"));
+    await user.click(button("Add key"));
     const field = input("API key");
     const key = "dummy-only";
     fireEvent.change(field, { target: { value: key } });
@@ -482,7 +482,7 @@ test.each(["editing", "saving"])(
         fake.replyTo("dictation.setKey", { outcome: "error", code: "failed", message: key }),
       );
     expect(screen.queryByText("Could not save the key.")).toBeNull();
-    expect(screen.getByText("No key")).toBeTruthy();
+    expect(screen.getByText(/^No key yet\./)).toBeTruthy();
     expect(fake.waiting()).toEqual([]);
     expect(document.body.innerHTML.includes(key)).toBe(false);
     expect(JSON.stringify(localStorage).includes(key)).toBe(false);
@@ -530,6 +530,8 @@ test("remote prompts identify the connection while the directory is pending", as
   act(() => openSettings("dictation"));
   await dialog("Dictation");
   await user.click(button("Cloud"));
+  expect(screen.queryByRole("dialog", { name: "Send dictation to Groq?" })).toBeNull();
+  await user.click(button("Allow…"));
   expect((await dialog("Send dictation to Groq?")).textContent).toContain(
     "machine-beta sends your recorded audio and the terms of your word list to Groq to be transcribed, with the key saved on machine-beta.",
   );
@@ -613,7 +615,7 @@ test("a matching Custom state does not replace a successful save reply", async (
 test("an accepted key is gone before the request and stays out of the page and storage", async () => {
   const { source, user, fake, changed, reply } = await desktopPage();
   const secret = "dummy-private-key-180";
-  await user.click(button("Set key…"));
+  await user.click(button("Add key"));
   const field = input("API key");
   const send = source.setKey;
   let cleared = false;
@@ -630,9 +632,12 @@ test("an accepted key is gone before the request and stays out of the page and s
   accepted.cloud!.providers.find((entry) => entry.id === "openai")!.keySet = true;
   act(() => changed(accepted));
   await reply("dictation.setKey");
-  expect(screen.getByText(/^Saved on /)).toBeTruthy();
+  expect(screen.getByText(/^Key saved on /)).toBeTruthy();
   expect(field.value).toBe("");
-  await user.click(button("Set key…"));
+  await user.click(
+    within(await dialog("Send dictation to OpenAI?")).getByRole("button", { name: "Cancel" }),
+  );
+  await user.click(button("Replace key"));
   expect(input("API key").value).toBe("");
   await user.click(button("Cancel"));
   for (const value of [

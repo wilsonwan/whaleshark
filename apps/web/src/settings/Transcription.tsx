@@ -5,7 +5,7 @@ import {
   type CloudProvider,
   type ModelDownload,
 } from "@whaleshark/protocol";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { chooseSpeechUse, shownProvider, useSpeechChoices } from "../dictation/place";
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
@@ -184,26 +184,32 @@ function ProviderFields({
       />
       <SettingsRow
         name="Key"
-        description={entry.keySet ? `Saved on ${machine}` : "No key"}
+        description={
+          entry.keySet
+            ? `Key saved on ${machine}`
+            : `No key yet. Add a key to use ${providerLabel(entry.id)}.`
+        }
         failure={error("key") ?? error("remove")}
         control={() => (
           <div className="flex gap-2">
             <Button
               focusableWhenDisabled
               disabled={pending}
+              aria-label={entry.keySet ? "Replace key" : undefined}
               onClick={(event) => show({ kind: "key", provider: entry.id }, event.currentTarget)}
             >
-              Set key…
+              {entry.keySet ? "Replace" : "Add key"}
             </Button>
             {entry.keySet && (
               <Button
                 focusableWhenDisabled
                 disabled={pending}
+                aria-label="Remove key"
                 onClick={(event) =>
                   show({ kind: "remove", provider: entry.id }, event.currentTarget)
                 }
               >
-                Remove key
+                Remove
               </Button>
             )}
           </div>
@@ -281,7 +287,7 @@ export function CloudDialog({
   const title = consent
     ? `Send dictation to ${name}?`
     : setting
-      ? `Set the ${name} key`
+      ? `${keySet ? "Replace" : "Add"} the ${name} key`
       : `Remove the ${name} key from ${machine}?`;
   function confirm() {
     if (!setting) return submit();
@@ -362,19 +368,17 @@ export function CloudDialog({
 
 /**
  * The cloud settings of one connection, as rows: the provider this app uses there, its model, key and
- * consent. With `setup`, it starts by asking for whatever the provider still needs.
+ * consent. Nothing opens until the person presses a button; adding a first key goes on to consent.
  */
 export function Transcription({
   cloud,
   machine,
   machineId,
-  setup = false,
 }: {
   cloud: CloudSettings;
   /** The connection's name, as used in a sentence. */
   machine: string;
   machineId: string;
-  setup?: boolean;
 }) {
   const source = useDictationSource();
   const { uses } = useSpeechChoices();
@@ -383,45 +387,36 @@ export function Transcription({
   const shown = shownProvider(uses[machineId], cloud);
   const entry = cloud.providers.find((item) => item.id === shown);
   const showing = cloud.providers.find((item) => item.id === prompt?.provider);
-  const settingUp = useRef(setup);
 
   function show(next: Prompt, from: HTMLElement | null) {
     clearFailure();
     setPrompt({ ...next, opener: from });
   }
 
-  function askNext(provider: CloudProvider) {
+  function askConsent(provider: CloudProvider, opener: HTMLElement | null) {
     const status = source.state();
     const now = status.status === "available" ? status.state.cloud : undefined;
     const item = now?.providers.find((candidate) => candidate.id === provider);
-    if (!now || !item) return;
-    if (!item.keySet) return show({ kind: "key", provider }, null);
-    settingUp.current = false;
-    if (item.consented || !item.model || (provider === "custom" && !now.customAddress)) return;
+    if (!now || !item?.keySet || item.consented || !item.model) return;
+    if (provider === "custom" && !now.customAddress) return;
     show(
       {
         kind: "consent",
         provider,
         ...(provider === "custom" && { address: now.customAddress! }),
       },
-      null,
+      opener,
     );
   }
 
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || !setup) return;
-    started.current = true;
-    askNext(shown);
-  });
-
   function submit(key?: string) {
     if (!prompt) return;
-    const { provider } = prompt;
+    const { provider, opener } = prompt;
+    const adding = !showing?.keySet;
     setPrompt(undefined);
     if (prompt.kind === "key" && key)
       void run("key", provider, () => source.setKey({ provider, key })).then((saved) => {
-        if (saved && settingUp.current) askNext(provider);
+        if (saved && adding) askConsent(provider, opener);
       });
     if (prompt.kind === "remove")
       void run("remove", provider, () => source.removeKey({ provider }));
@@ -465,10 +460,7 @@ export function Transcription({
           prompt={prompt}
           machine={machine}
           keySet={showing.keySet}
-          close={() => {
-            settingUp.current = false;
-            setPrompt(undefined);
-          }}
+          close={() => setPrompt(undefined)}
           submit={submit}
           opener={prompt.opener}
         />
