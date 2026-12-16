@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { SessionPull } from "../forge/SessionPull";
 import type { Session } from "../sessions/model";
 import { Button } from "../ui/Button";
 import { ScrollArea } from "../ui/ScrollArea";
@@ -54,6 +55,7 @@ export function PullRequestView({ session, branch }: { session: Session; branch?
             moment={moment}
           />
           <NoticeLine snapshot={snapshot} />
+          {!snapshot.form && <SessionPull session={session} />}
           {snapshot.form ? (
             <PublishForm
               store={store}

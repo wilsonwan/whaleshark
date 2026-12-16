@@ -14,6 +14,8 @@ export interface Access {
   forge: ForgeSource;
   current: () => boolean;
   unavailable: (message: string) => void;
+  /** Shown outside the Forge page, which keeps the Forge commands to itself. */
+  scoped?: boolean;
 }
 export const ForgeContext = createContext<Access | null>(null);
 export const useForge = () => useContext(ForgeContext)!;

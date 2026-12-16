@@ -97,6 +97,7 @@ let navigation: ForgeNavigation | null = null;
 export function setForgeNavigation(next: ForgeNavigation | null) {
   navigation = next;
 }
+export const forgeNavigation = () => navigation;
 export function openForge(tab?: Tab) {
   navigation?.open(tab);
 }

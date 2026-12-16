@@ -73,7 +73,7 @@ export function PullActions({
   setFull: (full: boolean) => void;
   children: ReactNode;
 }) {
-  const { work, forge, view, current } = useForge();
+  const { work, forge, view, current, scoped } = useForge();
   useReviewGuard(workKey);
   const [form, choose] = useState<PullForm>();
   const [selection, select] = useState<LineSelection>();
@@ -177,15 +177,17 @@ export function PullActions({
     trigger.current?.focus();
   }
   useLayoutEffect(() =>
-    registerWrites(
-      disabled || asking
-        ? {}
-        : {
-            comment: () => start("pullComment"),
-            review: () => start("review"),
-            merge: merge ? () => start("merge") : undefined,
-          },
-    ),
+    scoped
+      ? undefined
+      : registerWrites(
+          disabled || asking
+            ? {}
+            : {
+                comment: () => start("pullComment"),
+                review: () => start("review"),
+                merge: merge ? () => start("merge") : undefined,
+              },
+        ),
   );
   function submit() {
     if (!request || disabled || asking) return;
