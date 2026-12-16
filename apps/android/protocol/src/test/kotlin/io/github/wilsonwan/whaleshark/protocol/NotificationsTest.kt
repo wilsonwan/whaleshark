@@ -48,6 +48,11 @@ class NotificationsTest {
         assertThrows(JsonReadException::class.java) {
             SessionMethods.notifications.result(reply(101))
         }
+        val oneBad = buildJsonObject {
+            put("epoch", "e")
+            put("notifications", JsonArray(listOf(full, notice.with("id", ""), full)))
+        }
+        assertEquals(2, SessionMethods.notifications.result(oneBad).notifications.size)
         for (bad in
             listOf(
                 JsonObject(notice - "request"),

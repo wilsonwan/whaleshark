@@ -161,6 +161,20 @@ internal fun <T> Fields.list(
     }
 }
 
+/** Like [list], but an element that cannot be read is left out. */
+internal fun <T> Fields.listKept(key: String, max: Int, read: (Fields) -> T): List<T> {
+    val values = array(key)
+    if (values.size > max) invalid(at(key), "unexpected number of entries")
+    return values.mapIndexedNotNull { i, v ->
+        val path = "${at(key)}[$i]"
+        try {
+            read(Fields(readObject(v, path), path))
+        } catch (_: JsonReadException) {
+            null
+        }
+    }
+}
+
 internal fun <T> Fields.orNull(key: String, read: (JsonElement, String) -> T): T? =
     required(key).takeUnless { it is JsonNull }?.let { read(it, at(key)) }
 
