@@ -210,6 +210,7 @@ internal fun StartComposer(
                         chooseAgent = form::chooseAgent,
                         stars = sessions.stars.on(connection),
                         chooseFavorite = { form.chooseFavorite(it.agent, it.model) },
+                        preferences = sessions.agentPreferences.current,
                     )
                 )
             },

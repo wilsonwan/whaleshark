@@ -176,7 +176,7 @@ private fun AgentRail(
             ) {
                 StarMark(filled = false, Modifier.size(24.dp))
             }
-        for (agent in choices.agents) {
+        for (agent in choices.offered) {
             val ready = agent.state == AgentState.READY
             RailButton(
                 agent.displayName,
@@ -247,7 +247,7 @@ private fun ColumnScope.AgentModels(choices: AgentChoices, query: String) {
                     key(agent.id) {
                         ModelOptions(
                             agent.displayName,
-                            read.value,
+                            choices.models,
                             choices.choice,
                             query,
                             marked = choices.chosen,
@@ -283,7 +283,7 @@ private fun ColumnScope.StarShelf(
     browse: (String) -> Unit,
 ) {
     val connection = choices.connection
-    val listed = choices.agents.map { it.id }.toSet()
+    val listed = choices.offered.map { it.id }.toSet()
     val agents = stars.models.map { it.agent }.filter { it in listed }.toSet()
     DisposableEffect(choices.lists, agents) {
         choices.lists.readAlso(agents)

@@ -129,6 +129,7 @@ internal fun Composer(
                             if (connection != null) controls.switch(connection, it)
                         },
                         agents = controls.machine.agents.cached,
+                        preferences = controls.machine.agentPreferences.current,
                         stars = controls.machine.stars.on(connection),
                         switching =
                             AgentSwitching(

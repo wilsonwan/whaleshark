@@ -54,6 +54,8 @@ data class SettingsChange(
     val snoozeUntilLimit: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val worktreeIdleDays: Int? = null,
+    /** Replaces every agent's preferences. */
+    val agentPreferences: Map<String, AgentPreference>? = null,
 ) {
     internal fun json(): JsonObject = buildJsonObject {
         defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
@@ -77,6 +79,7 @@ data class SettingsChange(
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
+        agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
     }
 }
 
@@ -87,6 +90,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     require(!(change.clearNewSessionAgent && change.newSessionAgent != null))
     change.worktreeIdleDays?.let { require(it in 1..365) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
+    change.agentPreferences?.let(::checkAgentPreferences)
     return SessionCall(SessionMethods.updateSettings, params)
 }
 

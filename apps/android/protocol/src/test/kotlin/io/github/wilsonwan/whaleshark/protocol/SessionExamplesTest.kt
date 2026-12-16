@@ -163,6 +163,8 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is AgentModel && it.name == "added" ->
+                                    fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "worktree" ->

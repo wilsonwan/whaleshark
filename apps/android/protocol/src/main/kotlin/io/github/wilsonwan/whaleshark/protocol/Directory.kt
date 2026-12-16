@@ -96,6 +96,7 @@ sealed interface EntityData {
         val snoozeUntilLimit: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
+        val agentPreferences: Map<String, AgentPreference>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -220,6 +221,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                                 }
                                 .toInt()
                         },
+                    agentPreferences = data.optional("agentPreferences", ::readAgentPreferences),
                 )
             },
         "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },

@@ -46,6 +46,7 @@ export const lucideIcons = {
   gitMerge: "git-merge",
   gitPullRequest: "git-pull-request",
   globe: "globe",
+  gripVertical: "grip-vertical",
   image: "image",
   info: "info",
   keyRound: "key-round",

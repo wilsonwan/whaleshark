@@ -57,6 +57,7 @@ internal class MachineSessions(
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
+    val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)
