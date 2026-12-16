@@ -947,3 +947,22 @@ test("with failed checks the merge line says it can be merged, in neutral words,
   expect(status.textContent).toContain("Checks failed. Changes asked for");
   expect(status.textContent).not.toContain("Ready to merge");
 });
+test("the sample lists the sessions linked to any pull request under Sessions on this", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("first"),
+        session("linked", {
+          title: "Linked",
+          pullRequest: { number: 101, state: "open", checks: "failed", failed: 1, pending: 0 },
+        }),
+      ],
+    },
+    { forgeLinksByNumber: true },
+  );
+  renderApp({ source });
+  await open("101");
+  const sessions = await within(region()).findByRole("region", { name: "Sessions on this" });
+  expect(sessions.textContent).toContain("Linked");
+});

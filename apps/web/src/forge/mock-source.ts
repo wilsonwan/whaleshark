@@ -77,9 +77,14 @@ function ordered<T extends ForgeIssueSummary | ForgePullRequestSummary>(
     );
 }
 const logLine = (n: number) => "Build step " + n;
+/**
+  A forge with made-up items. `session` is linked to #100; `linkedTo` gives the sessions linked to
+  any pull request, as the server finds them.
+*/
 export function createMockForgeSource(
   project: string,
   session?: string | (() => string | undefined),
+  linkedTo?: (number: number) => string[],
 ): ForgeSource {
   const repository = {
     forge: "github" as const,
@@ -145,7 +150,9 @@ export function createMockForgeSource(
       ...changes.get(n),
       mergeable:
         state === "draft" ? "draft" : (changes.get(n)?.mergeable ?? mergeability[i] ?? "clean"),
-      sessions: n === 100 && linked ? [linked] : [],
+      sessions: [
+        ...new Set([...(n === 100 && linked ? [linked] : []), ...(linkedTo?.(n) ?? [])]),
+      ].slice(0, 10),
       fromFork: false,
     };
   }

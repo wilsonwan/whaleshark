@@ -175,6 +175,11 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  /**
+    Links each session to the pull request of its project with the session's pull request number
+    in the made-up forge, as the server does when the repository matches.
+  */
+  forgeLinksByNumber?: boolean;
   /** A `data:` URL for each project that has an icon. */
   projectIcons?: Readonly<Record<string, string>>;
   filePaths?: readonly string[];
@@ -1520,6 +1525,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         forge = createMockForgeSource(
           project,
           () => state.sessions.find((s) => s.project === project)?.id,
+          options.forgeLinksByNumber
+            ? (number) =>
+                state.sessions
+                  .filter((s) => s.project === project && s.pullRequest?.number === number)
+                  .map((s) => s.id)
+            : undefined,
         );
         forges.set(project, forge);
       }

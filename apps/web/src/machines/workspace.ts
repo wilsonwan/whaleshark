@@ -113,7 +113,7 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
   const folder = sampleFolder();
   const source = createMockSource(
     { ...sample, sessions, projects, scripts, timelines, queues },
-    { filePaths: sampleFilePaths(folder) },
+    { filePaths: sampleFilePaths(folder), forgeLinksByNumber: true },
   );
   let status: Extract<ConnectionStatus, { source: "server" }> = {
     source: "server",
