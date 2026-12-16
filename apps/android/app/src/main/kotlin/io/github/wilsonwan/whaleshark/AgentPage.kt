@@ -410,7 +410,10 @@ private fun AddModelSheet(
                 Caption("Add a model the agent does not list, by the id the agent knows it by.")
                 OutlinedTextField(
                     id,
-                    { id = it },
+                    {
+                        id = it
+                        refusal = null
+                    },
                     Modifier.fillMaxWidth().testTag("add-model-id"),
                     label = { Text("Model id") },
                     singleLine = true,
@@ -418,7 +421,10 @@ private fun AddModelSheet(
             } else Text(existing.id, style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 name,
-                { name = it },
+                {
+                    name = it
+                    refusal = null
+                },
                 Modifier.fillMaxWidth().testTag("add-model-name"),
                 label = { Text("Name (optional)") },
                 singleLine = true,
