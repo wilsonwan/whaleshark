@@ -9,6 +9,7 @@ import { renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { chunks, hush, joined, voice } from "../test/sound";
+import { leftNote } from "./VoiceConversation";
 
 const spoken: string[] = [];
 let ending: (() => void)[] = [];
@@ -189,6 +190,8 @@ test("leaving the session ends the conversation and closes the microphone", asyn
   await user.click(screen.getByRole("button", { name: /New session/ }));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await openSession("a");
+  expect(await within(panel()).findByText(leftNote)).toBeTruthy();
+  await user.click(within(panel()).getByRole("button", { name: "Close" }));
   expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
