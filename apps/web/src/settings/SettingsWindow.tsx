@@ -53,7 +53,7 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "general", title: "General", render: () => <GeneralPage /> },
       { id: "notifications", title: "Notifications", render: () => <NotificationsPage /> },
-      { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
+      { id: "shortcuts", title: "Keyboard shortcuts", render: () => <ShortcutsPage /> },
     ],
   },
   {

@@ -98,7 +98,7 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.shortcuts",
-    title: "Open keyboard shortcuts",
+    title: "Open keyboard shortcuts in Settings",
     words: ["settings", "keys", "keybindings", "hotkeys"],
     available: always,
     run: () => openSettings("shortcuts"),

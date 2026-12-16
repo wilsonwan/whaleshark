@@ -279,7 +279,7 @@ test("returning to Worktrees keeps a pending days save exclusive and preserves r
   await open();
   await user.clear(days());
   await user.type(days(), "73");
-  await user.click(page("Shortcuts"));
+  await user.click(page("Keyboard shortcuts"));
   expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 73 });
   await user.click(page("Worktrees"));
   await user.click(sweep());
@@ -289,7 +289,7 @@ test("returning to Worktrees keeps a pending days save exclusive and preserves r
   await act(async () => pending.resolve(failed("Days refused")));
   expect(days().value).toBe("73");
   expect(screen.getByRole("alert").textContent).toBe("Days refused");
-  await user.click(page("Shortcuts"));
+  await user.click(page("Keyboard shortcuts"));
   await user.click(page("Worktrees"));
   expect(days().value).toBe("73");
   expect(screen.getByRole("alert").textContent).toBe("Days refused");
@@ -304,7 +304,7 @@ test("a sweep refusal arriving after Worktrees reopens is shown with the committ
   await open();
   await user.click(sweep());
   expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeSweep: true });
-  await user.click(page("Shortcuts"));
+  await user.click(page("Keyboard shortcuts"));
   await user.click(page("Worktrees"));
   await act(async () => pending.resolve(failed("Sweep refused")));
   expect(sweep().getAttribute("aria-checked")).toBe("false");
@@ -323,7 +323,7 @@ test("reconnecting while away from Worktrees drops pending edits and says that o
   await open();
   await user.clear(days());
   await user.type(days(), "73");
-  await user.click(page("Shortcuts"));
+  await user.click(page("Keyboard shortcuts"));
   await act(async () => restart(fake, [settings]));
   await user.click(page("Worktrees"));
   expect(days().value).toBe("14");
