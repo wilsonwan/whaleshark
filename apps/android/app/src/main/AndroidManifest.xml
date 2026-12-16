@@ -73,6 +73,28 @@
             android:exported="false"
             android:targetActivity=".TapActivity" />
         <receiver android:name=".NoticeDismissed" android:exported="false" />
+        <receiver
+            android:name=".SessionsWidget"
+            android:exported="false"
+            android:label="@string/widget_sessions">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_sessions" />
+        </receiver>
+        <receiver
+            android:name=".LimitsWidget"
+            android:exported="false"
+            android:label="@string/widget_limits">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_limits" />
+        </receiver>
         <service
             android:name=".WatchService"
             android:exported="false"

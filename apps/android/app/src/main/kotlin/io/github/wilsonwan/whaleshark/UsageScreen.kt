@@ -49,7 +49,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.roundToLong
 
-private val agentColors =
+internal val agentColors =
     mapOf(
         "claudecode" to ColorTokens.usageClaudecode,
         "codex" to ColorTokens.usageCodex,
