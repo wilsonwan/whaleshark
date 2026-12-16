@@ -38,7 +38,7 @@ import {
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
-import { startingMode } from "../permissions/modes";
+import { modeName, startingMode } from "../permissions/modes";
 import {
   noCapabilities,
   useConnection,
@@ -54,7 +54,7 @@ import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
-import { carriedText, startingChoice, useModelsOf, usePreset } from "./starting";
+import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 
@@ -185,6 +185,7 @@ export function NewSessionView() {
     picked,
     pickedModel,
     carried,
+    carriedMode,
   } = useMemory();
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
@@ -221,24 +222,27 @@ export function NewSessionView() {
     offered.map((entry) => entry.mode),
     state?.settings?.defaultPermissionMode ?? null,
   );
-  const mode =
-    picked?.agent === agent && offered.some((entry) => entry.mode === picked.mode)
-      ? picked.mode
-      : starts;
+  const mode = pickedMode(picked, agent, offered, !!carriedMode) ?? starts;
   const field = useRef<HTMLTextAreaElement>(null);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const running = modelEntry ?? (wanted === null ? defaultModel(models) : undefined);
-  const switchedNote = carried
+  const place = target?.name ?? "this connection";
+  const modeNote =
+    carriedMode && picked && mode !== null && mode !== picked.mode && chosenAgent
+      ? `${modeName(picked.mode)} is not offered by ${chosenAgent.name} on ${place}; using ${modeName(mode)}.`
+      : null;
+  const modelNote = carried
     ? carriedText(
         pickedModel,
         choice,
         models,
-        target?.name ?? "this connection",
+        place,
         (modelEntry ?? (model === null ? defaultModel(models) : undefined))?.name ??
           chosenAgent?.name,
       )
     : null;
+  const switchedNote = [modelNote, modeNote].filter(Boolean).join(" ") || null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
@@ -445,7 +449,9 @@ export function NewSessionView() {
                     pickedModel: { agent: id, ...next, ...(name && { name }) },
                   });
                 }}
-                onPickMode={(mode) => agent && remember({ picked: { agent, mode } })}
+                onPickMode={(mode) =>
+                  agent && remember({ picked: { agent, mode }, carriedMode: false })
+                }
                 ultracode={ultracode}
                 toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                 disabled={starting}

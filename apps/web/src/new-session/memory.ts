@@ -26,8 +26,10 @@ export interface NewSessionMemory {
     /** The model's name where it was picked. */
     name?: string;
   };
-  /** The pick came along from another connection, which may not have its agent or model. */
+  /** The picked model came along from another connection, which may not offer it. */
   carried?: boolean;
+  /** The picked mode came along from another connection, whose agent may not offer it. */
+  carriedMode?: boolean;
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
@@ -75,15 +77,18 @@ export function selectTarget(machine: string, project?: string, explicit = true)
     saved.set(previous, memory);
   }
   saved.delete(machine);
-  const carry = explicit && previous !== machine && memory.prepared && memory.pickedModel;
+  const moved = explicit && previous !== machine;
+  const carryModel = moved && memory.prepared && memory.pickedModel;
+  const carryMode = moved && memory.picked;
   remember({
     ...next,
-    ...(carry && {
+    ...(carryModel && {
       agent: memory.agent,
       pickedModel: memory.pickedModel,
       prepared: true,
       carried: true,
     }),
+    ...(carryMode && { picked: memory.picked, carriedMode: true }),
     machine: explicit ? machine : null,
     ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
   });

@@ -1,4 +1,5 @@
 import type { NewSessionAgent } from "@whaleshark/protocol";
+import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions/modes";
 import { findModel } from "../agent-line/choices";
 import { useSourceState, type Agent, type SessionSource } from "../sessions/data";
 import { canRun, startingAgent } from "./choose";
@@ -114,4 +115,22 @@ export function carriedText(
     if (findModel(models, pick.model)) return null;
   }
   return `${pick.name ?? pick.model ?? pick.agent} is not on ${place}; using ${using}.`;
+}
+
+/**
+ * The mode the person picked, while the agent offers it. A pick brought from another connection
+ * also applies to the agent used here, falling back to the strictest mode it offers.
+ */
+export function pickedMode(
+  picked: NewSessionMemory["picked"],
+  agent: string | null,
+  offered: readonly OfferedMode[],
+  carried: boolean,
+): PermissionMode | null {
+  if (!picked) return null;
+  const offers = (mode: PermissionMode) => offered.some((entry) => entry.mode === mode);
+  if (picked.agent === agent && offers(picked.mode)) return picked.mode;
+  if (!carried) return null;
+  if (offers(picked.mode)) return picked.mode;
+  return permissionModes.find(offers) ?? null;
 }
