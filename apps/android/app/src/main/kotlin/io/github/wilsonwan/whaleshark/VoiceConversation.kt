@@ -22,6 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal const val VOICE_CONVERSATION_OFFERED = false
+
 internal enum class TalkPhase(val words: String) {
     LISTENING("Listening"),
     WRITING("Writing down what you said"),

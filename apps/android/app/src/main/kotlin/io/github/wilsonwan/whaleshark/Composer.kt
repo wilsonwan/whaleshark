@@ -161,7 +161,8 @@ internal fun Composer(
             },
         ) {
             if (
-                unwritten &&
+                VOICE_CONVERSATION_OFFERED &&
+                    unwritten &&
                     connection != null &&
                     controls.conversation == null &&
                     "dictation" in connection.features &&
