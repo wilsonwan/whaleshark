@@ -234,10 +234,9 @@ class GitRunner {
         }
         if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
         command.check?.();
-        const base = command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env;
         return await runGit(
           command,
-          command.clone ? base : await withOwnFiltersOnly(command, base, signal, ended),
+          command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env,
           signal,
           ended,
         );
@@ -376,57 +375,6 @@ class Tail {
     while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
     return bytes.subarray(start).toString("utf8");
   }
-}
-
-const filterKey = /^filter\.(.+)\.(?:clean|smudge|process)\n/s;
-const personalScopes: ReadonlySet<string> = new Set(["system", "global"]);
-
-/**
- * The environment with every filter that the repository's own configuration defines turned off, so
- * that Git runs only the filters of the person's global and system configuration.
- */
-async function withOwnFiltersOnly(
-  command: GitCommand,
-  env: AgentEnvironment,
-  signal: AbortSignal,
-  ended: () => unknown,
-): Promise<AgentEnvironment> {
-  const listed = await runGit(
-    {
-      cwd: command.cwd,
-      args: ["config", "--show-scope", "-z", "--get-regexp", "^filter\\."],
-      startedAt: command.startedAt,
-      timeLimitMs: command.timeLimitMs,
-      maxStdout: 1024 * 1024,
-      overflow: "fail",
-    },
-    env,
-    signal,
-    ended,
-  );
-  const fields = listed.stdout.toString("utf8").split("\0");
-  const names = new Set<string>();
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const name = filterKey.exec(fields[index + 1]!)?.[1];
-    if (name !== undefined && !personalScopes.has(fields[index]!)) names.add(name);
-  }
-  if (names.size === 0) return env;
-  const settings = [...names].flatMap((name) => [
-    [`filter.${name}.clean`, ""],
-    [`filter.${name}.smudge`, ""],
-    [`filter.${name}.process`, ""],
-    [`filter.${name}.required`, "false"],
-  ]);
-  return {
-    ...env,
-    GIT_CONFIG_COUNT: String(settings.length),
-    ...Object.fromEntries(
-      settings.flatMap(([key, value], index) => [
-        [`GIT_CONFIG_KEY_${index}`, key!],
-        [`GIT_CONFIG_VALUE_${index}`, value!],
-      ]),
-    ),
-  };
 }
 
 function runGit(

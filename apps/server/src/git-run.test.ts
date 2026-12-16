@@ -88,7 +88,6 @@ if [ "$last" = "--version" ]; then
   echo "$line"
   exit 0
 fi
-case " $* " in *" config --show-scope "*) exit 1 ;; esac
 ${body}
 `,
   );

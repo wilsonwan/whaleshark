@@ -1742,39 +1742,6 @@ describe("the configuration", () => {
   });
 });
 
-describe("Git filters", () => {
-  test("worktree reads run the person's own Git filters only", async () => {
-    const ran = (name: string) => join(root, "markers", name);
-    mkdirSync(join(root, "markers"), { recursive: true });
-    const filter = (name: string) => {
-      const file = join(root, `filter-${name}`);
-      writeFileSync(file, `#!/bin/sh\necho ran >> '${ran(name)}'\ncat\n`, { mode: 0o755 });
-      return file;
-    };
-    write(repo, ".gitattributes", "*.own filter=own\n*.mine filter=mine\n");
-    write(repo, "a.own", "one\n");
-    write(repo, "a.mine", "one\n");
-    commitAll(env, repo);
-    writeFileSync(
-      join(env.HOME, ".gitconfig"),
-      `${readFileSync(join(env.HOME, ".gitconfig"), "utf8")}[filter "mine"]\n\tclean = ${filter("mine")}\n`,
-    );
-    writeFileSync(
-      join(repo, ".git", "config"),
-      `${readFileSync(join(repo, ".git", "config"), "utf8")}[filter "own"]\n\tclean = ${filter("own")}\n\tsmudge = ${filter("own-smudge")}\n\trequired = true\n`,
-    );
-    write(repo, "a.own", "two\n");
-    write(repo, "a.mine", "two\n");
-    const harness = open();
-    await harness.status();
-    expect((await harness.diff("a.own", "unstaged")).added).toBe(1);
-    expect((await harness.diff("a.mine", "unstaged")).added).toBe(1);
-    expect(existsSync(ran("own"))).toBe(false);
-    expect(existsSync(ran("own-smudge"))).toBe(false);
-    expect(existsSync(ran("mine"))).toBe(true);
-  });
-});
-
 describe("variables inherited from whatever started the server", () => {
   test("GIT_DIR and GIT_INDEX_FILE that point at another repository do not change the status", async () => {
     write(repo, "a.txt", "x\n");
