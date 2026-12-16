@@ -395,4 +395,31 @@ class ProjectsScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         assertEquals(1, fake.params("projects.add").size)
     }
+
+    @Test
+    fun removingAProjectConfirmsWhatGoesAndTakesItOffTheList() = runTest {
+        val fake = openProjects(FakeMachine.project(), FakeMachine.session("s"))
+        fake.keptWorktrees = listOf("/w/fix" to "fix")
+        tap("project-row-p")
+        tap("remove-project")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Remove \"Demo\"?").assertExists()
+        compose.onNodeWithText("The project folder on disk is not changed: /demo").assertExists()
+        compose.onNodeWithText("1 session will be deleted, archived ones included").assertExists()
+        compose
+            .onNodeWithText("1 worktree will be kept on disk because it has unsaved work:")
+            .assertExists()
+        compose.onNodeWithText("/w/fix").assertExists()
+        tap("remove-project-cancel")
+        tag("remove-project-dialog").assertDoesNotExist()
+        assertTrue(fake.params("projects.remove").isEmpty())
+        tap("remove-project")
+        testScheduler.runCurrent()
+        tap("remove-project-confirm")
+        testScheduler.runCurrent()
+        tag("remove-project-dialog").assertDoesNotExist()
+        tag("project-sheet").assertDoesNotExist()
+        tag("project-row-p").assertDoesNotExist()
+        assertEquals(1, fake.params("projects.remove").size)
+    }
 }

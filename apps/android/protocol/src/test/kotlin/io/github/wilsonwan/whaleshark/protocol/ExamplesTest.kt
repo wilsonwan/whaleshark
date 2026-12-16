@@ -40,7 +40,10 @@ class ExamplesTest {
     private fun knownEntityCount(entities: JsonElement) =
         entities.jsonArray
             .map { it.jsonObject }
-            .filter { it.string("kind") in knownKinds }
+            .filter {
+                it.string("kind") in knownKinds &&
+                    it.getValue("data").jsonObject["removed"] != JsonPrimitive(true)
+            }
             .map { it.string("kind") to it.string("id") }
             .toSet()
             .size

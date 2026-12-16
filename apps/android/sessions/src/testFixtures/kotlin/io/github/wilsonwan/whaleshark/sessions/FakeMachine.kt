@@ -750,6 +750,42 @@ class FakeMachine(
                     }
                 )
             }
+            "projects.removal" -> {
+                val id = params.string("id")
+                val project = entries[EntityKey("project", id)] ?: return refused("not_found")
+                val sessions = sessionsIn(id)
+                return ok(
+                    buildJsonObject {
+                        put("sessions", sessions.size)
+                        put("running", sessions.count { active(it.getValue("data").jsonObject) })
+                        put("terminals", removalTerminals)
+                        put("automations", 0)
+                        put(
+                            "variables",
+                            project.getValue("data").jsonObject["env"]?.jsonArray?.size ?: 0,
+                        )
+                        put("worktrees", 0)
+                        kept()
+                    }
+                )
+            }
+            "projects.remove" -> {
+                val key = EntityKey("project", params.string("id"))
+                if (key in entries) {
+                    for (session in sessionsIn(key.id)) entries.remove(
+                        EntityKey("session", session.string("id"))
+                    )
+                    change(
+                        buildJsonObject {
+                            put("kind", "project")
+                            put("id", key.id)
+                            putJsonObject("data") { put("removed", true) }
+                        }
+                    )
+                    entries.remove(key)
+                }
+                return ok(buildJsonObject { kept() })
+            }
             "projects.setSecret" -> {
                 val old =
                     entries[EntityKey("project", params.string("project"))]
@@ -1114,6 +1150,29 @@ class FakeMachine(
             }
         )
     }
+
+    /** The open terminals `projects.removal` counts. */
+    var removalTerminals = 0
+
+    /** The worktrees `projects.removal` and `projects.remove` keep, as folder and branch. */
+    var keptWorktrees = emptyList<Pair<String, String>>()
+
+    private fun sessionsIn(project: String) =
+        entries.values.filter {
+            it.string("kind") == "session" &&
+                it.getValue("data").jsonObject.string("project") == project
+        }
+
+    private fun JsonObjectBuilder.kept() =
+        putJsonObject("kept") {
+            put("count", keptWorktrees.size)
+            putJsonArray("listed") {
+                for ((folder, branch) in keptWorktrees) addJsonObject {
+                    put("folder", folder)
+                    put("branch", branch)
+                }
+            }
+        }
 
     suspend fun removeProject(id: String) {
         entries.remove(EntityKey("project", id))

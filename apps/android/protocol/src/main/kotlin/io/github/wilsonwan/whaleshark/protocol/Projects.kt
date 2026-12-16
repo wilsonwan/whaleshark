@@ -210,3 +210,53 @@ internal fun readProjectIcon(fields: Fields): ProjectIconImage? =
             }
         ProjectIconImage(icon.text("version", ICON_TEXT), icon.text("type", ICON_TEXT), data)
     }
+
+data class KeptWorktree(val folder: String, val branch: String)
+
+/** [listed] holds the first of the [count] worktrees, at most [MAX_KEPT_WORKTREES_LISTED]. */
+data class KeptWorktrees(val count: Long, val listed: List<KeptWorktree>)
+
+/**
+ * What removing a project would stop and delete. [sessions] counts archived ones too, [running] the
+ * sessions whose turn runs now, and [worktrees] the worktrees the removal deletes from disk.
+ */
+data class ProjectRemoval(
+    val sessions: Long,
+    val running: Long,
+    val terminals: Long,
+    val automations: Long,
+    val variables: Long,
+    val worktrees: Long,
+    val kept: KeptWorktrees,
+)
+
+const val MAX_KEPT_WORKTREES_LISTED = 50
+
+internal fun readKeptWorktrees(result: Fields): KeptWorktrees {
+    val kept = result.fields("kept")
+    return KeptWorktrees(
+        kept.count("count"),
+        kept.list("listed", max = MAX_KEPT_WORKTREES_LISTED) {
+            KeptWorktree(it.text("folder", Limits.MAX_PATH_LENGTH), it.ref("branch"))
+        },
+    )
+}
+
+internal fun readProjectRemoval(result: Fields) =
+    ProjectRemoval(
+        result.count("sessions"),
+        result.count("running"),
+        result.count("terminals"),
+        result.count("automations"),
+        result.count("variables"),
+        result.count("worktrees"),
+        readKeptWorktrees(result),
+    )
+
+/** Asks what removing [project] would do. Fails with `not_found` once it is gone. */
+fun projectRemoval(project: String) =
+    SessionCall(SessionMethods.projectRemoval, buildJsonObject { put("id", entityId(project)) })
+
+/** Removes [project]. Removing one that is already gone succeeds and changes nothing. */
+fun removeProject(project: String) =
+    SessionCall(SessionMethods.removeProject, buildJsonObject { put("id", entityId(project)) })

@@ -49,6 +49,15 @@ sealed interface EntityData {
     }
 
     /**
+     * A project the server removed, with every session in it. A [DirectoryStore] drops both and
+     * never holds this.
+     */
+    data object RemovedProject : EntityData {
+        override val kind: String
+            get() = "project"
+    }
+
+    /**
      * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
      * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
      * session is idle.
@@ -192,7 +201,11 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     },
                 )
             },
-        "project" to ::readProject,
+        "project" to
+            { data ->
+                if ("removed" in data.json && data.boolean("removed")) EntityData.RemovedProject
+                else readProject(data)
+            },
         "favorites" to { data -> EntityData.Favorites(data.list("models", read = ::readFavorite)) },
         "session" to ::readSession,
         "settings" to

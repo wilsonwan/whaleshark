@@ -47,8 +47,12 @@ sealed interface UsageRow {
     data class Model(override val figures: UsageFigures, val agent: String, val model: String?) :
         UsageRow
 
-    data class Project(override val figures: UsageFigures, val project: String, val name: String) :
-        UsageRow
+    data class Project(
+        override val figures: UsageFigures,
+        val project: String,
+        val name: String,
+        val removed: Boolean = false,
+    ) : UsageRow
 
     /** [title] is empty for an untitled session. */
     data class Session(
@@ -178,6 +182,7 @@ private fun readRow(f: Fields): UsageRow {
                 figures,
                 f.text("project", Limits.MAX_ENTITY_ID_LENGTH),
                 f.text("name", Limits.MAX_PROJECT_NAME_LENGTH),
+                "removed" in f.json && f.boolean("removed"),
             )
         "session" in f.json ->
             UsageRow.Session(

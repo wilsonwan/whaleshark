@@ -155,12 +155,23 @@ internal fun ProjectsScreen(
                                 connection?.let { projects.change(sheet, it, choice) }
                             }
                         }
+                        Action(
+                            "Remove project…",
+                            "remove-project",
+                            enabled = enabled,
+                            look = Look.DANGER,
+                        ) {
+                            connection?.let { projects.askRemoval(sheet, it) }
+                        }
                     }
                     sheet.error?.let { MessageLine(it) }
                     if (busy) LinearProgressIndicator()
                 }
             }
         }
+    projects.removal
+        ?.takeIf { it.id == sheet.id && it.epoch == epoch }
+        ?.let { RemoveProjectDialog(projects, it, data, connection) }
 }
 
 @Composable

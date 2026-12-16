@@ -327,6 +327,15 @@ internal fun ShellScreen(shell: Shell) {
                     val sessions = machine?.sessions
                     val opened = if (machine != null) session else null
                     val sessionPages = remember { mutableStateListOf<String>() }
+                    val removed = sessions?.removedWithProject
+                    LaunchedEffect(removed) {
+                        if (sessions == null || removed == null) return@LaunchedEffect
+                        sessions.removedWithProject = null
+                        if (session != removed.session) return@LaunchedEffect
+                        session = null
+                        shell.message.value =
+                            "The project ${removed.projectName.marked()} was removed."
+                    }
                     val held = opened ?: sessionPages.lastOrNull()
                     if (sessions != null && held != null) {
                         RetainedEffect(sessions, held) {

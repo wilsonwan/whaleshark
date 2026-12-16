@@ -81,6 +81,11 @@ internal class MachineSessions(
     var page by mutableStateOf<PageViewer?>(null)
         private set
 
+    /** The selected session, once it went away with its removed project. */
+    var removedWithProject by mutableStateOf<RemovedSession?>(null)
+
+    private var selectedProject: Pair<String, String>? = null
+
     fun openPage(store: TimelineStore, id: String, title: String) {
         if (opened.value !== store || selected.value != store.session) return
         if (page == null) store.setViewingPage(true)
@@ -131,6 +136,12 @@ internal class MachineSessions(
                 val row = id?.let(::session)
                 if (id != null && row?.unread != true) reads.read(id)
                 if (row != null) newSession.lastProject = row.project
+                if (id != null && row != null) selectedProject = id to row.project
+                else if (id != null && selectedProject?.first == id)
+                    snapshot.removedProjects[selectedProject?.second]?.let {
+                        removedWithProject = RemovedSession(id, it)
+                        selectedProject = null
+                    }
                 newSession.updateDirectory(snapshot)
                 page?.let {
                     if (row == null || it.store.session != id || it.epoch != epoch) closePage()
@@ -268,3 +279,5 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         }
     }
 }
+
+internal data class RemovedSession(val session: String, val projectName: String)

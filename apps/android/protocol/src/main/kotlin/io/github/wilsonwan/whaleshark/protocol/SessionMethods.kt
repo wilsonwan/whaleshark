@@ -121,6 +121,8 @@ object SessionMethods {
     val setTrust = SessionMethod("projects.setTrust") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
+    val projectRemoval = SessionMethod("projects.removal", ::readProjectRemoval)
+    val removeProject = SessionMethod("projects.remove", ::readKeptWorktrees)
     val pages =
         SessionMethod("pages.list") {
             it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
@@ -244,6 +246,8 @@ object SessionMethods {
                 updateSettings,
                 updateMcpServer,
                 projectIcon,
+                projectRemoval,
+                removeProject,
                 pages,
                 page,
                 agents,

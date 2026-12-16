@@ -467,10 +467,10 @@ private fun TokenMix(total: UsageFigures) {
     }
 }
 
-private fun UsageRow.label() =
+internal fun UsageRow.label() =
     when (this) {
         is UsageRow.Model -> model ?: "Default"
-        is UsageRow.Project -> name
+        is UsageRow.Project -> if (removed) "$name (removed)" else name
         is UsageRow.Session -> title.ifEmpty { "Untitled session" }
     }
 

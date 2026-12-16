@@ -1,5 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.UsageFigures
+import io.github.wilsonwan.whaleshark.protocol.UsagePriced
+import io.github.wilsonwan.whaleshark.protocol.UsageRow
 import java.math.BigInteger
 import java.time.ZoneOffset
 import org.junit.Assert.*
@@ -42,5 +45,28 @@ class UsageFiguresTest {
         assertEquals(7, week.size)
         assertTrue(week.all { it % 86_400_000L == 0L })
         assertTrue(week.last() <= now)
+    }
+
+    @Test
+    fun aRemovedProjectSaysSoInTheBreakdown() {
+        val figures =
+            UsageFigures(
+                BigInteger.ONE,
+                BigInteger.ZERO,
+                BigInteger.ZERO,
+                BigInteger.ZERO,
+                1,
+                BigInteger.ZERO,
+                BigInteger.ZERO,
+                BigInteger.ZERO,
+                null,
+                null,
+                UsagePriced.UNPRICED,
+            )
+        assertEquals("Payments", UsageRow.Project(figures, "p", "Payments").label())
+        assertEquals(
+            "Payments (removed)",
+            UsageRow.Project(figures, "p", "Payments", removed = true).label(),
+        )
     }
 }

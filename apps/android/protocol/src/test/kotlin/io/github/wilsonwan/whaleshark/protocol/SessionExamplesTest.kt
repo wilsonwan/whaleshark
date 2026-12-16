@@ -299,6 +299,8 @@ class SessionExamplesTest {
                     p.str("name"),
                     p.getValue("value").jsonPrimitive.contentOrNull,
                 )
+            "projects.removal" -> projectRemoval(p.str("id"))
+            "projects.remove" -> removeProject(p.str("id"))
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
                 else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)
@@ -587,6 +589,8 @@ class SessionExamplesTest {
                 "projects.setTrust",
                 "projects.setSecret",
                 "projects.icon",
+                "projects.removal",
+                "projects.remove",
                 "settings.update",
                 "mcp.update",
                 "sessions.setModel",
@@ -710,6 +714,8 @@ class SessionExamplesTest {
                     is SetupRun -> compareFields(raw["run"], result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
+                    is ProjectRemoval -> compareFields(raw, result)
+                    is KeptWorktrees -> compareFields(raw["kept"], result)
                     is Project -> {
                         val project = raw.obj("project")
                         assertEquals(project.str("id"), result.id)
@@ -740,6 +746,9 @@ class SessionExamplesTest {
                         assertEquals(rows.size, result.rows.size)
                         rows.forEachIndexed { i, row ->
                             compareFigures(row, result.rows[i].figures)
+                            (result.rows[i] as? UsageRow.Project)?.let {
+                                assertEquals(row["removed"] == JsonPrimitive(true), it.removed)
+                            }
                         }
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
@@ -825,6 +834,8 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "projects.removal",
+                "projects.remove",
                 "forge.lineComment",
                 "forge.reply",
                 "forge.review",

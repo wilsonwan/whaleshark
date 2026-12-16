@@ -47,10 +47,12 @@ import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
+import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
+import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -302,6 +304,9 @@ class SessionActions(
             client.call(projectIconCall(project, version), writeOn = connection)
         }
 
+    suspend fun projectRemoval(connection: Connected, project: String) =
+        withContext(dispatcher) { client.call(removalCall(project), writeOn = connection) }
+
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
 
@@ -519,6 +524,9 @@ class SessionActions(
 
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
+
+        suspend fun removeProject(project: String) =
+            client.call(projectRemove(project), writeOn = connection)
 
         suspend fun saveSecret(project: String, name: String, value: String) =
             client.call(setProjectSecret(project, name, value), writeOn = connection)
