@@ -162,13 +162,18 @@ function follow(
   };
 }
 
-/** The quiet panel above the message box while a voice conversation is on in `session`. */
+/**
+  The quiet panel above the message box while a voice conversation is on in `session`. `onSent`
+  runs as each spoken message goes out, as it does for a typed one.
+*/
 export function ConversationPanel({
   session,
   capabilities,
+  onSent,
 }: {
   session: Session;
   capabilities: AgentCapabilities;
+  onSent: () => void;
 }) {
   const source = useSource();
   const own = useDictationSource();
@@ -177,6 +182,8 @@ export function ConversationPanel({
   const desktop = useDesktop();
   const steer = useRef(capabilities.steer);
   steer.current = capabilities.steer;
+  const sent = useRef(onSent);
+  sent.current = onSent;
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const id = session.id;
 
@@ -211,6 +218,7 @@ export function ConversationPanel({
         async send(text) {
           const now = source.getState()?.sessions.find((item) => item.id === id);
           const delivery = now && agentRunning(now) ? (steer.current ? "steer" : "queue") : "start";
+          sent.current();
           const outcome = await source.send(id, text, delivery);
           return outcome.ok ? null : outcome.failure.message;
         },

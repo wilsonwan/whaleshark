@@ -185,3 +185,37 @@ test("the settings page sets the pause and how much of an answer is read", async
     read: "first",
   });
 });
+
+test("a spoken message takes the timeline to its end, as a typed one does", async () => {
+  const { send, tick, speak } = await setup();
+  const region = screen.getByRole("region", { name: "Conversation" });
+  const sizes = { scrollHeight: 2000, clientHeight: 500 };
+  let top = 0;
+  Object.defineProperties(region, {
+    scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
+    clientHeight: { configurable: true, get: () => sizes.clientHeight },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
+      },
+    },
+  });
+  region.scrollTop = 1500;
+  fireEvent.scroll(region);
+  fireEvent.wheel(region, { deltaY: -100 });
+  region.scrollTop = 300;
+  fireEvent.scroll(region);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  });
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await speak(joined(hush(600), voice(1200), hush(1200)));
+  await tick();
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  expect(region.scrollTop).toBe(1500);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
