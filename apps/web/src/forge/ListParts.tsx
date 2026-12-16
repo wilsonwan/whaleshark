@@ -19,16 +19,18 @@ export function ShowSelect({
   if (!shows.length) return null;
   const show = showOf(fields);
   return (
-    <Select
-      aria-label="Show"
-      placeholder="Chosen in Filters"
-      value={show && shows.includes(show) ? show : null}
-      items={shows.map((value) => ({ value, label: showLabels[value] }))}
-      onValueChange={(value) => {
-        rememberShow(tab, value);
-        change(withShow(fields, value));
-      }}
-    />
+    <div className="w-44">
+      <Select
+        aria-label="Show"
+        placeholder="Chosen in Filters"
+        value={show && shows.includes(show) ? show : null}
+        items={shows.map((value) => ({ value, label: showLabels[value] }))}
+        onValueChange={(value) => {
+          rememberShow(tab, value);
+          change(withShow(fields, value));
+        }}
+      />
+    </div>
   );
 }
 

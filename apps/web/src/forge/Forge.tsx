@@ -123,18 +123,20 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
       </Dialog>
       <div className="flex items-center gap-2">
         {items.length > 0 && (
-          <Select
-            aria-label="Project"
-            icon={project && <ProjectIcon project={project.id} name={project.name} />}
-            items={items}
-            value={view.all ? allProjects : (project?.id ?? null)}
-            placeholder="Choose a project"
-            onValueChange={(id) => {
-              if (id === allProjects) return showView(allView(view.tab));
-              const p = options.find((row) => row.id === id);
-              if (p) showView(listView(p, view.tab));
-            }}
-          />
+          <div className="w-64">
+            <Select
+              aria-label="Project"
+              icon={project && <ProjectIcon project={project.id} name={project.name} />}
+              items={items}
+              value={view.all ? allProjects : (project?.id ?? null)}
+              placeholder="Choose a project"
+              onValueChange={(id) => {
+                if (id === allProjects) return showView(allView(view.tab));
+                const p = options.find((row) => row.id === id);
+                if (p) showView(listView(p, view.tab));
+              }}
+            />
+          </div>
         )}
       </div>
       {createdNotices.has(view) && (

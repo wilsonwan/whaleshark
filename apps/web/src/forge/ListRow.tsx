@@ -105,29 +105,37 @@ function Details({ row, project }: { row: Row; project?: string }) {
   const parts =
     "workflow" in row ? (
       <>
-        <Revealed
-          controls
-          text={[row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
-            .filter(Boolean)
-            .join(" · ")}
-        />
+        <span>
+          <Revealed
+            controls
+            text={[row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        </span>
         <Ago time={row.createdAt} />
       </>
     ) : (
       <>
-        <Revealed controls text={row.author?.login ?? "ghost"} />
+        <span>
+          <Revealed controls text={row.author?.login ?? "ghost"} />
+        </span>
         {"checks" in row ? (
-          <Revealed controls text={row.head + " → " + row.base} />
+          <span className="min-w-0 truncate">
+            <Revealed controls text={row.head + " → " + row.base} />
+          </span>
         ) : (
           row.assignees.length > 0 && (
-            <Revealed
-              controls
-              text={
-                "Assigned to " +
-                row.assignees.map((a) => a.login).join(", ") +
-                (row.assigneesMore ? " and others" : "")
-              }
-            />
+            <span>
+              <Revealed
+                controls
+                text={
+                  "Assigned to " +
+                  row.assignees.map((a) => a.login).join(", ") +
+                  (row.assigneesMore ? " and others" : "")
+                }
+              />
+            </span>
           )
         )}
         <Tags row={row} />
@@ -142,7 +150,11 @@ function Details({ row, project }: { row: Row; project?: string }) {
     );
   return (
     <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-small text-muted">
-      {project && <Revealed controls text={project} />}
+      {project && (
+        <span className="font-medium">
+          <Revealed controls text={project} />
+        </span>
+      )}
       {parts}
     </span>
   );
