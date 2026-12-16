@@ -173,6 +173,30 @@ describe("panes", () => {
     expect(region("Tools")).toBeTruthy();
   });
 
+  test.each(["Forge", "Automations"])(
+    "%s hides the tools pane and greys out its toggle and shortcut, and a session gets it back as left",
+    async (page) => {
+      const { user } = renderApp();
+      await user.click(button("Tools pane", region("Main")!));
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      await user.click(button(page, region("Sidebar")!));
+      expect(region("Tools")).toBeNull();
+      const toggle = button("Tools pane", region("Main")!);
+      expect(toggle.getAttribute("aria-disabled")).toBe("true");
+      await user.hover(toggle);
+      expect(await screen.findByText("The tools pane is for sessions")).toBeTruthy();
+      await user.click(toggle);
+      await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
+      expect(region("Tools")).toBeNull();
+      expect(getLayout().state.tools).toBe(true);
+      await user.click(button("New session", region("Sidebar")!));
+      const tools = region("Tools")!;
+      expect(within(tools).getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+    },
+  );
+
   test("the bottom pane toggle, Ctrl+` and the close button show and hide the bottom pane", async () => {
     const { user } = renderApp();
     const toggle = button("Bottom pane", region("Main")!);

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { View } from "../history/history";
 import { updateLayout, withTools } from "../layout/layout";
 
 export type ToolsTab =
@@ -48,3 +49,5 @@ export function showToolsTab(tab: ToolsTab) {
   for (const listener of listeners) listener();
   updateLayout((state, window) => withTools(state, true, window));
 }
+
+export const toolsPaneFits = (view: View) => view.kind !== "forge" && view.kind !== "schedules";

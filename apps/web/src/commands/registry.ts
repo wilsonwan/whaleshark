@@ -9,7 +9,7 @@ import {
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
-import { showToolsTab } from "../shell/tools-tab";
+import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
@@ -38,7 +38,15 @@ import {
   showGitCommit,
   showGitFiles,
 } from "../git/commands";
-import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
+import {
+  canGoBack,
+  canGoForward,
+  currentView,
+  getHistory,
+  goBack,
+  goForward,
+  showView,
+} from "../history/history";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
@@ -215,7 +223,7 @@ export const commands: readonly Command[] = [
     title: "Toggle tools pane",
     words: ["show", "hide", "panel", "right"],
     shortcut: "Ctrl+Alt+B",
-    available: always,
+    available: () => toolsPaneFits(currentView(getHistory())),
     run: toggleTools,
   },
   {

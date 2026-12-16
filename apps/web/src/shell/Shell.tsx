@@ -78,6 +78,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
+import { toolsPaneFits } from "./tools-tab";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
 
@@ -101,13 +102,26 @@ function RegionToggle({
   label,
   icon,
   shown,
+  unavailable,
 }: {
   region: Toggle;
   label: string;
   icon: ReactNode;
   shown: boolean;
+  unavailable?: string;
 }) {
   const command = commandById(toggleCommands[region]);
+  if (unavailable)
+    return (
+      <IconButton
+        label={label}
+        icon={icon}
+        tooltip={unavailable}
+        disabled
+        focusableWhenDisabled
+        data-toggle={region}
+      />
+    );
   function toggle() {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.dataset.toggle === region) {
@@ -201,17 +215,25 @@ function Region({
 
 function ControlCluster({
   tools,
+  toolsFit,
   bottom,
   desktopWindow,
 }: {
   tools: boolean;
+  toolsFit: boolean;
   bottom: boolean;
   desktopWindow?: DesktopWindow;
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
       <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
-      <RegionToggle region="tools" label="Tools pane" icon={<PanelRight />} shown={tools} />
+      <RegionToggle
+        region="tools"
+        label="Tools pane"
+        icon={<PanelRight />}
+        shown={tools}
+        unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
+      />
       {desktopWindow ? (
         <>
           <div aria-hidden className="mx-1 w-px" />
@@ -427,9 +449,11 @@ export function Shell({
   const { machines, loaded } = useMachines();
   const { instance, localServer } = useDesktop();
   const client = localServer === false && machines.length === 0;
-  useFocusRescue(root, state);
-  const toolsWide = useToolsWide() && state.tools;
-  const toolsOver = state.tools && !toolsWide && window.width < overlayBelowWidth;
+  const toolsFit = toolsPaneFits(view);
+  const tools = state.tools && toolsFit;
+  useFocusRescue(root, { ...state, tools });
+  const toolsWide = useToolsWide() && tools;
+  const toolsOver = tools && !toolsWide && window.width < overlayBelowWidth;
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
   useEffect(() => {
     if (!state.tools) setToolsWide(false);
@@ -442,10 +466,10 @@ export function Shell({
     document.addEventListener("keydown", leave);
     return () => document.removeEventListener("keydown", leave);
   }, [toolsWide]);
-  const toolsOpened = useRef(state.tools);
+  const toolsOpened = useRef(tools);
   useLayoutEffect(() => {
-    const opened = state.tools && !toolsOpened.current;
-    toolsOpened.current = state.tools;
+    const opened = tools && !toolsOpened.current;
+    toolsOpened.current = tools;
     if (!opened || !toolsOver) return;
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
     if (!pane) return;
@@ -455,7 +479,7 @@ export function Shell({
     if (pane.contains(document.activeElement)) return;
     pane.addEventListener("transitionend", focusTab, { once: true });
     return () => pane.removeEventListener("transitionend", focusTab);
-  }, [state.tools, toolsOver]);
+  }, [tools, toolsOver]);
   useEffect(() => {
     if (!toolsOver) return;
     const leave = (event: KeyboardEvent) => {
@@ -470,7 +494,12 @@ export function Shell({
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
   const cluster = (
-    <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
+    <ControlCluster
+      tools={tools}
+      toolsFit={toolsFit}
+      bottom={state.bottom}
+      desktopWindow={desktopWindow}
+    />
   );
   const layout = (
     <div ref={root} className="flex h-dvh w-full overflow-hidden bg-canvas text-ui text-primary">
@@ -556,7 +585,7 @@ export function Shell({
                   instance?.kind === "other" ? "shrink-0" : "flex-1",
                 )}
               >
-                {state.tools ? null : cluster}
+                {tools ? null : cluster}
               </div>
             </TopBar>
             {client ? (
@@ -600,7 +629,7 @@ export function Shell({
               toolsOver && "absolute inset-y-0 right-0 z-30 shadow-lg",
             )}
           >
-            {state.tools && !toolsWide ? (
+            {tools && !toolsWide ? (
               <ResizeHandle
                 label="Resize tools pane"
                 orientation="vertical"
@@ -618,7 +647,7 @@ export function Shell({
               as="aside"
               region="tools"
               label="Tools"
-              shown={state.tools}
+              shown={tools}
               axis="width"
               size={sizes.toolsWidth}
               fill={toolsWide}
@@ -626,9 +655,9 @@ export function Shell({
             >
               <TopBar desktop={desktop} className="bg-surface">
                 <div className="flex-1" />
-                {state.tools ? cluster : null}
+                {tools ? cluster : null}
               </TopBar>
-              <ToolsPane session={shown?.session ?? null} shown={state.tools} />
+              <ToolsPane session={shown?.session ?? null} shown={tools} />
             </Region>
           </div>
         </div>
