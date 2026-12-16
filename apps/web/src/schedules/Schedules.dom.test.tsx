@@ -930,3 +930,33 @@ test("closing a dialog opened from the New automation menu puts focus back on th
     await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
   }
 });
+
+test("a run time past what a date can hold does not break the run list", async () => {
+  const { fake, user } = await start();
+  await user.click(button(sample.name));
+  const runs = [{ ...run(2), startedAt: Number.MAX_SAFE_INTEGER }, run(1)];
+  await act(async () => fake.replyTo("schedules.runs", result({ runs, more: false })));
+  const section = within(screen.getByRole("region", { name: "Run history" }));
+  expect(section.getAllByText(/Manual · Starting/)).toHaveLength(2);
+  const region = screen.getByRole("region", { name: "Run history" });
+  expect(region.querySelectorAll("time")).toHaveLength(1);
+  expect(region.textContent).not.toContain("NaN");
+});
+
+test("a run's time moves on from just now while the list is open", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const { fake, user } = await start();
+    await user.click(button(sample.name));
+    const runs = [{ ...run(1), startedAt: Date.now() }];
+    await act(async () => fake.replyTo("schedules.runs", result({ runs, more: false })));
+    const time = () => screen.getByRole("region", { name: "Run history" }).querySelector("time");
+    expect(time()?.textContent).toBe("just now");
+    act(() => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+    expect(time()?.textContent).toBe("2m ago");
+  } finally {
+    vi.useRealTimers();
+  }
+});

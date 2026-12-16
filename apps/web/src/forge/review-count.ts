@@ -11,7 +11,8 @@ export const reviewCountEveryMs = 10 * 60_000;
 
 /**
   Open pull requests waiting for my review across the listed projects. Null while offline and
-  until the first answer. When a project's read fails, the last whole count stays.
+  until the first answer for the listed projects. When a project's read fails, the last whole count
+  for the same projects stays.
 */
 export function useReviewCount() {
   const source = useSource();
@@ -19,12 +20,13 @@ export function useReviewCount() {
   const listed = eligible(useSourceState())
     .map((p) => p.machine + "/" + p.id)
     .join("\n");
-  const [count, setCount] = useState<number | null>(null);
+  const [kept, setKept] = useState<{
+    source: typeof source;
+    listed: string;
+    count: number | null;
+  } | null>(null);
   useEffect(() => {
-    if (!online || !listed) {
-      setCount(null);
-      return;
-    }
+    if (!online || !listed) return;
     let stopped = false;
     let last = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,16 +34,21 @@ export function useReviewCount() {
       clearTimeout(timer);
       if (document.hidden || stopped) return;
       last = Date.now();
-      const listed = eligible(source.getState());
       const outcomes = await Promise.all(
-        listed.map((p) => readProjectPage(source, p, waitingForMe, { wanted: () => !stopped })),
+        eligible(source.getState()).map((p) =>
+          readProjectPage(source, p, waitingForMe, { wanted: () => !stopped }),
+        ),
       );
       if (stopped) return;
       const partial = outcomes.some(
         (outcome) => !outcome.ok && !outsideGitHub.has(outcome.failure.code ?? ""),
       );
       const total = distinctTotal(outcomes);
-      setCount((last) => (partial && last !== null ? last : total));
+      setKept((before) => {
+        const same = before?.source === source && before.listed === listed;
+        const count = partial && same && before.count !== null ? before.count : total;
+        return { source, listed, count };
+      });
       timer = setTimeout(() => void read(), reviewCountEveryMs);
     }
     function shown() {
@@ -55,5 +62,5 @@ export function useReviewCount() {
       document.removeEventListener("visibilitychange", shown);
     };
   }, [source, online, listed]);
-  return count;
+  return online && kept?.source === source && kept.listed === listed ? kept.count : null;
 }
