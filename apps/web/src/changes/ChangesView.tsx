@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   Columns2,
   PanelLeft,
+  Space,
   WrapText,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -14,7 +15,13 @@ import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
 import { PathText } from "../git/PathText";
 import { plainText, splitPath } from "../git/paths";
-import { useGitSource, type DiffRequest, type GitDiff, type GitSource } from "../git/source";
+import {
+  useGitSource,
+  type BaseFiles,
+  type DiffRequest,
+  type GitDiff,
+  type GitSource,
+} from "../git/source";
 import { shownHunks } from "../requests/model";
 import type { Session } from "../sessions/model";
 import { useEarlier, useFeed } from "../timeline/use-feed";
@@ -38,6 +45,7 @@ interface Shown {
 interface Look {
   wrap: boolean;
   split: boolean;
+  ignoreWhitespace: boolean;
   closed: ReadonlySet<string>;
   toggle: (key: string) => void;
 }
@@ -286,17 +294,11 @@ type DiffRead =
   | { kind: "gone" }
   | { kind: "read"; result: GitDiff };
 
-function useRowDiff(source: GitSource, session: string, row: FileRow) {
+function useDiff(source: GitSource, session: string, request: DiffRequest, version: unknown) {
   const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
-  const staged = row.list === "staged";
-  const request: DiffRequest = {
-    path: row.path,
-    ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
-    side: staged ? "staged" : "unstaged",
-  };
   const asked = JSON.stringify(request);
-  const stamp = JSON.stringify([row.entry, asked, attempt]);
+  const stamp = JSON.stringify([version, asked, attempt]);
   useEffect(() => {
     let live = true;
     void source.diff(session, JSON.parse(asked) as DiffRequest).then((outcome) => {
@@ -381,12 +383,49 @@ function RowSection({
   row: FileRow;
   look: Look;
 }) {
-  const { read, retry } = useRowDiff(source, session, row);
-  const shown = read.kind === "read" ? contentOf(read.result, row.path, look) : null;
-  const file: Shown = {
-    key: row.key,
+  const staged = row.list === "staged";
+  const request: DiffRequest = {
     path: row.path,
-    note: row.list === "staged" ? "Staged" : row.entry.kind === "untracked" ? "New" : undefined,
+    ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
+    side: staged ? "staged" : "unstaged",
+    ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+  };
+  return (
+    <DiffSection
+      source={source}
+      session={session}
+      request={request}
+      version={row.entry}
+      sectionKey={row.key}
+      note={staged ? "Staged" : row.entry.kind === "untracked" ? "New" : undefined}
+      look={look}
+    />
+  );
+}
+
+function DiffSection({
+  source,
+  session,
+  request,
+  version,
+  sectionKey,
+  note,
+  look,
+}: {
+  source: GitSource;
+  session: string;
+  request: DiffRequest;
+  version: unknown;
+  sectionKey: string;
+  note?: string;
+  look: Look;
+}) {
+  const { read, retry } = useDiff(source, session, request, version);
+  const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
+  const file: Shown = {
+    key: sectionKey,
+    path: request.path,
+    note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
     body:
@@ -453,6 +492,97 @@ function Uncommitted({
   );
 }
 
+type BaseRead =
+  | { kind: "reading" }
+  | { kind: "failed"; message: string }
+  | { kind: "read"; files: BaseFiles };
+
+function AgainstBase({
+  session,
+  look,
+  list,
+  arranged,
+}: {
+  session: Session;
+  look: Look;
+  list: boolean;
+  arranged: Arranged;
+}) {
+  const source = useGitSource();
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ key: string; value: BaseRead }>();
+  const key = session.id + "\n" + attempt;
+  useEffect(() => {
+    let live = true;
+    void source.baseFiles(session.id).then((outcome) => {
+      if (!live) return;
+      setRead({
+        key,
+        value: outcome.ok
+          ? { kind: "read", files: outcome.value }
+          : { kind: "failed", message: outcome.failure.message },
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [source, session.id, key]);
+  const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
+  const files = value.kind === "read" ? value.files.files : [];
+  const keys = files.map((file) => file.path).join("\n");
+  const { setKeys } = arranged;
+  useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
+  if (value.kind === "reading") return <Status>Reading changes…</Status>;
+  if (value.kind === "failed")
+    return <Failure text={value.message} retry={() => setAttempt((n) => n + 1)} />;
+  const { base, more } = value.files;
+  if (base === null)
+    return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
+  if (files.length === 0)
+    return (
+      <p className="px-3 py-2 text-muted">
+        No changes against <PathText text={base} />
+      </p>
+    );
+  const shown: Shown[] = files.map((file) => ({
+    key: file.path,
+    path: file.path,
+    added: null,
+    removed: null,
+    body: null,
+  }));
+  return (
+    <div className="flex min-h-0 flex-1">
+      {list ? <FileList files={shown} /> : null}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <p className="px-3 py-1.5 text-small text-muted">
+          Compared with where this branch left <PathText text={base} />, uncommitted edits included.
+          New files not yet added are left out.
+        </p>
+        {files.map((file) => (
+          <DiffSection
+            key={file.path}
+            source={source}
+            session={session.id}
+            request={{
+              path: file.path,
+              side: "base",
+              ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+            }}
+            version={file.change}
+            sectionKey={file.path}
+            note={
+              file.change === "added" ? "New" : file.change === "deleted" ? "Deleted" : undefined
+            }
+            look={look}
+          />
+        ))}
+        {more ? <p className="px-3 py-1.5 text-small text-muted">More files differ.</p> : null}
+      </div>
+    </div>
+  );
+}
+
 const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
@@ -492,6 +622,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }, [reveal]);
   const [wrap, setWrap] = useState(false);
   const [split, setSplit] = useState(false);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [list, setList] = useState(true);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const keys = useRef<readonly string[]>([]);
@@ -503,6 +634,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const look: Look = {
     wrap,
     split,
+    ignoreWhitespace,
     closed,
     toggle: (key) =>
       setClosed((now) => {
@@ -532,6 +664,14 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           pressed={list}
           onPressedChange={setList}
         />
+        {range === "uncommitted" || range === "base" ? (
+          <IconButton
+            label="Ignore whitespace"
+            icon={<Space />}
+            pressed={ignoreWhitespace}
+            onPressedChange={setIgnoreWhitespace}
+          />
+        ) : null}
         <IconButton
           label="Side by side"
           icon={<Columns2 />}
@@ -565,6 +705,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           arranged={arranged}
           showUncommitted={() => setRange("uncommitted")}
         />
+      ) : range === "base" ? (
+        <AgainstBase session={session} look={look} list={list} arranged={arranged} />
       ) : (
         <Uncommitted
           session={session}

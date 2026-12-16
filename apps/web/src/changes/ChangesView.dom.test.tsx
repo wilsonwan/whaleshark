@@ -31,7 +31,7 @@ function start(extra: ReturnType<typeof toolItem>[] = []) {
     },
   });
   const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
-  return renderApp({ source, git });
+  return { ...renderApp({ source, git }), git };
 }
 
 async function showChanges() {
@@ -142,5 +142,25 @@ test("Show in Changes from Git's list opens Not committed at that file", async (
   );
   expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
     "Not committed",
+  );
+});
+
+test("Against base branch lists the branch's files and asks again ignoring whitespace", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
+  await user.click(await screen.findByRole("option", { name: "Against base branch" }));
+  await within(panel).findByText(/Compared with where this branch left/);
+  const sections = () =>
+    within(panel)
+      .getAllByRole("region")
+      .filter((region) => region.tagName === "SECTION");
+  expect(sections().length).toBeGreaterThan(0);
+  const diffs = () => git.calls.flatMap((call) => (call.action === "diff" ? [call.params] : []));
+  await waitFor(() => expect(diffs().some((params) => params.side === "base")).toBe(true));
+  expect(diffs().some((params) => params.ignoreWhitespace)).toBe(false);
+  await user.click(within(panel).getByRole("button", { name: "Ignore whitespace" }));
+  await waitFor(() =>
+    expect(diffs().some((params) => params.side === "base" && params.ignoreWhitespace)).toBe(true),
   );
 });
