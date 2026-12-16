@@ -121,6 +121,14 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
+  const [endInView, setEndInView] = useState(true);
+  const endShown = useRef(true);
+  const noteEnd = useCallback((element: HTMLElement) => {
+    const inView = distanceFromEnd(element) < 1;
+    if (inView === endShown.current) return;
+    endShown.current = inView;
+    setEndInView(inView);
+  }, []);
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = items.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
@@ -193,9 +201,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       restoreAnchor(element);
     }
     lastTop.current = element.scrollTop;
+    noteEnd(element);
     recordAnchor();
     loadIfNearTop();
-  }, [recordAnchor, restoreAnchor, loadIfNearTop]);
+  }, [recordAnchor, restoreAnchor, loadIfNearTop, noteEnd]);
 
   const keepInPlace = useCallback(
     (change: () => void) => {
@@ -212,9 +221,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         else element.scrollTop = element.scrollHeight;
       }
       lastTop.current = element.scrollTop;
+      noteEnd(element);
       recordAnchor();
     },
-    [recordAnchor, restoreAnchor, follow],
+    [recordAnchor, restoreAnchor, follow, noteEnd],
   );
 
   useLayoutEffect(() => {
@@ -291,6 +301,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         });
       }
       lastTop.current = top;
+      noteEnd(element);
       recordAnchor();
       loadIfNearTop();
     };
@@ -310,7 +321,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       window.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("scroll", onScroll);
     };
-  }, [follow, recordAnchor, loadIfNearTop]);
+  }, [follow, recordAnchor, loadIfNearTop, noteEnd]);
 
   const [target, setTarget] = useState<number | null>(null);
   useEffect(() => {
@@ -478,7 +489,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         )}
       </section>
       <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
-      {followingShown ? null : (
+      {followingShown || endInView ? null : (
         <button
           type="button"
           onClick={jumpToLatest}
