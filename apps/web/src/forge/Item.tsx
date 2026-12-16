@@ -1,7 +1,7 @@
 import { rememberIssue } from "../sessions/issue-link";
 import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
-import { rememberSeen } from "./seen";
+import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
@@ -89,10 +89,16 @@ export function Item({
   const markSeen = useEffectEvent(() => {
     if (!pull || !document.hasFocus()) return;
     const at = pull.number + "@" + pull.updatedAt;
-    if (marked.current === at) return;
+    if (marked.current === at || isConfirmedSeen(pull, view.project, pull.updatedAt)) return;
     marked.current = at;
     rememberSeen(pull, view.project, pull.updatedAt);
-    void forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt });
+    const forget = () => {
+      if (marked.current === at) marked.current = "";
+    };
+    forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt }).then((outcome) => {
+      if (outcome.ok) confirmSeen(pull, view.project, pull.updatedAt);
+      else forget();
+    }, forget);
   });
   const seenNumber = pull?.number;
   const seenAt = pull?.updatedAt;

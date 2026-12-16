@@ -21,3 +21,24 @@ export function isUnread(
 ) {
   return !!row.unread && (seenHere.get(key(row, project)) ?? 0) < row.updatedAt;
 }
+
+const confirmedHere = new Map<string, number>();
+
+/** Records that the server accepted the pull request as seen at `updatedAt`. */
+export function confirmSeen(
+  row: Pick<ForgePullRequestSummary, "url" | "number">,
+  project: string,
+  updatedAt: number,
+) {
+  const id = key(row, project);
+  confirmedHere.set(id, Math.max(confirmedHere.get(id) ?? 0, updatedAt));
+}
+
+/** Whether the server already accepted the pull request as seen at `updatedAt` or later. */
+export function isConfirmedSeen(
+  row: Pick<ForgePullRequestSummary, "url" | "number">,
+  project: string,
+  updatedAt: number,
+) {
+  return (confirmedHere.get(key(row, project)) ?? 0) >= updatedAt;
+}

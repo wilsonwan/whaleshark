@@ -169,7 +169,7 @@ test("Show in Changes from an edit card opens This session at that file", async 
   const panel = screen.getByRole("tabpanel");
   const section = await within(panel).findByRole("region", { name: "src/first.ts" });
   await waitFor(() =>
-    expect(document.activeElement).toBe(within(section).getAllByRole("button")[0]),
+    expect(document.activeElement).toBe(within(section!).getAllByRole("button")[0]),
   );
   expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
     "This session",
@@ -184,14 +184,16 @@ test("Show in Changes from Git's list opens Not committed at that file", async (
     await Promise.resolve();
   });
   const [show] = (await screen.findAllByRole("button", { name: /^Show .+ in Changes$/ })).filter(
-    (button) => button.closest("[data-list]"),
+    (button) => button.closest("[data-list]") && !button.ariaLabel?.startsWith("Show staged "),
   );
   const path = show!.getAttribute("aria-label")!.slice(5, -11);
   await user.click(show!);
   const panel = screen.getByRole("tabpanel");
-  const section = await within(panel).findByRole("region", { name: new RegExp("^" + path) });
+  const [section] = await within(panel).findAllByRole("region", {
+    name: new RegExp("^" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w.])"),
+  });
   await waitFor(() =>
-    expect(document.activeElement).toBe(within(section).getAllByRole("button")[0]),
+    expect(document.activeElement).toBe(within(section!).getAllByRole("button")[0]),
   );
   expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
     "Not committed",

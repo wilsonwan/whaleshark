@@ -377,3 +377,19 @@ test("side by side pairs removed lines with the added lines after them", () => {
   expect(pair!.children[0]!.textContent).toBe("4−removed before");
   expect(pair!.children[1]!.textContent).toBe("4+added after");
 });
+
+test("side by side, a screen reader hears an unchanged line once while both copies stay selectable", () => {
+  render(
+    <DiffView
+      path="a.ts"
+      split
+      hunks={[{ oldStart: 1, newStart: 1, lines: [{ kind: "context", text: "same" }] }]}
+    />,
+  );
+  const [pair] = document.querySelectorAll("[data-pair]");
+  const [old, next] = [...pair!.children];
+  expect(old!.getAttribute("aria-hidden")).toBe("true");
+  expect(old!.textContent).toContain("same");
+  expect(next!.getAttribute("aria-hidden")).toBeNull();
+  expect(old!.className).not.toContain("select-none");
+});

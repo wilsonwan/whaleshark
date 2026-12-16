@@ -283,6 +283,16 @@ describe("the file lists", () => {
     ]);
   });
 
+  test("a file both staged and not staged has two Show in Changes buttons with different names", async () => {
+    await openWith({ files: [{ path: "both.ts", head: "1\n", index: "2\n", worktree: "3\n" }] });
+    await loaded();
+    const names = screen
+      .getAllByRole("button", { name: /^Show .*both\.ts in Changes$/ })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+  });
+
   test("a conflicted row says which kind of conflict it is in its tooltip", async () => {
     const { user } = await openWith({
       files: [{ path: "clash.ts", head: "c\n", conflict: "deleted-by-them" }],
