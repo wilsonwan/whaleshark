@@ -91,7 +91,7 @@ internal class ModelLists(private val machine: MachineSessions) {
             }
             machine.newSession.modelAgent?.let { add(Target(it, visit = machine.newSession.visit)) }
             shelf.mapTo(this) { Target(it, visit = SHELF) }
-            preset?.let { add(Target(it, visit = PRESET)) }
+            held.keys.mapTo(this) { Target(it, visit = HELD) }
         }
             .filterTo(mutableSetOf()) { target ->
                 if (agents == null) target in targets
@@ -117,13 +117,17 @@ internal class ModelLists(private val machine: MachineSessions) {
         observe()
     }
 
-    private var preset: String? = null
+    private val held = mutableMapOf<String, Int>()
 
-    /** Also reads the models of the agent a settings page shows, or of none. */
-    fun readFor(agent: String?) {
-        if (agent == preset) return
-        preset = agent
+    /** Also reads the models of [agent], such as for a settings page, until the returned call. */
+    fun hold(agent: String): () -> Unit {
+        held[agent] = (held[agent] ?: 0) + 1
         observe()
+        return {
+            val left = (held[agent] ?: 1) - 1
+            if (left == 0) held.remove(agent) else held[agent] = left
+            observe()
+        }
     }
 
     fun retry(connection: Connected, agent: String) {
@@ -148,4 +152,4 @@ internal class ModelLists(private val machine: MachineSessions) {
 }
 
 private const val SHELF = -1
-private const val PRESET = -2
+private const val HELD = -2

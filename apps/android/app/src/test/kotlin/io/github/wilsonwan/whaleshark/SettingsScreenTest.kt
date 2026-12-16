@@ -86,7 +86,11 @@ class SettingsScreenTest : ShellFixture() {
                 models["fake"] =
                     listing(startsAt(model("a", "low", "high", default = true), "high"))
                 models["other"] =
-                    listing(startsAt(model("o", "low", "max", default = true), "low"), model("p"))
+                    listing(
+                        startsAt(model("o", "low", "max", default = true), "low"),
+                        model("p"),
+                        model("q", "low", "max"),
+                    )
             }
         openSettings("new-sessions")
         settle()
@@ -105,10 +109,20 @@ class SettingsScreenTest : ShellFixture() {
         tag("preset-automatic").assertIsNotSelected()
         tag("model-id-o").assertIsSelected()
         tag("thinking").assertExists()
+        tap("model-id-q")
+        settle()
+        text("Set by the agent").assertExists()
         tap("model-id-p")
         settle()
         assertEquals("p", fake.preset().jsonObject.getValue("model").jsonPrimitive.content)
         assertNull(fake.preset().jsonObject["thinkingLevel"]?.jsonPrimitive?.contentOrNull)
+        tap("model-id-o")
+        settle()
+        dismissSheet("Agent and model")
+        settle()
+        tag("preset").assertTextContains("Agent other · Name o · Think low", substring = true)
+        tap("preset")
+        settle()
         tap("preset-automatic")
         settle()
         assertEquals(JsonNull, fake.preset())

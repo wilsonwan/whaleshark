@@ -330,7 +330,7 @@ class AgentPickerTest : ConversationFixture() {
         settle()
         tag("model").assert(state("Agent fake, Name a"))
         tap("model-id-a")
-        tag("thinking").assert(state("Agent's default"))
+        tag("thinking").assert(state("Set by the agent"))
         level(1)
         level(0)
         dismiss("Agent and model")

@@ -307,9 +307,21 @@ internal fun NewSessionsPage(
     }
 }
 
-internal fun presetText(sessions: MachineSessions, preset: NewSessionAgent?) =
-    if (preset == null) "Automatic"
-    else listOfNotNull(sessions.agents.name(preset.agent), preset.model).joinToString(" · ")
+@Composable
+internal fun presetText(sessions: MachineSessions, preset: NewSessionAgent?): String {
+    if (preset == null) return "Automatic"
+    val lists = sessions.models
+    DisposableEffect(lists, preset.agent) { onDispose(lists.hold(preset.agent)) }
+    val model =
+        sessions.connection?.let { lists.offered(it, preset.agent) }?.find { it.id == preset.model }
+    val level = preset.thinkingLevel
+    return listOfNotNull(
+            sessions.agents.name(preset.agent),
+            model?.name ?: preset.model,
+            model?.thinkingLevels?.find { it.id == level }?.name ?: level,
+        )
+        .joinToString(" · ") { it.oneLine() }
+}
 
 @Composable
 private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, close: () -> Unit) {
@@ -323,10 +335,7 @@ private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, clo
         agents.find { it.id == (browsing ?: preset?.agent) }
             ?: agents.firstOrNull { it.state == AgentState.READY }
     val lists = sessions.models
-    DisposableEffect(lists, agent?.id) {
-        lists.readFor(agent?.id)
-        onDispose { lists.readFor(null) }
-    }
+    DisposableEffect(lists, agent?.id) { onDispose(agent?.let { lists.hold(it.id) } ?: {}) }
     fun offered(id: String) = connection?.let { lists.offered(it, id) }
     val models = agent?.let { offered(it.id) }
     fun save(next: NewSessionAgent?) =

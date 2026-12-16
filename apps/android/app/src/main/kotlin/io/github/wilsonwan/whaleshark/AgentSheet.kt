@@ -400,12 +400,16 @@ private fun SheetEnd(choices: AgentChoices, running: Running, permissions: () ->
                 else
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append("Thinking") }
-                        running.levelName?.let {
-                            append(" ")
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                append(revealHidden(it))
+                        append(" ")
+                        val level = running.levelName
+                        if (level == null)
+                            withStyle(SpanStyle(color = colors.onSurfaceVariant)) {
+                                append(SET_BY_AGENT)
                             }
-                        }
+                        else
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                append(revealHidden(level))
+                            }
                     },
                 Modifier.weight(1f)
                     .then(
@@ -497,7 +501,7 @@ private fun LevelSlider(
                 stateDescription =
                     when {
                         index >= 0 || moved -> revealHidden(levels[at].name).text
-                        current == null -> AGENT_DEFAULT
+                        current == null -> SET_BY_AGENT
                         else -> "Not offered"
                     }
             },
