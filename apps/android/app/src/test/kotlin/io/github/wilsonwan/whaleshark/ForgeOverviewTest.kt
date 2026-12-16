@@ -277,4 +277,12 @@ class ForgeOverviewTest {
             timed.copy(checks = timed.checks + ForgeCheck("e2e", "pending", null, null, null))
         assertEquals("test, after 3m 00s", checksLine(running, 2 * hour).detail)
     }
+
+    @Test
+    fun aKeptPlaceReadsBackAsWritten() {
+        val place = ForgePlace("p\n1", "42", ForgeTab.RUNS)
+        assertEquals(place, ForgePlace.read(place.write()))
+        assertEquals(ForgePlace(), ForgePlace.read(ForgePlace().write()))
+        assertEquals(null, ForgePlace.read("not json"))
+    }
 }

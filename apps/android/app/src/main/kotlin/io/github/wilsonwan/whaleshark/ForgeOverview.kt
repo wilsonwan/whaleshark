@@ -27,6 +27,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** A project on one connection, as the forge list reads it. */
 internal data class ForgeSource(
@@ -52,6 +57,32 @@ internal class ForgeRead(
     val unreadable: Long = 0,
     val capped: Boolean = false,
 )
+
+/** A project, an item in it and the Forge tab it is on. */
+internal data class ForgePlace(
+    val project: String? = null,
+    val item: String? = null,
+    val tab: ForgeTab = ForgeTab.PULLS,
+) {
+    fun write() = buildJsonObject {
+        project?.let { put("project", it) }
+        item?.let { put("item", it) }
+        put("tab", tab.name)
+    }
+        .toString()
+
+    companion object {
+        fun read(text: String): ForgePlace? = runCatching {
+            val json = Json.parseToJsonElement(text).jsonObject
+            ForgePlace(
+                json["project"]?.jsonPrimitive?.content,
+                json["item"]?.jsonPrimitive?.content,
+                json["tab"]?.jsonPrimitive?.content.toTab(),
+            )
+        }
+            .getOrNull()
+    }
+}
 
 /** A sheet that opens over the Forge list. */
 internal enum class ForgeSheet {
@@ -87,6 +118,20 @@ internal class ForgeOverview(
 
     var tab by mutableStateOf(prefs?.getString("tab", null).toTab())
         private set
+
+    private val places = mutableMapOf<String, ForgePlace>()
+
+    /** Where the Forge page of [machine] was last, kept across restarts of the app. */
+    fun place(machine: String): ForgePlace =
+        places.getOrPut(machine) {
+            prefs?.getString("place:$machine", null)?.let(ForgePlace::read) ?: ForgePlace()
+        }
+
+    fun keep(machine: String, place: ForgePlace) {
+        if (place(machine) == place) return
+        places[machine] = place
+        prefs?.edit { putString("place:$machine", place.write()) }
+    }
 
     /** The sheet open over the list, kept while the screen turns, folds or unfolds. */
     var sheet by mutableStateOf<ForgeSheet?>(null)

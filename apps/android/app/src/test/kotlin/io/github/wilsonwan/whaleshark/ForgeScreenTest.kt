@@ -547,6 +547,33 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun theOpenItemComesBackAfterARestoreOnAnotherTab() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("place-SESSIONS")
+        flush()
+        val machine = shell.machines.value!!.single()
+        checkNotNull(machine.sessions).cancel()
+        val fresh =
+            io.github.wilsonwan.whaleshark.MachineSessions(
+                fake,
+                machine.entry.name,
+                backgroundScope,
+                machine.project,
+                kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+            )
+        shell.machines.value = listOf(machine.copy(sessions = fresh))
+        compose.activityRule.scenario.recreate()
+        flush()
+        tap("place-FORGE")
+        flush()
+        loaded("forge-title")
+    }
+
+    @Test
     @Config(qualifiers = "w420dp-h1000dp")
     fun lazyDiffAndUnsentPullProposal() = runTest {
         val fake = browser()
