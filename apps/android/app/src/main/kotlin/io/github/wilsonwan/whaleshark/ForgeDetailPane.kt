@@ -466,7 +466,9 @@ internal fun ForgeDetailPane(
                             listOfNotNull(
                                 "Created" to forgeDate(pr.createdAt),
                                 "Updated" to forgeDate(pr.updatedAt),
-                                "Head" to pr.headCommit.take(7),
+                                "Head" to
+                                    pr.headCommit.take(7) +
+                                        if (pr.fromFork) " · from a fork" else "",
                                 pr.labels
                                     .takeIf { it.isNotEmpty() }
                                     ?.let { "Labels" to it.joinToString { l -> l.name } },

@@ -175,6 +175,22 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aPullFromAForkSaysSo() = runTest {
+        val fake = browser()
+        val answer = fake.forge.example("pullRequest")
+        val pull = answer.getValue("pullRequest").jsonObject
+        fake.forge.enqueue(
+            "pullRequest",
+            answer.changed { put("pullRequest", pull.changed { put("fromFork", true) }) },
+        )
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        flush()
+        tag("forge-detail").performScrollToNode(hasText("from a fork", substring = true))
+    }
+
+    @Test
     fun offlineAndRetryKeepTheCurrentPage() = runTest {
         val fake = browser()
         tap("forge-ISSUES")
