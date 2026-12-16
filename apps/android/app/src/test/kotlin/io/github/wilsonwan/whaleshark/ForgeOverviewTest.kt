@@ -255,16 +255,31 @@ class ForgeOverviewTest {
         fun read(vararg rows: ForgePull) =
             ForgeRead(shared, rows.toList(), emptySet(), "me", 0, null)
         val reads = listOf("kept" to read(pull(1), pull(2)), "other" to read(pull(1)))
-        val fromOther = ForgeOverview.merge(reads, ForgeTab.PULLS) { it == "other" }
+        val fromOther = ForgeOverview.merge(reads, ForgeTab.PULLS, null) { it == "other" }
         assertEquals(
             listOf("kept" to "2", "other" to "1"),
             fromOther.map { it.first to it.second.key },
         )
-        val offline = ForgeOverview.merge(reads, ForgeTab.PULLS) { false }
+        val offline = ForgeOverview.merge(reads, ForgeTab.PULLS, null) { false }
         assertEquals(
             listOf("kept" to "2", "kept" to "1"),
             offline.map { it.first to it.second.key },
         )
+    }
+
+    @Test
+    fun severalProjectsKeepTheChosenSort() {
+        fun read(vararg rows: ForgePull) = ForgeRead(null, rows.toList(), emptySet(), "me", 0, null)
+        val old = pull(1).copy(createdAt = 30, comments = 5)
+        val mid = pull(2).copy(createdAt = 10, comments = 9)
+        val new = pull(3).copy(createdAt = 20, comments = 1)
+        val reads = listOf("a" to read(old, new), "b" to read(mid))
+        fun order(sort: String?) =
+            ForgeOverview.merge(reads, ForgeTab.PULLS, sort) { true }.map { it.second.key }
+        assertEquals(listOf("3", "2", "1"), order(null))
+        assertEquals(listOf("3", "2", "1"), order("updated"))
+        assertEquals(listOf("1", "3", "2"), order("created"))
+        assertEquals(listOf("2", "1", "3"), order("comments"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChoices
+import io.github.wilsonwan.whaleshark.protocol.ForgeDetail
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
@@ -338,6 +339,7 @@ internal class ForgeOverview(
         return merge(
                 sources.mapNotNull { source -> read(source, tab)?.let { source to it } },
                 tab,
+                filter().sort,
             ) {
                 it.sessions.link.state.value is Connected
             }
@@ -355,6 +357,7 @@ internal class ForgeOverview(
         fun <S> merge(
             reads: List<Pair<S, ForgeRead>>,
             tab: ForgeTab,
+            sort: String?,
             online: (S) -> Boolean,
         ): List<Triple<S, ForgeRow, String>> {
             val seen = mutableSetOf<Pair<ForgeRepository, String>>()
@@ -372,10 +375,30 @@ internal class ForgeOverview(
             val position = reads.withIndex().associate { (i, it) -> it.first to i }
             return chosen.sortedWith(
                 compareBy<Triple<S, ForgeRow, String>> { order.indexOf(it.third) }
+                    .thenByDescending { it.second.sortedBy(sort) }
                     .thenByDescending { it.second.updatedAt }
                     .thenBy { position[it.first] }
             )
         }
+
+        private fun ForgeRow.sortedBy(sort: String?): Long =
+            when (sort) {
+                "created" ->
+                    when (this) {
+                        is ForgePull -> createdAt
+                        is ForgeIssue -> createdAt
+                        is ForgeDetail -> createdAt
+                        is ForgeRun -> createdAt
+                    }
+                "comments" ->
+                    when (this) {
+                        is ForgePull -> comments
+                        is ForgeIssue -> comments
+                        is ForgeDetail -> comments
+                        is ForgeRun -> 0
+                    }
+                else -> updatedAt
+            }
 
         fun groups(tab: ForgeTab) =
             when (tab) {
