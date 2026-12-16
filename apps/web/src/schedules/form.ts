@@ -46,8 +46,7 @@ export function check(
     case "script":
       return {
         field: "script",
-        message:
-          "Check script must be 1 to 16,384 characters without NUL or unpaired surrogates.",
+        message: "Check script must be 1 to 16,384 characters without NUL or unpaired surrogates.",
       };
     case "prompt":
       return {
@@ -65,7 +64,8 @@ export function check(
     default:
       return {
         field: "target",
-        message: "Check the target, model and thinking level. Worktree hints allow up to 500 characters.",
+        message:
+          "Check the target, model and thinking level. Worktree hints allow up to 500 characters.",
       };
   }
 }

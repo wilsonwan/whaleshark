@@ -68,7 +68,9 @@ test("thinking needs a model and worktrees never take a fixed branch", () => {
   expect(
     checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(500) } } }),
   ).toBeUndefined();
-  expect(checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(501) } } })).toBeTruthy();
+  expect(
+    checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(501) } } }),
+  ).toBeTruthy();
   const worktree = { base, branch: "fixed" };
   expect(
     scheduleMethods["schedules.create"].params.safeParse({
@@ -82,7 +84,6 @@ test("each problem names the field it belongs to", () => {
   expect(check({ ...definition, prompt: " " })?.field).toBe("prompt");
   expect(check({ ...definition, script: "" })?.field).toBe("script");
   expect(
-    check({ ...definition, trigger: { kind: "time", time: { kind: "every", minutes: 5 } } })
-      ?.field,
+    check({ ...definition, trigger: { kind: "time", time: { kind: "every", minutes: 5 } } })?.field,
   ).toBe("when");
 });

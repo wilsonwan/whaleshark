@@ -48,7 +48,12 @@ export function repeatText(time: Exclude<Time, { kind: "once" }>, zone = localZo
 
 function parts(at: number, options: Intl.DateTimeFormatOptions) {
   return Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", { ...options, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    new Intl.DateTimeFormat("en-GB", {
+      ...options,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
       .formatToParts(at)
       .map(({ type, value }) => [type, value]),
   );
@@ -57,10 +62,13 @@ function parts(at: number, options: Intl.DateTimeFormatOptions) {
 /** A local day and time, such as "Thu 17 Dec 14:00", or "Thu 14:00" within the coming six days. */
 export function dayText(at: number, now: number) {
   const near = at >= now && at - now < 6 * day * minute;
-  const { weekday, day: date, month, hour: hours, minute: minutes } = parts(
-    at,
-    near ? { weekday: "short" } : { weekday: "short", day: "numeric", month: "short" },
-  );
+  const {
+    weekday,
+    day: date,
+    month,
+    hour: hours,
+    minute: minutes,
+  } = parts(at, near ? { weekday: "short" } : { weekday: "short", day: "numeric", month: "short" });
   return [weekday, near ? "" : `${date} ${month}`, `${hours}:${minutes}`].filter(Boolean).join(" ");
 }
 

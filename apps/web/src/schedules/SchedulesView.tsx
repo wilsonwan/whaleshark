@@ -125,7 +125,7 @@ function TargetLine({ target }: Pick<Detail, "target">) {
       )}
       {target.kind === "self" && (
         <span>
-          continues <SessionLink id={target.session} />
+          continues <SessionLink id={target.session} plain />
         </span>
       )}
     </span>
@@ -470,9 +470,9 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           <Menu
             align="end"
             trigger={
-              <Button variant="primary" disabled={creating}>
+              <Button variant="primary" disabled={creating} className="whitespace-nowrap">
                 New automation
-                <ChevronDown aria-hidden className="size-3.5" />
+                <ChevronDown aria-hidden className="ml-1 inline size-3.5" />
               </Button>
             }
           >

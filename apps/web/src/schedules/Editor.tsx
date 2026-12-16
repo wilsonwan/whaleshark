@@ -463,7 +463,7 @@ export function Editor({
                 />
               </Group>
               <Group label="Agent and model" error={errorOf("agent")}>
-                <div className="min-w-0 rounded-lg border border-line [&>button]:ml-0! [&>button]:h-8! [&>button]:w-full">
+                <div className="min-w-0 rounded-md bg-surface [&>button]:ml-0! [&>button]:w-full">
                   <ComposerPicker
                     list={list}
                     agent={entry}
@@ -559,7 +559,7 @@ export function Editor({
                 <textarea
                   aria-label="Script"
                   className="w-full rounded-lg border border-line bg-surface p-2 font-code focus:outline-line-strong"
-                  rows={5}
+                  rows={7}
                   value={script}
                   onChange={(e) => setScript(e.target.value)}
                 />
