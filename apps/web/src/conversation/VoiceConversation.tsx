@@ -1,5 +1,5 @@
 import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
@@ -38,6 +38,8 @@ function subscribeActive(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+const unfocused = () => !document.activeElement || document.activeElement === document.body;
 
 /** The session with a voice conversation on now, if any, for code outside React. */
 export const conversationSession = () => active;
@@ -173,11 +175,23 @@ export function ConversationPanel({
   session,
   capabilities,
   onSent,
+  onClosed,
 }: {
   session: Session;
   capabilities: AgentCapabilities;
   onSent: () => void;
+  /** Runs when the panel goes away while nothing else holds the focus. */
+  onClosed: () => void;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
+  useEffect(
+    () => () => {
+      if (unfocused()) closed.current();
+    },
+    [],
+  );
   const source = useSource();
   const own = useDictationSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
@@ -263,20 +277,28 @@ export function ConversationPanel({
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  return <Panel state={state} conversation={conversation} />;
+  const shown = state !== null;
+  useEffect(() => {
+    if (shown && unfocused()) panel.current?.querySelector("button")?.focus();
+  }, [shown]);
+
+  return <Panel state={state} conversation={conversation} panel={panel} />;
 }
 
 function Panel({
   state,
   conversation,
+  panel,
 }: {
   state: ConversationState | null;
   conversation: Conversation | null;
+  panel: RefObject<HTMLElement | null>;
 }) {
   if (!state) return null;
   const label = state.ended ? "Ended" : state.paused ? "Paused" : phaseLabels[state.phase];
   return (
     <section
+      ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
       className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"

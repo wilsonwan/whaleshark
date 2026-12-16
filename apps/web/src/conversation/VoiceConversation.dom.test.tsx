@@ -157,6 +157,15 @@ test("the dictation shortcut opens no second microphone while a conversation lis
   expect(phase()).toBe("listening");
 });
 
+test("starting a conversation puts the focus in its panel, and ending it puts it in the message box", async () => {
+  const { user } = await setup();
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await waitFor(() => expect(phase()).toBe("listening"));
+  expect(panel().contains(document.activeElement)).toBe(true);
+  await user.click(within(panel()).getByRole("button", { name: "End" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+});
+
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
   await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
