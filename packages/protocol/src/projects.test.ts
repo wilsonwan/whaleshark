@@ -168,7 +168,7 @@ describe("the project kind", () => {
 
   test("a name has 1 to 100 characters, and a path 1 to 4,096", () => {
     const valid = (data: Record<string, unknown>) =>
-      entityListSchema.safeParse([entity(data)]).success;
+      entityListSchema.parse([entity(data)]).length === 1;
     expect(valid({ name: "n".repeat(100), path: "/" })).toBe(true);
     expect(valid({ name: "n".repeat(101), path: "/" })).toBe(false);
     expect(valid({ name: "", path: "/" })).toBe(false);

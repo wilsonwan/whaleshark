@@ -361,6 +361,24 @@ describe("a slow page", () => {
     };
   }
 
+  test("a directory.changed it cannot read is dropped, the connection stays and the directory is read again", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    const before = last().requests().length;
+    last().send({ type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } });
+    await settle();
+    expect(last().closed).toBe(false);
+    expect(events).toEqual([]);
+    expect(
+      last()
+        .requests()
+        .slice(before)
+        .map((request) => request.method),
+    ).toEqual(["directory.subscribe"]);
+    expect(connection.state.state).toBe("connected");
+  });
+
   test("late events from a failed carrier cannot reach its replacement", async () => {
     const { connection, last, events } = setup();
     const old = last();

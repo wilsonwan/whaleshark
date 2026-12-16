@@ -20,6 +20,7 @@ function setup() {
   let closed = 0;
   const ends: ConnectionEnd[] = [];
   const events: KnownEvent[] = [];
+  const unreadable: string[] = [];
   const client = new ClientConnection({
     app: { name: "test-client", version: "1.2.3" },
     write(bytes) {
@@ -35,10 +36,12 @@ function setup() {
     close: () => closed++,
     onEnd: (end) => ends.push(end),
     onEvent: (event) => events.push(event),
+    onUnreadableEvent: (name, problem) => unreadable.push(`${name}: ${problem}`),
   });
   return {
     client,
     events,
+    unreadable,
     received,
     raw,
     ends,
@@ -384,19 +387,21 @@ describe("event table", () => {
       },
     ],
   ])(
-    "a timeline.changed with %s: bye with protocol_error, and the connection closes",
+    "a timeline.changed with %s is dropped and reported as unreadable, and the connection stays",
     async (_, data) => {
       const fake = opened();
       const call = fake.client.call("ping");
-      fake.send({ type: "event", name: "timeline.changed", data });
-      expect(fake.client.end).toEqual({
-        kind: "protocol_error",
-        problem: expect.stringMatching(/^a timeline\.changed event is invalid: data/) as string,
-      });
-      expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
-      expect(fake.closed()).toBe(1);
+      fake.send(
+        { type: "event", name: "timeline.changed", data },
+        { type: "reply", id: 1, result: {} },
+      );
+      expect(await call).toEqual({});
+      expect(fake.client.end).toBeUndefined();
+      expect(fake.closed()).toBe(0);
       expect(fake.events).toEqual([]);
-      expect((await failure(call)).kind).toBe("ended");
+      expect(fake.unreadable).toEqual([
+        expect.stringMatching(/^timeline\.changed: a timeline\.changed event is invalid: data/),
+      ]);
     },
   );
 
@@ -430,6 +435,24 @@ describe("event table", () => {
     ]);
   });
 
+  test("a directory.changed with an entity it cannot read reports the rest, without that entity", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    fake.send({
+      type: "event",
+      name: "directory.changed",
+      data: { epoch, previous: 3, seq: 4, entities: [machine(""), { ...machine("w"), id: "m2" }] },
+    });
+    expect(fake.client.end).toBeUndefined();
+    expect(fake.unreadable).toEqual([]);
+    expect(fake.events).toEqual([
+      {
+        name: "directory.changed",
+        data: { epoch, previous: 3, seq: 4, entities: [{ ...machine("w"), id: "m2" }] },
+      },
+    ]);
+  });
+
   test("it ignores an unknown event, whatever its data", async () => {
     const fake = opened();
     const call = fake.client.call("ping");
@@ -446,26 +469,26 @@ describe("event table", () => {
     ["no epoch", { previous: 0, seq: 1, entities: [] }],
     ["a seq that does not follow previous", { epoch, previous: 3, seq: 3, entities: [] }],
     ["a fractional seq", { epoch, previous: 0, seq: 1.5, entities: [] }],
-    ["a machine with an empty name", { epoch, previous: 3, seq: 4, entities: [machine("")] }],
-    ["a machine with no name", { epoch, previous: 3, seq: 4, entities: [machine(undefined)] }],
     [
       "an entity of an unknown kind with no id",
       { epoch, previous: 3, seq: 4, entities: [{ kind: "project", seq: 4, data: {} }] },
     ],
   ])(
-    "a directory.changed with %s: bye with protocol_error, and the connection closes",
+    "a directory.changed with %s is dropped and reported as unreadable, and the connection stays",
     async (_, data) => {
       const fake = opened();
       const call = fake.client.call("ping");
-      fake.send({ type: "event", name: "directory.changed", data });
-      expect(fake.client.end).toEqual({
-        kind: "protocol_error",
-        problem: expect.stringMatching(/^a directory\.changed event is invalid: data/) as string,
-      });
-      expect(fake.received.at(-1)).toMatchObject({ type: "bye", reason: "protocol_error" });
-      expect(fake.closed()).toBe(1);
+      fake.send(
+        { type: "event", name: "directory.changed", data },
+        { type: "reply", id: 1, result: {} },
+      );
+      expect(await call).toEqual({});
+      expect(fake.client.end).toBeUndefined();
+      expect(fake.closed()).toBe(0);
       expect(fake.events).toEqual([]);
-      expect((await failure(call)).kind).toBe("ended");
+      expect(fake.unreadable).toEqual([
+        expect.stringMatching(/^directory\.changed: a directory\.changed event is invalid: data/),
+      ]);
     },
   );
 });

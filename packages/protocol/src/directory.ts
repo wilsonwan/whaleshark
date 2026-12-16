@@ -526,25 +526,15 @@ const entityEnvelopeSchema = z.object({
 /**
  * A list of entities. An entity of a kind this version does not know is left out, so that an
  * older client meets a newer server's kinds without failing. The `data` of a known kind is read
- * by that kind's schema, which drops the fields it does not know.
+ * by that kind's schema, which drops the fields it does not know. An entity whose `data` that
+ * schema cannot read, such as a value a newer server added, is left out as well: in a change the
+ * client keeps the copy it holds, and on a reset it holds none.
  */
-export const entityListSchema = z.array(entityEnvelopeSchema).transform((list, context) => {
+export const entityListSchema = z.array(entityEnvelopeSchema).transform((list) => {
   const known: Entity[] = [];
-  for (const [index, entity] of list.entries()) {
-    const schema = entityDataSchema(entity.kind);
-    if (!schema) continue;
-    const data = schema.safeParse(entity.data);
-    if (!data.success) {
-      for (const issue of data.error.issues) {
-        context.issues.push({
-          code: "custom",
-          message: issue.message,
-          path: [index, "data", ...issue.path],
-          input: entity.data,
-        });
-      }
-      continue;
-    }
+  for (const entity of list) {
+    const data = entityDataSchema(entity.kind)?.safeParse(entity.data);
+    if (!data?.success) continue;
     known.push({ kind: entity.kind, id: entity.id, seq: entity.seq, data: data.data } as Entity);
   }
   return known;

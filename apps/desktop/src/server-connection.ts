@@ -645,6 +645,7 @@ export class ServerConnection {
           );
         },
         onEvent: (event) => this.#onEvent(attempt, event),
+        onUnreadableEvent: (name, problem) => this.#onUnreadableEvent(attempt, name, problem),
         onEnd: (end) => this.#onEnd(attempt, end),
       }),
     };
@@ -754,6 +755,12 @@ export class ServerConnection {
       this.#wait = undefined;
       this.#connect();
     }, ms);
+  }
+
+  #onUnreadableEvent(attempt: Attempt, name: KnownEvent["name"], problem: string): void {
+    if (this.#attempt !== attempt) return;
+    this.#log(`Dropped an event this app cannot read: ${problem}`);
+    if (name === "directory.changed") this.directory.recheck();
   }
 
   #onEvent(attempt: Attempt, event: KnownEvent): void {

@@ -137,12 +137,19 @@ describe("entities", () => {
   });
 
   test("a machine's name has 1 to 255 characters", () => {
-    const named = (name: unknown) => entityListSchema.safeParse([machine({ data: { name } })]);
-    expect(named("n".repeat(255)).success).toBe(true);
-    expect(named("🐋".repeat(255)).success).toBe(true);
-    expect(named("n".repeat(256)).success).toBe(false);
-    expect(named("").success).toBe(false);
-    expect(named(42).success).toBe(false);
+    const named = (name: unknown) =>
+      entityListSchema.parse([machine({ data: { name } })]).length === 1;
+    expect(named("n".repeat(255))).toBe(true);
+    expect(named("🐋".repeat(255))).toBe(true);
+    expect(named("n".repeat(256))).toBe(false);
+    expect(named("")).toBe(false);
+    expect(named(42)).toBe(false);
+  });
+
+  test("an entity of a known kind whose data it cannot read is left out, and the rest is kept", () => {
+    const newer = machine({ id: "m2", data: { name: 42 } });
+    expect(entityListSchema.parse([newer, machine()])).toEqual([machine()]);
+    expect(entityListSchema.parse([machine({ data: {} })])).toEqual([]);
   });
 
   test("a broken entity of an unknown kind still fails: every entity has kind, id, seq and data", () => {
