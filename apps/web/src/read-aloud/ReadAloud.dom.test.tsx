@@ -71,6 +71,7 @@ test("a finished reply is read aloud with a player above the message box", async
   await waitFor(() => expect(context.started.length).toBeGreaterThan(0));
   await waitFor(() => expect(within(player).getByText("Reading aloud")).toBeTruthy());
   await waitFor(() => expect(document.querySelector("[data-reading]")).not.toBeNull());
+  expect(screen.getByRole("button", { name: /Jump to latest/ })).toBeTruthy();
   await user.click(within(player).getByRole("button", { name: "Pause" }));
   expect(context.state).toBe("suspended");
   expect(within(player).getByText("Paused")).toBeTruthy();

@@ -129,6 +129,8 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     setNewestAtStop(next ? null : newestRef.current);
   }, []);
 
+  const leaveEnd = useCallback(() => follow({ kind: "user-away" }), [follow]);
+
   const entries = () => content.current?.querySelectorAll<HTMLElement>(":scope > [data-seq]") ?? [];
 
   const recordAnchor = useCallback(() => {
@@ -465,7 +467,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
-      <ReadingFollower scroller={scroller} session={session.id} />
+      <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
       {followingShown ? null : (
         <button
           type="button"
