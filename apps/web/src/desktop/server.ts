@@ -36,6 +36,8 @@ export type MachineState = (
       server: ServerApp;
       protocol: number;
       features: string[];
+      /** Set once this connection dropped something this app cannot read, as from a newer server. */
+      dropped?: true;
     }
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
@@ -168,6 +170,7 @@ export function readState(value: unknown): MachineState | undefined {
         server,
         protocol: state.protocol,
         features: [...features],
+        ...(state.dropped === true ? { dropped: true as const } : {}),
         socket,
         machine,
       };

@@ -442,6 +442,108 @@ describe("a slow page", () => {
   });
 });
 
+describe("what this app cannot read", () => {
+  const machine = (id: string, name: unknown, seq = 1) => ({
+    kind: "machine",
+    id,
+    seq,
+    data: { name },
+  });
+  const change = (previous: number, ...entities: unknown[]) => ({
+    type: "event" as const,
+    name: "directory.changed",
+    data: { epoch: "e", previous, seq: previous + 1, entities },
+  });
+  const flagged = (states: ConnectionState[]) =>
+    states.filter((state) => state.state === "connected" && state.dropped);
+
+  test("an unreadable event flags the connection once, keeps it up, and a later readable event still applies", async () => {
+    const { connection, last, states, events, log } = setup();
+    last().hello();
+    await settle();
+    last().send(
+      { type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } },
+      { type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } },
+    );
+    await settle();
+    expect(flagged(states)).toEqual([{ ...connection.state, dropped: true }]);
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1, dropped: true });
+    expect(last().closed).toBe(false);
+    expect(
+      log.filter((line) => line.includes("Dropped an event this app cannot read")),
+    ).toHaveLength(2);
+    last().send(change(0, machine("m1", "host")));
+    expect(events).toEqual([
+      {
+        machine: "local",
+        connection: 1,
+        name: "directory.changed",
+        data: change(0, machine("m1", "host")).data,
+      },
+    ]);
+  });
+
+  test("an unreadable entity in a change flags the connection once, and the rest of the change applies", async () => {
+    const { connection, last, states, events, log } = setup();
+    last().hello();
+    await settle();
+    last().send(
+      change(0, machine("m1", ""), machine("m2", "host")),
+      change(1, machine("m1", 42, 2)),
+    );
+    await settle();
+    expect(flagged(states)).toHaveLength(1);
+    expect(last().closed).toBe(false);
+    expect(
+      log.filter((line) => line.includes("Left out 1 directory entity this app cannot read")),
+    ).toHaveLength(2);
+    expect(events.map((event) => event.kind ?? "event")).toEqual(["event", "event"]);
+    expect(events[0]).toMatchObject({ connection: 1, data: { entities: [machine("m2", "host")] } });
+    last().send(change(2, machine("m1", "host", 3)));
+    expect(events.at(-1)).toMatchObject({ data: { entities: [machine("m1", "host", 3)] } });
+    expect(connection.state).toMatchObject({ state: "connected", dropped: true });
+  });
+
+  test("an unreadable entity in the directory a connection subscribes to flags it, and the next connection starts unflagged", async () => {
+    const { connection, last, states } = setup();
+    last().hello();
+    await settle();
+    const subscribed = connection.request("directory.subscribe", {});
+    await settle();
+    const subscribe = last()
+      .requests()
+      .find((request) => request.method === "directory.subscribe")!;
+    last().send({
+      type: "reply",
+      id: subscribe.id,
+      result: {
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [machine("m1", ""), machine("m2", "host")],
+      },
+    });
+    expect(await subscribed).toMatchObject({
+      outcome: "result",
+      result: { entities: [machine("m2", "host")] },
+    });
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1, dropped: true });
+    expect(last().closed).toBe(false);
+    last().events.failed({ message: "gone", code: "ENOENT" });
+    connection.retry();
+    last().hello();
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 2 });
+    expect(connection.state).not.toHaveProperty("dropped");
+    last().send(change(0, machine("m1", "")));
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 2, dropped: true });
+    expect(flagged(states).map((state) => state.state === "connected" && state.connection)).toEqual(
+      [1, 2],
+    );
+  });
+});
+
 describe("uploads", () => {
   const params = { name: "notes.txt", size: 1 };
 

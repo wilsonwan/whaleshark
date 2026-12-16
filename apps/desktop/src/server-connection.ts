@@ -646,6 +646,7 @@ export class ServerConnection {
         },
         onEvent: (event) => this.#onEvent(attempt, event),
         onUnreadableEvent: (name, problem) => this.#onUnreadableEvent(attempt, name, problem),
+        onUnreadableEntities: (count) => this.#onUnreadableEntities(attempt, count),
         onEnd: (end) => this.#onEnd(attempt, end),
       }),
     };
@@ -761,6 +762,22 @@ export class ServerConnection {
     if (this.#attempt !== attempt) return;
     this.#log(`Dropped an event this app cannot read: ${problem}`);
     if (name === "directory.changed") this.directory.recheck();
+    this.#dropped(attempt);
+  }
+
+  #onUnreadableEntities(attempt: Attempt, count: number): void {
+    if (this.#attempt !== attempt) return;
+    this.#log(
+      `Left out ${count} directory ${count === 1 ? "entity" : "entities"} this app cannot read`,
+    );
+    this.#dropped(attempt);
+  }
+
+  #dropped(attempt: Attempt): void {
+    const state = this.#state;
+    if (state.state !== "connected" || state.connection !== attempt.connection || state.dropped)
+      return;
+    this.#setState({ ...state, dropped: true });
   }
 
   #onEvent(attempt: Attempt, event: KnownEvent): void {

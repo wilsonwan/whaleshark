@@ -21,6 +21,7 @@ function setup() {
   const ends: ConnectionEnd[] = [];
   const events: KnownEvent[] = [];
   const unreadable: string[] = [];
+  const leftOut: number[] = [];
   const client = new ClientConnection({
     app: { name: "test-client", version: "1.2.3" },
     write(bytes) {
@@ -37,11 +38,13 @@ function setup() {
     onEnd: (end) => ends.push(end),
     onEvent: (event) => events.push(event),
     onUnreadableEvent: (name, problem) => unreadable.push(`${name}: ${problem}`),
+    onUnreadableEntities: (count) => leftOut.push(count),
   });
   return {
     client,
     events,
     unreadable,
+    leftOut,
     received,
     raw,
     ends,
@@ -445,12 +448,59 @@ describe("event table", () => {
     });
     expect(fake.client.end).toBeUndefined();
     expect(fake.unreadable).toEqual([]);
+    expect(fake.leftOut).toEqual([1]);
     expect(fake.events).toEqual([
       {
         name: "directory.changed",
         data: { epoch, previous: 3, seq: 4, entities: [{ ...machine("w"), id: "m2" }] },
       },
     ]);
+  });
+
+  test("a directory.subscribe result reports the entities of known kinds it cannot read, not those of unknown kinds", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    const subscribed = fake.client.call("directory.subscribe");
+    const unknownKind = { kind: "garden", id: "g1", seq: 2, data: {} };
+    fake.send({
+      type: "reply",
+      id: 1,
+      result: {
+        epoch,
+        seq: 4,
+        reset: true,
+        entities: [
+          machine(""),
+          unknownKind,
+          { ...machine(42), id: "m3" },
+          { ...machine("w"), id: "m2" },
+        ],
+      },
+    });
+    expect((await subscribed).entities).toEqual([{ ...machine("w"), id: "m2" }]);
+    expect(fake.leftOut).toEqual([2]);
+    expect(fake.client.end).toBeUndefined();
+  });
+
+  test("a directory list it reads whole, or with only unknown kinds left out, reports nothing", async () => {
+    const fake = opened();
+    await fake.client.ready;
+    const subscribed = fake.client.call("directory.subscribe");
+    fake.send(
+      {
+        type: "event",
+        name: "directory.changed",
+        data: {
+          epoch,
+          previous: 3,
+          seq: 4,
+          entities: [{ kind: "garden", id: "g1", seq: 4, data: {} }],
+        },
+      },
+      { type: "reply", id: 1, result: { epoch, seq: 4, reset: true, entities: [machine("w")] } },
+    );
+    await subscribed;
+    expect(fake.leftOut).toEqual([]);
   });
 
   test("it ignores an unknown event, whatever its data", async () => {

@@ -18,6 +18,11 @@ export type StateBody =
       /** The server's protocol major. */
       protocol: number;
       features: string[];
+      /**
+       * Set once this connection dropped an event, or left out a directory entity, that this app
+       * cannot read, as from a newer server. A later connection starts without it.
+       */
+      dropped?: true;
     }
   /** No file at the socket's path, or the connection was refused. */
   | { state: "not-running"; connectedBefore: boolean }
@@ -148,7 +153,7 @@ function describe(state: ConnectionState): string {
     case "connecting":
       return `connecting to ${state.socket}`;
     case "connected":
-      return `connected (connection ${state.connection}, ${state.server.name} ${state.server.version}, protocol ${state.protocol})`;
+      return `connected (connection ${state.connection}, ${state.server.name} ${state.server.version}, protocol ${state.protocol}${state.dropped ? ", with values this app cannot read" : ""})`;
     case "not-running":
       return `no server is running at ${state.socket}`;
     case "incompatible":

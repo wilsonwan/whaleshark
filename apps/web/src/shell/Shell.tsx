@@ -29,6 +29,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton } from "../connection/ConnectionButton";
+import { NewerServerNotice } from "../connection/NewerServerNotice";
 import { useDesktop } from "../connection/ServerSetup";
 import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
@@ -312,6 +313,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </div>
       <SidebarNavigation />
       <SessionLists fallbackFocus={() => search.current} />
+      <NewerServerNotice />
       <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 px-2">
         <IconButton

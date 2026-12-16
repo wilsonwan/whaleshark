@@ -251,7 +251,7 @@ The server sends events whether or not a client reads them. When a connection's 
 ### Growth of the directory
 
 - A client ignores an entity of a kind it does not know: it keeps it out of what it holds and does not fail. This is how an older client meets a newer server's kinds. The package's schemas leave such entities out of every list they parse.
-- A client leaves out an entity of a known kind whose `data` it cannot read, such as one with a value a newer server added, and does not fail. In a `directory.changed` it keeps the copy it holds; on a reset it holds none. The package's `entityListSchema` leaves such entities out.
+- A client leaves out an entity of a known kind whose `data` it cannot read, such as one with a value a newer server added, and does not fail. In a `directory.changed` it keeps the copy it holds; on a reset it holds none. The package's `entityListSchema` leaves such entities out, and the client connection reports how many it left out of a `directory.changed` or a `directory.subscribe` result through `onUnreadableEntities`.
 - A client ignores fields of `data` it does not know, as for every message.
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.

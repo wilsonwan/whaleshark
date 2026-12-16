@@ -540,6 +540,20 @@ export const entityListSchema = z.array(entityEnvelopeSchema).transform((list) =
   return known;
 });
 
+/**
+ * How many entities of a kind this version knows `entityListSchema` left out of `kept` because
+ * their `data` could not be read. `received` is the list as it arrived, already accepted by
+ * `entityListSchema`; anything else counts as none.
+ */
+export function unreadableEntities(received: unknown, kept: readonly Entity[]): number {
+  if (!Array.isArray(received) || received.length === kept.length) return 0;
+  const known = received.filter(
+    (entity: { kind?: unknown }) =>
+      typeof entity?.kind === "string" && entityDataSchema(entity.kind) !== undefined,
+  );
+  return known.length - kept.length;
+}
+
 /** A directory epoch: made fresh each time the server starts. */
 export const epochSchema = boundedText(maxEpochLength);
 
