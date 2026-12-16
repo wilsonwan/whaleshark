@@ -170,6 +170,7 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
   expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
   void git.status(key);
+  void git.baseFiles(key);
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);
@@ -187,7 +188,13 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   expect(b.upload).toHaveBeenCalledWith({ name: "test", size: 1 }, bytes, signal);
   expect(a.upload).not.toHaveBeenCalled();
   expect(a.requests).toHaveLength(before);
-  for (const method of ["files.list", "files.read", "files.search", "git.status"]) {
+  for (const method of [
+    "files.list",
+    "files.read",
+    "files.search",
+    "git.status",
+    "git.baseFiles",
+  ]) {
     expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
       target: { session: raw },
     });
