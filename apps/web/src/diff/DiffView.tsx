@@ -21,7 +21,7 @@ import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { languageForPath } from "./language";
-import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
+import { diffLength, hunkHeader, placed, type DiffLineKind, type Hunk } from "./model";
 import { count } from "../ui/count";
 
 /** The lines an open diff shows at first. */
@@ -71,8 +71,11 @@ interface Row {
   newLine?: number;
   kind: DiffLineKind;
   text: string;
-  /** The new line number for context and added lines, the old one for removed lines. */
-  number: number;
+  /**
+   * The new line number for context and added lines, the old one for removed lines. Absent when
+   * the hunk's place in the file is not known.
+   */
+  number?: number;
 }
 
 interface Block {
@@ -92,9 +95,15 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     if (shown >= limit) break;
     let old = hunk.oldStart;
     let next = hunk.newStart;
+    const known = placed(hunk);
     const rows: Row[] = [];
     for (const line of hunk.lines) {
       if (shown >= limit) break;
+      if (!known) {
+        rows.push({ ...line });
+        shown++;
+        continue;
+      }
       const oldLine = line.kind === "added" ? undefined : old++;
       const newLine = line.kind === "removed" ? undefined : next++;
       const number = newLine ?? oldLine!;
@@ -106,7 +115,7 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
       blocks.push({
         hunkIndex,
         key: `${hunkIndex}:${start}`,
-        header: start === 0 ? hunkHeader(hunk) : null,
+        header: start === 0 && known ? hunkHeader(hunk) : null,
         rows: rows.slice(start, start + blockSize),
       });
     }

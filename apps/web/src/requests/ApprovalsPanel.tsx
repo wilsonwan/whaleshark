@@ -18,6 +18,7 @@ import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
+import { shownHunks } from "./model";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
 import type { Failure } from "../sessions/project-actions";
 import type { Session } from "../sessions/model";
@@ -143,7 +144,8 @@ function Parts({ body, buttons }: { body: ReactNode; buttons: ReactNode }) {
 const codeBox =
   "rounded-md bg-elevated px-2.5 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
 
-function FileDiff({ change }: { change: FileChange }) {
+function FileDiff({ change: given }: { change: FileChange }) {
+  const change: FileChange = given.binary ? given : { ...given, hunks: shownHunks(given.hunks) };
   const counts = !change.binary && change.hunks.length > 0 ? lineCounts(change.hunks) : null;
   const path = change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
   return (
