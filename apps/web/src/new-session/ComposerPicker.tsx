@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
+  defaultChoice,
   defaultMark,
   defaultModel,
   findModel,
@@ -25,7 +26,7 @@ import {
 } from "../agent-line/choices";
 import { modeItems } from "../permissions/ModePicker";
 import { modeName, type PermissionMode } from "../permissions/modes";
-import { useSource, useSourceState, type Agent } from "../sessions/data";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
 import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -108,6 +109,13 @@ interface Props {
   retryModels: () => void;
 }
 
+function offeredModelItems(listed: readonly Model[], offered: readonly Model[]) {
+  const items = modelItems({ status: "listed", models: [...offered] }, null);
+  const defaultHidden =
+    listed.some((model) => model.isDefault) && !offered.some((model) => model.isDefault);
+  return defaultHidden ? items.filter((item) => item.value !== defaultChoice) : items;
+}
+
 export function ComposerPicker({
   list,
   agent,
@@ -174,16 +182,9 @@ export function ComposerPicker({
             : item,
         )
     : agent && agent.capabilities.models && models.status === "listed"
-      ? modelItems(
-          {
-            status: "listed",
-            models: pickerModels(
-              models.models,
-              preferences?.[agent.id],
-              model ?? current?.id ?? null,
-            ),
-          },
-          null,
+      ? offeredModelItems(
+          models.models,
+          pickerModels(models.models, preferences?.[agent.id], model ?? current?.id ?? null),
         ).map((item) => ({
           agent: agent.id,
           model: item.value,

@@ -3,7 +3,7 @@ import { test, expect, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
-import { createMockSource } from "../sessions/mock";
+import { createMockSource, sampleSettings } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { noCapabilities, type Agent, type Model } from "../sessions/data";
 
@@ -415,4 +415,28 @@ test("the picker's name has single spaces and no space at the end", async () => 
     "aria-label",
   )!;
   expect(name).toBe(name.replace(/\s+/g, " ").trim());
+});
+
+test("hiding the agent's default model also leaves out the row that would start it", async () => {
+  const source = createMockSource({
+    projects: [project("p1", "alpha")],
+    sessions: [],
+    settings: {
+      ...sampleSettings,
+      newSessionAgent: {
+        agent: "sample-ready",
+        model: "sample-small",
+        thinkingLevel: null,
+        fast: false,
+      },
+      agentPreferences: { "sample-ready": { hidden: ["sample-large"] } },
+    },
+  });
+  const { user } = renderApp({ source });
+  act(() => showView({ kind: "new" }));
+  await user.click(await screen.findByRole("button", { name: /^Agent and model, .*Sample small/ }));
+  const popup = within(await screen.findByRole("dialog", { name: "Agent and model" }));
+  await popup.findByRole("button", { name: /^Sample small/ });
+  expect(popup.queryByRole("button", { name: /^Agent's default/ })).toBeNull();
+  expect(popup.queryByRole("button", { name: /^Sample large/ })).toBeNull();
 });
