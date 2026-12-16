@@ -306,7 +306,14 @@ export function ComposerPicker({
       <Popover.Trigger
         id={controls?.id}
         disabled={disabled}
-        aria-label={`Agent and model, ${agent ? agentName(agent) : ""} ${title}${provider ? `, ${provider}` : ""} ${effort?.name ?? ""}`}
+        aria-label={[
+          "Agent and model,",
+          agent ? agentName(agent) : "",
+          title + (provider ? `, ${provider}` : ""),
+          effort?.name ?? "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         title={provider ? `${title} · ${provider}` : undefined}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
       >

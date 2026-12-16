@@ -407,3 +407,12 @@ test("the picker opens with the model search focused, so typing finds a model", 
     ),
   );
 });
+
+test("the picker's name has single spaces and no space at the end", async () => {
+  renderApp();
+  act(() => showView({ kind: "new" }));
+  const name = (await screen.findByRole("button", { name: /^Agent and model, / })).getAttribute(
+    "aria-label",
+  )!;
+  expect(name).toBe(name.replace(/\s+/g, " ").trim());
+});
