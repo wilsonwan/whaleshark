@@ -310,6 +310,7 @@ internal class VoiceConversation(
                 note = it
                 return
             }
+            composer.spokenSent++
             phase = TalkPhase.WORKING
             withTimeoutOrNull(TURN_START_MS) {
                 snapshotFlow { composer.session()?.running == true }.first { it }

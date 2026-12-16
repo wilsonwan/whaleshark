@@ -91,6 +91,17 @@ class ComposerTest : ConversationFixture() {
     }
 
     @Test
+    fun aSpokenMessageTakesTheTimelineToItsEnd() = runTest {
+        open(40)
+        await(hasText("message 40"))
+        compose.onNodeWithTag("timeline").performScrollToKey("u5")
+        compose.onNodeWithText("message 40").assertIsNotDisplayed()
+        compose.runOnIdle { checkNotNull(sessions.composer).spokenSent++ }
+        compose.waitForIdle()
+        compose.onNodeWithText("message 40").assertIsDisplayed()
+    }
+
+    @Test
     fun multilineSendAndOfflineEditsKeepTheReadersPlace() = runTest {
         val machine = open(40)
         await(hasText("message 40"))
