@@ -297,6 +297,7 @@ function pullFields(data: Node, scrub?: (value: string) => string) {
     review,
     mergeable,
     autoMerge: data.autoMergeRequest !== null,
+    ...(typeof data.isCrossRepository === "boolean" && { fromFork: data.isCrossRepository }),
     additions: count(data.additions),
     deletions: count(data.deletions),
     changedFiles: count(data.changedFiles),
