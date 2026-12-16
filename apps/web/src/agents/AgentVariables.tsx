@@ -1,0 +1,243 @@
+import {
+  envNameSchema,
+  maxAgentVariables,
+  mcpSecretSchema,
+  plainValueSchema,
+  type AgentVariable,
+} from "@whaleshark/protocol";
+import { useId, useState, type FormEvent } from "react";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Switch } from "../ui/Switch";
+
+const minSecretLength = 4;
+
+interface Draft {
+  name: string;
+  value: string;
+  secret: boolean;
+  /** The listed variable the draft changes, or null for a new one. */
+  editing: AgentVariable | null;
+}
+
+const blank: Draft = { name: "", value: "", secret: false, editing: null };
+
+function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null {
+  if (!envNameSchema.safeParse(draft.name).success)
+    return "A name starts with a letter or _ and holds only letters, digits and _.";
+  if (rows.some((row) => row.name === draft.name && row !== draft.editing))
+    return `${draft.name} is already set.`;
+  if (!draft.secret)
+    return plainValueSchema.safeParse(draft.value).success
+      ? null
+      : "A value holds at most 4096 characters, without line breaks.";
+  if (Array.from(draft.value).length < minSecretLength)
+    return "A secret value needs at least four characters.";
+  return mcpSecretSchema.safeParse(draft.value).success
+    ? null
+    : "A secret value holds at most 16 KiB, without line breaks.";
+}
+
+export function AgentVariables({
+  agentName,
+  rows,
+  locked,
+  save,
+  setSecret,
+}: {
+  agentName: string;
+  rows: readonly AgentVariable[];
+  locked: boolean;
+  /** Saves the plain variables and the listing of secret ones. Resolves whether it was taken. */
+  save: (rows: AgentVariable[]) => Promise<boolean>;
+  /** Saves or, with null, deletes a secret value. Resolves a failure message, or null. */
+  setSecret: (name: string, value: string | null) => Promise<string | null>;
+}) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
+  const headingId = useId();
+  const disabled = locked || busy;
+  const error = draft && draftError(draft, rows);
+
+  async function run(action: () => Promise<boolean>) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      return await action();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const secret = (name: string, value: string | null) =>
+    run(async () => {
+      const refused = await setSecret(name, value);
+      setFailure(refused);
+      return refused === null;
+    });
+  const without = (row: AgentVariable) => rows.filter((each) => each !== row);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!draft) return;
+    setChecked(true);
+    if (error || disabled) return;
+    const { name, value, editing } = draft;
+    const taken = draft.secret
+      ? await run(async () => {
+          if (editing && editing.name !== name && !(await save(without(editing)))) return false;
+          const refused = await setSecret(name, value);
+          setFailure(refused);
+          return refused === null;
+        })
+      : await run(() =>
+          save(
+            editing
+              ? rows.map((row) => (row === editing ? { name, value } : row))
+              : [...rows, { name, value }],
+          ),
+        );
+    if (taken) {
+      setDraft(null);
+      setChecked(false);
+    }
+  }
+
+  async function untick(row: AgentVariable) {
+    if (await secret(row.name, null)) setDraft({ ...blank, name: row.name });
+  }
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <h4 id={headingId} className="text-ui font-medium">
+        Environment variables
+      </h4>
+      <p className="text-small text-muted">
+        {agentName} starts with these, over the variables it inherits. A secret value is kept in a
+        private file on the server and is never shown again.
+      </p>
+      {rows.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {rows.map((row) => (
+            <li key={row.name} className="flex flex-wrap items-center gap-2">
+              <code className="font-code text-code">{row.name}</code>
+              {"value" in row ? (
+                <code className="min-w-0 font-code text-code wrap-anywhere text-muted">
+                  {row.value || "(empty)"}
+                </code>
+              ) : (
+                <Badge>Saved</Badge>
+              )}
+              <span className="ml-auto flex items-center gap-2">
+                <Switch
+                  label="Secret"
+                  aria-label={`${row.name} is secret`}
+                  checked={"secret" in row}
+                  disabled={disabled}
+                  onCheckedChange={(on) => {
+                    if (!on) void untick(row);
+                    else if ("value" in row)
+                      setDraft({ name: row.name, value: row.value, secret: true, editing: row });
+                  }}
+                />
+                <Button
+                  aria-label={`${"value" in row ? "Edit" : "Replace"} ${row.name}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    setDraft({
+                      name: row.name,
+                      value: "value" in row ? row.value : "",
+                      secret: "secret" in row,
+                      editing: row,
+                    })
+                  }
+                >
+                  {"value" in row ? "Edit" : "Replace"}
+                </Button>
+                <Button
+                  aria-label={`Remove ${row.name}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    void ("value" in row ? run(() => save(without(row))) : secret(row.name, null))
+                  }
+                >
+                  Remove
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {draft ? (
+        <form
+          aria-label={draft.editing ? `Change ${draft.editing.name}` : "New variable"}
+          onSubmit={(event) => void submit(event)}
+          className="flex flex-col gap-2 rounded-md border border-line p-2"
+        >
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex min-w-40 flex-1 flex-col gap-1 text-small">
+              Name
+              <Input
+                value={draft.name}
+                readOnly={draft.editing !== null && "secret" in draft.editing}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </label>
+            <label className="flex min-w-40 flex-[2] flex-col gap-1 text-small">
+              {draft.secret ? "Secret value" : "Value"}
+              <Input
+                type={draft.secret ? "password" : "text"}
+                value={draft.value}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setDraft({ ...draft, value: event.target.value })}
+              />
+            </label>
+            <Switch
+              label="Secret"
+              checked={draft.secret}
+              disabled={disabled || (draft.editing !== null && "secret" in draft.editing)}
+              onCheckedChange={(on) => setDraft({ ...draft, secret: on })}
+            />
+          </div>
+          {checked && error && (
+            <p role="alert" className="text-small text-error">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary" disabled={disabled}>
+              Save
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setDraft(null);
+                setChecked(false);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button
+          className="self-start"
+          disabled={disabled || rows.length >= maxAgentVariables}
+          onClick={() => setDraft(blank)}
+        >
+          Add variable
+        </Button>
+      )}
+      {failure && (
+        <p role="alert" className="text-small text-error">
+          {failure}
+        </p>
+      )}
+    </section>
+  );
+}

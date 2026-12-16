@@ -1494,6 +1494,24 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function setAgentSecret(
+    agent: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    const preferences = state.settings?.agentPreferences;
+    if (!state.settings || preferences === undefined)
+      return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
+    const { env = [], ...rest } = preferences[agent] ?? {};
+    const others = env.filter((row) => row.name !== name);
+    const rows = value === null ? others : [...others, { name, secret: true as const }];
+    const preference = rows.length ? { ...rest, env: rows } : rest;
+    publish({
+      settings: { ...state.settings, agentPreferences: { ...preferences, [agent]: preference } },
+    });
+    return done;
+  }
+
   function page(session: string, before: number | undefined): TimelinePage {
     const items = timelines.get(session)?.items ?? [];
     let end = items.length;
@@ -1696,6 +1714,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setProjectTrust,
     ...trees.actions,
     updateSettings,
+    setAgentSecret,
     ...mockUsage(agents),
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),

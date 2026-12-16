@@ -59,6 +59,7 @@ import {
   loggedDrops,
   noErrorGiven,
   Sessions,
+  type SessionsOptions,
   stopTimeoutMs,
   trustWhyText,
 } from "./sessions.ts";
@@ -93,6 +94,7 @@ function setup(
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
     onEnvironment?: () => void;
+    variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
   } = {},
 ) {
@@ -121,6 +123,7 @@ function setup(
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
+    ...(options.variables ? { variables: options.variables } : {}),
     db,
     directory,
     adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
@@ -279,6 +282,33 @@ describe("starting and sending", () => {
     expect(opened).toHaveLength(0);
     await tick();
     expect(opened[0]?.turns).toEqual(["Fix the build"]);
+  });
+
+  test("an agent starts with its variables over the inherited ones, and a secret value stays out of the logs", async () => {
+    const value = "secret-value-123";
+    const asked: string[] = [];
+    const { running, opened, last, logs, raw } = setup({
+      variables: (agent) => {
+        asked.push(agent);
+        return {
+          env: { PATH: "/opt/bin", SERVICE_TOKEN: value, PLAIN: "shown" },
+          secrets: [value],
+        };
+      },
+    });
+    await running();
+    expect(asked).toEqual(["test"]);
+    expect(opened[0]?.options.env).toEqual({
+      PATH: "/opt/bin",
+      LANG: "en_GB.UTF-8",
+      SERVICE_TOKEN: value,
+      PLAIN: "shown",
+    });
+    last().options.log(`printed ${value}`);
+    last().options.rawLog(`raw ${value}`);
+    expect(logs).toContain("printed [secret]");
+    expect(raw).toContain("raw [secret]");
+    expect([...logs, ...raw].some((line) => line.includes(value))).toBe(false);
   });
 
   test("an unknown project, an unknown agent and one session past the limit are refused", () => {

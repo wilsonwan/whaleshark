@@ -117,7 +117,7 @@ const values = z
     agentPreferences: z
       .record(
         agentIdSchema,
-        agentPreferenceSchema.extend({
+        agentPreferenceSchema.omit({ env: true }).extend({
           hidden: z.array(toolModelId).max(maxPreferredModels).optional(),
           order: z.array(toolModelId).max(maxPreferredModels).optional(),
           added: z

@@ -281,6 +281,8 @@ export function routed(
         }
         return source.updateSettings(change);
       }),
+    setAgentSecret: (machine, agent, name, value) =>
+      call(machine, (source) => source.setAgentSecret(agent, name, value)),
     addProject: (machine, path) =>
       call(machine, async (s, target) => {
         const result = await s.addProject(path);
@@ -337,6 +339,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
+    setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
     setupProviders: (params) => source.setupProviders(machine, params),
     setupStart: (params) => source.setupStart(machine, params),

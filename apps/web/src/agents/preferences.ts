@@ -5,6 +5,7 @@ import {
   modelIdSchema,
   type AgentPreference,
   type AgentPreferences,
+  type AgentVariable,
 } from "@whaleshark/protocol";
 import type { AgentList } from "../new-session/agents";
 import type { Model } from "../sessions/data";
@@ -71,6 +72,10 @@ function tidy(preference: AgentPreference): AgentPreference | undefined {
     ([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0),
   );
   return kept.length > 0 ? (Object.fromEntries(kept) as AgentPreference) : undefined;
+}
+
+export function withVariables(preference: AgentPreference, env: AgentVariable[]): AgentPreference {
+  return { ...preference, env };
 }
 
 /** The preferences with one agent's changed. An agent left with no preference is dropped. */

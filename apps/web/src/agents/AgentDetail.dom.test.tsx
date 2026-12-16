@@ -143,3 +143,53 @@ test("the agent's own default model is marked as the agent's, apart from the def
   expect(within(row as HTMLElement).getByText("Agent's default")).toBeTruthy();
   expect(page.queryByText("Default", { exact: true })).toBeNull();
 });
+
+test("Advanced is closed at first and keeps plain variables in full and secret ones by name only", async () => {
+  const { user, update, source } = app();
+  const setSecret = vi.spyOn(source, "setAgentSecret");
+  const page = await codexDetail(user);
+  const advanced = page.getByText("Advanced").closest("details")!;
+  expect(advanced.open).toBe(false);
+  await user.click(page.getByText("Advanced"));
+  const variables = within(page.getByRole("region", { name: "Environment variables" }));
+
+  await user.click(variables.getByRole("button", { name: "Add variable" }));
+  let form = within(variables.getByRole("form", { name: "New variable" }));
+  await user.type(form.getByRole("textbox", { name: "Name" }), "REGION");
+  await user.type(form.getByRole("textbox", { name: "Value" }), "eu west");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(update).toHaveBeenLastCalledWith({
+    agentPreferences: { codex: { env: [{ name: "REGION", value: "eu west" }] } },
+  });
+  await variables.findByText("eu west");
+
+  await user.click(variables.getByRole("button", { name: "Add variable" }));
+  form = within(variables.getByRole("form", { name: "New variable" }));
+  await user.type(form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
+  await user.click(form.getByRole("switch", { name: "Secret" }));
+  await user.type(form.getByLabelText("Secret value"), "abc");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(form.getByRole("alert").textContent).toBe(
+    "A secret value needs at least four characters.",
+  );
+  expect(setSecret).not.toHaveBeenCalled();
+  await user.type(form.getByLabelText("Secret value"), "-token");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", "abc-token");
+  await variables.findByText("Saved");
+  expect(page.queryByText(/abc-token/)).toBeNull();
+  expect(variables.getByRole("button", { name: "Replace SERVICE_TOKEN" })).toBeTruthy();
+
+  await user.click(variables.getByRole("switch", { name: "SERVICE_TOKEN is secret" }));
+  expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", null);
+  form = within(await variables.findByRole("form", { name: "New variable" }));
+  expect(form.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe("SERVICE_TOKEN");
+  expect(form.getByRole<HTMLInputElement>("textbox", { name: "Value" }).value).toBe("");
+  expect(variables.queryByText("Saved")).toBeNull();
+
+  await user.click(form.getByRole("button", { name: "Cancel" }));
+  await user.click(variables.getByRole("button", { name: "Remove REGION" }));
+  await waitFor(() =>
+    expect(source.getState()?.settings?.agentPreferences?.codex?.env).toBeUndefined(),
+  );
+});

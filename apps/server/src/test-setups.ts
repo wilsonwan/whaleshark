@@ -245,6 +245,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "projects.icon": noProjects,
     "projects.setTrust": noProjects,
     "settings.update": noSettings,
+    "agents.setSecret": noSettings,
     "readAloud.subscribe": noSettings,
     "readAloud.download": noSettings,
     "readAloud.cancelDownload": noSettings,

@@ -1630,6 +1630,7 @@ export function createServerSource(
       const error = machineSettingsError(change);
       return error ? failed(error, "invalid_params") : call("settings.update", change, done);
     },
+    setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     fetchTimeline: async (session, before) => {
       const outcome = await ask(

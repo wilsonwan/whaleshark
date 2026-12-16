@@ -5,6 +5,7 @@ import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { mcpMethods } from "./mcp.ts";
+import { agentVariableMethods } from "./agent-variables.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
 import { scheduleMethods } from "./schedules.ts";
@@ -208,6 +209,7 @@ export interface MethodSpec {
 export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
+  ...agentVariableMethods,
   ...favoritesMethods,
   ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },

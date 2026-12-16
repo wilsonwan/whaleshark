@@ -5416,6 +5416,13 @@ export const methodExamples: Record<
     ...mcpExamples["mcp.setSecret"],
     params: [...mcpExamples["mcp.setSecret"].params, manualSecret],
   },
+  "agents.setSecret": {
+    params: [
+      { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },
+      { agent: "codex", name: "SERVICE_TOKEN", value: null },
+    ],
+    result: [{}],
+  },
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,

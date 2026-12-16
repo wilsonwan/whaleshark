@@ -1,5 +1,5 @@
 import type { AgentPreference } from "@whaleshark/protocol";
-import { Ellipsis, GripVertical, Star } from "lucide-react";
+import { ChevronRight, Ellipsis, GripVertical, Star } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { canRun } from "../new-session/choose";
 import { isFavorite, useModelFavorites } from "../new-session/favorites";
@@ -27,7 +27,10 @@ import {
   renamed,
   shown,
   withPreference,
+  withVariables,
 } from "./preferences";
+import { AgentVariables } from "./AgentVariables";
+import { plainText } from "../git/paths";
 
 const iconButton =
   "flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover disabled:opacity-50";
@@ -75,6 +78,7 @@ export function AgentDetail({
   const isDefault = settings?.newSessionAgent?.agent === agent.id;
   const off = preference?.off === true;
   const locked = preferences.disabled || preferences.value === undefined;
+  const secrets = preferences.targets[0]?.source;
   function change(edit: (preference: AgentPreference) => AgentPreference) {
     return preferences.write(withPreference(preferences.value, agent.id, edit));
   }
@@ -112,6 +116,28 @@ export function AgentDetail({
       ) : (
         <p className="text-small text-muted">{agent.name} offers no choice of model.</p>
       )}
+      <details className="group flex flex-col">
+        <summary className="flex cursor-default items-center gap-1 text-ui font-medium">
+          <ChevronRight
+            aria-hidden
+            className="size-4 text-muted transition-transform group-open:rotate-90"
+          />
+          Advanced
+        </summary>
+        <div className="pt-2 pl-5">
+          <AgentVariables
+            agentName={agent.name}
+            rows={preference?.env ?? []}
+            locked={locked || !secrets}
+            save={(rows) => change((current) => withVariables(current, rows))}
+            setSecret={async (name, value) => {
+              if (!secrets) return "Connect to change this setting.";
+              const outcome = await secrets.setAgentSecret(agent.id, name, value);
+              return outcome.ok ? null : plainText(outcome.failure.message);
+            }}
+          />
+        </div>
+      </details>
     </div>
   );
 }

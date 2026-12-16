@@ -63,6 +63,7 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentVariableValues } from "./agent-variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
@@ -245,6 +246,8 @@ export interface SessionsOptions {
   rawLog: RawLogWriter;
   /** The environment an agent's process starts with. It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  /** The environment variables set for an agent in its preferences. It may throw to refuse a start. */
+  variables?: (agent: string) => AgentVariableValues;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -2767,8 +2770,10 @@ export class Sessions implements ToolSessions {
         const generation = ++live.generation;
         live.referenceReported = false;
         const { id } = live.record;
-        const env = await this.#options.environment();
+        const inherited = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
+        const variables = this.#options.variables?.(live.record.agent);
+        const env = variables ? { ...inherited, ...variables.env } : inherited;
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
@@ -2781,6 +2786,7 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
+        live.secrets.addVariables(generation, variables?.secrets ?? []);
         const granted =
           adapter.tools === undefined
             ? undefined
@@ -2790,7 +2796,7 @@ export class Sessions implements ToolSessions {
                   ? {
                       project: live.record.project,
                       agent: adapter.id,
-                      env,
+                      env: inherited,
                       secrets: live.secrets,
                     }
                   : undefined,

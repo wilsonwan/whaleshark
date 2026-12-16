@@ -1,4 +1,5 @@
 import { mcpDirectorySchema } from "./mcp.ts";
+import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentIdSchema } from "./agent-identity.ts";
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -165,6 +166,7 @@ export const agentPreferenceSchema = z.strictObject({
     .optional(),
   /** The model picked when someone switches to the agent. Absent or null for the agent's own. */
   startWith: modelIdSchema.nullable().optional(),
+  env: agentVariablesSchema.optional(),
 });
 export type AgentPreference = z.output<typeof agentPreferenceSchema>;
 

@@ -62,6 +62,7 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
+import { AgentVariables } from "./agent-variables.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -245,7 +246,14 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
+      if (params.agentPreferences !== undefined) variables.prune();
     },
+  });
+  const variables = new AgentVariables({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    settings,
   });
   const favorites = new Favorites({
     containsToken: (text) => parts.tools.containsToken(text),
@@ -357,6 +365,7 @@ function serverHandlers(
     log: parts.log,
     rawLog,
     environment: () => environments.get(),
+    variables: (agent) => variables.values(agent),
     fail: parts.fail,
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
@@ -720,6 +729,10 @@ function serverHandlers(
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update("person", params);
+      return {};
+    },
+    "agents.setSecret": (params) => {
+      variables.setSecret(params);
       return {};
     },
     "favorites.add": (params) => {

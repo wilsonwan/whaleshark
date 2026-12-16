@@ -518,6 +518,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  /**
+    Saves the value of a secret environment variable of an agent, or deletes it with a null value.
+    The value is never sent back; the listing reaches the UI through a change.
+  */
+  setAgentSecret: (
+    ...args: [...T, agent: string, name: string, value: string | null]
+  ) => Promise<Outcome<void>>;
 
   usageReport: (
     ...args: [...T, params: Params<"usage.report">]
