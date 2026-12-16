@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { maxForgeCommentLength, methodExamples, methods } from "@whaleshark/protocol";
 import { useState } from "react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
 import { initial, prepare, type Draft, type Form } from "./draft";
@@ -9,6 +9,9 @@ import { Fields } from "./Fields";
 import { createMockForgeSource } from "./mock-source";
 import { ForgeContext } from "./reads";
 import type { Reply } from "./source";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const example = methods["forge.issue"].result.parse(methodExamples["forge.issue"].result[0]);
 const { issue, repository } = example;

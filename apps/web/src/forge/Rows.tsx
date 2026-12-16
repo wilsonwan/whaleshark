@@ -36,7 +36,7 @@ export function resultTone(result: string | null) {
       ? linkColors.closed
       : linkColors.draft;
 }
-export function RowTitle({ row }: { row: Row }) {
+export function RowTitle({ row, plain = false }: { row: Row; plain?: boolean }) {
   const run = "status" in row;
   const issue = "stateReason" in row;
   const state = run ? (row.result ?? row.status) : row.state;
@@ -73,7 +73,7 @@ export function RowTitle({ row }: { row: Row }) {
       <span className="min-w-0 truncate">
         <Revealed controls text={row.title} />
       </span>
-      {"checks" in row && row.checks.summary !== "none" && (
+      {!plain && "checks" in row && row.checks.summary !== "none" && (
         <span className={"ml-auto shrink-0 text-meta " + resultTone(row.checks.summary)}>
           checks {row.checks.summary}
         </span>

@@ -1,6 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
+import { useReviewCount } from "../forge/review-count";
 import { comingSoon } from "./coming-soon";
 import { useSidebarEntries, type SidebarEntryId } from "./sidebar-entries";
 
@@ -18,19 +19,38 @@ export function SidebarNavigation() {
   if (!entries.length) return null;
   return (
     <nav aria-label="Pages" className="mx-3 mb-2 flex shrink-0 flex-col gap-0.5">
-      {entries.map(({ id }) => {
-        const { name, icon: Icon, command } = sidebarEntryLooks[id];
-        return (
-          <Button
-            key={id}
-            className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
-            onClick={() => runCommand(commandById(command))}
-          >
-            <Icon aria-hidden className="size-3.5 stroke-[1.75]" />
-            {name}
-          </Button>
-        );
-      })}
+      {entries.map(({ id }) =>
+        id === "forge" ? <ForgeEntry key={id} /> : <Entry key={id} id={id} />,
+      )}
     </nav>
+  );
+}
+
+function ForgeEntry() {
+  const count = useReviewCount();
+  return <Entry id="forge" count={count ?? 0} />;
+}
+
+function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
+  const { name, icon: Icon, command } = sidebarEntryLooks[id];
+  const waiting =
+    count > 0
+      ? `${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for your review`
+      : undefined;
+  return (
+    <Button
+      aria-description={waiting}
+      title={waiting}
+      className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
+      onClick={() => runCommand(commandById(command))}
+    >
+      <Icon aria-hidden className="size-3.5 stroke-[1.75]" />
+      {name}
+      {waiting && (
+        <span aria-hidden className="ml-auto rounded-full bg-surface-2 px-1.5 text-meta text-muted">
+          {count}
+        </span>
+      )}
+    </Button>
   );
 }

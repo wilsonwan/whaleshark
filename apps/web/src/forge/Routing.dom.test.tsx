@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi, afterEach } from "vite-plus/test";
+import { beforeEach, expect, test, vi, afterEach } from "vite-plus/test";
 import { draftFor, newSessionKey } from "../composer/drafts";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMachinesStore } from "../machines/store";
@@ -15,6 +15,9 @@ import { project, session } from "../test/sessions";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
+import { showEverythingInForge, workOnThis } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const raw = "same/project";
 const remote = sshSummary(forgeId, "Build", connectedState(1, "1", [], forgeId), { selection: 1 });
@@ -80,6 +83,9 @@ async function start() {
   await vi.advanceTimersByTimeAsync(1);
   const app = renderApp({ source: merged.root });
   cleanup.unshift(app.unmount);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  here.bind.mockClear();
+  there.bind.mockClear();
   return { here, there, machines, merged };
 }
 const tick = () => act(() => vi.advanceTimersByTimeAsync(101));
@@ -90,10 +96,12 @@ const click = async (el: HTMLElement) => {
   });
 };
 const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
-const startButton = () => within(region()).getByText("Start session");
-test("the fixed project survives machine filtering, archived links use their own route and session preference wins", async () => {
+
+test("the fixed project survives machine filtering, archived links use their own route and the last chosen project wins", async () => {
   const { here, there, machines } = await start();
-  await act(async () => openForge());
+  await act(async () =>
+    showView({ kind: "forge", project: whole, machine: forgeId, tab: "pullRequests" }),
+  );
   expect(there.bind).toHaveBeenCalledWith(raw);
   expect(here.bind).not.toHaveBeenCalled();
   await tick();
@@ -113,9 +121,12 @@ test("the fixed project survives machine filtering, archived links use their own
   await act(async () => machines.set([local, { ...remote, selection: undefined }]));
   await act(async () => showView({ kind: "new" }));
   await act(async () => openForge("issues"));
-  expect(currentView(getHistory())).toMatchObject({ project: whole });
+  expect(currentView(getHistory())).toMatchObject({ project: "local/" + raw });
+  await act(async () =>
+    showView({ kind: "forge", project: whole, machine: forgeId, tab: "issues" }),
+  );
   await click(issue());
-  await click(startButton());
+  await workOnThis();
   expect(getMemory()).toMatchObject({ machine: forgeId, project: whole });
   expect(newSessionView()?.querySelector("textarea")?.value).toContain("~~~forge-quote");
   expect(draftFor(newSessionKey, "local").read().text).toBe("");
@@ -127,7 +138,7 @@ test("disconnect, return, route replacement and removal drop pending reads, draf
   vi.spyOn(there.forge, "startText").mockReturnValueOnce(pending.promise);
   await act(async () => openForge("issues"));
   await click(issue());
-  await click(startButton());
+  await workOnThis();
   there.change(0);
   await tick();
   expect(region().textContent).toContain("Reconnecting");
@@ -139,7 +150,7 @@ test("disconnect, return, route replacement and removal drop pending reads, draf
   const draft = draftFor(newSessionKey, forgeId);
   expect(draft.read().text).toBe("");
   draft.update({ text: "keep" });
-  await click(startButton());
+  await workOnThis();
   expect(screen.getByRole("dialog")).toBeTruthy();
   await act(async () => machines.set([local, { ...remote, route: 2 }]));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -174,7 +185,7 @@ test("project removal invalidates Replace before the directory frame", async () 
   await click(issue());
   const draft = draftFor(newSessionKey, forgeId);
   draft.update({ text: "mine" });
-  await click(startButton());
+  await workOnThis();
   const replace = screen.getByText("Replace");
   await act(async () => {
     there.source.remove({ projects: [raw] });
@@ -194,7 +205,7 @@ test.each(["confirmation", "reply"])(
     else draft.update({ text: "mine" });
     await act(async () => openForge("issues"));
     await click(issue());
-    await click(startButton());
+    await workOnThis();
     if (mode === "confirmation") expect(screen.getByRole("dialog")).toBeTruthy();
     await act(async () => {
       there.source.remove({ projects: [raw] });
@@ -230,7 +241,7 @@ test.each(["local", forgeId])(
       remember({ starting: true });
       selectTarget("local");
     });
-    await click(startButton());
+    await workOnThis();
     expect(prepare).not.toHaveBeenCalled();
     expect(region().textContent).toContain("outstanding session");
   },

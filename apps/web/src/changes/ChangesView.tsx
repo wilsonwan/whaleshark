@@ -437,11 +437,7 @@ function Uncommitted({
   );
 }
 
-const rangeItems = changeRanges.map((range) =>
-  range === "base"
-    ? { value: range, label: rangeLabels[range], disabled: true, note: "Not available yet" }
-    : { value: range, label: rangeLabels[range] },
-);
+const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
   const [range, setRange] = useState<ChangeRange>("session");

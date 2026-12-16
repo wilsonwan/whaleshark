@@ -1,14 +1,52 @@
 import type { Verify } from "./identity";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { draftFor, isCurrentDraft, newSessionKey } from "../composer/drafts";
+import { ChevronDown } from "lucide-react";
+import { draftFor, isCurrentDraft, machineOf, newSessionKey } from "../composer/drafts";
 import { showView } from "../history/history";
 import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
 import { useSource } from "../sessions/data";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
+import { Menu, MenuItem } from "../ui/Menu";
 import { useForge, useRead } from "./reads";
 
-export function useProposal(verify?: Verify, head?: string) {
+export const issueWork = {
+  implement: {
+    label: "Implement this issue",
+    prompt: "Implement this issue, test it, and open a pull request when it is done.",
+  },
+  investigate: {
+    label: "Investigate this issue",
+    prompt:
+      "Investigate this issue: find the cause and say how it could be fixed. Change nothing yet.",
+  },
+};
+export const pullWork = {
+  checks: {
+    label: "Fix the failing checks",
+    prompt: "Fix the failing checks on this pull request.",
+  },
+  comments: {
+    label: "Answer the review comments",
+    prompt:
+      "Answer the review comments on this pull request: change the code where they are right and say why where they are not.",
+  },
+  review: {
+    label: "Review this pull request",
+    prompt:
+      "Review this pull request and list what should change before it is merged. Change nothing.",
+  },
+  explain: {
+    label: "Explain this pull request",
+    prompt: "Explain this pull request: what it changes, why, and what deserves a close look.",
+  },
+};
+export type Work = keyof typeof issueWork | keyof typeof pullWork;
+type Pull = { headCommit: string; head: string };
+const maxPrompt = 16_384;
+
+export function useProposal(verify?: Verify, pull?: Pull) {
+  const head = pull?.headCommit;
   const { view, current } = useForge();
   const source = useSource();
   const prepare = useRead(verify);
@@ -28,7 +66,9 @@ export function useProposal(verify?: Verify, head?: string) {
     setReplace(undefined);
   }, [head]);
   const { machine, project } = view;
-  function start() {
+  const works: Partial<Record<Work, { label: string; prompt: string }>> =
+    view.tab === "issues" ? issueWork : pullWork;
+  function start(work: Work = (Object.keys(works) as Work[])[0]!) {
     if (prepare.pending() || confirming.current || !current()) return;
     setProblem(undefined);
     const draft = draftFor(newSessionKey, machine);
@@ -61,13 +101,27 @@ export function useProposal(verify?: Verify, head?: string) {
           number: Number(view.item),
         }),
       ({ text: proposal }) => {
-        const text = Array.from(proposal).slice(0, 16_384).join("");
+        const quote = Array.from(proposal);
+        const intent = Array.from((works[work]?.prompt ?? "") + "\n\n");
+        const text = (quote.length + intent.length <= maxPrompt ? [...intent, ...quote] : quote)
+          .slice(0, maxPrompt)
+          .join("");
         function apply() {
           if (!current()) return;
           setReplace(undefined);
           const reason = blocked();
           if (reason) return setProblem(reason);
           selectTarget(machine, project);
+          const target = source.forMachine?.(machine) ?? source;
+          remember({
+            choice: {
+              source: target,
+              machine: machineOf(target.getConnection()),
+              project,
+              checked: true,
+              base: pull ? { kind: "remote", remote: "origin", branch: pull.head } : null,
+            },
+          });
           draft.update({
             text,
             issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
@@ -87,12 +141,23 @@ export function useProposal(verify?: Verify, head?: string) {
     );
   }
   return {
-    start: prepare.busy || replace ? undefined : start,
+    start: prepare.busy || replace ? undefined : () => start(),
     controls: (
       <>
-        <Button variant="primary" disabled={prepare.busy || !!replace} onClick={start}>
-          {prepare.busy ? "Preparing…" : "Start session"}
-        </Button>
+        <Menu
+          trigger={
+            <Button variant="primary" disabled={prepare.busy || !!replace}>
+              {prepare.busy ? "Preparing…" : "Work on this"}
+              <ChevronDown aria-hidden className="ml-1 inline size-4 align-[-3px]" />
+            </Button>
+          }
+        >
+          {(Object.entries(works) as [Work, { label: string }][]).map(([work, { label }]) => (
+            <MenuItem key={work} onClick={() => start(work)}>
+              {label}
+            </MenuItem>
+          ))}
+        </Menu>
         {!prepare.busy && prepare.status}
         {problem && <p role="alert">{problem}</p>}
         {replace && (

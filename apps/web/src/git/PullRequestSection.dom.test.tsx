@@ -428,7 +428,7 @@ test.each([
   });
   const forge = screen.getByRole("region", { name: "Forge" });
   expect(forge.textContent).toContain(matched ? "Update the sidebar " + number : "Could not match");
-  expect(forge.textContent?.includes("Start session")).toBe(matched);
+  expect(forge.textContent?.includes("Work on this")).toBe(matched);
 });
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });

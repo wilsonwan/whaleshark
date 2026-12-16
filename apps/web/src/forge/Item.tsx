@@ -24,7 +24,7 @@ export type WatchLinks = Pick<ForgePullRequest, "sessions" | "number" | "state">
   Pick<Reply<"pullRequest">, "repository">;
 export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   const access = useForge();
-  const { forge, view, redirect } = access;
+  const { forge, view, redirect, scoped } = access;
   const [detail, setDetail] = useState<{
     source: Reply<"issue" | "pullRequest" | "run">;
     row: Detail;
@@ -38,7 +38,7 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   const load = useRead();
   const proposal = useProposal(
     detail?.verify,
-    detail && "threads" in detail.row ? detail.row.headCommit : undefined,
+    detail && "threads" in detail.row ? detail.row : undefined,
   );
   const number = Number(view.item);
   const row = detail?.row;
@@ -126,15 +126,17 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
     loadItem();
   }, []);
   useLayoutEffect(() =>
-    registerActions({
-      refresh,
-      external: url ? () => window.open(url, "_blank", "noopener,noreferrer") : undefined,
-      start: startable ? proposal.start : undefined,
-      search:
-        job && row
-          ? () => document.querySelector<HTMLInputElement>("[data-forge-log] input")
-          : undefined,
-    }),
+    scoped
+      ? undefined
+      : registerActions({
+          refresh,
+          external: url ? () => window.open(url, "_blank", "noopener,noreferrer") : undefined,
+          start: startable ? proposal.start : undefined,
+          search:
+            job && row
+              ? () => document.querySelector<HTMLInputElement>("[data-forge-log] input")
+              : undefined,
+        }),
   );
   return (
     <>
@@ -143,7 +145,7 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
       </h2>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={refresh}>Refresh</Button>
-        <Button onClick={() => showView(listFor(view))}>Show list</Button>
+        {!scoped && <Button onClick={() => showView(listFor(view))}>Show list</Button>}
         {url && (
           <a
             className="text-muted underline"
@@ -186,7 +188,7 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
             <Summary
               row={row}
               target={
-                "threads" in row
+                !scoped && "threads" in row
                   ? {
                       forge: true,
                       identity: forge,

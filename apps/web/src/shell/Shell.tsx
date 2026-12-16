@@ -1,6 +1,10 @@
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
+import { overlayOpen } from "./overlays";
+import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
+import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge } from "../forge/Forge";
+import { PullRequestChip } from "../sessions/PullRequestChip";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
@@ -21,7 +25,7 @@ import {
   Settings,
   SquarePen,
 } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton } from "../connection/ConnectionButton";
 import { useDesktop } from "../connection/ServerSetup";
@@ -39,6 +43,7 @@ import {
 } from "../history/history";
 import {
   bottomHeights,
+  getLayout,
   paneSizes,
   setBottomHeight,
   setSidebarWidth,
@@ -134,6 +139,9 @@ function TopBar({
   );
 }
 
+/** Below this window width, in pixels, the tools pane lies over the conversation. */
+const overlayBelowWidth = 1000;
+
 function Region({
   as: Tag,
   region,
@@ -142,6 +150,7 @@ function Region({
   axis,
   size,
   className,
+  fill = false,
   children,
 }: {
   as: "aside" | "section";
@@ -151,6 +160,8 @@ function Region({
   axis: "width" | "height";
   size: number;
   className?: string;
+  /** Takes all the room its row leaves. */
+  fill?: boolean;
   children: ReactNode;
 }) {
   const animating = usePanelTransition(shown);
@@ -161,17 +172,18 @@ function Region({
       aria-label={label}
       aria-hidden={shown ? undefined : true}
       inert={!shown}
-      style={wide ? { width: shown ? size : 0 } : { height: shown ? size : 0 }}
+      style={fill ? undefined : wide ? { width: shown ? size : 0 } : { height: shown ? size : 0 }}
       className={cx(
         "shrink-0 overflow-hidden",
         wide ? "h-full" : "w-full",
+        fill && "min-w-0 flex-1",
         !shown && "invisible",
         animating && "transition-[width,height,visibility] duration-(--motion-panel) ease-out",
       )}
     >
       <div
-        style={wide ? { width: size } : { height: size }}
-        className={cx("flex flex-col", wide ? "h-full" : "w-full", className)}
+        style={fill ? undefined : wide ? { width: size } : { height: size }}
+        className={cx("flex flex-col", wide ? "h-full" : "w-full", fill && "w-full", className)}
       >
         {children}
       </div>
@@ -407,6 +419,25 @@ export function Shell({
   const { instance, localServer } = useDesktop();
   const client = localServer === false && machines.length === 0;
   useFocusRescue(root, state);
+  const toolsWide = useToolsWide() && state.tools;
+  const toolsOver = state.tools && !toolsWide && window.width < overlayBelowWidth;
+  const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
+  useEffect(() => {
+    if (!state.tools) setToolsWide(false);
+  }, [state.tools]);
+  useEffect(() => {
+    if (!toolsWide) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) setToolsWide(false);
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsWide]);
+  useEffect(() => {
+    const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
+    if (width !== undefined && width !== getLayout().state.toolsWidth)
+      setToolsWidth(width, { persist: false });
+  }, [sessionKey]);
   const cluster = (
     <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
   );
@@ -438,8 +469,12 @@ export function Shell({
         />
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1">
-          <main aria-label="Main" className="flex min-w-0 flex-1 flex-col bg-canvas">
+        <div className="relative flex min-h-0 flex-1">
+          <main
+            aria-label="Main"
+            inert={toolsWide}
+            className={cx("flex min-w-0 flex-1 flex-col bg-canvas", toolsWide && "hidden")}
+          >
             <TopBar desktop={desktop}>
               <div
                 className={
@@ -466,6 +501,7 @@ export function Shell({
                       title={shown.session.title}
                     />
                     <BranchMenu session={shown.session} />
+                    <PullRequestChip session={shown.session} />
                     <SessionMenu />
                   </>
                 ) : (
@@ -509,32 +545,44 @@ export function Shell({
               <NewSessionView key={scope.routeKey} />
             )}
           </main>
-          {state.tools ? (
-            <ResizeHandle
-              label="Resize tools pane"
-              orientation="vertical"
-              value={sizes.toolsWidth}
-              min={sizes.tools.min}
-              max={sizes.tools.max}
-              onResize={(width, done) => setToolsWidth(width, { persist: done })}
-              onReset={() => setToolsWidth(toolsWidths.default)}
-            />
-          ) : null}
-          <Region
-            as="aside"
-            region="tools"
-            label="Tools"
-            shown={state.tools}
-            axis="width"
-            size={sizes.toolsWidth}
-            className="border-l border-line"
+          <div
+            className={cx(
+              "flex min-w-0 shrink-0",
+              toolsWide && "flex-1",
+              toolsOver && "absolute inset-y-0 right-0 z-30 shadow-lg",
+            )}
           >
-            <TopBar desktop={desktop} className="bg-surface">
-              <div className="flex-1" />
-              {state.tools ? cluster : null}
-            </TopBar>
-            <ToolsPane session={shown?.session ?? null} shown={state.tools} />
-          </Region>
+            {state.tools && !toolsWide ? (
+              <ResizeHandle
+                label="Resize tools pane"
+                orientation="vertical"
+                value={sizes.toolsWidth}
+                min={sizes.tools.min}
+                max={sizes.tools.max}
+                onResize={(width, done) => {
+                  setToolsWidth(width, { persist: done });
+                  if (done && sessionKey) setToolsWidthFor(sessionKey, width);
+                }}
+                onReset={() => setToolsWidth(toolsWidths.default)}
+              />
+            ) : null}
+            <Region
+              as="aside"
+              region="tools"
+              label="Tools"
+              shown={state.tools}
+              axis="width"
+              size={sizes.toolsWidth}
+              fill={toolsWide}
+              className="border-l border-line bg-canvas"
+            >
+              <TopBar desktop={desktop} className="bg-surface">
+                <div className="flex-1" />
+                {state.tools ? cluster : null}
+              </TopBar>
+              <ToolsPane session={shown?.session ?? null} shown={state.tools} />
+            </Region>
+          </div>
         </div>
         {state.bottom ? (
           <ResizeHandle

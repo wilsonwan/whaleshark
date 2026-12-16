@@ -20,7 +20,7 @@ test("projects of the same name on two connections are told apart by connection"
     await user.click(screen.getByRole("button", { name: "Forge" }));
     await user.click(await screen.findByRole("combobox", { name: "Project" }));
     const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
-    expect(names).toEqual(["shop · This computer", "shop · Build box"]);
+    expect(names).toEqual(["All projects", "shop · This computer", "shop · Build box"]);
   } finally {
     unmount();
     stop();
