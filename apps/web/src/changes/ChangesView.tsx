@@ -11,6 +11,7 @@ import { plainText, splitPath } from "../git/paths";
 import { useGitSource, type DiffRequest, type GitDiff, type GitSource } from "../git/source";
 import { shownHunks } from "../requests/model";
 import type { Session } from "../sessions/model";
+import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -22,6 +23,7 @@ import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./
 interface Shown {
   key: string;
   path: string;
+  fullPath?: string;
   note?: string;
   added: number | null;
   removed: number | null;
@@ -70,6 +72,7 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
       <button
         type="button"
         aria-expanded={open}
+        title={file.fullPath && plainText(file.fullPath)}
         onClick={() => look.toggle(file.key)}
         className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-canvas px-3 text-left text-small hover:bg-hover"
       >
@@ -98,7 +101,7 @@ function FileList({ files }: { files: readonly Shown[] }) {
         <button
           key={file.key}
           type="button"
-          title={plainText(file.path)}
+          title={plainText(file.fullPath ?? file.path)}
           onClick={() =>
             document.getElementById(sectionId(file.key))?.scrollIntoView({ block: "start" })
           }
@@ -161,11 +164,18 @@ function ChangeDiffs({
   );
 }
 
-function shownFromChanges(path: string, changes: readonly FileChange[], wrap: boolean): Shown {
+function shownFromChanges(
+  path: string,
+  changes: readonly FileChange[],
+  wrap: boolean,
+  folder: string | null,
+): Shown {
   const { added, removed } = lineCounts(changes.flatMap((change) => change.hunks ?? []));
+  const shown = pathInside(path, folder);
   return {
     key: path,
-    path,
+    path: shown,
+    fullPath: shown === path ? undefined : path,
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
     removed,
@@ -225,6 +235,7 @@ function Recorded({
   showUncommitted: () => void;
 }) {
   const { view, loadOlder, loadAll } = useFeed(session.id);
+  const folder = useSessionFolder(session);
   const { timeline, loadingOlder } = view;
   const wanted = range === "session" || !timeline.items.some((item) => item.kind === "user");
   const load = range === "session" ? loadAll : loadOlder;
@@ -232,7 +243,9 @@ function Recorded({
   if (failed) return <Failure text="Could not read the earlier conversation." retry={retry} />;
   if (!timeline.loaded || (wanted && timeline.hasOlder)) return <Status>Reading changes…</Status>;
   const recorded = recordedChanges(timeline.items, range);
-  const files = recorded.files.map((file) => shownFromChanges(file.path, file.changes, look.wrap));
+  const files = recorded.files.map((file) =>
+    shownFromChanges(file.path, file.changes, look.wrap, folder),
+  );
   const commands = recorded.commandsRan ? (
     <p className="px-3 py-1.5 text-small text-muted">
       Files changed by commands are not listed here.{" "}

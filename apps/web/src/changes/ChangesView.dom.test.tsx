@@ -134,3 +134,17 @@ test("Not committed reads the diffs of many files a few at a time, from the top"
   expect(within(panel).queryByText("Reading the diff…")).toBeNull();
   expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(40);
 });
+
+test("This session names a file inside the session's folder from that folder, with the full path on hover", async () => {
+  start([
+    toolItem(5, { kind: "edit", changes: [change("/code/p1/lib/util.ts", "three")] }),
+    toolItem(6, { kind: "edit", changes: [change("/elsewhere/notes.md", "four")] }),
+  ]);
+  const panel = await showChanges();
+  const inside = await within(panel).findByRole("region", { name: "lib/util.ts" });
+  const header = within(inside).getByRole("button", { expanded: true });
+  expect(header.textContent).toContain("util.ts");
+  expect(header.textContent).not.toContain("/code/p1");
+  expect(header.getAttribute("title")).toBe("/code/p1/lib/util.ts");
+  expect(within(panel).getByRole("region", { name: "/elsewhere/notes.md" })).toBeTruthy();
+});
