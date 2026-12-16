@@ -99,7 +99,7 @@ function Subagents({ session }: { session: Session }) {
           aria-label="Subagents"
           className="flex flex-wrap items-center gap-1 text-small text-muted"
         >
-          <span>Subagents (loaded sessions)</span>
+          <span>Subagent sessions</span>
           {children.slice(0, all ? children.length : 8).map((child, index) => (
             <Button
               ref={index === 8 ? firstExtra : null}
