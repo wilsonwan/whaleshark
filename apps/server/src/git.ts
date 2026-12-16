@@ -54,6 +54,20 @@ export const patchOptions = [...shapeOptions, "--unified=3", ...prefixOptions, "
 // Git refreshes and rewrites the index in `git diff`, and runs its hooks, whatever `--no-optional-locks` says, unless this is off.
 export const diffCommand = ["-c", "diff.autoRefreshIndex=false", "diff"];
 
+/** A git.diff answer holds only as many of its `more` files as keep its JSON within this many bytes. */
+export const maxDiffAnswerBytes = 8 * 1024 * 1024;
+
+const answerBytes = (answer: unknown) => Buffer.byteLength(JSON.stringify(answer));
+
+interface DiffFile {
+  path: string;
+  oldPath?: string;
+}
+
+type Listing = "tracked" | "untracked" | "missing";
+type GitDiffAnswer = Omit<Result<"git.diff">, "more">;
+type GitDiffMore = NonNullable<Result<"git.diff">["more"]>[number];
+
 export interface GitReaderOptions {
   runGit: RunGit;
   clock: SessionClock;
@@ -96,57 +110,104 @@ export class GitReader {
           "The working folder is not in a Git repository.",
         );
       }
-      const hidden: Hidden = {
-        files: params.oldPath === undefined ? [params.path] : [params.path, params.oldPath],
-        folders: hiddenFolders(folder, repository.root),
-      };
-      const git: GitRun = (args, maxStdout, overflow) =>
-        run({ cwd: repository.root, args, maxStdout, overflow }).then((output) => {
-          checkExit(output, hidden, args.includes("--no-index"));
-          return output;
-        });
-      const paths = params.oldPath === undefined ? [params.path] : [params.oldPath, params.path];
-      const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
-      if (
-        params.side !== "staged" &&
-        (await this.#isUntracked(git, params.path, params.side === "base"))
-      ) {
-        return this.#untrackedDiff(git, join(repository.root, params.path), params.path, spaces);
-      }
-      const base =
-        params.side === "base" ? await this.#base(run, repository.root, hidden) : undefined;
-      if (base === null)
-        throw new MethodError(errorCode.notFound, "The repository names no default branch.");
-      const command = [
-        ...diffCommand,
-        ...(params.side === "staged" ? ["--cached"] : []),
-        ...(base ? [base.commit] : []),
-        ...spaces,
+      const files: DiffFile[] = [
+        params.oldPath === undefined
+          ? { path: params.path }
+          : { path: params.path, oldPath: params.oldPath },
+        ...(params.more ?? []),
       ];
-      const summary = parseSummary(
-        (
-          await git(
-            [...command, ...summaryOptions, "--raw", "--numstat", "-z", "--", ...paths],
-            maxSmallOutputBytes,
-            "fail",
-          )
-        ).stdout,
-      );
-      if (params.side === "staged") await this.#checkStagedFile(git, summary, params);
-      const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
-      const change = changeKind(summary.records.map((record) => record.letter));
-      return result(
-        {
-          change,
-          path: params.path,
-          ...(change === "renamed" && params.oldPath !== undefined
-            ? { oldPath: params.oldPath }
-            : {}),
-        },
-        parsePatch(patch.stdout, patch.cut),
-        summary.counts,
-      );
+      const folders = hiddenFolders(folder, repository.root);
+      const listed =
+        params.side === "staged"
+          ? undefined
+          : await this.#listed(
+              this.#gitIn(run, repository.root, {
+                files: files.map((file) => file.path),
+                folders,
+              }),
+              files.map((file) => file.path),
+            );
+      const one = (file: DiffFile) =>
+        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path));
+      const first = await one(files[0]!);
+      if (params.more === undefined) return first;
+      const more: GitDiffMore[] = [];
+      let bytes = answerBytes(first);
+      for (const file of params.more) {
+        let answer: GitDiffMore;
+        try {
+          answer = await one(file);
+        } catch (error) {
+          if (!(error instanceof MethodError)) throw error;
+          answer = { error: { code: error.code, message: error.message } };
+        }
+        bytes += answerBytes(answer);
+        if (bytes > maxDiffAnswerBytes) break;
+        more.push(answer);
+      }
+      return { ...first, more };
     });
+  }
+
+  #gitIn(run: Run, root: string, hidden: Hidden): GitRun {
+    return (args, maxStdout, overflow) =>
+      run({ cwd: root, args, maxStdout, overflow }).then((output) => {
+        checkExit(output, hidden, args.includes("--no-index"));
+        return output;
+      });
+  }
+
+  async #diffFile(
+    run: Run,
+    root: string,
+    folders: readonly string[],
+    params: ParsedParams<"git.diff">,
+    file: DiffFile,
+    listing: Listing | undefined,
+  ): Promise<GitDiffAnswer> {
+    const hidden: Hidden = {
+      files: file.oldPath === undefined ? [file.path] : [file.path, file.oldPath],
+      folders,
+    };
+    const git = this.#gitIn(run, root, hidden);
+    const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
+    const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
+    if (listing === "missing" && params.side !== "base") {
+      throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
+    }
+    if (listing === "untracked") {
+      return this.#untrackedDiff(git, join(root, file.path), file.path, spaces);
+    }
+    const base = params.side === "base" ? await this.#base(run, root, hidden) : undefined;
+    if (base === null)
+      throw new MethodError(errorCode.notFound, "The repository names no default branch.");
+    const command = [
+      ...diffCommand,
+      ...(params.side === "staged" ? ["--cached"] : []),
+      ...(base ? [base.commit] : []),
+      ...spaces,
+    ];
+    const summary = parseSummary(
+      (
+        await git(
+          [...command, ...summaryOptions, "--raw", "--numstat", "-z", "--", ...paths],
+          maxSmallOutputBytes,
+          "fail",
+        )
+      ).stdout,
+    );
+    if (params.side === "staged") await this.#checkStagedFile(git, summary, file);
+    const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
+    const change = changeKind(summary.records.map((record) => record.letter));
+    return result(
+      {
+        change,
+        path: file.path,
+        ...(change === "renamed" && file.oldPath !== undefined ? { oldPath: file.oldPath } : {}),
+      },
+      parsePatch(patch.stdout, patch.cut),
+      summary.counts,
+    );
   }
 
   baseFiles(params: ParsedParams<"git.baseFiles">): Promise<Result<"git.baseFiles">> {
@@ -257,11 +318,7 @@ export class GitReader {
     }
   }
 
-  async #checkStagedFile(
-    git: GitRun,
-    summary: DiffSummary,
-    params: ParsedParams<"git.diff">,
-  ): Promise<void> {
+  async #checkStagedFile(git: GitRun, summary: DiffSummary, params: DiffFile): Promise<void> {
     const path = latin1(params.path);
     const [record, ...others] = summary.records;
     if (record !== undefined) {
@@ -286,24 +343,27 @@ export class GitReader {
     }
   }
 
-  async #isUntracked(git: GitRun, path: string, missingAllowed = false): Promise<boolean> {
+  async #listed(git: GitRun, paths: readonly string[]): Promise<Map<string, Listing>> {
     const output = await git(
-      ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--", path],
+      ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard", "--", ...paths],
       maxSmallOutputBytes,
       "fail",
     );
-    const listed = Buffer.from(path);
-    let untracked = false;
-    let tracked = false;
+    const wanted = new Map(paths.map((path) => [Buffer.from(path).toString("latin1"), path]));
+    const untracked = new Set<string>();
+    const tracked = new Set<string>();
     for (const record of splitRecords(output.stdout)) {
-      if (!record.subarray(2).equals(listed)) continue;
-      if (record[0] === 0x3f) untracked = true;
-      else tracked = true;
+      const path = wanted.get(record.subarray(2).toString("latin1"));
+      if (path === undefined) continue;
+      if (record[0] === 0x3f) untracked.add(path);
+      else tracked.add(path);
     }
-    if (!untracked && !tracked && !missingAllowed) {
-      throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
-    }
-    return untracked && !tracked;
+    return new Map(
+      paths.map((path) => [
+        path,
+        tracked.has(path) ? "tracked" : untracked.has(path) ? "untracked" : "missing",
+      ]),
+    );
   }
 
   async #untrackedDiff(

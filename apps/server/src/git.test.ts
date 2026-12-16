@@ -936,6 +936,71 @@ describe("diff of a file", () => {
     }
   });
 
+  test("several files in one request get the answers they get alone, with one lookup and one listing", async () => {
+    write(repo, "a.txt", "a\n");
+    write(repo, "src/b.txt", "b\n");
+    write(repo, "src/c.txt", "c\n");
+    commitAll(env, repo);
+    write(repo, "a.txt", "a\nstaged\n");
+    git(env, repo, "add", "a.txt");
+    write(repo, "a.txt", "a\nstaged\nunstaged\n");
+    write(repo, "src/b.txt", "b\nunstaged\n");
+    write(repo, "src/c.txt", "c\nunstaged\n");
+    write(repo, "new.txt", "new\n");
+    const commands: string[] = [];
+    const scene = open(repo, {
+      wrap: (run) => (command) => {
+        commands.push(
+          command.args.find(
+            (arg) => !arg.startsWith("-") && arg !== "diff.autoRefreshIndex=false",
+          ) ?? "",
+        );
+        return run(command);
+      },
+    });
+    const files = ["a.txt", "new.txt", "src", "missing.txt", "src/b.txt"];
+    for (const side of ["staged", "unstaged"] as const) {
+      const alone: unknown[] = [];
+      for (const path of files) {
+        alone.push(
+          await scene.diff(path, side).catch((error: unknown) => {
+            if (!(error instanceof MethodError)) throw error;
+            return { error: { code: error.code, message: error.message } };
+          }),
+        );
+      }
+      commands.length = 0;
+      const together = await scene.reader.diff({
+        target: { project: scene.project },
+        path: files[0]!,
+        side,
+        more: files.slice(1).map((path) => ({ path })),
+      });
+      methods["git.diff"].result.parse(together);
+      const { more, ...first } = together;
+      expect([first, ...(more ?? [])]).toEqual(alone);
+      expect(commands.filter((command) => command === "rev-parse")).toHaveLength(1);
+      expect(commands.filter((command) => command === "ls-files")).toHaveLength(
+        side === "staged" ? 4 : 1,
+      );
+    }
+  });
+
+  test("a request names at most 31 more files", () => {
+    const params = (count: number) => ({
+      target: { project: "p" },
+      path: "a.txt",
+      side: "unstaged",
+      more: Array.from({ length: count }, (_, index) => ({ path: `f${index}.txt` })),
+    });
+    expect(methods["git.diff"].params.safeParse(params(31)).success).toBe(true);
+    expect(methods["git.diff"].params.safeParse(params(32)).success).toBe(false);
+    expect(
+      methods["git.diff"].params.safeParse({ ...params(1), more: [{ path: "b", oldPath: "c" }] })
+        .success,
+    ).toBe(false);
+  });
+
   test("a staged path that names a folder of one changed file is not found", async () => {
     write(repo, "src/a.txt", "a\n");
     commitAll(env, repo);

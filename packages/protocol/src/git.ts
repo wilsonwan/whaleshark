@@ -150,6 +150,14 @@ export const gitStatusResultSchema = z.object({
 /** `base` compares the working folder with where its branch left the default branch. */
 export const gitDiffSides = ["staged", "unstaged", "base"] as const;
 
+export const maxGitDiffMore = 31;
+
+const gitDiffFileSchema = z.object({
+  path: gitPathSchema,
+  /** For a staged rename or copy only: the path it came from. */
+  oldPath: gitPathSchema.optional(),
+});
+
 export const gitDiffParamsSchema = z
   .object({
     target: gitTargetSchema,
@@ -159,11 +167,19 @@ export const gitDiffParamsSchema = z
     side: z.enum(gitDiffSides),
     /** Leaves out changes that only add or remove whitespace. */
     ignoreWhitespace: z.boolean().optional(),
+    /**
+     * More files to diff the same way in the same request. The answer's `more` holds them in
+     * this order, and may stop early when the answer grows large; ask again for the rest.
+     */
+    more: z.array(gitDiffFileSchema).max(maxGitDiffMore).optional(),
   })
-  .refine((params) => params.oldPath === undefined || params.side === "staged", {
-    path: ["oldPath"],
-    message: "expected oldPath only on the staged side",
-  });
+  .refine(
+    (params) =>
+      params.side === "staged" ||
+      (params.oldPath === undefined &&
+        (params.more ?? []).every((file) => file.oldPath === undefined)),
+    { path: ["oldPath"], message: "expected oldPath only on the staged side" },
+  );
 
 export const maxGitBaseFiles = 500;
 
@@ -182,7 +198,7 @@ export const gitBaseFilesResultSchema = z.object({
 
 export const gitDiffHiddenReasons = ["binary", "too-large", "not-utf8"] as const;
 
-export const gitDiffResultSchema = z
+const gitDiffFileResultSchema = z
   .object({
     diff: fileChangeSchema,
     shown: z.union([z.literal(true), z.enum(gitDiffHiddenReasons)]),
@@ -241,6 +257,22 @@ export const gitDiffResultSchema = z
       });
     }
   });
+
+export const gitDiffResultSchema = z.intersection(
+  gitDiffFileResultSchema,
+  z.object({
+    /** The answers for the request's `more` files, in order: a diff, or why that file has none. */
+    more: z
+      .array(
+        z.union([
+          gitDiffFileResultSchema,
+          z.object({ error: z.object({ code: boundedText(100), message: boundedText(2000) }) }),
+        ]),
+      )
+      .max(maxGitDiffMore)
+      .optional(),
+  }),
+);
 
 export type GitDiffResult = z.output<typeof gitDiffResultSchema>;
 export type GitBaseFilesResult = z.output<typeof gitBaseFilesResultSchema>;

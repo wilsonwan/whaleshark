@@ -38,6 +38,13 @@ export interface DiffRequest {
   oldPath?: string;
   side: DiffSide;
   ignoreWhitespace?: boolean;
+  /** More files to diff the same way; the answer's `more` holds them in order, possibly cut short. */
+  more?: readonly DiffFile[];
+}
+
+export interface DiffFile {
+  path: string;
+  oldPath?: string;
 }
 
 export type BaseFiles = GitBaseFilesResult;

@@ -123,6 +123,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         ...(request.oldPath === undefined ? {} : { oldPath: request.oldPath }),
         side: request.side,
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+        ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
     baseFiles: (session): Promise<Outcome<BaseFiles>> =>
       call("git.baseFiles", { target: { session } }),

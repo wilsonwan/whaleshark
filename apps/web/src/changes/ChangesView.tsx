@@ -14,15 +14,10 @@ import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
 import { PathText } from "../git/PathText";
-import { createQueue, type Queue } from "../git/queue";
+import { createDiffBatcher, type DiffBatcher } from "../git/diff-batch";
+import { createQueue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
-import {
-  useGitSource,
-  type BaseFiles,
-  type DiffRequest,
-  type GitDiff,
-  type GitSource,
-} from "../git/source";
+import { useGitSource, type BaseFiles, type DiffRequest, type GitDiff } from "../git/source";
 import { shownHunks } from "../requests/model";
 import type { Session } from "../sessions/model";
 import { useEarlier, useFeed } from "../timeline/use-feed";
@@ -44,7 +39,7 @@ interface Shown {
 }
 
 interface Look {
-  queue: Queue;
+  diffs: DiffBatcher;
   wrap: boolean;
   split: boolean;
   ignoreWhitespace: boolean;
@@ -298,14 +293,9 @@ type DiffRead =
   | { kind: "read"; result: GitDiff };
 
 const diffReadsAtOnce = 8;
+const diffFilesPerRequest = 16;
 
-function useDiff(
-  source: GitSource,
-  session: string,
-  request: DiffRequest,
-  version: unknown,
-  queue: Queue,
-) {
+function useDiff(session: string, request: DiffRequest, version: unknown, diffs: DiffBatcher) {
   const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const asked = JSON.stringify(request);
@@ -313,8 +303,7 @@ function useDiff(
   useEffect(() => {
     let live = true;
     const gone = new AbortController();
-    const read = () => source.diff(session, JSON.parse(asked) as DiffRequest);
-    void queue.run(read, gone.signal).then((outcome) => {
+    void diffs.read(session, JSON.parse(asked) as DiffRequest, gone.signal).then((outcome) => {
       if (!live) return;
       setRead({
         stamp,
@@ -329,7 +318,7 @@ function useDiff(
       live = false;
       gone.abort();
     };
-  }, [source, session, asked, stamp, queue]);
+  }, [session, asked, stamp, diffs]);
   return {
     read: read?.stamp === stamp ? read.value : ({ kind: "reading" } as const),
     retry: () => setAttempt((n) => n + 1),
@@ -386,17 +375,7 @@ function contentOf(result: GitDiff, path: string, look: Pick<Look, "wrap" | "spl
   }
 }
 
-function RowSection({
-  source,
-  session,
-  row,
-  look,
-}: {
-  source: GitSource;
-  session: string;
-  row: FileRow;
-  look: Look;
-}) {
+function RowSection({ session, row, look }: { session: string; row: FileRow; look: Look }) {
   const staged = row.list === "staged";
   const request: DiffRequest = {
     path: row.path,
@@ -406,7 +385,6 @@ function RowSection({
   };
   return (
     <DiffSection
-      source={source}
       session={session}
       request={request}
       version={row.entry}
@@ -418,7 +396,6 @@ function RowSection({
 }
 
 function DiffSection({
-  source,
   session,
   request,
   version,
@@ -426,7 +403,6 @@ function DiffSection({
   note,
   look,
 }: {
-  source: GitSource;
   session: string;
   request: DiffRequest;
   version: unknown;
@@ -434,7 +410,7 @@ function DiffSection({
   note?: string;
   look: Look;
 }) {
-  const { read, retry } = useDiff(source, session, request, version, look.queue);
+  const { read, retry } = useDiff(session, request, version, look.diffs);
   const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
   const file: Shown = {
     key: sectionKey,
@@ -499,7 +475,7 @@ function Uncommitted({
       {list ? <FileList files={shown} /> : null}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {rows.map((row) => (
-          <RowSection key={row.key} source={source} session={session.id} row={row} look={look} />
+          <RowSection key={row.key} session={session.id} row={row} look={look} />
         ))}
       </div>
     </div>
@@ -576,7 +552,6 @@ function AgainstBase({
         {files.map((file) => (
           <DiffSection
             key={file.path}
-            source={source}
             session={session.id}
             request={{
               path: file.path,
@@ -638,7 +613,16 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const [split, setSplit] = useState(false);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [list, setList] = useState(true);
-  const [queue] = useState(() => createQueue(diffReadsAtOnce));
+  const source = useGitSource();
+  const [diffs, setDiffs] = useState(() => ({
+    source,
+    batcher: createDiffBatcher(source, createQueue(diffReadsAtOnce), diffFilesPerRequest),
+  }));
+  if (diffs.source !== source)
+    setDiffs({
+      source,
+      batcher: createDiffBatcher(source, createQueue(diffReadsAtOnce), diffFilesPerRequest),
+    });
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const keys = useRef<readonly string[]>([]);
   const [arranged] = useState<Arranged>(() => ({
@@ -647,7 +631,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     },
   }));
   const look: Look = {
-    queue,
+    diffs: diffs.batcher,
     wrap,
     split,
     ignoreWhitespace,
