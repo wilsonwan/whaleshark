@@ -575,7 +575,7 @@ async function checkMachines(channel: SmokeChannel, packaged: boolean) {
         rows.some((row) =>
           document
             .getElementById(row.getAttribute("aria-describedby") ?? "")
-            ?.textContent?.includes("On " + name + ", Connected"),
+            ?.textContent?.includes("On " + name + ", connected"),
         ),
       )
     );
