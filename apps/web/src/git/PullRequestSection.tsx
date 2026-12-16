@@ -211,7 +211,10 @@ export function PullRequestSection({
           </div>
         </>
       ) : reading && !reading.repository ? (
-        <p>This repository's remote is not on GitHub, so it cannot be published from here.</p>
+        <p>
+          This repository's remote is not on GitHub, so a pull request cannot be published from
+          here.
+        </p>
       ) : reading && !error && account ? (
         <p>No pull request</p>
       ) : !error ? (
