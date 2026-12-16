@@ -1,3 +1,4 @@
+import { logsFolderName } from "@whaleshark/server-release";
 import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
@@ -20,6 +21,7 @@ import {
   shell,
   systemPreferences,
 } from "electron";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +33,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installBrowserBridge,
+  installLogsBridge,
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
@@ -284,6 +287,12 @@ async function openWindow() {
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  if (platform.localServer)
+    installLogsBridge(ipcMain, window, async () => {
+      const folder = join(dataDir, logsFolderName);
+      await mkdir(folder, { recursive: true });
+      return shell.openPath(folder);
+    });
   app.on(
     "before-quit",
     installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {

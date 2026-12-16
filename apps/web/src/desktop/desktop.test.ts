@@ -66,3 +66,10 @@ describe("the desktop interface", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });
+
+test("the logs folder is read only when it can be opened, and a failure is always text", async () => {
+  expect(readDesktop({ logs: { open: "no" } }).logs).toBeUndefined();
+  const logs = readDesktop({ logs: { open: async () => 7 } }).logs;
+  expect(await logs?.open()).toBe("The logs folder could not be opened.");
+  expect(await readDesktop({ logs: { open: async () => "" } }).logs?.open()).toBe("");
+});

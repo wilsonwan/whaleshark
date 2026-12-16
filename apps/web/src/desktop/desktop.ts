@@ -42,6 +42,8 @@ export interface Desktop {
   setup?: DesktopSetup;
   pairing?: DesktopPairing;
   prompts?: DesktopPrompts;
+  /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
+  logs?: { open(): Promise<string> };
 }
 
 const windowMethods = [
@@ -154,6 +156,7 @@ export function readDesktop(source: unknown): Desktop {
     "sshMultiplexing",
   );
   const pairing = localServer === false ? undefined : part(readPairing, "pairing");
+  const logs = part(readLogs, "logs");
   return {
     ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
@@ -175,6 +178,18 @@ export function readDesktop(source: unknown): Desktop {
     ...(machines ? { machines } : {}),
     ...(setup ? { setup } : {}),
     ...(pairing ? { pairing } : {}),
+    ...(logs ? { logs } : {}),
+  };
+}
+
+function readLogs(value: unknown): Desktop["logs"] {
+  const open = record(value)?.open;
+  if (!callable(open)) return undefined;
+  return {
+    open: async () => {
+      const failure: unknown = await open();
+      return typeof failure === "string" ? failure : "The logs folder could not be opened.";
+    },
   };
 }
 

@@ -57,6 +57,8 @@ export function checkBundleVersion(value: unknown, what: string): string {
 export const maxReleaseFileBytes = 160 * 1024 * 1024;
 export const maxReleaseListBytes = 4096;
 export const releaseListFileName = "server-release.json";
+/** The folder inside a server's data folder that holds its logs. */
+export const logsFolderName = "logs";
 
 export type ServerPlatform = `linux-${BundleArch}`;
 export const serverPlatforms: readonly ServerPlatform[] = bundleArchs.map(
