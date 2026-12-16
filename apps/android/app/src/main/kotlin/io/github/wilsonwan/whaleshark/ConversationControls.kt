@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,9 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
@@ -38,7 +37,8 @@ internal fun TalkButton(
             return
         }
         val microphone: Microphone =
-            composer.machine.microphone ?: AndroidMicrophone(context.applicationContext)
+            composer.machine.microphone
+                ?: AndroidMicrophone(context.applicationContext, echoCancelled = true)
         val conversation =
             VoiceConversation(
                 composer,
@@ -76,7 +76,22 @@ private fun rememberPhoneSpeaker(): () -> Speaker {
 /** What the conversation is doing, and the way to end it. */
 @Composable
 internal fun ConversationBar(conversation: VoiceConversation) {
-    DisposableEffect(conversation) { onDispose { conversation.end() } }
+    val context = LocalContext.current
+    DisposableEffect(conversation) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val focus =
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setOnAudioFocusChangeListener { change ->
+                    if (change < 0) conversation.interrupt(SOUND_TAKEN_LINE)
+                }
+                .build()
+        if (audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            conversation.interrupt(SOUND_TAKEN_LINE)
+        onDispose {
+            audio?.abandonAudioFocusRequest(focus)
+            conversation.end()
+        }
+    }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
@@ -97,9 +112,7 @@ internal fun ConversationBar(conversation: VoiceConversation) {
         Column(Modifier.weight(1f)) {
             Text(
                 phase.words,
-                Modifier.testTag("conversation-phase").semantics {
-                    liveRegion = LiveRegionMode.Polite
-                },
+                Modifier.testTag("conversation-phase"),
                 color = colors.onSecondaryContainer,
                 style = MaterialTheme.typography.bodyLarge,
             )

@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
@@ -36,6 +38,10 @@ internal interface Speaker {
     /** Returns once the text was said, or false when it could not be. */
     suspend fun say(text: String): Boolean
 
+    /** Why the last [say] failed, when it can be told. */
+    val problem: String?
+        get() = null
+
     fun stop()
 
     fun close()
@@ -45,11 +51,56 @@ internal const val STARTED_LINE = "Working on it. I will read the answer when it
 internal const val STOPPED_LINE = "The turn stopped."
 internal const val FAILED_LINE = "The turn failed. The reason is on screen."
 internal const val REST_ON_SCREEN = "The rest is on screen."
+internal const val LEFT_LINE = "The conversation ended when the session left the screen."
+internal const val SOUND_TAKEN_LINE =
+    "The conversation ended because a call or another app took the sound."
+internal const val LOST_LINE = "The conversation ended because the connection was lost."
+internal const val TYPED_LINE = "The conversation ended because the message box has text."
+internal const val NO_VOICE_LINE =
+    "No voice that works without a network is installed on this phone."
 
 /** About how many characters the first part of an answer holds when only that is read. */
 internal const val FIRST_PART_LENGTH = 300
 
 /** How long a turn runs before the conversation says that it started. */
+private const val AFTER_SPEAKING_MS = 600L
+private const val PRE_ROLL_SAMPLES = 16_000 / 2
+
+/**
+ * Holds the microphone's audio on the phone until speech starts, then lets through the half second
+ * before it and everything after, so that a quiet room is never sent anywhere.
+ */
+internal class SpeechGate(pauseMs: Int) {
+    private val activity = VoiceActivity(pauseMs)
+    private val held = ArrayDeque<ShortArray>()
+    private var heldSamples = 0
+    private var open = false
+
+    val level
+        get() = activity.level
+
+    /** True once what was said has ended. */
+    var ended = false
+        private set
+
+    /** Feeds audio in order and returns what may be sent, in order. */
+    fun feed(samples: ShortArray): List<ShortArray> {
+        if (activity.feed(samples)) ended = true
+        if (open) return listOf(samples)
+        held.addLast(samples)
+        heldSamples += samples.size
+        while (heldSamples - held.first().size >= PRE_ROLL_SAMPLES) {
+            heldSamples -= held.removeFirst().size
+        }
+        if (!activity.speaking && !ended) return emptyList()
+        open = true
+        return held.toList().also {
+            held.clear()
+            heldSamples = 0
+        }
+    }
+}
+
 private const val LONG_WORK_MS = 4000L
 
 /** How long a sent message may take to start a turn. */
@@ -205,13 +256,20 @@ internal class VoiceConversation(
         finish()
     }
 
+    /** Ends without sending what was being recorded, with [reason] on screen. */
+    fun interrupt(reason: String) {
+        if (finished) return
+        note = reason
+        end()
+    }
+
     private var finished = false
 
     private fun finish() {
         if (finished) return
         finished = true
         note?.let { composer.failure = it }
-        if (dictation.current(composer) != null) dictation.cancel(composer)
+        dictation.cancel(composer)
         speaker.stop()
         speaker.close()
         if (composer.conversation === this) composer.conversation = null
@@ -225,10 +283,18 @@ internal class VoiceConversation(
                 answer(lastAgentSeq())
                 continue
             }
+            if (machine.connection !== connection) {
+                note = LOST_LINE
+                return
+            }
+            if (!composer.draft.text.isBlank() || composer.draft.attachments.isNotEmpty()) {
+                note = TYPED_LINE
+                return
+            }
             phase = TalkPhase.LISTENING
             if (!listen()) return
             val draft = composer.draft
-            if (!draft.sendable) continue
+            if (draft.text.isBlank()) continue
             val before = lastAgentSeq()
             composer.send(connection, draft, session.agent, SendAction.SEND)
             snapshotFlow { composer.sending }.first { !it }
@@ -262,7 +328,11 @@ internal class VoiceConversation(
                 SessionState.STOPPED -> STOPPED_LINE
                 else -> agentText(before)?.let { spokenAnswer(it, firstPart()) }
             }
-        if (!text.isNullOrBlank() && !speaker.say(text)) note = "This phone could not read aloud."
+        if (!text.isNullOrBlank() && !speaker.say(text)) {
+            note = speaker.problem ?: "This phone could not read aloud."
+            return
+        }
+        if (!text.isNullOrBlank()) delay(AFTER_SPEAKING_MS)
     }
 
     private fun agentItems() =
@@ -284,15 +354,16 @@ internal class VoiceConversation(
 
     /** Has what is said written into the draft. False when the conversation cannot go on. */
     private suspend fun listen(): Boolean {
-        val activity = VoiceActivity(pauseMs())
+        val gate = SpeechGate(pauseMs())
         val heard = CompletableDeferred<Unit>()
+        var asked = false
         val listening = Microphone { chunk, failed ->
             microphone.start(
                 { samples ->
-                    val ended = activity.feed(samples)
-                    level = activity.level
-                    if (ended) heard.complete(Unit)
-                    chunk(samples)
+                    val passed = gate.feed(samples)
+                    level = gate.level
+                    if (gate.ended) heard.complete(Unit)
+                    passed.all { chunk(it) }
                 },
                 failed,
             )
@@ -315,6 +386,7 @@ internal class VoiceConversation(
             machine.scope.launch {
                 heard.await()
                 phase = TalkPhase.WRITING
+                asked = true
                 dictation.stop(composer)
             }
         snapshotFlow { dictation.current(composer) }.first { it == null }
@@ -324,13 +396,16 @@ internal class VoiceConversation(
             note = it
             return false
         }
-        return true
+        return asked
     }
 }
 
 /** This phone's own voice, kept to voices that need no network. */
-internal class PhoneSpeaker(context: Context) : Speaker {
+internal class PhoneSpeaker(private val context: Context) : Speaker {
     private val ready = CompletableDeferred<Boolean>()
+    override var problem: String? = null
+        private set
+
     private val waiting = mutableMapOf<String, (Boolean) -> Unit>()
     private var count = 0
     private val engine =
@@ -361,18 +436,38 @@ internal class PhoneSpeaker(context: Context) : Speaker {
         synchronized(waiting) { waiting.remove(id) }?.invoke(said)
     }
 
-    private fun chooseLocalVoice() {
+    private fun chooseLocalVoice(): Boolean {
         val locale = Locale.getDefault()
         val voices = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired }
         val voice =
             voices.firstOrNull { it.locale == locale }
                 ?: voices.firstOrNull { it.locale.language == locale.language }
-        if (voice != null) engine.voice = voice
+                ?: return false
+        engine.voice = voice
+        return true
+    }
+
+    private fun offerVoices() {
+        try {
+            context.startActivity(
+                Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: ActivityNotFoundException) {}
     }
 
     override suspend fun say(text: String): Boolean {
+        problem = null
         if (!ready.await()) return false
-        chooseLocalVoice()
+        if (!chooseLocalVoice()) {
+            problem = NO_VOICE_LINE
+            offerVoices()
+            return false
+        }
+        return speechParts(text, TextToSpeech.getMaxSpeechInputLength()).all { sayPart(it) }
+    }
+
+    private suspend fun sayPart(text: String): Boolean {
         val id = "say-${++count}"
         return suspendCancellableCoroutine { continuation ->
             synchronized(waiting) { waiting[id] = { continuation.resume(it) } }
@@ -389,4 +484,26 @@ internal class PhoneSpeaker(context: Context) : Speaker {
     override fun close() {
         engine.shutdown()
     }
+}
+
+/**
+ * Splits [text] into parts of at most [limit] characters, at a sentence end or a space if it can.
+ */
+internal fun speechParts(text: String, limit: Int): List<String> {
+    val parts = mutableListOf<String>()
+    var rest = text.trim()
+    while (rest.length > limit) {
+        val window = rest.substring(0, limit)
+        val sentence = window.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
+        val cut =
+            when {
+                sentence >= limit / 2 -> sentence + 1
+                window.lastIndexOf(' ') > 0 -> window.lastIndexOf(' ')
+                else -> limit
+            }
+        parts += rest.substring(0, cut).trim()
+        rest = rest.substring(cut).trim()
+    }
+    if (rest.isNotEmpty()) parts += rest
+    return parts
 }
