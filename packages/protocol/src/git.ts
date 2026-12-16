@@ -147,7 +147,8 @@ export const gitStatusResultSchema = z.object({
   repository: gitRepositorySchema.nullable(),
 });
 
-export const gitDiffSides = ["staged", "unstaged"] as const;
+/** `base` compares the working folder with where its branch left the default branch. */
+export const gitDiffSides = ["staged", "unstaged", "base"] as const;
 
 export const gitDiffParamsSchema = z
   .object({
@@ -156,11 +157,28 @@ export const gitDiffParamsSchema = z
     /** For a staged rename or copy only: the path it came from. */
     oldPath: gitPathSchema.optional(),
     side: z.enum(gitDiffSides),
+    /** Leaves out changes that only add or remove whitespace. */
+    ignoreWhitespace: z.boolean().optional(),
   })
   .refine((params) => params.oldPath === undefined || params.side === "staged", {
     path: ["oldPath"],
     message: "expected oldPath only on the staged side",
   });
+
+export const maxGitBaseFiles = 500;
+
+export const gitBaseFilesParamsSchema = z.object({ target: gitTargetSchema });
+
+export const gitBaseFilesResultSchema = z.object({
+  /** The branch compared with, such as `origin/main`. Null when the repository names no default branch. */
+  base: boundedText(maxPathLength).nullable(),
+  /** The files that differ from where the branch left `base`, uncommitted edits included, by path. */
+  files: z
+    .array(z.object({ path: gitPathSchema, change: z.enum(["added", "modified", "deleted"]) }))
+    .max(maxGitBaseFiles),
+  /** True when more files differ than are listed. */
+  more: z.boolean(),
+});
 
 export const gitDiffHiddenReasons = ["binary", "too-large", "not-utf8"] as const;
 
@@ -225,6 +243,7 @@ export const gitDiffResultSchema = z
   });
 
 export type GitDiffResult = z.output<typeof gitDiffResultSchema>;
+export type GitBaseFilesResult = z.output<typeof gitBaseFilesResultSchema>;
 
 export const maxGitWritePaths = 1000;
 /** In characters, once trimmed at both ends. */
