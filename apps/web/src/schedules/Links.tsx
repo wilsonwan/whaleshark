@@ -18,16 +18,29 @@ import { ScheduleError, type Row, type Schedules, type Detail } from "./source";
 export function whole(source: SessionSource, id: string) {
   return source.forMachine ? source.machineId + "/" + id : id;
 }
-export function SessionLink({ id }: { id: string }) {
+export function SessionLink({ id, plain = false }: { id: string; plain?: boolean }) {
   const scope = useSource();
   const key = whole(scope, id);
   const { state } = useSessionReference(key);
   const session = state?.sessions.find((s) => s.id === key);
+  const title = (
+    <>
+      <Revealed text={displayTitle(session?.title ?? "")} controls />
+      {session?.archivedAt !== null ? " (archived)" : ""}
+    </>
+  );
   return session ? (
-    <Button onClick={() => openSession(scope, session)}>
-      <Revealed text={displayTitle(session.title)} controls />
-      {session.archivedAt !== null ? " (archived)" : ""}
-    </Button>
+    plain ? (
+      <button
+        type="button"
+        className="text-primary underline decoration-line-strong underline-offset-2 hover:decoration-current"
+        onClick={() => openSession(scope, session)}
+      >
+        {title}
+      </button>
+    ) : (
+      <Button onClick={() => openSession(scope, session)}>{title}</Button>
+    )
   ) : (
     <>another session</>
   );

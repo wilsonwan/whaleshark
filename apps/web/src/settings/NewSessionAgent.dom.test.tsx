@@ -163,23 +163,23 @@ test("a new schedule starts from what is set, and a pick replaces it", async () 
   const write = vi.spyOn(source.schedules!, "write");
   act(() => showView({ kind: "schedules", machine: "local" }));
   await user.click(await screen.findByRole("button", { name: "New automation" }));
-  const combobox = (name: string) => screen.getByRole("combobox", { name });
-  await waitFor(() => expect(combobox("Model").textContent).toBe("Small"));
-  expect(combobox("Agent").textContent).toContain("Codex");
-  expect(combobox("Thinking").textContent).toBe("High");
-  expect(screen.getByRole("checkbox", { name: "Fast mode" }).getAttribute("aria-checked")).toBe(
-    "true",
+  const set = await screen.findByRole(
+    "button",
+    { name: /^Agent and model, Codex Small High/ },
+    { timeout: 3000 },
   );
+  expect(within(set).getByLabelText("Fast mode")).toBeTruthy();
   await user.type(screen.getByLabelText("Name"), "Nightly");
   await user.type(screen.getByLabelText(/Prompt/), "Report");
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(write.mock.lastCall?.[2]).toMatchObject({
     target: { agent: "codex", model: "small", thinkingLevel: "high", fast: true },
   });
-  await user.click(await screen.findByRole("button", { name: "New automation" }));
-  await waitFor(() => expect(combobox("Model").textContent).toBe("Small"));
-  await user.click(combobox("Model"));
-  await user.click(await screen.findByRole("option", { name: /Large/ }));
-  expect(combobox("Agent").textContent).toContain("Codex");
-  expect(combobox("Thinking").textContent).toBe("Low");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New automation" })).toBeNull());
+  await user.click(screen.getByRole("button", { name: "New automation" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Blank automation" }));
+  await user.click(await picker(/^Agent and model, Codex Small High/));
+  await user.click(await popup().findByRole("button", { name: /^Large/ }));
+  await user.keyboard("{Escape}");
+  expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
 });

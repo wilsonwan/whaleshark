@@ -1,37 +1,65 @@
-import { ChevronRight, Ellipsis, Clock } from "lucide-react";
+import { ChevronDown, Ellipsis, Search } from "lucide-react";
 import type { ScheduleRun } from "@whaleshark/protocol";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { AgentMark } from "../agent-line/AgentMark";
 import { showView } from "../history/history";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
-import { useConnection, useSource } from "../sessions/data";
+import { useKnownAgent } from "../new-session/agents";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import {
+  projectName,
+  useConnection,
+  useSessionReference,
+  useSource,
+  useSourceState,
+} from "../sessions/data";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { states } from "../sessions/SessionRow";
-import { agoText, aheadText } from "../sessions/time";
+import { agoText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { asksFirst } from "../settings/confirmations";
 import { Actions, type Action } from "./Actions";
-import { Target, useDetail } from "./Links";
-import { Runs, when, outcomes } from "./Runs";
-import { repeatText } from "./timing";
-import { ScheduleError, updateAdvice, type Row, type Schedules } from "./source";
+import type { Draft } from "./Editor";
+import { filters, shown, type Filter } from "./filter";
+import { SessionLink, useDetail, whole } from "./Links";
+import { Runs, when } from "./Runs";
+import { TemplateGrid } from "./Templates";
+import { dayText, whenText } from "./timing";
+import { ScheduleError, updateAdvice, type Detail, type Row, type Schedules } from "./source";
 
-const outcomeStates = {
-  starting: "working",
-  started: "done",
-  sent: "done",
-  "no-work": "idle",
-  skipped: "idle",
-  missed: "error",
-  failed: "error",
-  interrupted: "stopped",
-} as const satisfies Record<keyof typeof outcomes, keyof typeof states>;
+type Outcome = NonNullable<Row["data"]["lastRun"]>["outcome"];
+
+const lastRunWords = {
+  starting: ["Starting", "working"],
+  started: ["Done", "done"],
+  sent: ["Done", "done"],
+  "no-work": ["No work", "idle"],
+  skipped: ["Skipped", "idle"],
+  missed: ["Missed", "error"],
+  failed: ["Failed", "error"],
+  interrupted: ["Interrupted", "stopped"],
+} as const satisfies Record<Outcome, readonly [string, keyof typeof states]>;
+
+const explained = new Set<Outcome>(["failed", "missed", "skipped"]);
 
 const [NeedsYouIcon, needsYou, needsYouColor] = states["needs-you"];
 const approvalNeeded = needsYou + ": script approval";
+
+function copyName(name: string) {
+  return Array.from(name).slice(0, 53).join("") + " (copy)";
+}
 
 function When({ at, children }: { at: number; children: string }) {
   return (
@@ -42,22 +70,91 @@ function When({ at, children }: { at: number; children: string }) {
 }
 
 function LastRun({ outcome, at, now }: NonNullable<Row["data"]["lastRun"]> & { now: number }) {
-  const state = outcomeStates[outcome];
+  const [word, state] = lastRunWords[outcome];
   const [Icon, , color] = states[state];
   return (
-    <>
+    <span className="inline-flex items-center gap-1">
       <Icon aria-hidden data-icon={state} className={"size-3.5 shrink-0 " + color} />
       <span>
-        <span className={"font-medium " + color}>{outcomes[outcome]}</span> · Last run{" "}
+        <span className={"font-medium " + color}>{word}</span> ·{" "}
         <When at={at}>{agoText(at, now)}</When>
       </span>
-    </>
+    </span>
+  );
+}
+
+function useLastReason(store: Schedules, row: Row) {
+  const [reason, set] = useState<{ row: Row; text: string }>();
+  const outcome = row.data.lastRun?.outcome;
+  useEffect(() => {
+    if (!outcome || !explained.has(outcome)) return;
+    const controller = new AbortController();
+    store.runs(row, controller.signal, undefined, 1).then(
+      ({ runs }) => {
+        const text = runs.find((run) => run.schedule === row.id)?.reason;
+        if (!controller.signal.aborted && text) set({ row, text });
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [store, row, outcome]);
+  return reason?.row === row ? reason.text : undefined;
+}
+
+function TargetLine({ target }: Pick<Detail, "target">) {
+  const source = useSource();
+  const state = useSourceState();
+  const continued = target.kind === "self" ? whole(source, target.session) : undefined;
+  useSessionReference(continued);
+  const session = continued ? state?.sessions.find((s) => s.id === continued) : undefined;
+  const project = target.kind === "new" ? whole(source, target.project) : session?.project;
+  const agent = target.kind === "new" ? target.agent : (session?.agent ?? "");
+  const known = useKnownAgent(source, agent);
+  const name = project ? projectName(state, project) : undefined;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      {project && name && <ProjectIcon project={project} name={name} size="size-3.5" />}
+      {name && (
+        <span className="truncate">
+          <Revealed text={name} />
+        </span>
+      )}
+      {agent && (
+        <span role="img" aria-label={known?.name ?? agent} title={known?.name ?? agent}>
+          <AgentMark agent={agent} size="size-3.5" />
+        </span>
+      )}
+      {target.kind === "self" && (
+        <span>
+          continues <SessionLink id={target.session} plain />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function RowFacts({ row, value, now }: { row: Row; value: Detail; now: number }) {
+  const { nextDueAt, lastRun } = row.data;
+  const { time } = value.trigger;
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-muted">
+      <TargetLine target={value.target} />
+      <span>{whenText(time, now)}</span>
+      {nextDueAt !== null && time.kind !== "once" && (
+        <span>
+          Next <When at={nextDueAt}>{dayText(nextDueAt, now)}</When>
+        </span>
+      )}
+      {lastRun && <LastRun {...lastRun} now={now} />}
+    </p>
   );
 }
 
 function ScheduleRow({
   store,
   row,
+  visible,
+  found,
   disabled,
   starting,
   selected,
@@ -65,9 +162,12 @@ function ScheduleRow({
   open,
   run,
   toggle,
+  duplicate,
 }: {
   store: Schedules;
   row: Row;
+  visible: boolean;
+  found: (id: string, detail: Detail) => void;
   disabled: boolean;
   starting: boolean;
   selected: boolean;
@@ -75,21 +175,28 @@ function ScheduleRow({
   open: (action: Action, trigger?: HTMLElement | null) => void;
   run: () => void;
   toggle: (enabled: boolean) => void;
+  duplicate: () => void;
 }) {
   const menu = useRef<HTMLButtonElement>(null);
   const { value, error, retry } = useDetail(store, row);
-  const { enabled, nextDueAt, lastRun } = row.data;
+  const reason = useLastReason(store, row);
+  const { enabled } = row.data;
   const now = useMinuteClock();
+  useEffect(() => {
+    if (value) found(row.id, value);
+  }, [found, row.id, value]);
+  if (!visible) return null;
   if (!value)
     return error ? (
       <p role="alert" className="px-2.5 py-2">
         <Revealed text={error.message} controls /> <Button onClick={retry}>Retry</Button>
       </p>
     ) : (
-      <Clock aria-label="Loading automation" className="mx-2.5 my-2 size-3.5 text-muted" />
+      <p role="status" className="px-2.5 py-2 text-small text-muted">
+        Loading automation…
+      </p>
     );
   const { name } = value;
-  const { time } = value.trigger;
   const edit = () => open({ kind: "edit", row, name });
   const review = () => open({ kind: "review", row, name });
   const remove = () => open({ kind: "delete", row, name });
@@ -105,7 +212,7 @@ function ScheduleRow({
         <Button
           aria-pressed={selected}
           data-schedule-row=""
-          className="min-w-0 flex-1 justify-start! border-x-0! border-transparent! bg-transparent! px-0!"
+          className="min-w-0 flex-1 justify-start! border-x-0! border-transparent! bg-transparent! px-0! font-medium"
           onClick={select}
           onKeyDown={(event) => {
             if (
@@ -156,9 +263,12 @@ function ScheduleRow({
             </Button>
           }
         >
-          <MenuItem onClick={() => open({ kind: "edit", row, name }, menu.current)}>Edit</MenuItem>
           <MenuItem disabled={starting} onClick={run}>
             Run now
+          </MenuItem>
+          <MenuItem onClick={() => open({ kind: "edit", row, name }, menu.current)}>Edit</MenuItem>
+          <MenuItem disabled={value.waiting} onClick={duplicate}>
+            Duplicate
           </MenuItem>
           {value.waiting && (
             <MenuItem onClick={() => open({ kind: "review", row, name }, menu.current)}>
@@ -170,35 +280,17 @@ function ScheduleRow({
           </MenuItem>
         </Menu>
       </div>
-      <p className="text-meta text-muted">
-        {time.kind === "once" ? (
-          <>
-            Once, <When at={time.at}>{aheadText(time.at, now)}</When>
-          </>
-        ) : (
-          <>
-            <span>{repeatText(time)}</span>
-            {nextDueAt !== null && (
-              <>
-                {" · Next "}
-                <When at={nextDueAt}>{aheadText(nextDueAt, now)}</When>
-              </>
-            )}
-          </>
-        )}
-      </p>
+      <RowFacts row={row} value={value} now={now} />
       {value.disabledReason && (
         <p className="text-meta text-muted">
           <Revealed text={value.disabledReason} controls />
         </p>
       )}
-      <details className="group/details text-meta text-muted">
-        <summary className="flex w-fit cursor-pointer items-center gap-1">
-          {lastRun ? <LastRun {...lastRun} now={now} /> : "Details"}
-          <ChevronRight aria-hidden className="size-3 shrink-0 group-open/details:rotate-90" />
-        </summary>
-        <Target {...value} />
-      </details>
+      {reason && (
+        <p className="text-meta text-error">
+          <Revealed text={reason} controls />
+        </p>
+      )}
       {value.waiting && (
         <button
           type="button"
@@ -221,6 +313,19 @@ function ScheduleRow({
   );
 }
 
+function OfflineRow({ row, value }: { row: Row; value: Detail | undefined }) {
+  const now = useMinuteClock();
+  return (
+    <div className="flex flex-col gap-1 rounded-lg px-2.5 py-2 text-small wrap-anywhere">
+      <span className="font-medium">
+        {value ? <Revealed text={value.name} controls /> : "An automation"}
+        {row.data.enabled ? "" : " · Off"}
+      </span>
+      {value && <RowFacts row={row} value={value} now={now} />}
+    </div>
+  );
+}
+
 function Header({ children }: { children?: ReactNode }) {
   return (
     <>
@@ -232,6 +337,35 @@ function Header({ children }: { children?: ReactNode }) {
         <MachineRecovery />
       </div>
     </>
+  );
+}
+
+function Empty({
+  machine,
+  disabled,
+  start,
+}: {
+  machine: string;
+  disabled: boolean;
+  start: (draft?: Draft) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-4 overflow-y-auto px-2.5 py-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-title">No automations on {machine} yet</h2>
+        <p className="text-muted">
+          An automation sends a prompt to an agent at the times you choose, in a new session or one
+          you continue, and keeps a history of each run.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">Start from a template</h3>
+        <Button variant="primary" disabled={disabled} onClick={() => start()}>
+          New automation
+        </Button>
+      </div>
+      <TemplateGrid choose={start} />
+    </div>
   );
 }
 
@@ -247,6 +381,14 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const [manual, show] = useState<{ run: ScheduleRun; generation: number }>();
   const [action, change] = useState<Action>();
   const [error, report] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [details, setDetails] = useState<ReadonlyMap<string, Detail>>(new Map());
+  const found = useCallback(
+    (id: string, detail: Detail) =>
+      setDetails((known) => (known.get(id) === detail ? known : new Map(known).set(id, detail))),
+    [],
+  );
   const navigation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement>(null);
@@ -267,6 +409,13 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
     } catch (problem) {
       report(problem instanceof Error ? problem.message : "Could not delete the automation.");
     }
+  }
+  function failure(problem: unknown) {
+    return problem instanceof ScheduleError && problem.code === "busy"
+      ? "Cannot start another run yet. " + problem.message
+      : problem instanceof Error
+        ? problem.message
+        : "Could not change the automation.";
   }
   async function perform(row: Row, enabled?: boolean) {
     const visit = enabled === undefined ? ++navigation.current : navigation.current;
@@ -294,30 +443,55 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
         store.snapshot().rows.has(row.id)
       )
         open({ kind: "review", row, name: "" });
-      else
-        report(
-          problem instanceof ScheduleError && problem.code === "busy"
-            ? "Cannot start another run yet. " + problem.message
-            : problem instanceof Error
-              ? problem.message
-              : "Could not change the automation.",
-        );
+      else report(failure(problem));
+    }
+  }
+  async function duplicate(row: Row) {
+    report("");
+    try {
+      const { name, prompt, trigger, target, check } = await store.get(
+        row,
+        new AbortController().signal,
+      );
+      await store.write(undefined, "schedules.create", {
+        name: copyName(name),
+        enabled: false,
+        prompt,
+        trigger,
+        target,
+        ...(check?.approved && { script: check.script }),
+      });
+    } catch (problem) {
+      report(failure(problem));
     }
   }
   const current = selection ? rows.get(selection) : undefined;
   const offline = status.source === "server" && !status.live;
   const unavailable = old || offline || connection === undefined;
+  const all = [...rows.values()];
+  const visible = new Set(
+    all
+      .filter((row) => shown(row, details.get(row.id) ?? store.known(row.id), filter, query))
+      .map((row) => row.id),
+  );
+  const creating = pending.has("") || rows.size >= 100;
+  const start = (draft?: Draft) => open(draft ? { kind: "new", draft } : { kind: "new" });
   return (
     <>
       <Header>
-        {!unavailable && (
-          <Button
-            variant="primary"
-            disabled={pending.has("") || rows.size >= 100}
-            onClick={() => open({ kind: "new" })}
+        {!unavailable && rows.size > 0 && (
+          <Menu
+            align="end"
+            trigger={
+              <Button variant="primary" disabled={creating} className="whitespace-nowrap">
+                New automation
+                <ChevronDown aria-hidden className="ml-1 inline size-3.5" />
+              </Button>
+            }
           >
-            New automation
-          </Button>
+            <MenuItem onClick={() => start()}>Blank automation</MenuItem>
+            <MenuItem onClick={() => open({ kind: "templates" })}>From a template…</MenuItem>
+          </Menu>
         )}
       </Header>
       {old || (offline && status.tooOld) ? (
@@ -328,10 +502,23 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           <Button onClick={() => source.retryConnection()}>Retry</Button>
         </p>
       ) : unavailable ? (
-        <p role="status" className="px-2.5">
-          {offline && status.state.state === "connected" ? "Loading automations…" : "Disconnected."}{" "}
-          {notice}
-        </p>
+        <>
+          <p role="status" className="px-2.5 text-muted">
+            {rows.size > 0
+              ? "Showing the last list read."
+              : offline && status.state.state === "connected"
+                ? "Loading automations…"
+                : "Disconnected."}{" "}
+            {notice}
+          </p>
+          {rows.size > 0 && (
+            <section aria-label="Automations" inert className="overflow-y-auto opacity-60">
+              {all.map((row) => (
+                <OfflineRow key={row.id} row={row} value={store.known(row.id)} />
+              ))}
+            </section>
+          )}
+        </>
       ) : (
         <>
           {(notice || error) && (
@@ -339,47 +526,82 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
               <Revealed text={notice || error} controls />
             </p>
           )}
-          <div className="flex min-h-0 flex-1 flex-wrap gap-2 overflow-auto">
-            <section
-              ref={list}
-              tabIndex={-1}
-              aria-label="Automations"
-              className="min-w-0 flex-[1_1_18rem] overflow-y-auto"
-            >
-              {rows.size === 0 && (
-                <p className="px-2.5 py-2 text-muted">No automations on this connection yet.</p>
-              )}
-              {[...rows.values()].map((row) => (
-                <ScheduleRow
-                  key={generation + row.id}
-                  row={row}
-                  store={store}
-                  selected={row === current}
-                  select={() => {
-                    navigation.current++;
-                    select(row.id);
-                  }}
-                  starting={starting.has(row.id)}
-                  disabled={pending.has(row.id) || !!action}
-                  open={open}
-                  run={() => void perform(row)}
-                  toggle={(enabled) => void perform(row, enabled)}
+          {rows.size === 0 ? (
+            <Empty machine={machine} disabled={creating} start={start} />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2 px-2.5 py-1">
+                <label className="flex h-8 min-w-48 flex-1 items-center gap-2 rounded-md border border-line px-2 text-muted focus-within:border-accent">
+                  <Search aria-hidden className="size-4 shrink-0" />
+                  <input
+                    type="search"
+                    aria-label="Search automations"
+                    placeholder="Search automations"
+                    className="min-w-0 flex-1 bg-transparent text-primary outline-none"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                <SegmentedControl
+                  aria-label="Show"
+                  options={Object.entries(filters).map(([value, label]) => ({
+                    value: value as Filter,
+                    label,
+                  }))}
+                  value={filter}
+                  onValueChange={setFilter}
                 />
-              ))}
-            </section>
-            {current && (
-              <Runs
-                key={generation + current.id}
-                store={store}
-                row={current}
-                manual={
-                  manual?.generation === generation && manual.run.schedule === current.id
-                    ? manual.run
-                    : undefined
-                }
-              />
-            )}
-          </div>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-wrap gap-2 overflow-auto">
+                <section
+                  ref={list}
+                  tabIndex={-1}
+                  aria-label="Automations"
+                  className="min-w-0 flex-[1_1_18rem] overflow-y-auto"
+                >
+                  {all.map((row) => (
+                    <ScheduleRow
+                      key={generation + row.id}
+                      row={row}
+                      store={store}
+                      visible={visible.has(row.id)}
+                      found={found}
+                      selected={row === current}
+                      select={() => {
+                        navigation.current++;
+                        select(row.id);
+                      }}
+                      starting={starting.has(row.id)}
+                      disabled={pending.has(row.id) || !!action}
+                      open={open}
+                      run={() => void perform(row)}
+                      toggle={(enabled) => void perform(row, enabled)}
+                      duplicate={() => void duplicate(row)}
+                    />
+                  ))}
+                  {visible.size === 0 && (
+                    <p className="px-2.5 py-2 text-muted">
+                      {query.trim()
+                        ? `No automations match “${query.trim()}”.`
+                        : "No automations match."}
+                    </p>
+                  )}
+                </section>
+                {current && (
+                  <Runs
+                    key={generation + current.id}
+                    store={store}
+                    row={current}
+                    manual={
+                      manual?.generation === generation && manual.run.schedule === current.id
+                        ? manual.run
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
+            </>
+          )}
         </>
       )}
       {action && (!unavailable || action.kind === "edit" || action.kind === "new") && (
@@ -389,6 +611,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           action={action}
           machine={machine}
           close={() => change((current) => (current === action ? undefined : current))}
+          start={(draft) => change({ kind: "new", draft })}
           focus={() => (opener.current?.isConnected ? opener.current : list.current)}
         />
       )}

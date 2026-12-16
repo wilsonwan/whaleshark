@@ -28,7 +28,7 @@ describe("command palette", () => {
     const dialog = await openPalette(user);
     const field = within(dialog).getByRole("combobox");
     await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(field.getAttribute("placeholder")).toBe("Search");
+    expect(field.getAttribute("placeholder")).toBe("Search, or > for commands");
     expect((field as HTMLInputElement).value).toBe("");
     expect(within(dialog).getByText("Commands")).toBeTruthy();
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
@@ -47,7 +47,7 @@ describe("command palette", () => {
     await waitFor(() => expect(titles()[0]).toBe("Open automations"));
   });
 
-  test("lists every available command in registry order, with its shortcut", async () => {
+  test("lists every available command in registry order before any has run, with its shortcut", async () => {
     const { user } = renderApp();
     await openPalette(user);
     expect(titles()).toEqual([
@@ -56,6 +56,9 @@ describe("command palette", () => {
       "Open projects",
       "Open worktree settings",
       "Open about",
+      "Show keyboard shortcuts",
+      "What's new",
+      "Report a problem",
       "Add project",
       "Open automations",
       "Open bots",
@@ -77,6 +80,8 @@ describe("command palette", () => {
       "Forge: Pull requests",
       "Forge: Issues",
       "Forge: Runs",
+      "Colour mode…",
+      "Open automation…",
     ]);
     const option = screen.getByRole("option", { name: /Toggle tools pane/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
@@ -99,7 +104,7 @@ describe("command palette", () => {
     expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]);
     await user.clear(screen.getByRole("combobox"));
     await user.keyboard("MODE");
-    expect(titles()).toEqual(["Use light mode", "Use dark mode"]);
+    expect(titles()).toEqual(["Use light mode", "Use dark mode", "Colour mode…"]);
   });
 
   test("a command named for what was typed comes before one that only relates to it", async () => {
@@ -115,7 +120,7 @@ describe("command palette", () => {
     await openPalette(user);
     await user.keyboard("nothing like this");
     expect(titles()).toEqual([]);
-    expect(screen.getByText("No matches")).toBeTruthy();
+    expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
   });
 
   test("the arrows move the highlight and Enter runs the command and closes the palette", async () => {
@@ -124,7 +129,7 @@ describe("command palette", () => {
     trigger.focus();
     await openPalette(user);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}".repeat(11));
+    await user.keyboard("{ArrowDown}".repeat(14));
     expect(highlighted()).toBe("Toggle tools pane");
     await user.keyboard("{ArrowUp}");
     expect(highlighted()).toBe("Toggle sidebar");
@@ -182,7 +187,7 @@ describe("command palette", () => {
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
     await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("shortcuts{Enter}");
+    await user.keyboard("open keyboard{Enter}");
     expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),

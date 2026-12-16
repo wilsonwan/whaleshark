@@ -19,7 +19,7 @@ import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush } from "../test/server";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
-import { aheadText } from "../sessions/time";
+import { dayText } from "./timing";
 import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
 import { setAsksFirst } from "../settings/confirmations";
@@ -27,6 +27,14 @@ import { setAsksFirst } from "../settings/confirmations";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
 const open = () => act(() => showView({ kind: "schedules", machine: "local" }));
+async function blank(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(button("New automation"));
+  const opened = await waitFor(
+    () =>
+      screen.queryByRole("menuitem", { name: "Blank automation" }) ?? screen.getByRole("dialog"),
+  );
+  if (opened.getAttribute("role") === "menuitem") await user.click(opened);
+}
 async function start() {
   const data = await setup();
   const { user } = renderApp({ source: data.source });
@@ -152,7 +160,7 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
     }),
   );
   expect(screen.getByText("Invalid name")).toBeTruthy();
-  await user.click(screen.getByRole("checkbox", { name: "Check script" }));
+  await user.click(screen.getByRole("switch", { name: "Run a script first" }));
   await user.click(button("Save"));
   expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r", script: null });
 });
@@ -294,7 +302,7 @@ test("the command pins the filtered machine across filter changes, qualifying li
     act(() => machines.set([{ ...local, selection: 2 }, remote]));
     await waitFor(() => expect(merged.root.getState()?.filter).toBe("local"));
     expect(view()).toEqual({ kind: "schedules", machine: forgeId });
-    await user.click(button("New automation"));
+    await blank(user);
     await act(async () => {
       b.put({ sessions: [session("hidden", { title: "Archived fixture", archivedAt: 1 })] });
       await flush();
@@ -318,9 +326,9 @@ test("the command pins the filtered machine across filter changes, qualifying li
     await user.click(button("Save"));
     expect(remoteWrite).toHaveBeenCalledWith(undefined, "schedules.create", {
       name: "Continue",
-      enabled: true,
+      enabled: false,
       prompt: "Work",
-      trigger: { kind: "time", time: { kind: "every", minutes: 30 } },
+      trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
       target: { kind: "self", session: "same/id" },
     });
     expect(localWrite).not.toHaveBeenCalled();
@@ -336,7 +344,7 @@ test("the command pins the filtered machine across filter changes, qualifying li
     await user.click(screen.getByLabelText("Applies to"));
     await user.click(await screen.findByRole("option", { name: /This computer/ }));
     expect(view()).toEqual({ kind: "schedules", machine: "local" });
-    expect(await screen.findAllByRole("button", { name: "Local session" })).toHaveLength(2);
+    expect(await screen.findAllByRole("button", { name: "Local session" })).toHaveLength(1);
   } finally {
     unmount();
     stop();
@@ -354,7 +362,7 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
   const write = vi.spyOn(source.schedules!, "write");
   const { user } = renderApp({ source });
   open();
-  await user.click(button("New automation"));
+  await blank(user);
   await user.type(screen.getByLabelText("Name"), "Start work");
   await user.type(screen.getByLabelText(/Prompt/), "Report");
   await user.click(screen.getByText("Daily"));
@@ -369,13 +377,13 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
   expect(screen.queryByRole("alert")?.textContent).toBeUndefined();
   expect(write).toHaveBeenCalledWith(undefined, "schedules.create", {
     name: "Start work",
-    enabled: true,
+    enabled: false,
     prompt: "Report",
     trigger: {
       kind: "time",
       time: {
         kind: "daily",
-        times: ["07:00"],
+        times: ["09:00"],
         days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
@@ -419,7 +427,7 @@ test("the plain browser workspace preserves the new session draft and offers no 
   expect(await screen.findByRole("button", { name: "Daily project check" })).toBeTruthy();
   await user.click(screen.getByRole("combobox", { name: "Applies to" }));
   await user.click(await screen.findByRole("option", { name: /^vps-eu/ }));
-  expect(screen.getByText("Disconnected.")).toBeTruthy();
+  expect(screen.getByText(/Showing the last list read/)).toBeTruthy();
   expect(screen.queryByText("New automation")).toBeNull();
   act(goBack);
   act(goBack);
@@ -508,7 +516,7 @@ test("a new schedule sends only the selected capabilities and never a fixed bran
   const write = vi.spyOn(source.schedules!, "write");
   const { user } = renderApp({ source });
   open();
-  await user.click(button("New automation"));
+  await blank(user);
   await user.type(screen.getByLabelText("Name"), "Local");
   await user.type(screen.getByLabelText(/Prompt/), "Report");
   async function choose(name: string, option: RegExp) {
@@ -516,9 +524,12 @@ test("a new schedule sends only the selected capabilities and never a fixed bran
     await user.click(await screen.findByRole("option", { name: option }));
   }
   await choose("Permission mode", /^Ask for everything/);
-  await choose("Model", /^Sample large/);
-  await choose("Thinking", /^High/);
-  await user.click(screen.getByRole("checkbox", { name: "Worktree" }));
+  await user.click(screen.getByRole("button", { name: /^Agent and model, / }));
+  await user.click(await screen.findByRole("button", { name: /^Sample large/ }));
+  screen.getByRole("slider", { name: "Effort" }).focus();
+  await user.keyboard("{End}");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("switch", { name: "Run in a new worktree" }));
   await choose("Base", /^release$/);
   await user.click(button("Save"));
   expect(write.mock.calls[0]?.[2]).toMatchObject({
@@ -580,22 +591,26 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
     </SourceProvider>,
   );
   const combobox = (name: string) => screen.getByRole("combobox", { name });
-  await waitFor(() => expect(combobox("Model").textContent).toBe("Opus"));
-  expect(combobox("Thinking").textContent).toBe("High");
+  const picker = () => screen.getByRole("button", { name: /^Agent and model, / });
+  const effort = () => screen.getByRole("slider", { name: "Effort" });
+  await waitFor(() => expect(picker().textContent).toBe("OpusHigh"));
   await waitFor(() => expect(button("Save").hasAttribute("disabled")).toBe(false));
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toEqual(original.target);
   await user.click(combobox("Permission mode"));
   await user.click(await screen.findByRole("option", { name: "Default" }));
-  await user.click(combobox("Thinking"));
-  await user.click(await screen.findByRole("option", { name: "Low" }));
+  await user.click(picker());
+  effort().focus();
+  await user.keyboard("{ArrowLeft}");
+  expect(effort().getAttribute("aria-valuetext")).toBe("Low");
+  await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "low" });
-  await user.click(combobox("Thinking"));
-  const marked = await screen.findByRole("option", { name: /High/ });
-  expect(marked.textContent).toBe("HighDefault");
-  expect(screen.queryByRole("option", { name: "Default" })).toBeNull();
-  await user.click(marked);
+  await user.click(picker());
+  effort().focus();
+  await user.keyboard("{ArrowRight}");
+  expect(effort().getAttribute("aria-valuetext")).toBe("High, default");
+  await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
 });
@@ -615,15 +630,16 @@ test("models of several providers name theirs in the list, and in the closed but
   );
   const { user } = renderApp({ source });
   open();
-  await user.click(button("New automation"));
-  const picker = await screen.findByRole("combobox", { name: "Model, First" });
-  expect(picker.textContent).toBe("Step 5");
+  await blank(user);
+  const picker = await screen.findByRole("button", { name: /^Agent and model, .* Step 5, First/ });
   expect(picker.title).toBe("Step 5 · First");
   await user.click(picker);
-  await user.click(await screen.findByRole("option", { name: "Step 5 Second" }));
-  expect(screen.getByRole("combobox", { name: "Model, Second" })).toBe(picker);
-  expect(picker.textContent).toBe("Step 5");
-  expect(picker.title).toBe("Step 5 · Second");
+  const second = await screen.findByRole("group", { name: /^Second/ });
+  await user.click(within(second).getByRole("button", { name: /^Step 5/ }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: /^Agent and model, .* Step 5, Second/ }).title).toBe(
+    "Step 5 · Second",
+  );
 });
 test("an agent without models has no model or thinking controls", async () => {
   const source = createMockSource(
@@ -632,9 +648,10 @@ test("an agent without models has no model or thinking controls", async () => {
   );
   const { user } = renderApp({ source });
   open();
-  await user.click(button("New automation"));
-  expect(screen.queryByLabelText("Model")).toBeNull();
-  expect(screen.queryByLabelText("Thinking")).toBeNull();
+  await blank(user);
+  await user.click(await screen.findByRole("button", { name: /^Agent and model, / }));
+  expect(await screen.findByText("This agent uses its default model.")).toBeTruthy();
+  expect(screen.queryByRole("slider", { name: "Effort" })).toBeNull();
 });
 test("a menu can open delete and Escape restores its trigger without deleting", async () => {
   const { user, requests } = await start();
@@ -652,7 +669,7 @@ test("a late run refusal leaves a new schedule draft open", async () => {
   const { user, fake } = await start();
   button(sample.name).focus();
   await user.keyboard("r");
-  await user.click(button("New automation"));
+  await blank(user);
   await user.type(screen.getByLabelText("Name"), "My draft");
   await act(async () =>
     fake.replyTo("schedules.runNow", { outcome: "error", code: "not_allowed", message: "Review" }),
@@ -750,7 +767,7 @@ test("an expired once schedule can be renamed but cannot be enabled in Edit", as
   button(sample.name).focus();
   await user.keyboard("{Enter}");
   await reply({ ...sample, trigger: { kind: "time", time: { kind: "once", at: 1 } } });
-  const enabled = screen.getByRole("switch", { name: "Enabled" });
+  const enabled = screen.getByRole("switch", { name: "On" });
   await user.click(enabled);
   await user.click(button("Save"));
   expect(requests()).toEqual([]);
@@ -803,7 +820,7 @@ test("a row reads name, time, last result and what needs the person, in the side
   expect(icon(review, "needs-you")).toBeTruthy();
   const last = screen.getByText("Failed");
   expect(last.className).toContain("text-error");
-  expect(icon(last.closest("summary")!, "error")).toBeTruthy();
+  expect(icon(last.parentElement!.parentElement!, "error")).toBeTruthy();
   const order = [button(sample.name), screen.getByText(/^Every day at 07:00/), last, review];
   for (const [n, element] of order.slice(1).entries())
     expect(
@@ -833,7 +850,7 @@ test.each([1, 2])(
 );
 test("the editor names the choice of time for a screen reader", async () => {
   const { user } = await start();
-  await user.click(button("New automation"));
+  await blank(user);
   expect(screen.getByLabelText("When it runs")).toBeTruthy();
 });
 test("rows say near dates in words and keep the full date and time on hover", async () => {
@@ -850,15 +867,16 @@ test("rows say near dates in words and keep the full date and time on hover", as
   });
   expect(screen.getByText("2h ago").title).toBe(when(now - 2 * 3_600_000));
   expect(screen.getByTitle(when(row.data.nextDueAt)).textContent).toBe(
-    aheadText(row.data.nextDueAt, now),
+    dayText(row.data.nextDueAt, now),
   );
 });
 test("a connection without automations says so", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [] });
   const { user } = renderApp({ source });
   await user.click(button("Automations"));
-  const list = await screen.findByRole("region", { name: "Automations" });
-  expect(list.textContent).toBe("No automations on this connection yet.");
+  expect(
+    await screen.findByRole("heading", { name: /^No automations on .+ yet$/, level: 2 }),
+  ).toBeTruthy();
 });
 
 test("delete sends at once when asking first is turned off", async () => {

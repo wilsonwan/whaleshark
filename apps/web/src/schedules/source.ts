@@ -38,6 +38,7 @@ export function createSchedules(request: Request, sample = false) {
   const listeners = new Set<() => void>();
   const pending = new Set<string>();
   const awaitingSummary = new Set<string>();
+  const known = new Map<string, Detail>();
   let notice = "";
   const read = () => ({
     rows,
@@ -101,9 +102,12 @@ export function createSchedules(request: Request, sample = false) {
       if (!changed) rows = new Map(rows);
       changed = true;
       awaitingSummary.delete(entity.id);
-      if ("removed" in entity.data) rows.delete(entity.id);
-      else rows.set(entity.id, { ...entity, data: entity.data });
+      if ("removed" in entity.data) {
+        rows.delete(entity.id);
+        known.delete(entity.id);
+      } else rows.set(entity.id, { ...entity, data: entity.data });
     }
+    if (reset) for (const id of known.keys()) if (!rows.has(id)) known.delete(id);
     if (changed) {
       if (rows.size > 100) {
         rows = new Map([...rows].slice(-100));
@@ -176,7 +180,15 @@ export function createSchedules(request: Request, sample = false) {
     let entry = shared.get(row);
     if (!entry) {
       const controller = new AbortController();
-      entry = { controller, users: 0, read: get(row, controller.signal).then(overview) };
+      entry = {
+        controller,
+        users: 0,
+        read: get(row, controller.signal).then((schedule) => {
+          const detail = overview(schedule);
+          known.set(row.id, detail);
+          return detail;
+        }),
+      };
       shared.set(row, entry);
     }
     const current = entry;
@@ -235,10 +247,12 @@ export function createSchedules(request: Request, sample = false) {
     get,
     detail,
     write,
-    runs: (row: Row, signal: AbortSignal, before?: string) =>
+    runs: (row: Row, signal: AbortSignal, before?: string, limit = 50) =>
       limited(row, signal, () =>
-        call("schedules.runs", { id: row.id, limit: 50, ...(before && { before }) }),
+        call("schedules.runs", { id: row.id, limit, ...(before && { before }) }),
       ),
+    /** The details last read for an automation, kept while its connection is away. */
+    known: (id: string) => known.get(id),
     snapshot: () => snapshot,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);

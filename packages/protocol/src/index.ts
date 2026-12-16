@@ -29,6 +29,7 @@ export * from "./read-aloud.ts";
 export * from "./server-version.ts";
 export * from "./sessions.ts";
 export * from "./schedules.ts";
+export * from "./schedule-time.ts";
 export * from "./settings.ts";
 export * from "./terminals.ts";
 export * from "./timeline.ts";

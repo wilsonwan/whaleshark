@@ -1,23 +1,23 @@
 import { scheduleMethods } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { changes, localZone, preserve, validate, type Definition, type Time } from "./form";
+import { changes, check, localZone, preserve, validate, type Definition, type Time } from "./form";
 import { sample } from "./fixtures";
 const { name, prompt, target, enabled, trigger } = sample;
 const definition = { name, prompt, target, enabled, trigger };
-const check = (patch: Partial<Definition>) => validate({ ...definition, ...patch });
+const checked = (patch: Partial<Definition>) => validate({ ...definition, ...patch });
 const time = (time: Time) =>
   validate({ ...definition, trigger: { kind: "time", time } }, undefined, 0);
 test("code points, whitespace, controls and malformed scripts", () => {
   expect(
-    check({ name: "🐋".repeat(60), prompt: "🐋".repeat(8000), script: "🐋".repeat(16384) }),
+    checked({ name: "🐋".repeat(60), prompt: "🐋".repeat(8000), script: "🐋".repeat(16384) }),
   ).toBeUndefined();
   for (const name of ["", "🐋".repeat(61), "A\u0080", "\t"])
-    expect(check({ name })).toMatch(/Name/);
+    expect(checked({ name })).toMatch(/Name/);
   for (const prompt of ["", " \r\n", "🐋".repeat(8001)])
-    expect(check({ prompt })).toMatch(/Prompt/);
+    expect(checked({ prompt })).toMatch(/Prompt/);
   for (const script of ["", "a\0", "\ud800", "\udc00", "🐋".repeat(16385)])
-    expect(check({ script })).toMatch(/script/);
-  expect(check({ script: "\r\t" })).toBeUndefined();
+    expect(checked({ script })).toMatch(/script/);
+  expect(checked({ script: "\r\t" })).toBeUndefined();
 });
 test("once and interval bounds are inclusive", () => {
   for (const at of [60000, 366 * 86400000]) expect(time({ kind: "once", at })).toBeUndefined();
@@ -64,11 +64,13 @@ test("omit normalized multiline text, keep deliberate changes and remove explici
 test("thinking needs a model and worktrees never take a fixed branch", () => {
   const start = { kind: "new" as const, project: "p", agent: "fake" };
   const base = { kind: "current" as const };
-  expect(check({ target: { ...start, thinkingLevel: "high" } })).toBeTruthy();
+  expect(checked({ target: { ...start, thinkingLevel: "high" } })).toBeTruthy();
   expect(
-    check({ target: { ...start, worktree: { base, hint: "🐋".repeat(500) } } }),
+    checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(500) } } }),
   ).toBeUndefined();
-  expect(check({ target: { ...start, worktree: { base, hint: "🐋".repeat(501) } } })).toBeTruthy();
+  expect(
+    checked({ target: { ...start, worktree: { base, hint: "🐋".repeat(501) } } }),
+  ).toBeTruthy();
   const worktree = { base, branch: "fixed" };
   expect(
     scheduleMethods["schedules.create"].params.safeParse({
@@ -76,4 +78,12 @@ test("thinking needs a model and worktrees never take a fixed branch", () => {
       target: { ...start, worktree },
     }).success,
   ).toBe(false);
+});
+test("each problem names the field it belongs to", () => {
+  expect(check({ ...definition, name: "" })?.field).toBe("name");
+  expect(check({ ...definition, prompt: " " })?.field).toBe("prompt");
+  expect(check({ ...definition, script: "" })?.field).toBe("script");
+  expect(
+    check({ ...definition, trigger: { kind: "time", time: { kind: "every", minutes: 5 } } })?.field,
+  ).toBe("when");
 });
