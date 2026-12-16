@@ -51,6 +51,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [results, setResults] = useState<Record<string, Result>>({});
+  const [loaded, setLoaded] = useState<Fields>();
   const [filtering, setFiltering] = useState(false);
   const serial = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -64,6 +65,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
     const id = ++serial.current;
     const filter = filterFor(tab, values);
     if (!filter) return;
+    setLoaded(values);
     const targets = projects.filter((p) => {
       if (!more) return true;
       const result = more[p.id];
@@ -242,7 +244,9 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           />
         </p>
       )}
-      {settled && more && <Button onClick={() => load(fields, false, results)}>Load more</Button>}
+      {settled && more && loaded === fields && (
+        <Button onClick={() => load(fields, false, results)}>Load more</Button>
+      )}
     </>
   );
 }

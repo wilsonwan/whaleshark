@@ -142,6 +142,22 @@ test("a queued read given up by a list that went away is read anew for the list 
   expect(within(region()).getAllByRole("button", { name: /· e$/ }).length).toBeGreaterThan(0);
 });
 
+test("Load more never sends the earlier search's cursors with a newer search", async () => {
+  showEverythingInForge();
+  const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
+  setup(["alpha", "beta"], { alpha: { pullRequests: reads } });
+  await act(async () => showView(allView));
+  await settle();
+  expect(within(region()).getByRole("button", { name: "Load more" })).toBeTruthy();
+  fireEvent.change(within(region()).getByRole("textbox", { name: "Search" }), {
+    target: { value: "sidebar" },
+  });
+  const more = within(region()).queryByRole("button", { name: "Load more" });
+  if (more) await act(async () => fireEvent.click(more));
+  for (const [params] of reads.mock.calls)
+    if (params.cursor) expect(params.filter).not.toHaveProperty("query", "sidebar");
+});
+
 test("a signed-out connection shows once with Copy command and Check again", async () => {
   let signedIn = false;
   setup(["alpha", "beta"], {
