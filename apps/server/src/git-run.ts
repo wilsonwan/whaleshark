@@ -153,6 +153,13 @@ export interface GitCommand {
    */
   signal?: AbortSignal;
   clone?: { processes: AgentProcessRecorder; onStderr: (text: string) => void };
+  /**
+   * Runs the filters the repository's own configuration defines, as the person's own Git would.
+   * Only for a command that writes file content into Git or into a worktree, where leaving them
+   * out would change that content. Every other command runs the person's global and system
+   * filters only.
+   */
+  repositoryFilters?: true;
 }
 
 export interface GitOutput {
@@ -237,7 +244,9 @@ class GitRunner {
         const base = command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env;
         return await runGit(
           command,
-          command.clone ? base : await withOwnFiltersOnly(command, base, signal, ended),
+          command.clone || command.repositoryFilters
+            ? base
+            : await withOwnFiltersOnly(command, base, signal, ended),
           signal,
           ended,
         );

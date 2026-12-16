@@ -1057,6 +1057,7 @@ export class Worktrees {
         ],
         maxStdout: maxSmallOutputBytes,
         overflow: "drop",
+        repositoryFilters: true,
       },
       { ms: addTimeLimitMs, timedOut: addTimedOut },
     );
