@@ -90,7 +90,9 @@ test("conversation reveals each field, limits links, pages and expands a single 
     expect(content()).toContain(text);
   expect(content()).not.toContain("Mergeability unknown");
   const overviewMarks = marks().length;
-  expect(within(region()).getAllByRole("button", { name: /Linked to a session/ })).toHaveLength(10);
+  expect(
+    within(region()).getAllByRole("button", { name: /Session s|Session not available here/ }),
+  ).toHaveLength(10);
   await tab("Activity");
   expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
   for (const text of ["More review threads", "More comments are available", "Outdated", "ghost"])
@@ -142,6 +144,7 @@ test("a pull request proposal waits for replacement and stays editable without s
   await click(screen.getByText("Replace"));
   const field = newSessionView()!.querySelector("textarea")!;
   expect(field.value).toContain("pull request #100");
+  expect(draft.read().from).toEqual({ project: "p1", kind: "pullRequest", number: 100 });
   expect(field.value).toContain("~~~forge-quote");
   fireEvent.change(field, { target: { value: "edited" } });
   expect(field.value).toBe("edited");
@@ -815,4 +818,29 @@ test("the header offers the next step, Work on this and the rest under More acti
   fireEvent.keyDown(within(menu).getByRole("button", { name: "Refresh" }), { key: "Escape" });
   expect(more.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(more);
+});
+test("the details column lists the sessions on an item and what it closes, opening each in Forge", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  data.pullRequest.sessions = ["s"];
+  Object.assign(data.pullRequest, {
+    closesIssues: [{ number: 1, title: "Fix the layout", state: "open" }],
+    closesIssuesMore: true,
+  });
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  await open();
+  const sessions = within(region()).getByRole("region", { name: "Sessions on this" });
+  expect(within(sessions).getAllByRole("button")).toHaveLength(1);
+  const issues = within(region()).getByRole("region", { name: "Issues" });
+  expect(issues.textContent).toContain("There are more.");
+  await click(within(issues).getByRole("button", { name: /#1/ }));
+  expect(currentView(getHistory())).toMatchObject({ tab: "issues", item: "1" });
+});
+test("an issue without sessions or closing pull requests shows neither heading", async () => {
+  setup();
+  await act(async () =>
+    showView({ kind: "forge", project: "p1", machine: "local", tab: "issues", item: "2" }),
+  );
+  expect(within(region()).queryByRole("region", { name: "Sessions on this" })).toBeNull();
+  expect(within(region()).queryByRole("region", { name: "Pull requests" })).toBeNull();
 });

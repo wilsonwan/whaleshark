@@ -1,4 +1,6 @@
 import { linkColors } from "../ui/github";
+import { useMachineName } from "../machines/name";
+import { states } from "../sessions/SessionRow";
 import {
   CircleDot,
   CircleCheck,
@@ -8,6 +10,7 @@ import {
   Clock,
   CircleX,
   GitPullRequestDraft,
+  SquareTerminal,
 } from "lucide-react";
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
@@ -15,7 +18,6 @@ import { Watch, type WatchTarget } from "../git/Watch";
 import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
 import { displayTitle } from "../sessions/title";
-import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import type { Row } from "./navigation";
 
@@ -88,41 +90,65 @@ export function RowTitle({ row, plain = false }: { row: Row; plain?: boolean }) 
     </span>
   );
 }
-function Linked({ id, target }: { id: string; target?: WatchTarget }) {
+function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
   const tools = useContext(PullTools);
   const { state, source } = useSessionReference(id);
   const session = state?.sessions.find((s) => s.id === id);
+  const machine = useMachineName(session?.machine);
+  const [Icon, label, tone] = session ? states[session.state] : [];
   return (
-    <>
-      <Button
+    <li className="flex min-w-0 flex-col items-stretch gap-1">
+      <button
+        type="button"
         disabled={!session}
+        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover disabled:opacity-60"
         onClick={() => {
           if (source && session) openSession(source, session);
         }}
       >
-        Linked to a session
-        {session && (
-          <>
-            {" "}
-            · <Revealed controls text={displayTitle(session.title)} />
-          </>
+        {Icon ? (
+          <Icon aria-hidden className={"size-3.5 shrink-0 " + tone} />
+        ) : (
+          <SquareTerminal aria-hidden className="size-3.5 shrink-0 text-muted" />
         )}
-      </Button>
+        <span className="min-w-0 flex-1 truncate">
+          {session ? (
+            <Revealed controls text={displayTitle(session.title)} />
+          ) : (
+            "Session not available here"
+          )}
+        </span>
+        {session && (
+          <span className="shrink-0 text-meta text-muted">
+            {machine && <span className="sr-only">on </span>}
+            {machine}
+            <span className="sr-only">, {label}</span>
+          </span>
+        )}
+      </button>
       {session && target && (
         <Watch session={session} target={{ ...target, stale: tools?.disabled }} />
       )}
-    </>
+    </li>
   );
 }
 export const date = (time: number) => new Date(time).toLocaleString("en-GB");
-export function LinkedSessions({ row, target }: { row: Row; target?: WatchTarget }) {
-  if (!("sessions" in row) || !row.sessions.length) return null;
+export function SessionsOn({ row, target }: { row: Row; target?: WatchTarget }) {
+  const ids = [
+    ...new Set([
+      ...("sessions" in row ? row.sessions : []),
+      ...("startedSessions" in row ? (row.startedSessions ?? []) : []),
+    ]),
+  ].slice(0, 10);
+  if (!ids.length) return null;
   return (
-    <section aria-label="Linked sessions" className="flex flex-col items-start gap-1.5">
-      <h3 className="text-small font-medium text-muted">Linked sessions</h3>
-      {row.sessions.slice(0, "threads" in row ? 10 : 1).map((id) => (
-        <Linked key={id} id={id} target={target} />
-      ))}
+    <section aria-label="Sessions on this" className="flex flex-col gap-1.5">
+      <h3 className="text-small font-medium text-muted">Sessions on this</h3>
+      <ul className="flex flex-col gap-1">
+        {ids.map((id) => (
+          <SessionOn key={id} id={id} target={target} />
+        ))}
+      </ul>
     </section>
   );
 }

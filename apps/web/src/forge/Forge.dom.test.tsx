@@ -96,7 +96,7 @@ test("the shell, scoped commands, overlays, summary, session link and history fo
   expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
   expect(commandById("forge.external").available()).toBe(true);
   expect(commandById("forge.start").available()).toBe(true);
-  await click(button(/Linked to a session.*Session s/));
+  await click(button(/Session s/));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
   expect(retain).toHaveBeenLastCalledWith(["s"]);
   await act(async () => {

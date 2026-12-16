@@ -125,6 +125,11 @@ export function useProposal(verify?: Verify, pull?: Pull) {
           draft.update({
             text,
             issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
+            from: {
+              project,
+              kind: view.tab === "issues" ? "issue" : "pullRequest",
+              number: Number(view.item),
+            },
             spans: [],
             copied: undefined,
             dictation: undefined,

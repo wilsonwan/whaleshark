@@ -1301,6 +1301,7 @@ export function createServerSource(
     fast,
     ultracode,
     worktree,
+    from,
   }: StartRequest): Promise<StartOutcome> {
     const startedOn = state.machine;
     const on = connection;
@@ -1326,6 +1327,7 @@ export function createServerSource(
         ...(thinkingLevel !== null && { thinkingLevel }),
         ...(fast && { fast }),
         ...(ultracode && { ultracode }),
+        ...(from && { from }),
       },
       (result) => result,
       worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,

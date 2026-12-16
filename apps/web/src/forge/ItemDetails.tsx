@@ -1,5 +1,16 @@
 import type { ForgeIssue, ForgePullRequest } from "@whaleshark/protocol";
+import {
+  CircleCheck,
+  CircleDot,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+} from "lucide-react";
 import { useContext } from "react";
+import { showView } from "../history/history";
+import { linkColors } from "../ui/github";
+import { useForge } from "./reads";
 import { Revealed } from "../ui/Revealed";
 import { DetailSection, ItemEdits, type EditField } from "./ItemFrame";
 import type { Row } from "./navigation";
@@ -115,4 +126,66 @@ export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
       </DetailSection>
     </>
   );
+}
+
+type Related = { number: number; title: string; state: string };
+export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
+  const { view } = useForge();
+  const pull = "threads" in row;
+  const items: Related[] = (pull ? row.closesIssues : row.closedBy) ?? [];
+  const more = pull ? row.closesIssuesMore : row.closedByMore;
+  if (!items.length) return null;
+  const tab = pull ? "issues" : "pullRequests";
+  return (
+    <DetailSection title={pull ? "Issues" : "Pull requests"}>
+      <ul className="flex flex-col gap-1">
+        {items.map((item) => (
+          <li key={item.number}>
+            <button
+              type="button"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
+              onClick={() =>
+                showView({
+                  ...view,
+                  tab,
+                  item: String(item.number),
+                  job: undefined,
+                  redirected: undefined,
+                })
+              }
+            >
+              <RelatedIcon pull={!pull} state={item.state} />
+              <span className="shrink-0 text-muted">#{item.number}</span>
+              <span className="min-w-0 truncate">
+                <Revealed controls text={item.title} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {more && <p className="text-small text-muted">There are more.</p>}
+    </DetailSection>
+  );
+}
+function RelatedIcon({ pull, state }: { pull: boolean; state: string }) {
+  const Icon = pull
+    ? state === "merged"
+      ? GitMerge
+      : state === "closed"
+        ? GitPullRequestClosed
+        : state === "draft"
+          ? GitPullRequestDraft
+          : GitPullRequest
+    : state === "open"
+      ? CircleDot
+      : CircleCheck;
+  const tone =
+    state === "open"
+      ? linkColors.open
+      : state === "merged"
+        ? linkColors.merged
+        : state === "closed" && !pull
+          ? linkColors.merged
+          : linkColors.draft;
+  return <Icon aria-label={state} className={"size-3.5 shrink-0 " + tone} />;
 }

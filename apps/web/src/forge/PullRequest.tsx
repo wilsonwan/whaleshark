@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from "react";
 import { DetailSection, ItemColumns, ItemEdits, ItemTabs } from "./ItemFrame";
-import { PeopleDetails } from "./ItemDetails";
+import { ClosingDetails, PeopleDetails } from "./ItemDetails";
 import { StatusCard } from "./StatusCard";
 import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
@@ -76,6 +76,7 @@ export function PullRequest({
               aside={
                 <>
                   <PeopleDetails row={p} />
+                  <ClosingDetails row={p} />
                   <DetailSection title="Head commit">
                     <code className="truncate font-code text-code text-muted" title={p.headCommit}>
                       <Revealed controls text={p.headCommit} />

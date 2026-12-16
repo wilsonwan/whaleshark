@@ -95,7 +95,7 @@ test("pending lines stay local through Back and a session link and post in a sin
   await click(within(dialog()).getByText("Stay"));
   expect(field("Pending comment 1").value).toBe("edited");
   await click(within(forgeView()).getByRole("tab", { name: "Overview" }));
-  await press(/Linked to a session/);
+  await press(/^Session s/);
   await click(within(dialog()).getByText("Leave"));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
   await act(async () => goBack());

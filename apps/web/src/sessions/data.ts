@@ -330,6 +330,8 @@ export interface StartRequest {
   model: string | null;
   /** Null for the model's default. Always null when `model` is. */
   thinkingLevel: string | null;
+  /** The forge issue or pull request the session starts from. */
+  from?: { kind: "issue" | "pullRequest"; number: number };
 }
 
 /**

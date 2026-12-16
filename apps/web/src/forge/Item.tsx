@@ -21,7 +21,7 @@ import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { listFor, registerActions, repositoryKey } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
-import { date, LinkedSessions } from "./Rows";
+import { date, SessionsOn } from "./Rows";
 import { agoText } from "../sessions/time";
 import { IconButton } from "../ui/IconButton";
 import { ArrowLeft } from "lucide-react";
@@ -33,7 +33,7 @@ import {
   ItemTabs,
   MoreActions,
 } from "./ItemFrame";
-import { PeopleDetails, StateChip } from "./ItemDetails";
+import { ClosingDetails, PeopleDetails, StateChip } from "./ItemDetails";
 import { useProposal } from "./Start";
 import { Comments, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
@@ -160,7 +160,7 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
         }),
   );
   const linked = detail && row && (
-    <LinkedSessions
+    <SessionsOn
       row={row}
       target={
         !scoped && "threads" in row
@@ -383,6 +383,7 @@ function Issue({
               aside={
                 <>
                   <PeopleDetails row={issue} />
+                  <ClosingDetails row={issue} />
                   {issue.parent && (
                     <DetailSection title="Parent">{related(issue.parent)}</DetailSection>
                   )}
