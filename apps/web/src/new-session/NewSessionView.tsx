@@ -54,7 +54,7 @@ import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
-import { startingChoice, useModelsOf, usePreset } from "./starting";
+import { carriedText, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 
@@ -184,6 +184,7 @@ export function NewSessionView() {
     creating,
     picked,
     pickedModel,
+    carried,
   } = useMemory();
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
@@ -228,6 +229,16 @@ export function NewSessionView() {
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const running = modelEntry ?? (wanted === null ? defaultModel(models) : undefined);
+  const switchedNote = carried
+    ? carriedText(
+        pickedModel,
+        choice,
+        models,
+        target?.name ?? "this connection",
+        (modelEntry ?? (model === null ? defaultModel(models) : undefined))?.name ??
+          chosenAgent?.name,
+      )
+    : null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
@@ -420,14 +431,20 @@ export function NewSessionView() {
                 level={level}
                 mode={mode}
                 fast={fast}
-                onPick={({ agent: id, ...next }) =>
+                onPick={({ agent: id, ...next }) => {
+                  const name =
+                    (id === agent ? findModel(models, next.model)?.name : undefined) ??
+                    (next.model === null
+                      ? agents.find((entry) => entry.id === id)?.name
+                      : undefined);
                   remember({
                     agent: id,
                     prepared: true,
+                    carried: false,
                     ...(id !== agent && { picked: undefined }),
-                    pickedModel: { agent: id, ...next },
-                  })
-                }
+                    pickedModel: { agent: id, ...next, ...(name && { name }) },
+                  });
+                }}
                 onPickMode={(mode) => agent && remember({ picked: { agent, mode } })}
                 ultracode={ultracode}
                 toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
@@ -437,6 +454,11 @@ export function NewSessionView() {
               />
             )}
           </div>
+          {live && switchedNote && (
+            <p role="status" className="px-3 text-right text-small text-muted wrap-anywhere">
+              {switchedNote}
+            </p>
+          )}
           {live && <Agents compact />}
         </div>
       </div>

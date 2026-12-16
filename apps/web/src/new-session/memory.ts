@@ -18,7 +18,16 @@ export interface WorktreeChoice {
 export interface NewSessionMemory {
   machine: string | null;
   picked?: { agent: string; mode: PermissionMode };
-  pickedModel?: { fast?: boolean; agent: string; model: string | null; level: string | null };
+  pickedModel?: {
+    fast?: boolean;
+    agent: string;
+    model: string | null;
+    level: string | null;
+    /** The model's name where it was picked. */
+    name?: string;
+  };
+  /** The pick came along from another connection, which may not have its agent or model. */
+  carried?: boolean;
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
@@ -66,8 +75,15 @@ export function selectTarget(machine: string, project?: string, explicit = true)
     saved.set(previous, memory);
   }
   saved.delete(machine);
+  const carry = explicit && previous !== machine && memory.prepared && memory.pickedModel;
   remember({
     ...next,
+    ...(carry && {
+      agent: memory.agent,
+      pickedModel: memory.pickedModel,
+      prepared: true,
+      carried: true,
+    }),
     machine: explicit ? machine : null,
     ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
   });

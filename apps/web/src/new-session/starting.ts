@@ -96,3 +96,22 @@ export function startingChoice(
     fast: last?.fast ?? false,
   };
 }
+
+/**
+ * Says that a pick brought from another connection could not be kept on this one, and what is used
+ * instead. Null while it is kept, or while the models are not listed yet.
+ */
+export function carriedText(
+  pick: NewSessionMemory["pickedModel"],
+  choice: AgentChoice | null,
+  models: ModelList,
+  place: string,
+  using: string | undefined,
+): string | null {
+  if (!pick || !choice || using === undefined) return null;
+  if (choice.agent === pick.agent) {
+    if (pick.model === null || models.status !== "listed") return null;
+    if (findModel(models, pick.model)) return null;
+  }
+  return `${pick.name ?? pick.model ?? pick.agent} is not on ${place}; using ${using}.`;
+}
