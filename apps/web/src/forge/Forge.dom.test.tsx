@@ -1082,7 +1082,13 @@ test("an unread pull request shows a dot until it is opened, and a server withou
       Record<string, never>
     >,
   );
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   await click(row(112));
+  expect(seen).not.toHaveBeenCalled();
+  focused.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
   expect(seen).toHaveBeenCalledExactlyOnceWith({ number: 112, updatedAt: expect.any(Number) });
   await act(async () => {
     goBack();

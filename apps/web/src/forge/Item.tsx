@@ -85,15 +85,23 @@ export function Item({
     if (row) setShownNumber(view, row.number);
   }, [view, row]);
   const pull = row && "threads" in row ? row : undefined;
+  const marked = useRef("");
   const markSeen = useEffectEvent(() => {
-    if (!pull) return;
+    if (!pull || !document.hasFocus()) return;
+    const at = pull.number + "@" + pull.updatedAt;
+    if (marked.current === at) return;
+    marked.current = at;
     rememberSeen(pull, view.project, pull.updatedAt);
     void forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt });
   });
   const seenNumber = pull?.number;
   const seenAt = pull?.updatedAt;
   useEffect(() => {
-    if (seenNumber !== undefined && seenAt !== undefined) markSeen();
+    if (seenNumber === undefined || seenAt === undefined) return;
+    markSeen();
+    const see = () => markSeen();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
   }, [seenNumber, seenAt]);
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
