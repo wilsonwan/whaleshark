@@ -57,7 +57,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -102,7 +104,7 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
 /**
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
- * dictates, the row holds the recording.
+ * dictates, the row holds the recording. A [prediction] takes the place of the [placeholder].
  */
 @Composable
 internal fun MessageBox(
@@ -117,6 +119,7 @@ internal fun MessageBox(
     busy: Boolean = false,
     focus: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
+    prediction: Prediction? = null,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -148,6 +151,7 @@ internal fun MessageBox(
                     recording,
                     focus,
                     left,
+                    prediction.takeUnless { recording },
                 )
                 Box(Modifier.padding(4.dp).zIndex(1f)) {
                     if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
@@ -261,8 +265,12 @@ internal fun DraftField(
     readOnly: Boolean = false,
     requester: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
+    prediction: Prediction? = null,
 ) {
     val focus = LocalFocusManager.current
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val shown by rememberUpdatedState(prediction)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val typing = retain(input) { mutableStateOf(false) }
     LaunchedEffect(typing, requester) { if (typing.value) requester.requestFocus() }
@@ -279,6 +287,8 @@ internal fun DraftField(
             enabled = enabled,
             modifier =
                 modifier
+                    .onGloballyPositioned { placed = it }
+                    .predictionSwipes(windowWidth, { placed }) { shown }
                     .testTag("message")
                     .focusRequester(requester)
                     .onFocusChanged {
@@ -305,8 +315,25 @@ internal fun DraftField(
                         }
                     },
             placeholder = {
-                Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (prediction == null)
+                    Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else
+                    Text(
+                        revealHidden(prediction.text),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        inlineContent = marks,
+                    )
             },
+            trailingIcon =
+                prediction?.let {
+                    {
+                        Chip("Use", "use-suggestion", label = "Use the suggestion") {
+                            it.accept()
+                            requester.requestFocus()
+                        }
+                    }
+                },
             colors =
                 TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,

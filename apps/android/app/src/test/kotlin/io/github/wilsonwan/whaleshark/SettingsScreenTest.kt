@@ -73,6 +73,33 @@ class SettingsScreenTest : ShellFixture() {
         assertTrue(fake.lastChange().getValue("continueAfterLimit").jsonPrimitive.boolean)
     }
 
+    @Test
+    fun suggestingTheNextPromptIsAServerSwitchOnlyWhereTheServerKnowsIt() = runTest {
+        val fake = connected(FakeMachine.settings())
+        openSettings("new-sessions")
+        settle()
+        tag("prompt-suggestions").assertIsOn()
+        text("for Codex each one is an extra small request").assertExists()
+        tap("prompt-suggestions")
+        settle()
+        tag("prompt-suggestions").assertIsOff()
+        assertEquals(
+            JsonObject(mapOf("promptSuggestions" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+    }
+
+    @Test
+    fun anOlderServerHasNoSuggestionSwitch() = runTest {
+        val current = FakeMachine.settings()
+        val older = current.getValue("data").jsonObject - "promptSuggestions"
+        connected(JsonObject(current + ("data" to JsonObject(older))))
+        openSettings("new-sessions")
+        settle()
+        tag("default-mode").assertExists()
+        tag("prompt-suggestions").assertDoesNotExist()
+    }
+
     private fun startsAt(model: JsonObject, level: String) =
         JsonObject(model + ("defaultThinkingLevel" to JsonPrimitive(level)))
 

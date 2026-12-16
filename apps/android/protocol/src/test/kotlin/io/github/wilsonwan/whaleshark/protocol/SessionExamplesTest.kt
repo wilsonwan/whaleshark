@@ -1049,6 +1049,7 @@ private val changeKeys =
         "branchInstructions",
         "continueAfterLimit",
         "snoozeUntilLimit",
+        "promptSuggestions",
         "worktreeSweep",
         "worktreeIdleDays",
     )
@@ -1085,6 +1086,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         branchInstructions = text("branchInstructions"),
         continueAfterLimit = flag("continueAfterLimit"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
+        promptSuggestions = flag("promptSuggestions"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
     )

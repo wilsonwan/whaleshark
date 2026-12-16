@@ -276,6 +276,18 @@ internal fun NewSessionsPage(
                 }
             }
         }
+        settings.promptSuggestions?.let {
+            Group("Composer")
+            SwitchRow(
+                "Suggest next prompt",
+                "prompt-suggestions",
+                it,
+                "After a turn, show the message the agent predicts you send next. Tap Use or swipe right on the empty composer to put it in the composer. For some agents each suggestion counts toward usage: for Codex each one is an extra small request.",
+                enabled = enabled,
+            ) { on ->
+                writer.save(SettingsChange(promptSuggestions = on))
+            }
+        }
         val close = { sheet = null }
         when (sheet) {
             "preset" -> PresetSheet(sessions, settings.newSessionAgent, close)

@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
@@ -116,6 +118,28 @@ internal class ComposerState(
 
     fun live(connection: Connected): EntityData.Session? =
         if (shown && machine.connection === connection) session() else null
+
+    /** The session's suggested next prompt, while the box is empty and the session waits. */
+    fun prediction(session: EntityData.Session): String? {
+        val text = session.suggestion ?: return null
+        val waiting =
+            !session.running &&
+                session.request == null &&
+                session.hold == null &&
+                session.archivedAt == null
+        val empty = draft.empty && !dictating && !reserved && conversation == null
+        return text.takeIf { waiting && empty && machine.dismissedPredictions[id] != session.turn }
+    }
+
+    /** Puts [text] in the box to edit, without sending it. */
+    fun acceptPrediction(text: String) {
+        input.change(TextFieldValue(text, TextRange(text.length)))
+    }
+
+    /** Hides the session's suggestion until it suggests again after another turn. */
+    fun dismissPrediction(session: EntityData.Session) {
+        machine.dismissedPredictions[id] = session.turn
+    }
 
     fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
@@ -297,6 +321,9 @@ internal class ComposerState(
         }
     }
 }
+
+private val EntityData.Session.turn
+    get() = "$lastActivity\n$suggestion"
 
 /** Why the session cannot go to another agent now, or null. */
 internal fun EntityData.Session.switchBlock() =

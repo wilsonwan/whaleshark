@@ -73,6 +73,17 @@ internal fun Composer(
     val action = session.sendAction(agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
     val choosing = rememberSaveable { mutableStateOf(false) }
+    val prediction =
+        controls
+            .prediction(session)
+            ?.takeIf { connection != null }
+            ?.let {
+                Prediction(
+                    it,
+                    { controls.acceptPrediction(it) },
+                    { controls.dismissPrediction(session) },
+                )
+            }
     val stop = {
         if (connection != null) {
             if (hold != null) confirm = true else controls.stop(connection, null)
@@ -111,6 +122,7 @@ internal fun Composer(
                         (controls.dictating || !session.running || unwritten)
                 },
             busy = sending || reserved,
+            prediction = prediction,
             middle = {
                 ModelButton(
                     AgentChoices(

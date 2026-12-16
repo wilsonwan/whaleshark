@@ -68,6 +68,9 @@ internal class MachineSessions(
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()
+
+    /** Each session's dismissed prediction, by the turn it came with. */
+    val dismissedPredictions = mutableStateMapOf<String, String>()
     var composer by mutableStateOf<ComposerState?>(null)
         private set
 

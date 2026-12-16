@@ -42,6 +42,8 @@ sealed interface EntityData {
 
     /**
      * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
+     * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
+     * session is idle.
      */
     data class Session(
         val project: String,
@@ -65,6 +67,7 @@ sealed interface EntityData {
         val fast: Boolean = false,
         val ultracode: Boolean = false,
         val worktree: WorktreeState? = null,
+        val suggestion: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -94,6 +97,7 @@ sealed interface EntityData {
         val branchInstructions: String? = null,
         val continueAfterLimit: Boolean? = null,
         val snoozeUntilLimit: Boolean? = null,
+        val promptSuggestions: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         val agentPreferences: Map<String, AgentPreference>? = null,
@@ -150,6 +154,8 @@ data class DirectoryChange(
     val seq: Long,
     val entities: List<Entity>,
 )
+
+private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
 
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
@@ -212,6 +218,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         },
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
+                    promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     worktreeIdleDays =
                         data.optional("worktreeIdleDays") { value, path ->
@@ -290,6 +297,10 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.optional("queue") { value, path ->
                 val queue = Fields(readObject(value, path), path)
                 SessionQueue(queue.count("count"), queue.count("version"))
+            },
+        suggestion =
+            data.optional("suggestion") { value, path ->
+                readText(value, path, MAX_PROMPT_SUGGESTION_LENGTH)
             },
     )
 }

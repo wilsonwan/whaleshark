@@ -167,7 +167,19 @@ class DirectoryTest {
                 .trust,
         )
         val session = readSession()
-        assertEquals(listOf(null, null, null), listOf(session.request, session.mode, session.queue))
+        assertEquals(
+            listOf(null, null, null, null),
+            listOf(session.request, session.mode, session.queue, session.suggestion),
+        )
+    }
+
+    @Test
+    fun readsTheSuggestedNextPrompt() {
+        assertEquals(
+            "Run the tests again",
+            readSession(""","suggestion":"Run the tests again"""").suggestion,
+        )
+        assertLeftOut(session(""","suggestion":null"""), session(""","suggestion":3"""))
     }
 
     @Test
@@ -285,6 +297,7 @@ class DirectoryTest {
                     entity("machine", """{"name":"m"}""", id = "\"${astral.repeat(n)}\"")
                 } to 200,
                 { n: Int -> session(""","mode":"${astral.repeat(n)}"""") } to 64,
+                { n: Int -> session(""","suggestion":"${astral.repeat(n)}"""") } to 2000,
                 { n: Int ->
                     session().replace("\"project\":\"p\"", "\"project\":\"${astral.repeat(n)}\"")
                 } to 200,
@@ -355,7 +368,8 @@ class DirectoryTest {
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
                         "branchInstructions":"Say why","continueAfterLimit":true,
-                        "snoozeUntilLimit":false,"worktreeSweep":false,"worktreeIdleDays":14,
+                        "snoozeUntilLimit":false,"promptSuggestions":true,"worktreeSweep":false,
+                        "worktreeIdleDays":14,
                         "later":1}""",
                     )
                 )
@@ -373,6 +387,7 @@ class DirectoryTest {
                 branchInstructions = "Say why",
                 continueAfterLimit = true,
                 snoozeUntilLimit = false,
+                promptSuggestions = true,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
             ),

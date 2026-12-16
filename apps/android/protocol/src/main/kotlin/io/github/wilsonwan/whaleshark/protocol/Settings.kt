@@ -52,6 +52,7 @@ data class SettingsChange(
     val branchInstructions: String? = null,
     val continueAfterLimit: Boolean? = null,
     val snoozeUntilLimit: Boolean? = null,
+    val promptSuggestions: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     /** Replaces every agent's preferences. */
@@ -77,6 +78,7 @@ data class SettingsChange(
         branchInstructions?.let { put("branchInstructions", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
+        promptSuggestions?.let { put("promptSuggestions", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

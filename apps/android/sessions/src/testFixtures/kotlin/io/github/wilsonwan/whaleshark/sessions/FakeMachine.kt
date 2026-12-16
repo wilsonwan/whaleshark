@@ -129,6 +129,7 @@ class FakeMachine(
                         put("branchInstructions", "")
                         put("continueAfterLimit", false)
                         put("snoozeUntilLimit", false)
+                        put("promptSuggestions", true)
                         put("worktreeSweep", false)
                         put("worktreeIdleDays", 30)
                     } + values
