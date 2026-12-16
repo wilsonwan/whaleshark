@@ -304,7 +304,7 @@ class ForgeStoreTest {
             assertEquals(43, view.detail!!.number)
             var ready = 0
             val gate = fake.hold("forge.startText")
-            repeat(2) { store.prepare { ready++ } }
+            repeat(2) { store.prepare { _, _ -> ready++ } }
             flush()
             assertEquals(1, calls("startText").size)
             store.back()
@@ -659,9 +659,14 @@ class ForgeStoreTest {
             flush()
             assertFalse(view.expanded!!.cut)
             var text = ""
-            store.prepare { text = it }
+            var from: StartedFrom? = null
+            store.prepare { started, item ->
+                text = started
+                from = item
+            }
             flush()
             assertEquals(JsonPrimitive("pullRequest"), calls("startText").single()["kind"])
+            assertEquals(StartedFrom(true, pull.summary.number), from)
             assertTrue(text.contains("~~~forge-quote"))
             store.section(PullTab.Files)
             flush()
@@ -1056,7 +1061,7 @@ class ForgeStoreTest {
             val start = fake.hold("forge.startText")
             var proposed = false
             store.expand("note_0")
-            store.prepare { proposed = true }
+            store.prepare { _, _ -> proposed = true }
             flush()
             assertTrue(view.busy.containsAll(listOf(Part.START, Part.EXPAND)))
             script.enqueue("account", script.example("account", 1))
@@ -1072,7 +1077,7 @@ class ForgeStoreTest {
             assertTrue(view.busy.isEmpty())
             store.comments()
             store.expand("note_0")
-            store.prepare { fail() }
+            store.prepare { _, _ -> fail() }
             flush()
             val reload = fake.hold("forge.pullRequest")
             store.retry(Part.ACCOUNT)
@@ -1081,7 +1086,7 @@ class ForgeStoreTest {
             assertEquals(JsonPrimitive(true), calls("pullRequest").last()["refresh"])
             store.comments()
             store.expand("note_0")
-            store.prepare { fail() }
+            store.prepare { _, _ -> fail() }
             flush()
             assertEquals(1, calls("comments").size)
             assertEquals(1, calls("comment").size)
@@ -1089,7 +1094,7 @@ class ForgeStoreTest {
             reload.complete(Unit)
             flush()
             store.expand("note_0")
-            store.prepare { proposed = true }
+            store.prepare { _, _ -> proposed = true }
             flush()
             assertNotNull(view.expanded)
             assertTrue(proposed)
@@ -1104,9 +1109,9 @@ class ForgeStoreTest {
             flush()
             val held = fake.hold("forge.startText")
             var opened = 0
-            store.prepare { opened++ }
+            store.prepare { _, _ -> opened++ }
             flush()
-            store.prepare { opened++ }
+            store.prepare { _, _ -> opened++ }
             flush()
             assertEquals(1, calls("startText").size)
             assertEquals(0, opened)
@@ -1119,7 +1124,7 @@ class ForgeStoreTest {
             assertEquals(0, opened)
             assertFalse(Part.START in view.busy)
             if (!back) store.back()
-            store.prepare { opened++ }
+            store.prepare { _, _ -> opened++ }
             flush()
             assertEquals(1, opened)
         }
@@ -1443,7 +1448,7 @@ class ForgeStoreTest {
                     store.state.first { Part.START !in it.busy }
                     fake.disconnect(connection.copy(connectionNumber = 55))
                 }
-                store.prepare { accepted = true }
+                store.prepare { _, _ -> accepted = true }
             }
             flush()
             assertFalse(accepted)
@@ -1465,7 +1470,7 @@ class ForgeStoreTest {
                 store.back()
                 store.open("42")
             }
-            store.prepare { accepted = true }
+            store.prepare { _, _ -> accepted = true }
             flush()
             assertFalse(accepted)
             assertTrue(view.version > version)
@@ -1509,7 +1514,7 @@ class ForgeStoreTest {
                         store.state.first { Part.START !in it.busy }
                         changed = true
                     }
-                store.prepare { proposed = true }
+                store.prepare { _, _ -> proposed = true }
                 if (stage == "dispatch") backgroundScope.launch { changed = true }
             }
             flush()
@@ -1532,11 +1537,11 @@ class ForgeStoreTest {
                 store.state.first { Part.START !in it.busy }
                 store.openFile("lib/a")
             }
-            store.prepare { accepted = true }
+            store.prepare { _, _ -> accepted = true }
             flush()
             assertNotNull(view.selection.diff)
             assertFalse(accepted)
-            store.prepare { fail() }
+            store.prepare { _, _ -> fail() }
             flush()
             assertEquals(1, calls("startText").size)
         }
