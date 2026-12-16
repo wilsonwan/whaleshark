@@ -9,7 +9,7 @@ export function ThinkingLine({ item, expanded = false }: { item: Thinking; expan
   const [open, setOpen] = useState(expanded);
   const keepInPlace = useKeepInPlace();
   const id = useId();
-  const name = item.streaming ? "Thinking" : "Reasoning summary";
+  const name = item.streaming ? "Thinking" : item.text ? "Reasoning summary" : "Thought";
 
   const row = (
     <>

@@ -81,6 +81,19 @@ describe("the model and thinking pickers of a session", () => {
     await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
   });
 
+  test("keep the model's name while the connection is away, and do not ask for the list then", async () => {
+    const { source } = startApp({ sessions: [session("a", { state: "done", model: "large" })] });
+    await openSession();
+    await listed();
+    act(() => source.disconnect());
+    await act(async () => {});
+    expect(picker().textContent).toBe("Large model");
+    expect(source.listModels).toHaveBeenCalledOnce();
+    act(() => source.reconnect());
+    expect(picker().textContent).toBe("Large model");
+    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
+  });
+
   test("list each model, with the default one marked and chosen", async () => {
     const { user } = startApp({ sessions: [session("a", { state: "done" })] });
     await openSession();
@@ -460,13 +473,14 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(texts()).toEqual(["Small model", "Large model Default"]);
   });
 
-  test("keep the choice while the list loads again, and send it", async () => {
+  test("keep the choice and the model's name while the list loads again, and send it", async () => {
     const { user, source, send } = await newSession();
     await setHigh(user);
     const reloading = deferred<ReturnType<typeof ok<readonly Model[]>>>();
     source.listModels.mockReturnValue(reloading.promise);
     act(() => source.reconnect());
-    await waitFor(() => expect(picker().textContent).toBe("large"));
+    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
+    expect(picker().textContent).toBe("Large modelHigh");
     expect(await send()).toMatchObject({ model: "large", thinkingLevel: "high" });
   });
 

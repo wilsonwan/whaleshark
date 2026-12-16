@@ -10,7 +10,7 @@ import { agentItem, toolItem, userItem } from "../test/timeline";
 import { T0 } from "../test/sessions";
 import { EditCards, type EditCall } from "./EditCards";
 import { TimelineEntry } from "./Items";
-import { readerRows, checkName } from "./reader";
+import { readerRows, checkName, turnNames } from "./reader";
 import { ReaderControls, useReader } from "./ReaderControls";
 
 const edit = toolItem(3, {
@@ -55,6 +55,41 @@ test("only a change in turn settings adds a divider", () => {
     undefined,
     undefined,
     "Opus · High",
+  ]);
+});
+
+test("a divider names the model and its level from the agent's list, and the default level", () => {
+  const turn = { model: "opus", effort: "low" };
+  const names = turnNames({
+    status: "listed",
+    models: [
+      {
+        id: "haiku",
+        name: "Haiku 5.5",
+        description: null,
+        isDefault: false,
+        defaultLevel: "medium",
+        levels: [
+          { id: "low", name: "Low" },
+          { id: "medium", name: "Medium" },
+        ],
+      },
+    ],
+  });
+  const rows = readerRows(
+    [
+      userItem(1, "a", { turn }),
+      userItem(2, "b", { turn: { model: "haiku", effort: null } }),
+      userItem(3, "c", { turn: { model: "unlisted", effort: "max" } }),
+    ],
+    "Balanced",
+    false,
+    names,
+  );
+  expect(rows.map((r) => r.kind === "entry" && r.divider)).toEqual([
+    undefined,
+    "Haiku 5.5 · Medium",
+    "unlisted · Max",
   ]);
 });
 

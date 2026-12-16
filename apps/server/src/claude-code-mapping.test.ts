@@ -468,6 +468,27 @@ describe("tool calls", () => {
     expect(run.drops).toEqual([]);
   });
 
+  test("a tool stopped by an interrupt is cancelled, without Claude Code's text about a rejection", () => {
+    const run = start();
+    run.feed(assistant("m1", [toolUse("t1", "Bash", { command: "sleep 30" })]));
+    run.mapping.interruptRequested();
+    run.feed(
+      user(
+        [
+          toolResult(
+            "t1",
+            "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+            true,
+          ),
+        ],
+        "Error: rejected",
+      ),
+    );
+    expect(run.events[1]).toEqual(
+      changed("tool/t1", toolItem(commandTool("sleep 30"), "cancelled")),
+    );
+  });
+
   test("Edit becomes modified, with hunks from the structured patch", () => {
     const run = start();
     run.feed(
