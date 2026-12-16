@@ -1,5 +1,5 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import { createMockSource, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
@@ -67,13 +67,19 @@ test("lists the person's messages, twenty at a time, and a click goes to one", a
   await waitFor(() => expect(listed()).toHaveLength(25));
   expect(listed().at(-1)).toBe("Question 1");
   expect(within(popup).queryByRole("button", { name: "Show earlier messages" })).toBeNull();
-  await user.click(within(popup).getByText("Question 3").closest("button")!);
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your messages" })).toBeNull());
-  const target = conversation.querySelector("[data-target]");
-  expect(target?.textContent).toContain("Question 3");
-  await waitFor(() => expect(conversation.querySelector("[data-target]")).toBeNull(), {
-    timeout: 3000,
-  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    fireEvent.click(within(popup).getByText("Question 3").closest("button")!);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your messages" })).toBeNull());
+    const target = conversation.querySelector("[data-target]");
+    expect(target?.textContent).toContain("Question 3");
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(conversation.querySelector("[data-target]")).toBe(target);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(conversation.querySelector("[data-target]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("says so when there is no message of the person's", async () => {
