@@ -280,6 +280,13 @@ export const commands: readonly Command[] = [
     run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
   },
   {
+    id: "session.changes",
+    title: "Show changes",
+    words: ["session", "diff", "edits", "files"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("changes"),
+  },
+  {
     id: "session.subagents",
     title: "Show subagents",
     words: ["session", "agents", "tasks"],
