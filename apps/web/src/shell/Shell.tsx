@@ -50,6 +50,7 @@ import {
   setSidebarWidth,
   setToolsWidth,
   sidebarWidths,
+  toggleTools,
   toolsWidths,
   useLayout,
 } from "../layout/layout";
@@ -555,6 +556,14 @@ export function Shell({
               <NewSessionView key={scope.routeKey} />
             )}
           </main>
+          {toolsOver ? (
+            <div
+              aria-hidden
+              data-scrim
+              className="absolute inset-0 z-20 bg-backdrop"
+              onClick={toggleTools}
+            />
+          ) : null}
           <div
             className={cx(
               "flex min-w-0 shrink-0",
