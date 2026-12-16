@@ -683,4 +683,44 @@ describe("the resize observer", () => {
     act(() => notify());
     expect(region.scrollTop).toBe(900);
   });
+
+  test('hides "Jump to latest" when a taller window brings the end into view, and shows it again when it shrinks', async () => {
+    let notify = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [],
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    });
+    const { source } = setUp();
+    const region = await open();
+    source.write("a", userDraft("u1"));
+    await nextFrame();
+    const sizes = { scrollHeight: 2000, clientHeight: 500 };
+    fakeScroll(region, sizes);
+    region.scrollTop = 1500;
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 1200;
+    fireEvent.scroll(region);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    sizes.clientHeight = 800;
+    act(() => notify());
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+    sizes.clientHeight = 500;
+    act(() => notify());
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+  });
 });
