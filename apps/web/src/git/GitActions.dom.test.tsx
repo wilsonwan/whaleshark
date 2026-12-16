@@ -231,6 +231,9 @@ describe("the commit box", () => {
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(actionCalls(git)).toEqual([]);
     expect(screen.getByText("Stage files to commit").closest("[aria-live]")).toBeTruthy();
+    await user.click(button("Stage a.txt"));
+    await screen.findByRole("list", { name: "Staged, 1" });
+    expect(screen.queryByText("Stage files to commit")).toBeNull();
   });
 
   test("a failure keeps the message and shows below the field, announced politely", async () => {
