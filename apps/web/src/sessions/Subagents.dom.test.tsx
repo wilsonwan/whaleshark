@@ -143,49 +143,6 @@ test("missing ancestors share a batch, are read only once and never mark archive
   expect(fake.requests.map((r) => r.method)).not.toContain("sessions.archived");
 });
 
-test("the conversation shows eight direct children by activity then id and opens an expanded result", async () => {
-  const { user, source } = startApp({
-    sessions: [
-      session("a"),
-      ...Array.from({ length: 20 }, (_, i) =>
-        session(String(19 - i).padStart(2, "0"), {
-          parent: "a",
-          lastActivity: i < 2 ? T0 : T0 - 1,
-        }),
-      ),
-      session("grand", { parent: "00" }),
-    ],
-  });
-  await openSession();
-  act(() =>
-    source.put({
-      sessions: [session("17", { parent: "a", archivedAt: T0, lastActivity: T0 - 1 })],
-    }),
-  );
-  const group = within(screen.getByRole("group", { name: "Subagents" }));
-  const entries = () => group.getAllByRole("button").map((b) => b.textContent);
-  expect(entries().map((t) => t?.slice(0, 10))).toEqual([
-    "Session 18",
-    "Session 19",
-    "Session 00",
-    "Session 01",
-    "Session 02",
-    "Session 03",
-    "Session 04",
-    "Session 05",
-    "12 more",
-  ]);
-  const more = button("12 more");
-  more.focus();
-  await user.keyboard("{Enter}");
-  expect(entries()).toHaveLength(20);
-  expect(document.activeElement).toBe(group.getAllByRole("button")[8]);
-  expect(entries().at(-1)).toContain("Archived");
-  await user.click(group.getByRole("button", { name: /Session 16/ }));
-  expect(row("16").getAttribute("aria-current")).toBe("page");
-  expect(source.send).not.toHaveBeenCalled();
-});
-
 test.each([true, false])(
   "a child uses its own steer capability (%s) and direct Stop",
   async (steer) => {

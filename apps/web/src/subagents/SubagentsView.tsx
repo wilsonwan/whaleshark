@@ -1,24 +1,20 @@
-import { useMemo, useRef, useState } from "react";
-import { agentRunning } from "../sessions/current";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
-import { byLastActivity, type Session } from "../sessions/model";
+import { useMemo, useRef } from "react";
+import { useConnection, useSource } from "../sessions/data";
+import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import { stateText } from "../sessions/SessionRow";
-import { families, sessionTitle } from "../sessions/subagents";
+import { sessionTitle } from "../sessions/subagents";
 import { StopSubagent } from "../timeline/StopSubagent";
 import { SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
-import type { SubagentItem } from "../timeline/model";
-import { useEarlier, useFeed, useSubagentStop } from "../timeline/use-feed";
+import { useFeed, useSubagentStop } from "../timeline/use-feed";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { activity } from "./activity";
+import { activeSubagent, useSubagents } from "./list";
 
-const itemsPerLook = 500;
 /** Each one shown follows a timeline, and a connection follows a limited number of them. */
 const followedSessions = 12;
-
-const active = (session: Session) => agentRunning(session) || session.hold !== null;
 
 function Doing({ session }: { session: string }) {
   const { view } = useFeed(session);
@@ -66,7 +62,7 @@ function SessionSubagent({ session, follow }: { session: Session; follow: boolea
           ) : null}
         </span>
       </button>
-      {active(session) ? (
+      {activeSubagent(session) ? (
         <StopSubagent
           confirm
           name={title}
@@ -79,28 +75,11 @@ function SessionSubagent({ session, follow }: { session: Session; follow: boolea
   );
 }
 
-function byRunning<Entry>(entries: readonly Entry[], running: (entry: Entry) => boolean) {
-  return [...entries.filter(running), ...entries.filter((entry) => !running(entry))];
-}
-
 export function SubagentsView({ session }: { session: Session }) {
-  const state = useSourceState();
-  const children = byRunning(
-    byLastActivity(families(state?.sessions).descendants.get(session.id) ?? []),
-    active,
-  );
-  const { view, feed, loadOlder } = useFeed(session.id);
-  const { timeline, loadingOlder, reloads } = view;
+  const { children, tasks, feed, reloads, hasOlder, failed, searching, retry, lookFurther } =
+    useSubagents(session);
   const target = useSubagentStop(session, feed, reloads);
   const stop = useMemo(() => target && { ...target, confirm: true }, [target]);
-  const [looks, setLooks] = useState(1);
-  const looking = timeline.items.length < looks * itemsPerLook;
-  const { failed, retry } = useEarlier(timeline, loadingOlder, looking, loadOlder);
-  const tasks = byRunning(
-    timeline.items.filter((item): item is SubagentItem => item.kind === "subagent").reverse(),
-    (item) => item.status === "running",
-  );
-  const searching = !timeline.loaded || (timeline.hasOlder && looking && !failed);
   return (
     <section
       aria-label="Subagents"
@@ -129,13 +108,13 @@ export function SubagentsView({ session }: { session: Session }) {
         <>
           {children.length + tasks.length === 0 && (
             <p className="m-auto p-4 text-center text-muted">
-              {timeline.hasOlder
+              {hasOlder
                 ? "No subagents in the newest part of this conversation"
                 : "This session has no subagents"}
             </p>
           )}
-          {timeline.hasOlder && (
-            <Button className="self-center" onClick={() => setLooks(looks + 1)}>
+          {hasOlder && (
+            <Button className="self-center" onClick={lookFurther}>
               Look further back
             </Button>
           )}

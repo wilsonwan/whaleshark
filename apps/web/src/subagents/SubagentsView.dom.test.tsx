@@ -3,7 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { goBack, showView } from "../history/history";
 import { createMockSource, type ItemDraft } from "../sessions/mock";
 import { renderApp } from "../test/app";
-import { project, session, T0 } from "../test/sessions";
+import { needing, project, session, T0 } from "../test/sessions";
 
 const run: ItemDraft = {
   kind: "subagent",
@@ -94,4 +94,54 @@ test("Continue in opens a page that says it is coming soon", async () => {
   expect(within(page).getByText("Coming soon")).toBeTruthy();
   act(() => goBack());
   expect(screen.queryByRole("region", { name: "Continue in" })).toBeNull();
+});
+
+const summary = /^\d+ subagents?( ·|$)/;
+
+test("the line above the composer counts what the tab lists, subagents the conversation has not loaded included", async () => {
+  const messages = Array.from({ length: 60 }, (_, index): ItemDraft => ({
+    id: `u${index}`,
+    kind: "user",
+    text: `Message ${index}`,
+    time: T0,
+  }));
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [
+      session("a"),
+      session("b", { parent: "a", state: "working", title: "Writer" }),
+      needing("c", "approval", T0, { parent: "a", title: "Tester" }),
+      session("d", { parent: "b", title: "Helper" }),
+      session("e", { parent: "a", archivedAt: T0, title: "Shelved" }),
+    ],
+    timelines: { a: [finished, ...messages, run] },
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  const line = await screen.findByRole(
+    "button",
+    { name: "5 subagents · 2 running · 1 needs you" },
+    { timeout: 3000 },
+  );
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(within(conversation).queryByText("Planner")).toBeNull();
+
+  await user.click(line);
+  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
+  const view = await screen.findByRole("region", { name: "Subagents" });
+  await within(view).findByText("Planner");
+  expect(within(view).getAllByRole("article")).toHaveLength(5);
+
+  act(() => source.put({ sessions: [session("b", { parent: "a", title: "Writer" })] }));
+  expect(screen.getByRole("button", { name: "5 subagents · 1 running · 1 needs you" })).toBe(line);
+  expect(within(view).getAllByRole("article")).toHaveLength(5);
+});
+
+test("the line is hidden while a session has no subagents", async () => {
+  start();
+  await act(async () => showView({ kind: "session", id: "c" }));
+  await screen.findByRole("region", { name: "Conversation" });
+  expect(screen.queryByRole("button", { name: summary })).toBeNull();
+  await act(async () => showView({ kind: "session", id: "a" }));
+  expect(await screen.findByRole("button", { name: "4 subagents · 2 running" })).toBeTruthy();
 });

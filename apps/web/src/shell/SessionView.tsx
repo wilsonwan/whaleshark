@@ -12,17 +12,11 @@ import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
-import { sessionTitle } from "../sessions/subagents";
-import { stateText } from "../sessions/SessionRow";
-import { byLastActivity } from "../sessions/model";
-import { openSession } from "../sessions/open";
-import { Button } from "../ui/Button";
-import { Revealed } from "../ui/Revealed";
-import { cut } from "../ui/cut";
-import { useSourceState, useSource, type SessionSource } from "../sessions/data";
+import { useSource, type SessionSource } from "../sessions/data";
 import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
+import { SubagentsSummary } from "../subagents/SubagentsSummary";
 
 const announcementsKept = 3;
 
@@ -72,51 +66,12 @@ export function SessionView({ session }: { session: Session }) {
   );
 }
 
-function Subagents({ session }: { session: Session }) {
-  const source = useSource();
-  const state = useSourceState();
+function Origin({ session }: { session: Session }) {
   const origin = useOrigin(session.parent ?? session.startedBy);
-  const [all, showAll] = useState(false);
-  const firstExtra = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (all) firstExtra.current?.focus();
-  }, [all]);
-  const children = byLastActivity(
-    state?.sessions.filter(
-      (child) =>
-        child.parent === session.id && child.machine === session.machine && child.id !== session.id,
-    ) ?? [],
-  );
-  if (!origin && !children.length) return null;
+  if (!origin) return null;
   return (
-    <div className={`${composerColumn} max-h-[25cqh] overflow-auto py-1`}>
-      {origin && (
-        <OriginLine label={session.parent ? "Subagent of" : "Started by"} origin={origin} />
-      )}
-      {children.length > 0 && (
-        <div
-          role="group"
-          aria-label="Subagents"
-          className="flex flex-wrap items-center gap-1 text-small text-muted"
-        >
-          <span>Subagent sessions</span>
-          {children.slice(0, all ? children.length : 8).map((child, index) => (
-            <Button
-              ref={index === 8 ? firstExtra : null}
-              key={child.id}
-              className="max-w-full"
-              onClick={() => openSession(source, child)}
-            >
-              <bdi className="truncate">{sessionTitle(child)}</bdi> ·{" "}
-              <Revealed text={cut(child.agentName, 100)} /> · {stateText(child)}
-              {child.archivedAt !== null && " · Archived"}
-            </Button>
-          ))}
-          {!all && children.length > 8 && (
-            <Button onClick={() => showAll(true)}>{children.length - 8} more</Button>
-          )}
-        </div>
-      )}
+    <div className={`${composerColumn} py-1`}>
+      <OriginLine label={session.parent ? "Subagent of" : "Started by"} origin={origin} />
     </div>
   );
 }
@@ -134,7 +89,7 @@ function Conversation({ session }: { session: Session }) {
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
       {session.schedule && <StartedBySchedule id={session.schedule} />}
-      <Subagents key={`family-${session.id}`} session={session} />
+      <Origin key={`origin-${session.id}`} session={session} />
       <Timeline key={session.id} session={session} handle={timeline} />
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
         {session.state === "needs-you" ? (
@@ -142,8 +97,9 @@ function Conversation({ session }: { session: Session }) {
             <ApprovalsPanel session={session} request={session.request} />
           </div>
         ) : null}
-        <div data-column className={`${composerColumn} pb-2`}>
+        <div data-column className={`${composerColumn} flex flex-col pb-2`}>
           <Fragment key={session.id}>
+            <SubagentsSummary session={session} />
             <WorktreeNotice session={session} />
             <CopyNotice session={session.id} />
             {conversing ? null : <PlayerBar session={session.id} />}
