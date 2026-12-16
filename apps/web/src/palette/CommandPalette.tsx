@@ -39,7 +39,7 @@ import { cx } from "../ui/classes";
 import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
-import { limitGroups } from "./groups";
+import { limitGroups, sessionGroup } from "./groups";
 import { commandIcon } from "./icons";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
@@ -66,14 +66,6 @@ interface PaletteGroup {
   value: string;
   items: PaletteItem[];
 }
-
-const sessionCommands = [
-  "session.stop",
-  "session.switchAgent",
-  "session.changes",
-  "git.commit",
-  "git.openPullRequest",
-];
 
 function itemKey(item: PaletteItem) {
   switch (item.kind) {
@@ -341,14 +333,12 @@ export function CommandPalette() {
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
     }
   } else if (!text && !commandsOnly) {
-    const here = current
-      ? sessionCommands.flatMap((id) => known.filter((command) => command.id === id))
-      : [];
-    if (here.length)
-      groups.push({
-        value: "This session",
-        items: here.map((command) => ({ kind: "command", command })),
-      });
+    const here = current ? sessionGroup(known) : { commands: [], first: true };
+    const sessionGroupItems: PaletteGroup = {
+      value: "This session",
+      items: here.commands.map((command) => ({ kind: "command", command })),
+    };
+    if (here.commands.length && here.first) groups.push(sessionGroupItems);
     const recent = recentSessions(state?.sessions ?? [], openedSessions(), current);
     if (recent.length)
       groups.push({
@@ -361,12 +351,13 @@ export function CommandPalette() {
           badge: null,
         })),
       });
-    const rest = byUse(every.filter((command) => !here.includes(command)));
+    const rest = byUse(every.filter((command) => !here.commands.includes(command)));
     if (rest.length)
       groups.push({
         value: "Commands",
         items: rest.map((command) => ({ kind: "command", command })),
       });
+    if (here.commands.length && !here.first) groups.push(sessionGroupItems);
   } else {
     const matched = titleMatchesFirst(
       every.filter((command) => commandMatches(command, text)),

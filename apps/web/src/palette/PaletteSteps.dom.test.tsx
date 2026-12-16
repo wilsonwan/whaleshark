@@ -63,6 +63,16 @@ describe("the palette before anything is typed", () => {
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "c" });
   });
 
+  test("never preselects Stop the agent, which comes last in This session", async () => {
+    const { user } = start([session("a", { title: "Busy task", state: "working" })]);
+    await user.click(screen.getByRole("button", { name: /^Busy task,/ }));
+    const dialog = await openPalette(user);
+    const here = options(dialog, "This session");
+    expect(here.at(-1)).toBe("Stop the agent");
+    await waitFor(() => expect(highlighted()).toBeTruthy());
+    expect(highlighted()).not.toBe("Stop the agent");
+  });
+
   test("puts the commands run most often first", async () => {
     const { user } = start();
     let dialog = await openPalette(user);
