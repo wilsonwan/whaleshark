@@ -5,6 +5,7 @@ import { createMockSource } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
+import { reuseAnswersMs } from "./all-reads";
 import { reviewCountEveryMs } from "./review-count";
 import type { ForgeSource } from "./source";
 import { folder } from "../sessions/mock-folders";
@@ -107,4 +108,17 @@ test("a failed project read keeps the last whole count", async () => {
   failing.add("p2");
   await act(() => vi.advanceTimersByTimeAsync(reviewCountEveryMs));
   expect(entry().getAttribute("aria-description")).toBe("72 pull requests wait for your review");
+});
+
+test("a count for other projects is not kept when a read for the new projects fails", async () => {
+  const { failing, source } = setup();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(entry().getAttribute("aria-description")).toBe("72 pull requests wait for your review");
+  failing.add("p1");
+  failing.add("p2");
+  await act(() => vi.advanceTimersByTimeAsync(reuseAnswersMs));
+  const added = await act(() => source.addProject("~/p3"));
+  expect(added.ok).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(entry().getAttribute("aria-description")).toBe("36 pull requests wait for your review");
 });
