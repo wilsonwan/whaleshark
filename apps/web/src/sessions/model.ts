@@ -27,6 +27,11 @@ export interface QueueSummary {
   version: number;
 }
 
+export interface PlanStep {
+  text: string;
+  state: "todo" | "doing" | "done";
+}
+
 /** How full the agent's context is, in tokens. `used` may pass `limit`. */
 export interface ContextFigure {
   used: number;
@@ -69,6 +74,8 @@ interface SessionFields {
   fast?: boolean;
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
+  /** The agent's latest plan. Absent while it has reported none, and from older servers. */
+  plan?: readonly PlanStep[];
   hold: SessionHold | null;
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;

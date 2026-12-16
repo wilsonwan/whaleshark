@@ -7,7 +7,7 @@ import { showView } from "../history/history";
 import { useMachineName } from "../machines/name";
 import { useCapabilities } from "../new-session/agents";
 import { useSource, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import type { PlanStep, Session } from "../sessions/model";
 import { showToolsTab } from "../shell/tools-tab";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -17,7 +17,7 @@ import { IconButton } from "../ui/IconButton";
 import { Menu, MenuCheckboxItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { detailBlocks, hideBlock, useHiddenBlocks, type DetailBlock } from "./blocks";
-import { latestPlan, type PlanStepStatus } from "./plan";
+import { latestPlan } from "./plan";
 
 const blockTitles: Record<DetailBlock, string> = {
   plan: "Plan",
@@ -38,18 +38,57 @@ function Block({ block, children }: { block: DetailBlock; children: ReactNode })
 
 const muted = (text: string) => <p className="text-small text-muted">{text}</p>;
 
-const stepIcons: Record<PlanStepStatus, ReactNode> = {
-  completed: <Check aria-hidden className="size-3.5 text-done" />,
-  in_progress: <CircleDot aria-hidden className="size-3.5 text-accent" />,
-  pending: <Circle aria-hidden className="size-3.5 text-subtle" />,
+const stepIcons: Record<PlanStep["state"], ReactNode> = {
+  done: <Check aria-hidden className="size-3.5 text-done" />,
+  doing: <CircleDot aria-hidden className="size-3.5 text-accent" />,
+  todo: <Circle aria-hidden className="size-3.5 text-subtle" />,
 };
-const stepWords: Record<PlanStepStatus, string> = {
-  completed: "done",
-  in_progress: "in progress",
-  pending: "to do",
+const stepWords: Record<PlanStep["state"], string> = {
+  done: "done",
+  doing: "in progress",
+  todo: "to do",
 };
 
+function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
+  if (steps.length === 0) return muted("The plan is empty.");
+  const done = steps.filter((step) => step.state === "done").length;
+  return (
+    <>
+      <p className="text-small text-muted">
+        {count(done)} of {count(steps.length)} done
+      </p>
+      <ul className="flex flex-col gap-1">
+        {steps.map((step, index) => (
+          <li
+            key={index}
+            aria-label={`${step.text}, ${stepWords[step.state]}`}
+            className="flex items-start gap-2 text-small"
+          >
+            <span className="flex h-5 shrink-0 items-center">{stepIcons[step.state]}</span>
+            <span
+              className={cx(
+                step.state === "done" && "text-muted line-through",
+                step.state === "doing" && "font-medium",
+              )}
+            >
+              <Revealed text={step.text} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function PlanBlock({ session }: { session: Session }) {
+  return (
+    <Block block="plan">
+      {session.plan ? <PlanSteps steps={session.plan} /> : <TimelinePlan session={session} />}
+    </Block>
+  );
+}
+
+function TimelinePlan({ session }: { session: Session }) {
   const { view, loadOlder } = useFeed(session.id);
   const { timeline, loadingOlder } = view;
   const plan = latestPlan(timeline.items);
@@ -70,37 +109,8 @@ function PlanBlock({ session }: { session: Session }) {
     );
   else if (plan === null) body = muted("No plan from this agent");
   else if (plan.kind === "unreadable") body = muted("The agent's plan could not be read.");
-  else if (plan.steps.length === 0) body = muted("The plan is empty.");
-  else {
-    const done = plan.steps.filter((step) => step.status === "completed").length;
-    body = (
-      <>
-        <p className="text-small text-muted">
-          {count(done)} of {count(plan.steps.length)} done
-        </p>
-        <ul className="flex flex-col gap-1">
-          {plan.steps.map((step, index) => (
-            <li
-              key={index}
-              aria-label={`${step.text}, ${stepWords[step.status]}`}
-              className="flex items-start gap-2 text-small"
-            >
-              <span className="flex h-5 shrink-0 items-center">{stepIcons[step.status]}</span>
-              <span
-                className={cx(
-                  step.status === "completed" && "text-muted line-through",
-                  step.status === "in_progress" && "font-medium",
-                )}
-              >
-                <Revealed text={step.text} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      </>
-    );
-  }
-  return <Block block="plan">{body}</Block>;
+  else body = <PlanSteps steps={plan.steps} />;
+  return body;
 }
 
 const barColours = { normal: "bg-accent", warning: "bg-appr-badge-fg", danger: "bg-error" };

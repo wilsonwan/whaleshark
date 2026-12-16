@@ -534,6 +534,13 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 30,
+    name: "keep each session's plan",
+    run(db) {
+      db.exec(`ALTER TABLE sessions ADD COLUMN plan TEXT;`);
+    },
+  },
 ];
 
 /**

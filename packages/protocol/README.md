@@ -606,6 +606,10 @@ A conversation is compacted when its agent summarises it to free context. `sessi
 
 A compaction, asked for or done by the agent on its own, is a `compaction` item on the timeline, see [Timeline items](#timeline-items). The server adds it as `running` and changes it when the compaction ends. The settling of a turn changes every `compaction` item still `running` to `cancelled`.
 
+### The plan
+
+A session's `plan` is the to-do list its agent keeps: its steps in order, each with a `text` and a `state` of `todo`, `doing` or `done`. Each list the agent reports replaces the one before. The server reads it from what each agent reports: an ACP agent's `plan` updates, Codex's `turn/plan/updated` notifications and an older Claude Code's TodoWrite calls. The field is absent while the agent has reported none, and from older servers. The server keeps at most 30 steps, each at most 200 characters, and drops control characters. A later server may send a state that is not in this list: read it as `todo`. The plan stays with the session across restarts.
+
 ### The context figure
 
 An agent that declares `contextUsage` reports how full its context window is. The session's `context` holds the figure as the agent last reported it: `used`, the tokens the conversation holds, and `limit`, the size of the window they count against, both integers. `limit` is at least 1, and `used` may pass `limit`. `context` is `null` before the first report.

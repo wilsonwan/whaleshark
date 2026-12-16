@@ -226,6 +226,29 @@ export const sessionContextSchema = z.object({
 
 export type SessionContext = z.output<typeof sessionContextSchema>;
 
+/** The most steps a session's plan holds. */
+export const maxPlanSteps = 30;
+/** The longest text of a plan step, in characters. */
+export const maxPlanStepLength = 200;
+/** The longest state of a plan step, in characters. */
+export const maxPlanStateLength = 32;
+
+/**
+ * One step of the agent's plan. `state` is `todo`, `doing` or `done`, and a later server may send
+ * other lowercase words: read one you do not know as `todo`.
+ */
+export const planStepReadSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: boundedText(maxPlanStateLength),
+});
+
+export const planStepSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: z.enum(["todo", "doing", "done"]),
+});
+
+export type PlanStep = z.output<typeof planStepSchema>;
+
 /** The longest `reason` of a session's `hold`, in characters. */
 export const maxHoldReasonLength = 80;
 
@@ -329,6 +352,11 @@ export const entityKinds = {
         ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),
+        /**
+         * The agent's latest plan, its steps in order. Absent while the agent has reported none, and
+         * from older servers.
+         */
+        plan: z.array(planStepReadSchema).max(maxPlanSteps).optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**

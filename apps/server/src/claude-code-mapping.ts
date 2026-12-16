@@ -11,6 +11,7 @@ import {
   type ToolStatus,
 } from "@whaleshark/protocol";
 import { cutString, fitContent } from "./item-size.ts";
+import { todoWritePlan } from "./plan.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
@@ -412,6 +413,10 @@ export class ClaudeCodeMapping {
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
     if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
+    if (block.name === "TodoWrite") {
+      const plan = todoWritePlan(input);
+      if (plan) this.#sink.report(plan);
+    }
   }
 
   #user(message: Fields, nested = false): void {
