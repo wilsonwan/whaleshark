@@ -45,7 +45,7 @@ test.each(["ready", "missing", "removed"] as const)(
       branch,
       "origin/main",
       "a".repeat(40),
-      state,
+      { ready: "Ready", missing: "Missing", removed: "Removed" }[state],
       "Created",
     ])
       expect(dialog.textContent).toContain(value);
