@@ -96,9 +96,9 @@ test("files fold one by one or all at once, and lines can wrap", async () => {
   );
 });
 
-test("Not committed reads the diffs of many files a few at a time, from the top", async () => {
-  const files = Array.from({ length: 40 }, (_, index) => ({
-    path: `src/part${String(index).padStart(2, "0")}.ts`,
+test("Not committed reads the diffs of many files in a few requests, a few at a time, from the top", async () => {
+  const files = Array.from({ length: 200 }, (_, index) => ({
+    path: `src/part${String(index).padStart(3, "0")}.ts`,
     head: "one\n",
     index: "one\n",
     worktree: "one\ntwo\n",
@@ -111,16 +111,16 @@ test("Not committed reads the diffs of many files a few at a time, from the top"
   const git = createMockGitSource({ repositories: { s1: repositoryOf({ files }) } });
   const read = git.diff;
   const held: (() => void)[] = [];
-  const asked: string[] = [];
+  const asked: string[][] = [];
   git.diff = (id, request) => {
-    asked.push(request.path);
+    asked.push([request.path, ...(request.more ?? []).map((file) => file.path)]);
     return new Promise((resolve) => held.push(() => resolve(read(id, request))));
   };
   const { user } = renderApp({ source, git });
   const panel = await showChanges();
   await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
   await user.click(await screen.findByRole("option", { name: "Not committed" }));
-  await within(panel).findByRole("region", { name: "src/part39.ts" });
+  await within(panel).findByRole("region", { name: "src/part199.ts" });
   let most = 0;
   while (held.length > 0) {
     most = Math.max(most, held.length);
@@ -130,9 +130,10 @@ test("Not committed reads the diffs of many files a few at a time, from the top"
     });
   }
   expect(most).toBe(8);
-  expect(asked).toEqual(files.map((file) => file.path));
+  expect(asked.map((paths) => paths.length)).toEqual([...Array.from({ length: 12 }, () => 16), 8]);
+  expect(asked.flat()).toEqual(files.map((file) => file.path));
   expect(within(panel).queryByText("Reading the diff…")).toBeNull();
-  expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(40);
+  expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(200);
 });
 
 test("This session names a file inside the session's folder from that folder, with the full path on hover", async () => {

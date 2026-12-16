@@ -266,9 +266,15 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
         () => ok({ folder: notAFolder, repository: null }),
       ),
     diff: (session, request) =>
-      run<GitDiff>({ action: "diff", session, params: request }, (repository) =>
-        ok(diffOf(repository, request)),
-      ),
+      run<GitDiff>({ action: "diff", session, params: request }, (repository) => {
+        const { more, ...first } = request;
+        const answer = diffOf(repository, first);
+        return ok(
+          more === undefined
+            ? answer
+            : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
+        );
+      }),
     baseFiles: (session) =>
       run<BaseFiles>({ action: "baseFiles", session, params: {} }, (repository) =>
         ok(baseFilesOf(repository)),
