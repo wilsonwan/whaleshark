@@ -46,7 +46,7 @@ async function confirmInstall(user: ReturnType<typeof setup>["user"]) {
   await user.click(confirm.getByRole("button", { name: "Install the server" }));
 }
 async function openUpdate(user: ReturnType<typeof setup>["user"], root: ReturnType<typeof within>) {
-  await user.click(root.getByRole("button", { name: update }));
+  await user.click(await root.findByRole("button", { name: update }));
   return screen.findByRole("button", { name: "Update now" });
 }
 
