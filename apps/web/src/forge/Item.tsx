@@ -1,6 +1,7 @@
 import { rememberIssue } from "../sessions/issue-link";
 import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
+import { rememberSeen } from "./seen";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
@@ -80,6 +81,17 @@ export function Item({
   useEffect(() => {
     if (row) setShownNumber(view, row.number);
   }, [view, row]);
+  const pull = row && "threads" in row ? row : undefined;
+  const markSeen = useEffectEvent(() => {
+    if (!pull) return;
+    rememberSeen(pull, view.project, pull.updatedAt);
+    void forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt });
+  });
+  const seenNumber = pull?.number;
+  const seenAt = pull?.updatedAt;
+  useEffect(() => {
+    if (seenNumber !== undefined && seenAt !== undefined) markSeen();
+  }, [seenNumber, seenAt]);
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (scoped) return;

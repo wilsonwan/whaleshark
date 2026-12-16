@@ -1069,3 +1069,24 @@ test("rows are one Tab stop moved through with the arrow keys, and Escape on an 
   await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
   expect(currentView(getHistory())).toBe(list);
 });
+test("an unread pull request shows a dot until it is opened, and a server without markSeen is ignored", async () => {
+  const { forge } = setup();
+  const seen = vi.spyOn(forge, "markSeen");
+  await click(screen.getByRole("button", { name: "Forge" }));
+  const dot = (id: number) => row(id).querySelector("[data-unread]");
+  expect(dot(112)).toBeTruthy();
+  expect(dot(100)).toBeNull();
+  expect(row(112).getAttribute("aria-label")).toContain("unread");
+  seen.mockResolvedValueOnce(
+    failed("This server cannot show the forge yet. Update the server.") as Outcome<
+      Record<string, never>
+    >,
+  );
+  await click(row(112));
+  expect(seen).toHaveBeenCalledExactlyOnceWith({ number: 112, updatedAt: expect.any(Number) });
+  await act(async () => {
+    goBack();
+  });
+  expect(dot(112)).toBeNull();
+  expect(row(112).getAttribute("aria-label")).not.toContain("unread");
+});
