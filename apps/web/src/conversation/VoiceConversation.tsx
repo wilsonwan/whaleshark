@@ -345,7 +345,7 @@ function Panel({
       {!state.ended && (
         <>
           <IconButton
-            label={state.muted ? "Unmute" : "Mute"}
+            label="Mute"
             icon={state.muted ? <MicOff /> : <Mic />}
             pressed={state.muted}
             onPressedChange={(muted) => (muted ? conversation?.mute() : conversation?.unmute())}

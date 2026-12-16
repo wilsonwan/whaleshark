@@ -136,7 +136,8 @@ test("mute closes the microphone and End ends the conversation", async () => {
   await user.click(within(panel()).getByRole("button", { name: "Mute" }));
   expect(stop).toHaveBeenCalledOnce();
   expect(within(panel()).getByText("Muted")).toBeTruthy();
-  await user.click(within(panel()).getByRole("button", { name: "Unmute" }));
+  expect(within(panel()).getByRole("button", { name: "Mute", pressed: true })).toBeTruthy();
+  await user.click(within(panel()).getByRole("button", { name: "Mute" }));
   await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
   await user.click(within(panel()).getByRole("button", { name: "Pause" }));
   expect(phase()).toBe("paused");
