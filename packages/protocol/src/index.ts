@@ -15,6 +15,7 @@ export * from "./forge-files.ts";
 export * from "./forge.ts";
 export * from "./frame.ts";
 export * from "./git.ts";
+export * from "./key-shapes.ts";
 export * from "./mcp.ts";
 export * from "./messages.ts";
 export * from "./methods.ts";

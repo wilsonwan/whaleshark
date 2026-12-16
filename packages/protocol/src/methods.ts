@@ -102,6 +102,7 @@ import {
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
   projectsSetTrustResultSchema,
+  projectVariableMethods,
 } from "./projects.ts";
 import {
   sessionsAnswerParamsSchema,
@@ -210,6 +211,7 @@ export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
   ...agentVariableMethods,
+  ...projectVariableMethods,
   ...favoritesMethods,
   ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },

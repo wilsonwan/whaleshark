@@ -2,6 +2,8 @@ import { z } from "zod";
 import { entityIdSchema, entityKinds, maxProjectNameLength } from "./directory.ts";
 import { clientPathSchema } from "./paths.ts";
 import { projectTrustSchema } from "./permissions.ts";
+import { agentVariablesSchema } from "./agent-variables.ts";
+import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
 export const controlCharacter = /\p{Cc}/u;
 
@@ -90,3 +92,27 @@ export const projectsSetTrustParamsSchema = z.object({
 });
 
 export const projectsSetTrustResultSchema = z.object({});
+
+export const projectVariableMethods = {
+  /**
+    Replaces the list of a project's environment variables. A secret one is listed by name only;
+    its value is set with `projects.setSecret`. A saved value no longer listed as secret is deleted.
+  */
+  "projects.setVariables": {
+    params: z.object({ project: entityIdSchema, env: agentVariablesSchema }),
+    result: z.object({}),
+  },
+  /**
+    Saves the value of one secret environment variable of a project and lists it as secret, in
+    place of a plain one of that name. A null value deletes the saved value and unlists it. The
+    value is never sent back.
+  */
+  "projects.setSecret": {
+    params: z.object({
+      project: entityIdSchema,
+      name: envNameSchema,
+      value: mcpSecretSchema.nullable(),
+    }),
+    result: z.object({}),
+  },
+};

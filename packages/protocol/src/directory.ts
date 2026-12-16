@@ -372,6 +372,11 @@ export const entityKinds = {
       path: boundedText(maxPathLength),
       /** Absent from older servers. */
       trust: projectTrustReadSchema.optional(),
+      /**
+       * The environment variables the project's sessions start with, over their agent's. Absent
+       * when there are none, and from older servers.
+       */
+      env: agentVariablesSchema.optional(),
     }),
   },
   /** None is removed in this version. */

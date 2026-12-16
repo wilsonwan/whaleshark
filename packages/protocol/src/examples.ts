@@ -596,7 +596,20 @@ const directoryChanged = [
     epoch,
     previous: 12,
     seq: 13,
-    entities: [project(13, apiId, "API server", "/home/ada/code/api", "trusted")],
+    entities: [
+      {
+        ...project(13, apiId, "API server", "/home/ada/code/api", "trusted"),
+        data: {
+          name: "API server",
+          path: "/home/ada/code/api",
+          trust: "trusted",
+          env: [
+            { name: "API_BASE", value: "https://api.example.test" },
+            { name: "OPENROUTER_API_KEY", secret: true },
+          ],
+        },
+      },
+    ],
   },
   {
     epoch,
@@ -5422,6 +5435,26 @@ export const methodExamples: Record<
   "mcp.setSecret": {
     ...mcpExamples["mcp.setSecret"],
     params: [...mcpExamples["mcp.setSecret"].params, manualSecret],
+  },
+  "projects.setVariables": {
+    params: [
+      {
+        project: apiId,
+        env: [
+          { name: "API_BASE", value: "https://api.example.test" },
+          { name: "OPENROUTER_API_KEY", secret: true },
+        ],
+      },
+      { project: apiId, env: [] },
+    ],
+    result: [{}],
+  },
+  "projects.setSecret": {
+    params: [
+      { project: apiId, name: "OPENROUTER_API_KEY", value: "example-value" },
+      { project: apiId, name: "OPENROUTER_API_KEY", value: null },
+    ],
+    result: [{}],
   },
   "agents.setSecret": {
     params: [

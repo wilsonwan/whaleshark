@@ -7,6 +7,7 @@ import {
   encodeStreamControl,
   encodeStreamData,
   itemExamples,
+  keyShapeExamples,
   maxAgentIdLength,
   maxAppTextLength,
   maxEntityIdLength,
@@ -307,6 +308,7 @@ export function exportText(source: ExportSource = packageSource): string {
       "https://sso_host.example/login",
       "https://example.test/?scope=a|b",
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
+    keyShapes: keyShapeExamples,
   });
   const bytes = Buffer.byteLength(text);
   if (bytes > maxExportBytes) {
