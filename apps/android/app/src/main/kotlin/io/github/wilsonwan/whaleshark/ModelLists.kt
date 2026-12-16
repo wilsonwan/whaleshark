@@ -6,22 +6,44 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
-internal data class ModelChoice(val model: String? = null, val level: String? = null) {
+internal data class ModelChoice(
+    val model: String? = null,
+    val level: String? = null,
+    val fast: Boolean = false,
+    val ultracode: Boolean = false,
+) {
     fun offeredBy(models: List<AgentModel>?): Boolean {
-        if (model == null) return level == null
+        if (model == null) return level == null && !fast
         val selected = models?.find { it.id == model } ?: return false
+        if (fast && !selected.fast) return false
         return level == null || selected.thinkingLevels.any { it.id == level }
+    }
+
+    /** The chosen model, or the one that runs when none is chosen. */
+    fun running(models: List<AgentModel>) = models.find {
+        if (model == null) it.default else it.id == model
     }
 
     fun switchTo(model: AgentModel?) =
         ModelChoice(
             model?.id,
             level?.takeIf { id -> model?.thinkingLevels?.any { it.id == id } == true },
+            fast && model?.fast == true,
+            ultracode,
         )
 }
 
+/** Claude Code once listed its own default under this id, so a saved choice can hold it. */
+private const val CLAUDE_CODE_DEFAULT = "default"
+
 internal val EntityData.Session.choice
-    get() = ModelChoice(model, thinkingLevel)
+    get() =
+        ModelChoice(
+            model.takeUnless { agent == "claudecode" && it == CLAUDE_CODE_DEFAULT },
+            thinkingLevel,
+            fast,
+            ultracode,
+        )
 
 internal fun SessionResult.Failure.displayMessage() =
     when {
@@ -68,6 +90,8 @@ internal class ModelLists(private val machine: MachineSessions) {
                 owner.live(connection)?.let { add(Target(it.agent, session = owner)) }
             }
             machine.newSession.modelAgent?.let { add(Target(it, visit = machine.newSession.visit)) }
+            shelf.mapTo(this) { Target(it, visit = SHELF) }
+            held.keys.mapTo(this) { Target(it, visit = HELD) }
         }
             .filterTo(mutableSetOf()) { target ->
                 if (agents == null) target in targets
@@ -82,6 +106,28 @@ internal class ModelLists(private val machine: MachineSessions) {
         targets = next
         results.keys.retainAll(next.map { it.agent }.toSet())
         for (target in added) read(connection, target.agent)
+    }
+
+    private var shelf = emptySet<String>()
+
+    /** Also reads the models of these agents, such as for the starred models they hold. */
+    fun readAlso(agents: Set<String>) {
+        if (agents == shelf) return
+        shelf = agents
+        observe()
+    }
+
+    private val held = mutableMapOf<String, Int>()
+
+    /** Also reads the models of [agent], such as for a settings page, until the returned call. */
+    fun hold(agent: String): () -> Unit {
+        held[agent] = (held[agent] ?: 0) + 1
+        observe()
+        return {
+            val left = (held[agent] ?: 1) - 1
+            if (left == 0) held.remove(agent) else held[agent] = left
+            observe()
+        }
     }
 
     fun retry(connection: Connected, agent: String) {
@@ -104,3 +150,6 @@ internal class ModelLists(private val machine: MachineSessions) {
         }
     }
 }
+
+private const val SHELF = -1
+private const val HELD = -2

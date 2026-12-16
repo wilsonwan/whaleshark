@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 enum class PermissionMode(val wire: String) {
     ASK("ask"),
@@ -104,6 +105,9 @@ object SessionMethods {
     val dictationCancel = SessionMethod("dictation.cancel") { Unit }
     val dictationDownload = SessionMethod("dictation.download") { Unit }
     val dictationCancelDownload = SessionMethod("dictation.cancelDownload") { Unit }
+    val dictationConfigure = SessionMethod("dictation.configure") { Unit }
+    val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
+    val dictationConsent = SessionMethod("dictation.consent") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupInput = SessionMethod("agents.setupInput") { Unit }
@@ -112,7 +116,10 @@ object SessionMethods {
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val updateSettings = SessionMethod("settings.update") { Unit }
+    val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
+    val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
     val pages =
         SessionMethod("pages.list") {
             it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
@@ -130,6 +137,13 @@ object SessionMethods {
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
+    val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val gitStatus = SessionMethod("git.status", ::readGitStatus)
+    val gitDiff = SessionMethod("git.diff", ::readGitDiff)
+    val usageReport = SessionMethod("usage.report", ::readUsageReport)
+    val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
+    val addFavorite = SessionMethod("favorites.add") { Unit }
+    val removeFavorite = SessionMethod("favorites.remove") { Unit }
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -138,6 +152,7 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val bases = SessionMethod("worktrees.bases", ::readBases)
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
@@ -216,11 +231,17 @@ object SessionMethods {
                 dictationCancel,
                 dictationDownload,
                 dictationCancelDownload,
+                dictationConfigure,
+                dictationSetKey,
+                dictationConsent,
                 notifications,
                 folders,
                 addProject,
                 renameProject,
                 setTrust,
+                updateSettings,
+                updateMcpServer,
+                projectIcon,
                 pages,
                 page,
                 agents,
@@ -251,6 +272,13 @@ object SessionMethods {
                 markUnread,
                 stop,
                 setMode,
+                switchAgent,
+                gitStatus,
+                gitDiff,
+                usageReport,
+                usageLimits,
+                addFavorite,
+                removeFavorite,
                 answer,
                 fetch,
                 subscribe,
@@ -266,18 +294,25 @@ internal fun entityId(id: String): String {
     return id
 }
 
-fun uploadAttachment(name: String, size: Long, transfer: Int) =
+/** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
+fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
     SessionCall(
         SessionMethods.upload,
         buildJsonObject {
             require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
-            require(size in 0L..Limits.MAX_FILE_BYTES.toLong())
+            require(
+                size in 0L..(if (audio) MAX_RECORDING_BYTES else Limits.MAX_FILE_BYTES.toLong())
+            )
             require(transfer in 1..Limits.MAX_UPLOAD_TRANSFER)
             put("name", name)
             put("size", size)
             put("transfer", transfer)
+            if (audio) put("audio", true)
         },
     )
+
+/** The protocol's limit for a recording sent as it is. */
+const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 
@@ -290,7 +325,17 @@ fun listModels(agent: String) =
         },
     )
 
-fun setModel(session: String, model: String?, thinkingLevel: String?) =
+/**
+ * Without [fast], the session keeps its speed for the model it has and goes back to normal for
+ * another. Only Claude Code changes the speed of a running session.
+ */
+fun setModel(
+    session: String,
+    model: String?,
+    thinkingLevel: String?,
+    fast: Boolean? = null,
+    ultracode: Boolean? = null,
+) =
     SessionCall(
         SessionMethods.setModel,
         buildJsonObject {
@@ -298,6 +343,11 @@ fun setModel(session: String, model: String?, thinkingLevel: String?) =
             put("session", entityId(session))
             put("model", model)
             put("thinkingLevel", thinkingLevel)
+            if (fast != null) {
+                require(!fast || model != null)
+                put("fast", fast)
+            }
+            if (ultracode != null) put("ultracode", ultracode)
         },
     )
 
@@ -310,6 +360,10 @@ fun startSession(
     mode: PermissionMode? = null,
     model: String? = null,
     thinkingLevel: String? = null,
+    fast: Boolean = false,
+    worktree: Base? = null,
+    ultracode: Boolean = false,
+    from: StartedFrom? = null,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -318,11 +372,27 @@ fun startSession(
             require(validChoice(model, thinkingLevel))
             if (model != null) put("model", model)
             if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
+            if (fast) {
+                require(model != null)
+                put("fast", true)
+            }
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)
+            if (ultracode) put("ultracode", true)
+            if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
+            if (from != null) {
+                require(from.number > 0)
+                putJsonObject("from") {
+                    put("kind", if (from.pull) "pullRequest" else "issue")
+                    put("number", from.number)
+                }
+            }
         },
     )
+
+/** The forge item a session is started from, in the push repository of its project. */
+data class StartedFrom(val pull: Boolean, val number: Int)
 
 internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 
@@ -453,3 +523,45 @@ fun readPage(session: String, page: String) =
             put("page", page)
         },
     )
+
+fun switchAgent(session: String, agent: String) =
+    SessionCall(
+        SessionMethods.switchAgent,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("session", entityId(session))
+            put("agent", agent)
+        },
+    )
+
+fun addFavorite(favorite: FavoriteModel) =
+    SessionCall(
+        SessionMethods.addFavorite,
+        buildJsonObject {
+            require(validFavorite(favorite))
+            put("agent", favorite.agent)
+            put("model", favorite.model)
+            put("name", favorite.name)
+            favorite.provider?.let { put("provider", it) }
+        },
+    )
+
+fun removeFavorite(agent: String, model: String) =
+    SessionCall(
+        SessionMethods.removeFavorite,
+        buildJsonObject {
+            require(agentId.matches(agent) && validChoice(model, null))
+            put("agent", agent)
+            put("model", model)
+        },
+    )
+
+/** Whether the server takes the entry, apart from the size of its whole list. */
+fun validFavorite(favorite: FavoriteModel) =
+    favorite.agent.length <= Limits.MAX_AGENT_ID_LENGTH &&
+        agentId.matches(favorite.agent) &&
+        validChoice(favorite.model, null) &&
+        favorite.name.codePointCount(0, favorite.name.length) in 1..Limits.MAX_MODEL_NAME_LENGTH &&
+        favorite.provider.let {
+            it == null || it.codePointCount(0, it.length) in 1..Limits.MAX_MODEL_NAME_LENGTH
+        }

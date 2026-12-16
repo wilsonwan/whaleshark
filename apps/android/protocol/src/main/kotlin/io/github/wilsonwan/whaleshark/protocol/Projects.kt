@@ -1,8 +1,11 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import java.util.Base64
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 data class Project(val id: String, val data: EntityData.Project)
 
@@ -66,11 +69,16 @@ fun validClientPath(path: String) =
         '\u0000' !in path &&
         path.codePointCount(0, path.length) <= Limits.MAX_PATH_LENGTH
 
+/** Removes the white space that the server's own trim removes. */
+internal fun String.trimmed() = trim {
+    it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it)
+}
+
 const val MAX_RENAME_INPUT = 1000
 
 fun projectName(input: String): String? {
     if (input.codePointCount(0, input.length) > MAX_RENAME_INPUT) return null
-    val name = input.trim { it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it) }
+    val name = input.trimmed()
     return name.takeIf {
         it.codePointCount(0, it.length) in 1..Limits.MAX_PROJECT_NAME_LENGTH &&
             it.none(Char::isISOControl)
@@ -115,3 +123,44 @@ fun setProjectTrust(project: String, trust: ProjectTrust) =
             put("trust", trust.wire)
         },
     )
+
+/** The image types the phone can draw, in the order it prefers them. */
+val projectIconTypes = listOf("image/png", "image/webp", "image/jpeg")
+
+/**
+ * A project's icon, of at most [ICON_BYTES] bytes. [data] is null when [version] is the one the
+ * phone holds already.
+ */
+class ProjectIconImage(val version: String, val type: String, val data: ByteArray?)
+
+/** Asks for the icon of [project]. The answer is null when it has none the phone can draw. */
+fun projectIcon(project: String, version: String? = null) =
+    SessionCall(
+        SessionMethods.projectIcon,
+        buildJsonObject {
+            put("project", entityId(project))
+            putJsonArray("types") { projectIconTypes.forEach(::add) }
+            version?.let {
+                require(it.length in 1..ICON_TEXT)
+                put("version", it)
+            }
+        },
+    )
+
+const val ICON_BYTES = 512 * 1024
+private const val ICON_TEXT = 64
+
+internal fun readProjectIcon(fields: Fields): ProjectIconImage? =
+    fields.nullable("icon") { value, path ->
+        val icon = Fields(readObject(value, path), path)
+        val data =
+            icon.optional("data") { encoded, at ->
+                val text = readString(encoded, at)
+                if (text.length > 4 * ((ICON_BYTES + 2) / 3)) invalid(at, "expected an icon")
+                runCatching { Base64.getDecoder().decode(text) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() && it.size <= ICON_BYTES }
+                    ?: invalid(at, "expected an icon")
+            }
+        ProjectIconImage(icon.text("version", ICON_TEXT), icon.text("type", ICON_TEXT), data)
+    }

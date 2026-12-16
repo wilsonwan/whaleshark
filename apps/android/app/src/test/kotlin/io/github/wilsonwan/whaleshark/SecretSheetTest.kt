@@ -28,7 +28,7 @@ class SecretSheetTest : ConversationFixture() {
 
     private fun tag(name: String) = compose.onNodeWithTag(name)
 
-    private fun tap(name: String) = tag(name).performScrollTo().performClick()
+    private fun tap(name: String) = tag(name).reach().performClick()
 
     private val dialog
         get() = ShadowDialog.getLatestDialog().window!!
@@ -108,7 +108,7 @@ class SecretSheetTest : ConversationFixture() {
     @Test
     fun protectedSheetIsExcludedFromState() = runTest {
         val machine = start()
-        text("Needs you: Secret").assertExists()
+        compose.onNode(hasStateDescription("Needs you: Secret")).assertExists()
         text("Secret requested")
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)

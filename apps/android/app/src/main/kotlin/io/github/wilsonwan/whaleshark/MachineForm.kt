@@ -36,10 +36,16 @@ private fun Field(
     error: FieldError?,
     update: (String) -> Unit,
 ) {
-    val message = error?.takeIf { it.field == tag }?.message
+    var edited by rememberSaveable { mutableStateOf(false) }
+    val message = error?.takeIf { it.field == tag && (edited || value.isNotEmpty()) }?.message
     OutlinedTextField(
         value,
-        { if (it.length <= MAX_CODE_BYTES) update(it) },
+        {
+            if (it.length <= MAX_CODE_BYTES) {
+                edited = true
+                update(it)
+            }
+        },
         Modifier.fillMaxWidth().testTag(tag),
         singleLine = true,
         label = { Text(label) },
@@ -49,17 +55,19 @@ private fun Field(
 }
 
 private fun warning(address: Address) =
-    "Forget the host key of ${address.host}? Only do this if you know the machine's key changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
+    "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
 @Composable
 internal fun MachineForm(
     shell: Shell,
-    all: List<MachineEntry>,
-    old: MachineEntry?,
-    back: () -> Unit,
+    all: List<Machine>,
+    machine: Machine?,
+    back: (() -> Unit)?,
     open: (MachineEntry) -> Unit,
+    scan: Boolean = false,
     onEdited: (removed: Boolean) -> Unit,
 ) {
+    val old = machine?.entry
     val adding = old == null
     val addState by shell.addState.collectAsState()
     val full = adding && all.size >= MAX_MACHINES
@@ -82,8 +90,8 @@ internal fun MachineForm(
     }
     val parsed = remember(text) { if (text.isEmpty()) null else runCatching { parsePairing(text) } }
     val code = parsed?.getOrNull()
-    val duplicate = if (code != null) form.duplicate(all) else null
-    val invalid = form.error(all.filterNot { it.id == old?.id })
+    val duplicate = if (code != null) form.duplicate(all.map { it.entry }) else null
+    val invalid = form.error()
     val canSave =
         !full &&
             !busy &&
@@ -137,15 +145,14 @@ internal fun MachineForm(
         known.orEmpty().keys.filter { key ->
             form.endpoints.none { it.validHost && it.validPort && it.address().same(key) }
         }
-    Column(Modifier.fillMaxSize()) {
-        Header(if (adding) "Add a machine" else "Machine settings", back)
+    Page(if (adding) "Add a connection" else "Connection settings", back) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (full) Text(FULL)
             if (adding) {
-                Scanner(::paste)
+                Scanner(scan, ::paste)
                 OutlinedTextField(
                     text,
                     ::paste,
@@ -160,11 +167,12 @@ internal fun MachineForm(
                 if (text.isNotEmpty() || oversized != null)
                     Action("Enter by hand", "manual") { paste("") }
                 if (duplicate != null) {
-                    Text("This machine is already saved as ${duplicate.name}.")
-                    Action("Open machine", "open-saved") { open(duplicate) }
+                    Text(
+                        "This connection is already saved as ${all.first { it.entry == duplicate }.name}."
+                    )
+                    Action("Open connection", "open-saved") { open(duplicate) }
                 }
             }
-            Field("Name", "name", form.name, invalid) { form = form.copy(name = it) }
             Field("User", "user", form.user, invalid) { form = form.copy(user = it) }
             if (code != null) {
                 for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
@@ -192,12 +200,22 @@ internal fun MachineForm(
                             }
                         if (pair != null) {
                             Text("${pair.value.type} ${pair.value.fingerprint}")
-                            Action("Forget host key", "forget$index", !busy) {
+                            Action(
+                                "Forget host key",
+                                "forget$index",
+                                enabled = !busy,
+                                look = Look.DANGER,
+                            ) {
                                 dialog = pair.key.toString()
                             }
                         }
                         if (form.endpoints.size > 1)
-                            Action("Remove address", "remove$index", !busy) {
+                            Action(
+                                "Remove address",
+                                "remove$index",
+                                enabled = !busy,
+                                look = Look.DANGER,
+                            ) {
                                 form =
                                     form.copy(
                                         endpoints =
@@ -219,14 +237,21 @@ internal fun MachineForm(
             ) {
                 Text(if (adding) "Add" else "Save")
             }
-            if (old != null) Action("Remove machine", "remove", !busy) { dialog = "remove" }
+            if (old != null)
+                Action("Remove connection", "remove", enabled = !busy, look = Look.DANGER) {
+                    dialog = "remove"
+                }
         }
     }
     val close: () -> Unit = { dialog = null }
     when (dialog) {
         null -> Unit
         "remove" ->
-            Confirm("Remove ${old?.name} and its saved host keys?", "Remove machine", close) {
+            Confirm(
+                "Remove ${machine?.name} and its saved host keys?",
+                "Remove connection",
+                close,
+            ) {
                 save(remove = true)
             }
         "addresses" ->

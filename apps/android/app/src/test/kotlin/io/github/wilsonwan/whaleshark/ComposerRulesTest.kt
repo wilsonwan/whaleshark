@@ -195,7 +195,7 @@ class ComposerRulesTest {
         for (reconnect in listOf(false, true)) {
             val snapshot = machine.directory.snapshot.value
             worker.paused = true
-            form.start(connection, form.choices(snapshot, snapshot.sessionList(null)))
+            form.start(connection, form.choices(snapshot, snapshot.projectList(null)))
             testScheduler.runCurrent()
             assertNotNull(form.pending)
             if (reconnect) {
@@ -666,7 +666,12 @@ class ComposerRulesTest {
         assertEquals(1, machine.params("timeline.fetch").size)
         machine.play("s", Turn.APPROVAL)
         val other =
-            SessionActions(machine, "other", backgroundScope, StandardTestDispatcher(testScheduler))
+            SessionActions(
+                machine,
+                { "other" },
+                backgroundScope,
+                StandardTestDispatcher(testScheduler),
+            )
         other.requestDetails("s", pending.summary)
         other.answer("s", pending.summary, Answer.Dismiss)
         testScheduler.runCurrent()
@@ -819,7 +824,7 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         form.edit("first")
         val snapshot = machine.directory.snapshot.value
-        val choices = form.choices(snapshot, snapshot.sessionList(null))
+        val choices = form.choices(snapshot, snapshot.projectList(null))
         worker.paused = true
         form.start(connection, choices)
         testScheduler.runCurrent()
@@ -851,7 +856,7 @@ class ComposerRulesTest {
         form.edit("first")
         val snapshot = fake.directory.snapshot.value
         worker.paused = true
-        form.start(connection, form.choices(snapshot, snapshot.sessionList(null)))
+        form.start(connection, form.choices(snapshot, snapshot.projectList(null)))
         testScheduler.runCurrent()
         assertNotNull(form.pending)
         visible = empty

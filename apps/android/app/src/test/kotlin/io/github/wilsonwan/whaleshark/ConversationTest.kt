@@ -154,10 +154,11 @@ class ConversationTest {
                 67 to "Compacted the conversation automatically",
                 69 to "Compaction failed automatically",
                 71 to "Compaction cancelled",
-                75 to "Page from fake",
+                75 to "Open page Build results",
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
                 80 to "You: Continue where you stopped.",
+                85 to "Switched from Claude Code to Codex",
                 90 to "Package registry token\nWaiting for you",
                 91 to "Package registry token\nProvided",
                 93 to "Deploy key passphrase\nDeclined",
@@ -284,7 +285,7 @@ class ConversationTest {
         text("Body of the message.").performTouchInput { longClick() }
         text("Copy as Markdown").performClick()
         assertEquals(source, copied())
-        text("Copy").performClick()
+        compose.onNodeWithContentDescription("Copy code").performClick()
         assertEquals("  a  \n\tb", copied())
         val activity = shadowOf(compose.activity)
         fun link() {
@@ -558,11 +559,11 @@ class ConversationTest {
         val source =
             "> ~~~\n> x()\n>\n>   y()\n> ~~~\n\n- ~~~\n  f()\n    g()\n  ~~~\n\n~~~\n$hidden\n~~~"
         render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
-        await(hasText("Copy"))
+        await(hasContentDescription("Copy code"))
         text(hidden).assertExists()
         for ((index, value) in listOf("x()\n\n  y()", "f()\n  g()", hidden).withIndex()) {
             text(value).assertExists()
-            compose.onAllNodesWithText("Copy")[index].performClick()
+            compose.onAllNodesWithContentDescription("Copy code")[index].performClick()
             assertEquals(value, copied())
         }
     }

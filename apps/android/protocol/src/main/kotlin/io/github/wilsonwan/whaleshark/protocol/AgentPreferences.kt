@@ -1,0 +1,124 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** A model added to an agent by its id. A null [name] shows the id. */
+data class AddedModel(val id: String, val name: String? = null)
+
+/**
+ * How one agent is set up on a connection. [hidden] models are left out of pickers except where a
+ * session already uses one; [order] comes before the agent's own order; a null [startWith] is the
+ * agent's own model.
+ */
+data class AgentPreference(
+    val off: Boolean = false,
+    val hidden: List<String> = emptyList(),
+    val order: List<String> = emptyList(),
+    val added: List<AddedModel> = emptyList(),
+    val startWith: String? = null,
+) {
+    val empty
+        get() = this == AgentPreference()
+
+    internal fun json(): JsonObject = buildJsonObject {
+        if (off) put("off", true)
+        if (hidden.isNotEmpty()) put("hidden", buildJsonArray { hidden.forEach { add(it) } })
+        if (order.isNotEmpty()) put("order", buildJsonArray { order.forEach { add(it) } })
+        if (added.isNotEmpty())
+            put(
+                "added",
+                buildJsonArray {
+                    added.forEach { model ->
+                        add(
+                            buildJsonObject {
+                                put("id", model.id)
+                                model.name?.let { put("name", it) }
+                            }
+                        )
+                    }
+                },
+            )
+        startWith?.let { put("startWith", it) }
+    }
+}
+
+/** Limits the server sets on `agentPreferences`. */
+object AgentPreferenceLimits {
+    const val MAX_PREFERRED_MODELS = 100
+    const val MAX_ADDED_MODELS = 20
+    /** Encoded, so that settings stay within one frame. */
+    const val MAX_BYTES = 16 * 1024
+}
+
+internal fun agentPreferencesJson(preferences: Map<String, AgentPreference>) = buildJsonObject {
+    for ((agent, preference) in preferences) {
+        require(agentId.matches(agent) && agent.length <= Limits.MAX_AGENT_ID_LENGTH)
+        if (!preference.empty) put(agent, preference.json())
+    }
+}
+
+/** Fails when the server would refuse these preferences. */
+fun checkAgentPreferences(preferences: Map<String, AgentPreference>) {
+    for (preference in preferences.values) {
+        require(preference.hidden.size <= AgentPreferenceLimits.MAX_PREFERRED_MODELS)
+        require(preference.order.size <= AgentPreferenceLimits.MAX_PREFERRED_MODELS)
+        require(preference.added.size <= AgentPreferenceLimits.MAX_ADDED_MODELS)
+        require(preference.added.distinctBy { it.id }.size == preference.added.size)
+        val ids = preference.hidden + preference.order + preference.added.map { it.id }
+        require(ids.all { validModelId(it) })
+        require(preference.startWith == null || validModelId(preference.startWith))
+        require(preference.added.all { (it.name?.length ?: 0) <= Limits.MAX_MODEL_NAME_LENGTH })
+    }
+    require(
+        agentPreferencesJson(preferences).toString().encodeToByteArray().size <=
+            AgentPreferenceLimits.MAX_BYTES
+    ) {
+        "expected at most ${AgentPreferenceLimits.MAX_BYTES} bytes"
+    }
+}
+
+fun validModelId(id: String) = validChoice(id, null)
+
+private fun readModelIds(data: Fields, key: String) =
+    data.optional(key) { value, path ->
+        val list = readArray(value, path)
+        if (list.size > AgentPreferenceLimits.MAX_PREFERRED_MODELS)
+            invalid(path, "unexpected number of entries")
+        list.mapIndexed { i, id -> readModelId(id, "$path[$i]") }
+    } ?: emptyList()
+
+private fun readAgentPreference(data: Fields): AgentPreference {
+    val added =
+        if ("added" in data.json)
+            data.list("added", max = AgentPreferenceLimits.MAX_ADDED_MODELS) { model ->
+                AddedModel(
+                    readModelId(model.required("id"), model.at("id")),
+                    model.optional("name") { value, path ->
+                        readText(value, path, Limits.MAX_MODEL_NAME_LENGTH)
+                    },
+                )
+            }
+        else emptyList()
+    if (added.distinctBy { it.id }.size != added.size) invalid(data.at("added"), "duplicate id")
+    return AgentPreference(
+        off = data.optional("off", ::readBoolean) ?: false,
+        hidden = readModelIds(data, "hidden"),
+        order = readModelIds(data, "order"),
+        added = added,
+        startWith = data.nullable("startWith", ::readModelId),
+    )
+}
+
+internal fun readAgentPreferences(value: JsonElement, path: String): Map<String, AgentPreference> =
+    readObject(value, path).mapValues { (agent, preference) ->
+        val at = "$path.$agent"
+        if (!agentId.matches(agent) || agent.length > Limits.MAX_AGENT_ID_LENGTH)
+            invalid(at, "invalid agent id")
+        readAgentPreference(Fields(readObject(preference, at), at))
+    }

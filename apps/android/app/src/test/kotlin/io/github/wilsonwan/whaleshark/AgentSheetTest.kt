@@ -1,0 +1,203 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentSheetTest : ConversationFixture() {
+    private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    private fun tap(value: String) = tag(value).performClick()
+
+    private fun star(name: String) = compose.onNodeWithContentDescription("Star $name")
+
+    private fun favorite(agent: String, model: String) = buildJsonObject {
+        put("agent", agent)
+        put("model", model)
+        put("name", "Name $model")
+    }
+
+    private fun FakeMachine.twoAgents() {
+        agents = catalogue(capable("fake", "models"), capable("other", "models"))
+        models["fake"] = fullList
+        models["other"] = listing(model("o"))
+    }
+
+    @Test
+    fun starsComeFromTheServerAndAFullListPutsTheStarBack() = runTest {
+        val fake =
+            open(0) {
+                twoAgents()
+                favorites(favorite("other", "o"))
+                change(conversation())
+                drop()
+                connect()
+            }
+        tap("message")
+        tap("model")
+        tag("agent-fake").assertIsSelected()
+        star("Name a").assertIsOff().performClick()
+        settle()
+        assertEquals(
+            addFavorite(FavoriteModel("fake", "a", "Name a")).params,
+            fake.params("favorites.add").single(),
+        )
+        star("Name a").assertIsOn()
+        tap("agent-starred")
+        settle()
+        tag("starred-other-o").assertExists()
+        tag("starred-fake-a").assertIsSelected()
+        star("Name o").performClick()
+        settle()
+        assertEquals(removeFavorite("other", "o").params, fake.params("favorites.remove").single())
+        tag("starred-other-o").assertDoesNotExist()
+        tap("starred-fake-a")
+        settle()
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+        tag("model")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Agent fake, Name a, Think high",
+                )
+            )
+        tap("agent-fake")
+        fake.favoriteLimit = 1
+        star("Name b").performClick()
+        settle()
+        compose
+            .onNodeWithText("The star list is full. Take a star away to add this model.")
+            .assertExists()
+        star("Name b").assertIsOff()
+    }
+
+    @Test
+    fun aServerWithoutStarsShowsNeitherStarsNorTheShelf() = runTest {
+        open(0) {
+            twoAgents()
+            change(conversation())
+        }
+        tap("message")
+        tap("model")
+        tag("model-id-a").assertExists()
+        tag("agent-starred").assertDoesNotExist()
+        star("Name a").assertDoesNotExist()
+    }
+
+    @Test
+    fun anotherAgentOffersASwitchOnlyWhenTheSessionCanSwitch() = runTest {
+        val fake =
+            open(0) {
+                twoAgents()
+                agents =
+                    catalogue(
+                        capable("fake", "models"),
+                        capable("other", "models"),
+                        agentEntry("strict", modes = listOf("full-access")),
+                    )
+                change(conversation(state = "working"))
+            }
+        tap("message")
+        tap("model")
+        tap("agent-other")
+        tag("switch-panel").assertExists()
+        tag("model-id-a").assertDoesNotExist()
+        compose
+            .onNodeWithText("Wait for the agent to finish, or stop it, before switching.")
+            .assertExists()
+        tag("switch-agent").assertIsNotEnabled()
+        tap("agent-strict")
+        compose
+            .onNodeWithText(
+                "Agent strict offers no mode with this session's permissions or fewer. Change the session's mode first."
+            )
+            .assertExists()
+        fake.change(conversation())
+        settle()
+        tag("switch-agent").assertIsNotEnabled()
+        tap("agent-other")
+        tag("switch-agent").assertIsEnabled()
+        fake.failNext("sessions.switchAgent", "unknown_method", "ignored")
+        tap("switch-agent")
+        settle()
+        compose
+            .onAllNodesWithText("The server on test cannot switch agents. Update the server.")
+            .onFirst()
+            .assertExists()
+        tap("switch-agent")
+        settle()
+        assertEquals(
+            listOf(switchAgent("s", "other").params, switchAgent("s", "other").params),
+            fake.params("sessions.switchAgent"),
+        )
+        tag("switch-panel").assertDoesNotExist()
+        tag("model-id-o").assertExists()
+        tag("agent-other").assertIsSelected()
+    }
+
+    @Test
+    fun permissionsOpenInTheSheetAndBackReturns() = runTest {
+        open(0) {
+            twoAgents()
+            change(conversation())
+        }
+        tap("message")
+        tap("model")
+        tag("sheet-mode")
+            .assertContentDescriptionEquals("Permission mode: Ask for everything")
+            .performClick()
+        tag("sheet-mode-full-access").assertExists()
+        tag("model-search").assertDoesNotExist()
+        tap("permissions-back")
+        tag("sheet-mode-full-access").assertDoesNotExist()
+        tag("model-search").assertExists()
+    }
+
+    @Test
+    fun ultracodeIsOfferedOnlyByClaudeCodeAndSentWithTheModel() = runTest {
+        val fake =
+            open(0) {
+                agents = catalogue(capable("claudecode", "models"), capable("fake", "models"))
+                models["claudecode"] = fullList
+                models["fake"] = fullList
+                change(conversation("claudecode"))
+            }
+        tap("message")
+        tap("model")
+        tag("ultracode").assertIsOff().performClick()
+        settle()
+        assertEquals(
+            setModel("s", "a", "high", ultracode = true).params,
+            fake.params("sessions.setModel").single(),
+        )
+        tag("ultracode").assertIsOn()
+        tag("model")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Agent claudecode, Name a, Think high, Ultracode",
+                )
+            )
+        fake.change(conversation())
+        settle()
+        tag("ultracode").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSwitchReadsAsOneLine() {
+        val switched =
+            ItemContent.AgentSwitch(SwitchedAgent("a", "Alpha"), SwitchedAgent("b", "Beta"), 3)
+        assertEquals(
+            "Switched from Alpha to Beta, 3 earlier entries left out of the handover",
+            switched.words(),
+        )
+        val same =
+            ItemContent.AgentSwitch(SwitchedAgent("a", "Same"), SwitchedAgent("b", "Same"), 0)
+        assertEquals("Switched from Same (a) to Same (b)", same.words())
+    }
+}

@@ -1,0 +1,238 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.AddedModel
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentModel
+import io.github.wilsonwan.whaleshark.protocol.AgentPreference
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ModelPreferencesTest {
+    private fun model(id: String, provider: String? = null, added: Boolean = false) =
+        AgentModel(id, "Name $id", null, false, emptyList(), null, provider, added = added)
+
+    private val models =
+        listOf(
+            model("a", "One"),
+            model("b", "Two"),
+            model("c", "One"),
+            model("d", "Two"),
+            model("x", added = true),
+        )
+
+    private fun ids(list: List<AgentModel>) = list.map { it.id }
+
+    @Test
+    fun theSavedOrderAppliesInsideEachGroupAndGroupsKeepTheirPlace() {
+        assertEquals(listOf("a", "c", "b", "d", "x"), ids(orderedModels(models, emptyList())))
+        assertEquals(
+            listOf("c", "a", "d", "b", "x"),
+            ids(orderedModels(models, listOf("d", "c"))),
+        )
+        assertEquals(ADDED_GROUP, models.last().group)
+    }
+
+    @Test
+    fun pickersLeaveOutHiddenModelsButTheOneInUse() {
+        val preference = AgentPreference(hidden = listOf("a", "b"), order = listOf("d"))
+        assertEquals(listOf("c", "d"), ids(pickerModels(models, preference, null)))
+        assertEquals(listOf("a", "c", "d"), ids(pickerModels(models, preference, "a")))
+        assertEquals(models, pickerModels(models, null, null))
+        val agents =
+            listOf("on", "off").map {
+                Agent(it, it, AgentState.READY, null, null, emptyList(), false)
+            }
+        val off = mapOf("off" to AgentPreference(off = true))
+        assertEquals(listOf("on"), offeredAgents(agents, off, null).map { it.id })
+        assertEquals(listOf("on", "off"), offeredAgents(agents, off, "off").map { it.id })
+    }
+
+    @Test
+    fun addedModelsFollowThePreferenceBeforeTheListIsReadAgain() {
+        val listed = listOf(model("p/a", "Pea"), model("p/b", "Pea"), model("old", added = true))
+        val preference =
+            AgentPreference(added = listOf(AddedModel("p/new", "New")), hidden = listOf("p/b"))
+        val merged = withAdded(listed, preference)
+        assertEquals(listOf("p/a", "p/b", "p/new"), ids(merged))
+        assertEquals("Pea", merged.last().provider)
+        assertEquals("New", merged.last().name)
+        assertEquals(listed, withAdded(listed, null))
+        assertEquals(listOf("p/a", "p/new"), ids(pickerModels(listed, preference, null)))
+    }
+
+    @Test
+    fun aModelMovesOnlyInsideItsGroup() {
+        val start = AgentPreference()
+        assertEquals(listOf("c", "a", "b", "d", "x"), start.moved(models, "c", -1)?.order)
+        assertNull(start.moved(models, "a", -1))
+        assertNull(start.moved(models, "c", 1))
+        assertNull(start.moved(models, "x", -1))
+    }
+
+    @Test
+    fun addingRefusesWhatTheAgentListsOrWasAdded() {
+        val start = AgentPreference(added = listOf(AddedModel("x")))
+        fun refusal(id: String, name: String = "") =
+            (start.adding(models, id, name) as? Adding.Refused)?.reason
+        assertEquals("Enter the model's id.", refusal(" "))
+        assertNotNull(refusal("has space"))
+        assertEquals("You already added this model.", refusal("x"))
+        assertEquals("The agent already lists this model.", refusal("a"))
+        assertNotNull(refusal("y", "n".repeat(201)))
+        val added = start.adding(models, " y ", " Mine ") as Adding.Added
+        assertEquals(listOf(AddedModel("x"), AddedModel("y", "Mine")), added.preference.added)
+        val full = AgentPreference(added = List(20) { AddedModel("m$it") })
+        assertTrue(full.adding(models, "y", "") is Adding.Refused)
+    }
+
+    @Test
+    fun removingAnAddedModelForgetsItEverywhere() {
+        val start =
+            AgentPreference(
+                added = listOf(AddedModel("x", "Old")),
+                hidden = listOf("x"),
+                order = listOf("x"),
+                startWith = "x",
+            )
+        assertEquals(listOf(AddedModel("x", "New")), start.renamed("x", " New ").added)
+        assertEquals(listOf(AddedModel("x")), start.renamed("x", " ").added)
+        assertEquals(AgentPreference(), start.removed("x"))
+    }
+
+    @Test
+    fun theStartingModelIsTheSavedOneWhileListedElseTheAgentsOwn() {
+        val own = models.map { if (it.id == "b") it.copy(default = true) else it }
+        assertEquals("b", startingModel(own, null)?.id)
+        assertEquals("d", startingModel(own, AgentPreference(startWith = "d"))?.id)
+        assertEquals("b", startingModel(own, AgentPreference(startWith = "gone"))?.id)
+        assertEquals("a", startingModel(models, null)?.id)
+        assertEquals("12 models, 9 shown, 1 favourite", modelsSummary(12, 9, 1))
+        assertEquals(listOf("a"), AgentPreference().shown(listOf("a", "a"), false).hidden)
+        assertEquals(
+            emptyList<String>(),
+            AgentPreference(hidden = listOf("a")).shown(listOf("a"), true).hidden,
+        )
+    }
+}
+
+class AgentPageTest : ShellFixture() {
+    @Test
+    fun theAgentPageAndItsTypedModelStayWhileTheAgentsAreReadAgain() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        tag("add-model-id").performTextInput("mine/two")
+        val held = fake.hold("agents.list")
+        val sessions = shell.machines.value!!.single().sessions!!
+        compose.runOnIdle {
+            sessions.agents.refresh(checkNotNull(sessions.connection), fresh = true)
+        }
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+        held.complete(Unit)
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+    }
+
+    private suspend fun TestScope.connected(settings: JsonObject): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s"), settings),
+            )
+        fake.agents = catalogue(capable("fake", "models"))
+        fake.models["fake"] = listing(model("a", default = true), model("b"), model("c"))
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        settle()
+        openSettings("agents")
+        settle()
+        tag("agent-fake").performClick()
+        settle()
+        return fake
+    }
+
+    private fun TestScope.settle() {
+        repeat(4) {
+            compose.waitForIdle()
+            testScheduler.runCurrent()
+        }
+    }
+
+    private fun FakeMachine.preferences() =
+        params("settings.update").last().getValue("agentPreferences").jsonObject
+
+    @Test
+    fun anAgentIsTurnedOffAndItsModelsHiddenMovedAndAdded() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-page").assertExists()
+        compose.onNodeWithText("3 models, 3 shown, 0 favourites").assertExists()
+        tag("agent-on").assertIsOn().performClick()
+        settle()
+        assertEquals("""{"fake":{"off":true}}""", fake.preferences().toString())
+        tag("agent-on").assertIsOff()
+        tag("agent-show-b")
+            .performScrollTo()
+            .assert(hasContentDescription("in the picker", substring = true))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState))
+            .assert(hasClickAction())
+            .performClick()
+        settle()
+        assertEquals("""{"fake":{"off":true,"hidden":["b"]}}""", fake.preferences().toString())
+        compose.onNodeWithText("3 models, 2 shown, 0 favourites").assertExists()
+        tag("agent-model-c").performScrollTo()
+        val moved =
+            compose
+                .onNode(hasContentDescription("Move Name c"))
+                .fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                .first { it.label == "Move up" }
+                .action()
+        assertTrue(moved)
+        settle()
+        assertEquals(
+            """["a","c","b"]""",
+            fake.preferences().getValue("fake").jsonObject.getValue("order").toString(),
+        )
+        tag("agent-add").performScrollTo().performClick()
+        settle()
+        tag("add-model-id").performTextInput("a")
+        tag("added-save").performClick()
+        settle()
+        compose.onNodeWithText("The agent already lists this model.").assertExists()
+        tag("add-model-id").performTextReplacement("mine/one")
+        tag("add-model-name").performTextInput("Mine")
+        tag("added-save").performClick()
+        settle()
+        assertEquals(
+            """[{"id":"mine/one","name":"Mine"}]""",
+            fake.preferences().getValue("fake").jsonObject.getValue("added").toString(),
+        )
+        tag("agent-start-with").performScrollTo().performClick()
+        settle()
+        tag("start-with-c").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("c"),
+            fake.preferences().getValue("fake").jsonObject.getValue("startWith"),
+        )
+    }
+
+    @Test
+    fun anOlderServerShowsOnlyTheModels() = runTest {
+        val fake = connected(FakeMachine.settings())
+        tag("agent-older").assertExists()
+        tag("agent-on").assertDoesNotExist()
+        tag("agent-show-a").assertDoesNotExist()
+        tag("agent-model-c").performScrollTo().assertExists()
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+}

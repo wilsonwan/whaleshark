@@ -228,8 +228,7 @@ class SuggestionListTest : ConversationFixture() {
         val entry = MachineEntry("m", "desk", "dev", listOf(Address("desk.example", 22)))
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         app.shell.load()
-        await(hasTestTag("open-m"))
-        tag("open-m").performClick()
+        await(hasTestTag("filter"))
         await(hasTestTag("session-s"))
         tag("session-s").performClick()
         settle()
@@ -291,7 +290,7 @@ class NewSessionSuggestionsTest : ShellFixture() {
             buildJsonObject { put("project", "p") },
             fake.params("files.find").single()["target"],
         )
-        tap("back")
+        systemBack()
         tag("suggestions").assertDoesNotExist()
         message.assertTextContains("@n")
         message.performTextInput("o")
@@ -301,7 +300,7 @@ class NewSessionSuggestionsTest : ShellFixture() {
         tag("suggestion-0").performScrollTo().performClick()
         assertTrue(fake.params("sessions.start").isEmpty())
         compose.activityRule.scenario.recreate()
-        awaitTag("new-session-pane")
+        awaitTag("start-composer")
         tag("message").assertTextContains("@notes.txt ")
         tag("suggestions").assertDoesNotExist()
         tap("start")

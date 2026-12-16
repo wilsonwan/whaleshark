@@ -12,6 +12,10 @@ data class AgentModel(
     val default: Boolean,
     val thinkingLevels: List<ThinkingLevel>,
     val defaultThinkingLevel: String?,
+    val provider: String? = null,
+    val fast: Boolean = false,
+    /** Added by a person on this connection rather than listed by the agent. */
+    val added: Boolean = false,
 )
 
 private fun printable(id: String, max: Int) =
@@ -59,6 +63,11 @@ internal fun readModels(result: Fields): List<AgentModel> {
                 model.boolean("default"),
                 levels,
                 level,
+                model.optional("provider") { v, path ->
+                    readText(v, path, Limits.MAX_MODEL_NAME_LENGTH)
+                },
+                "fast" in model.json && model.boolean("fast"),
+                "added" in model.json && model.boolean("added"),
             )
         }
     if (models.distinctBy { it.id }.size != models.size)

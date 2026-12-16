@@ -57,10 +57,11 @@ internal class WatchOwner(
         ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
     },
 ) {
-    val notices = Notices(app)
+    val notices = Notices(app) { app.lock.hidesText }
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
     private val machines = app.shell.machines
+    private val lock = app.lock
     private val links = mutableMapOf<String, Link>()
     private var visible = false
     private var onScreen: NoticeDestination? = null
@@ -75,7 +76,8 @@ internal class WatchOwner(
     private var allowed = notices.allowed
     private var timer: Job? = null
     private var lastUpdate = 0L
-    private var info = Ongoing(0, emptyList())
+    private var info = Ongoing()
+    private val seen = mutableSetOf<NoticeDestination>()
     var flags by mutableStateOf<WatchFlags?>(null)
         private set
 
@@ -160,7 +162,7 @@ internal class WatchOwner(
         val feed =
             NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
                 val directory = stream.directory.snapshot.value
-                notices.show(id, machine.entry.name, directory, n, mode, onScreen)
+                notices.show(id, connection.name, directory, n, mode, onScreen)
             }
 
         fun observe() {
@@ -220,7 +222,7 @@ internal class WatchOwner(
                 is MachineState.Incompatible,
                 is MachineState.NotInstalled -> {
                     if (watch.active && running && allowed)
-                        notices.stopped(id, machine.entry.name, state.status(wall()).words)
+                        notices.stopped(id, connection.name, state.status(wall()).words)
                     watch.clear()
                 }
                 MachineState.Idle -> if (!watch.pending) watch.clear() else unreachable(now)
@@ -230,7 +232,7 @@ internal class WatchOwner(
 
         private fun unreachable(now: Long) {
             if (watch.disconnected(now) && running && allowed)
-                notices.stopped(id, machine.entry.name, null)
+                notices.stopped(id, connection.name, null)
         }
     }
 
@@ -284,12 +286,27 @@ internal class WatchOwner(
         scope.launch(io) { files.await().save(records) }
     }
 
-    private fun describe(held: List<Link>) =
-        Ongoing(
-            held.sumOf { it.watch.sessions.size },
-            held.map { it.machine.entry.name },
-            held.firstOrNull { it.watch.outage != null }?.machine?.entry?.name,
+    private fun describe(held: List<Link>): Ongoing {
+        val sessions =
+            held
+                .flatMap {
+                    it.stream.directory.snapshot.value.live(
+                        it.id,
+                        it.connection.name,
+                        it.watch.sessions,
+                    )
+                }
+                .leading()
+                .map { if (lock.hidesText) it.masked() else it }
+        val running = sessions.map { it.target }
+        seen += running
+        return Ongoing(
+            sessions,
+            (seen - running.toSet()).size,
+            held.map { it.connection.name },
+            held.firstOrNull { it.watch.outage != null }?.connection?.name,
         )
+    }
 
     private var checking = false
     private var again = false
@@ -374,6 +391,7 @@ internal class WatchOwner(
         starting = false
         if (running) return
         runId = UUID.randomUUID().toString()
+        seen.clear()
         info = describe(links.values.filter { it.watch.held })
         try {
             promote(notices.ongoing(info, runId))
@@ -403,7 +421,7 @@ internal class WatchOwner(
                     if (link.stream.state.value != MachineState.Idle) continue
                     link.watch.restore(since ?: now)
                     if (link.watch.disconnected(now))
-                        notices.stopped(id, link.machine.entry.name, null)
+                        notices.stopped(id, link.connection.name, null)
                     else link.connection.start()
                 }
             }

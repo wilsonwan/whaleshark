@@ -1,0 +1,382 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.AddressCheck
+import io.github.wilsonwan.whaleshark.connection.AttachResult
+import io.github.wilsonwan.whaleshark.connection.CheckStep
+import io.github.wilsonwan.whaleshark.connection.ConnectionLog
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
+import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
+import io.github.wilsonwan.whaleshark.connection.UnreachableKind
+import io.github.wilsonwan.whaleshark.connection.isTailnetHost
+import io.github.wilsonwan.whaleshark.machines.PhoneNetwork
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+internal enum class HelpStep {
+    ONLINE,
+    FIND,
+    REACH,
+    IDENTITY,
+    SIGN_IN,
+    INSTALL,
+    SERVER,
+    VERSION,
+}
+
+private fun CheckStep.help() = HelpStep.entries[ordinal + 1]
+
+internal enum class StepMark {
+    PASSED,
+    FAILED,
+    CHECKING,
+    NOT_CHECKED,
+}
+
+/** What a check found: the address it got furthest with, or null before one ran. */
+internal data class HelpResult(
+    val network: PhoneNetwork,
+    val best: AddressCheck?,
+    val others: List<AddressCheck>,
+    val state: MachineState?,
+) {
+    val failed: HelpStep?
+        get() =
+            when {
+                !network.online -> HelpStep.ONLINE
+                best == null -> null
+                best.failed != null -> best.failed?.help()
+                state is MachineState.Incompatible -> HelpStep.VERSION
+                else -> null
+            }
+
+    fun mark(step: HelpStep): StepMark {
+        val failed = failed ?: return StepMark.PASSED
+        return when {
+            step < failed -> StepMark.PASSED
+            step == failed -> StepMark.FAILED
+            else -> StepMark.NOT_CHECKED
+        }
+    }
+}
+
+internal fun stepTitle(step: HelpStep, entry: MachineEntry, check: AddressCheck?): String {
+    val address = check?.address ?: entry.addresses.first()
+    return when (step) {
+        HelpStep.ONLINE -> "This phone is online"
+        HelpStep.FIND -> "Find ${address.host}"
+        HelpStep.REACH -> "Reach port ${address.port}"
+        HelpStep.IDENTITY -> "Check it is the same computer"
+        HelpStep.SIGN_IN -> "Sign in as ${entry.user}"
+        HelpStep.INSTALL -> "Find Whaleshark on the computer"
+        HelpStep.SERVER -> "Get an answer from the server"
+        HelpStep.VERSION -> "Speak the same version"
+    }
+}
+
+/**
+ * What went wrong at [result]'s failed step, and what the person can do about it, in plain words.
+ */
+internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
+    val check = result.best
+    val failure = check?.failure
+    val host = check?.address?.host ?: entry.addresses.first().host
+    val port = check?.address?.port ?: entry.addresses.first().port
+    val vpnHint =
+        if (isTailnetHost(host) && !result.network.vpn)
+            " This address is on a tailnet and no VPN is on: turn on Tailscale on this phone."
+        else ""
+    return when (result.failed) {
+        null -> "Every step works."
+        HelpStep.ONLINE ->
+            "This phone has no network. Turn on Wi-Fi or mobile data, then check again."
+        HelpStep.FIND ->
+            "No computer called $host could be found. Check the address in the connection " +
+                "settings, or the VPN the address needs.$vpnHint"
+        HelpStep.REACH ->
+            when ((failure as? AttachResult.Unreachable)?.kind) {
+                UnreachableKind.Refused ->
+                    "The computer answered, but nothing takes SSH on port $port. Turn on SSH " +
+                        "(Remote Login on a Mac, the OpenSSH server on Linux or Windows), or " +
+                        "correct the port."
+                else ->
+                    "The computer did not answer on port $port. Check that it is awake and on " +
+                        "the same network or VPN as this phone, and that no firewall blocks the " +
+                        "port.$vpnHint"
+            }
+        HelpStep.IDENTITY ->
+            when ((failure as? AttachResult.NeedsPerson)?.reason) {
+                is NeedsPersonReason.HostKeyChanged ->
+                    "The computer's host key is not the one this phone knows. If the computer " +
+                        "was set up again, review the new key on the connection page. If not, " +
+                        "someone may be in between: do not connect."
+                is NeedsPersonReason.HostKeyUnknown ->
+                    "This phone does not know the computer's host key yet. Connect, then " +
+                        "compare the key it shows with the one on the computer."
+                else ->
+                    ((failure as? AttachResult.Failed)?.message?.let { "$it " } ?: "") +
+                        "The SSH connection could not be set up."
+            }
+        HelpStep.SIGN_IN ->
+            when ((failure as? AttachResult.NeedsPerson)?.reason) {
+                NeedsPersonReason.KeyUnreadable ->
+                    "This phone's key cannot be read. Make a new one under Settings, Phone key, " +
+                        "and add it on the computer."
+                else ->
+                    "The computer did not let ${entry.user} in. Add this phone's key to " +
+                        "~/.ssh/authorized_keys on the computer (Settings, Phone key), or " +
+                        "connect and sign in with a password."
+            }
+        HelpStep.INSTALL ->
+            if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)
+                "The Whaleshark server on the computer is too old. Update it from the " +
+                    "connection page."
+            else
+                "Whaleshark is not installed for ${entry.user} on the computer. Set it up from " +
+                    "the connection page."
+        HelpStep.SERVER ->
+            when (failure) {
+                AttachResult.NotRunning ->
+                    "Whaleshark is installed but its server is not running. Start it from the " +
+                        "connection page, or run the desktop app on the computer."
+                is AttachResult.Failed -> failure.message
+                else -> "The server did not answer."
+            }
+        HelpStep.VERSION ->
+            "The server and this app speak different versions. Update the older one."
+    }
+}
+
+private fun AddressCheck.logLine(): String {
+    val what =
+        when (val failure = failure) {
+            null -> "every step passed"
+            is AttachResult.Unreachable -> "stopped at $failed: ${failure.kind}"
+            is AttachResult.NeedsPerson -> "stopped at $failed: ${failure.reason::class.simpleName}"
+            is AttachResult.NotInstalled -> "stopped at $failed: not installed, ${failure.reason}"
+            AttachResult.NotRunning -> "stopped at $failed: not running"
+            is AttachResult.Failed -> "stopped at $failed: failed"
+        }
+    return "check $address: $what"
+}
+
+/**
+ * The text to copy: the app's version, the phone's network, the connection log's classified lines
+ * and each address's outcome. No key, password, answer or message text.
+ */
+internal fun helpLog(result: HelpResult, lines: List<String>): String = buildString {
+    appendLine(
+        "Whaleshark for Android ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}"
+    )
+    appendLine(
+        "phone: ${if (result.network.online) "online" else "offline"}, " +
+            "VPN ${if (result.network.vpn) "on" else "off"}"
+    )
+    for (line in lines) appendLine(line)
+    for (check in listOfNotNull(result.best) + result.others) appendLine(check.logLine())
+    if (result.state is MachineState.Incompatible)
+        appendLine("server protocol ${result.state.protocol}, app protocol 1")
+}
+
+private fun Context.copyLog(text: String) {
+    getSystemService(ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText("Connection log", text))
+}
+
+/** Runs a check of every address of a connection, one after the other, and keeps the log. */
+internal class ConnectionHelp(
+    private val entry: MachineEntry,
+    private val network: () -> PhoneNetwork,
+    private val scope: CoroutineScope? = null,
+    private val check: suspend (MachineEntry, Address, ConnectionLog) -> AddressCheck,
+) {
+    /** Checks in the app's scope once; the result is kept for later visits. */
+    fun open(state: () -> MachineState?) {
+        if (result == null) again(state)
+    }
+
+    fun again(state: () -> MachineState?) {
+        if (!running) scope?.launch { run(state) }
+    }
+
+    var running by mutableStateOf(false)
+        private set
+
+    var result by mutableStateOf<HelpResult?>(null)
+        private set
+
+    var log by mutableStateOf("")
+        private set
+
+    suspend fun run(state: () -> MachineState?) {
+        if (running) return
+        running = true
+        val lines = mutableListOf<String>()
+        val record = ConnectionLog { synchronized(lines) { lines += it } }
+        try {
+            val phone = network()
+            val checks = mutableListOf<AddressCheck>()
+            if (phone.online)
+                for (address in entry.addresses) {
+                    val found = check(entry, address, record)
+                    checks += found
+                    if (found.failed == null) break
+                }
+            val best = checks.maxByOrNull { it.passed }
+            val done = HelpResult(phone, best, checks - listOfNotNull(best).toSet(), state())
+            result = done
+            log = helpLog(done, synchronized(lines) { lines.toList() })
+        } finally {
+            running = false
+        }
+    }
+}
+
+@Composable
+internal fun ConnectionHelpPage(machine: Machine, back: (() -> Unit)?, connect: () -> Unit) {
+    val app = LocalContext.current.applicationContext as? WhalesharkApp ?: return
+    val help = remember(machine.entry) { app.connectionHelp(machine.entry) }
+    val state = machine.state()
+    val latest by rememberUpdatedState(state)
+    LaunchedEffect(help) { help.open { latest } }
+    ConnectionHelpContent(machine.entry, help, back, connect) { help.again { latest } }
+}
+
+@Composable
+private fun ConnectionHelpContent(
+    entry: MachineEntry,
+    help: ConnectionHelp,
+    back: (() -> Unit)?,
+    connect: () -> Unit,
+    again: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val result = help.result
+    var copied by remember(help.log) { mutableStateOf(false) }
+    Page("Connection help", back, Modifier.testTag("connection-help")) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            for (step in HelpStep.entries) {
+                val mark =
+                    when {
+                        help.running ->
+                            if (step == HelpStep.ONLINE) StepMark.CHECKING else StepMark.NOT_CHECKED
+                        result == null -> StepMark.NOT_CHECKED
+                        else -> result.mark(step)
+                    }
+                StepRow(stepTitle(step, entry, result?.best), mark, step)
+                if (mark == StepMark.FAILED && result != null)
+                    Text(
+                        stepAdvice(result, entry),
+                        Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+                            .testTag("help-advice"),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+            }
+            if (help.running)
+                Text(
+                    "Checking each step. This can take up to a minute.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("help-checking"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            else if (result != null && result.failed == null)
+                Text(
+                    "Every step works. If the app still does not connect, copy the log and " +
+                        "share it with whoever helps you.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("help-advice"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            FlowRow(
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                Arrangement.spacedBy(8.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                Action(
+                    "Check again",
+                    "help-again",
+                    enabled = !help.running,
+                    look = Look.FILLED,
+                    onClick = again,
+                )
+                if (result?.failed == HelpStep.IDENTITY || result?.failed == HelpStep.SIGN_IN)
+                    Action("Connect", "help-connect", enabled = !help.running, onClick = connect)
+                Action(
+                    if (copied) "Copied" else "Copy log",
+                    "help-copy",
+                    enabled = !help.running && help.log.isNotEmpty(),
+                    icon = LineIcons.copy,
+                ) {
+                    context.copyLog(help.log)
+                    copied = true
+                }
+            }
+            Text(
+                "The log holds the app's version, the addresses and what each step found. It " +
+                    "holds no keys, passwords or messages.",
+                Modifier.padding(horizontal = 20.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepRow(title: String, mark: StepMark, step: HelpStep) {
+    val colors = LocalWhalesharkColors.current
+    val (icon, tint, words) =
+        when (mark) {
+            StepMark.PASSED ->
+                Triple(LineIcons.circleCheck, colors[ColorTokens.statusDone], "Works")
+            StepMark.FAILED ->
+                Triple(LineIcons.circleX, colors[ColorTokens.statusError], "Fails here")
+            StepMark.CHECKING ->
+                Triple(LineIcons.circleDot, colors[ColorTokens.statusWorking], "Checking")
+            StepMark.NOT_CHECKED ->
+                Triple(LineIcons.circle, colors[ColorTokens.textMuted], "Not checked")
+        }
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { stateDescription = words }
+            .testTag("help-${step.name.lowercase()}")
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(24.dp), tint = tint)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (mark != StepMark.NOT_CHECKED)
+                Text(
+                    words,
+                    color = tint,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+        }
+    }
+}

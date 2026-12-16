@@ -48,7 +48,7 @@ internal fun settings(mode: String) = buildJsonObject {
 
 private fun MachineSessions.choices(): StartChoices {
     val snapshot = link.directory.snapshot.value
-    return newSession.choices(snapshot, snapshot.sessionList(null))
+    return newSession.choices(snapshot, snapshot.projectList(null))
 }
 
 private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) :
@@ -142,12 +142,37 @@ class NewSessionTest {
     }
 
     @Test
-    fun projectsPreferTheFilterThenTheLastConversationAndRemainLocal() = runTest {
+    fun theTypedTextMovesToAnotherConnectionAndNothingIsLost() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val first = owner(fake).newSession
+        val second = owner(FakeMachine(backgroundScope).also { it.connect() }).newSession
+        first.edit("write the guide")
+        second.exchangeText(first, "office")
+        assertEquals("write the guide", second.input.draft.text)
+        assertEquals("first", first.input.draft.text)
+        assertTrue(second.input.attachmentErrors.isEmpty())
+        first.edit("another idea")
+        first.input.add(picked("photo"))
+        second.exchangeText(first, "office")
+        assertEquals("another idea", second.input.draft.text)
+        assertEquals("write the guide", first.input.draft.text)
+        assertEquals(listOf("photo"), first.input.draft.chips.map { it.name })
+        assertEquals(
+            "The attachments stay on office. Add them here again.",
+            second.input.attachmentErrors.single(),
+        )
+    }
+
+    @Test
+    fun projectsPreferTheFilterThenTheLastConversationThenTheNewestSession() = runTest {
         val entries =
             listOf(
                 projectEntry("b", "Same"),
                 projectEntry("a", "same"),
                 FakeMachine.session("s", "b"),
+                FakeMachine.session("newest", "a").sessionData { put("lastActivity", 9000) },
             )
         val agents = catalogue(agentEntry("z"), agentEntry("a"))
         val fake = FakeMachine(backgroundScope, entries, agents = agents)
@@ -158,6 +183,7 @@ class NewSessionTest {
         machine.selected.value = "s"
         testScheduler.runCurrent()
         machine.selected.value = null
+        form.edit("")
         form.open(null)
         assertEquals("b", machine.choices().project?.id)
         form.open("a")
@@ -169,6 +195,7 @@ class NewSessionTest {
         assertEquals("a", second.choices().project?.id)
         assertEquals("z", second.choices().agent?.id)
         val old = machine.choices()
+        form.edit("go")
         form.chooseProject("b")
         fake.change(projectEntry("b", "🦈".repeat(100)))
         assertEquals("🦈".repeat(100), machine.choices().project?.name)
@@ -334,7 +361,7 @@ class NewSessionTest {
             if (occupied) {
                 assertSame(sent, input.draft)
                 assertSame(other, machine.drafts[destination])
-                assertTrue(machine.newSession.failure!!.contains("still in New session"))
+                assertTrue(machine.newSession.failure!!.contains("still in Start a session"))
             } else {
                 assertTrue(input.draft.empty)
                 assertSame(sent, machine.drafts[destination])
@@ -398,7 +425,8 @@ class NewSessionTest {
             assertEquals(if (occupied) existing.text else "first", composer.draft.text)
             assertEquals(existing.attachments, composer.draft.attachments)
             assertEquals(if (occupied) "first" else "", machine.choices().draft.text)
-            if (occupied) assertTrue(machine.newSession.failure!!.contains("still in New session"))
+            if (occupied)
+                assertTrue(machine.newSession.failure!!.contains("still in Start a session"))
             assertTrue(
                 composer.failure!!.contains(
                     "The message may have arrived. Check the conversation before sending again."
@@ -493,17 +521,21 @@ class NewSessionTest {
         val form = machine.newSession
         val reset = snapshot("b" to project, "a" to project)
         form.updateDirectory(reset)
-        assertEquals("a", form.choices(reset, reset.sessionList(null)).project?.id)
+        assertEquals("a", form.choices(reset, reset.projectList(null)).project?.id)
         val empty = snapshot()
         form.updateDirectory(empty)
-        val choice = form.choices(empty, empty.sessionList(null))
+        val choice = form.choices(empty, empty.projectList(null))
         assertNull(choice.project)
         assertEquals("first", choice.draft.text)
         machine.tap(choice)
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.start").isEmpty())
         fake.change(projectEntry("p", "🦈".repeat(101)))
-        assertNull(machine.connection)
+        testScheduler.runCurrent()
+        assertNotNull(machine.connection)
+        val kept =
+            machine.link.directory.snapshot.value.entities.getValue(EntityKey("project", "p"))
+        assertEquals("Demo", (kept.data as EntityData.Project).name)
     }
 
     @Test
@@ -610,7 +642,7 @@ class NewSessionTest {
         assertEquals("", machine.drafts[DraftKey("other", "s1")].text)
         assertEquals("other", machine.drafts[DraftKey("other", "s2")].text)
         assertEquals("first", machine.choices().draft.text)
-        assertTrue(composer.failure!!.contains("still in New session"))
+        assertTrue(composer.failure!!.contains("still in Start a session"))
     }
 
     @Test
@@ -631,6 +663,7 @@ class NewSessionTest {
             assertEquals("a", machine.choices().agent?.id)
             replies.list = both
             val gate = fake.hold("agents.list")
+            form.edit("")
             form.open(null)
             testScheduler.runCurrent()
             val cached = machine.choices().agent!!
@@ -697,5 +730,30 @@ class NewSessionTest {
         val id = checkNotNull(machine.newSession.destination)
         assertSame(submitted, machine.drafts[DraftKey(machine.machineId, id)])
         assertTrue(input.draft.empty)
+    }
+
+    @Test
+    fun theServerPresetChoosesAgentAndModelUntilThePersonChooses() = runTest {
+        val preset = buildJsonObject {
+            put("agent", "two")
+            put("model", "big")
+            put("thinkingLevel", "high")
+            put("fast", false)
+        }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.settings("newSessionAgent" to preset)),
+                agents = catalogue(agentEntry("one"), agentEntry("two")),
+            )
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals("two", machine.choices().agent?.id)
+        assertEquals(ModelChoice("big", "high"), machine.choices().choice)
+        machine.newSession.chooseAgent("one")
+        machine.tap()
+        machine.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals("one", machine.choices().agent?.id)
     }
 }

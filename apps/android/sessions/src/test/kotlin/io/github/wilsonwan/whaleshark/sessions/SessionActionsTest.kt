@@ -413,7 +413,7 @@ class SessionActionsTest {
                         else -> buildJsonObject {}
                     }
             }
-        val actions = SessionActions(link, "Demo", backgroundScope)
+        val actions = SessionActions(link, { "Demo" }, backgroundScope)
         actions.agents().success()
         actions.open("s")
         assertFalse(read.await() === caller)

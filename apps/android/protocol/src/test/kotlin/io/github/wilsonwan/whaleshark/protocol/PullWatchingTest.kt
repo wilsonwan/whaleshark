@@ -62,8 +62,11 @@ class PullWatchingTest {
         )
         for (k in base.keys) {
             rejects { read(JsonObject(base - k)) }
+            if (k in listOf("state", "checks")) continue
             rejects { read(base.with(k, "other")) }
         }
+        assertEquals(UNKNOWN_WORD, read(base.with("state", "other")).state)
+        assertEquals(UNKNOWN_WORD, read(base.with("checks", "other")).checks)
         assertEquals(
             MAX_SAFE_INTEGER,
             read(base.with("number", JsonPrimitive(MAX_SAFE_INTEGER))).number,
@@ -186,7 +189,7 @@ class PullWatchingTest {
         for (state in listOf("passed", "failed", "pending", "skipped")) items(
             item.with("state", state)
         )
-        rejects { items(item.with("state", "unknown")) }
+        items(item.with("state", "later"))
     }
 
     @Test

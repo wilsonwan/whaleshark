@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun Announcement(text: String) {
@@ -29,7 +31,7 @@ internal fun Announcement(text: String) {
     )
 }
 
-private fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
+internal fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
 
 @Composable
 internal fun WatchForeground(
@@ -82,48 +84,30 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     val place = store.place(view)
     val busy = place != null && pending.any { it.conflicts(place) }
     val enabled = store.ready(view) && !busy
-    var returnTo by remember(store, place, view.version) { mutableStateOf<String?>(null) }
     if (view.leaving)
         AlertDialog(
             onDismissRequest = { store.answerLeave(false) },
             title = { Text("Discard pending review and leave?") },
             text = { Text("Leaving will discard the review and its pending comments.") },
             confirmButton = {
-                Action("Discard and leave", "discard-leave", !busy) { store.answerLeave(true) }
+                Action("Discard and leave", "discard-leave", enabled = !busy, look = Look.DANGER) {
+                    store.answerLeave(true)
+                }
             },
             dismissButton = { Action("Stay", "stay") { store.answerLeave(false) } },
         )
     val modal = view.form != null || view.question != null || view.full
-    if (view.form == null && place != null && ForgeOperation.entries.any(view::offers)) {
-        @Composable
-        fun Control(action: ForgeOperation, child: Int? = null) {
-            val tag = if (child == null) "write-$action" else "write-remove-$child"
-            val focus = remember(tag) { FocusRequester() }
-            if (!modal && returnTo == tag)
-                LaunchedEffect(tag) {
-                    withFrameNanos {}
-                    if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
-                    returnTo = null
-                }
-            Box(Modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
-                Action(if (child == null) action.label else "Remove #$child", tag, enabled) {
-                    store.begin(action, view, child)
-                    if (action.question || action.draft) returnTo = tag
-                }
+    if (view.form == null && view.item == null && place != null) {
+        val controls = view.controls()
+        if (controls.isNotEmpty())
+            Row(
+                Modifier.horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                for (control in controls) ForgeControlButton(store, view, control, enabled, modal)
             }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            if (view.anchor != null) Control(ForgeOperation.LINE)
-            for (action in ForgeOperation.entries.filter(view::offers)) {
-                if (action == ForgeOperation.REMOVE) {
-                    for (child in view.detail?.subIssueItems.orEmpty()) Control(
-                        action,
-                        child.number,
-                    )
-                } else Control(action)
-            }
-            Revealed(place.destination.label().forgePlain())
-        }
     }
     @Composable
     fun Status() {
@@ -149,8 +133,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             Action(
                 "Load again",
                 "write-refresh",
-                !busy && Part.ACCOUNT !in view.busy,
-                store::refresh,
+                enabled = !busy && Part.ACCOUNT !in view.busy,
+                onClick = store::refresh,
             )
     }
     if (view.form == null) {
@@ -173,7 +157,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             "${form.place.destination.project} · ${form.place.destination.label()} · ${form.action.label} ${form.place.item.orEmpty()}"
                                 .forgePlain()
                         )
-                        Action("Discard draft", "discard-$i", form.place !in pending) {
+                        Action("Discard draft", "discard-$i", enabled = form.place !in pending) {
                             store.work.discard(form)
                             store.cancelForm()
                         }
@@ -224,13 +208,20 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             Action(
                                 if (started) "Add to review" else "Start a review",
                                 "pend-line",
-                                enabled && problem == null,
+                                enabled = enabled && problem == null,
                             ) {
                                 store.pend(form)
                             }
                         }
                         if (problem != null) Announcement(problem)
-                        Action("Discard draft", "write-discard", !busy) { store.cancelForm(true) }
+                        Action(
+                            "Discard draft",
+                            "write-discard",
+                            enabled = !busy,
+                            look = Look.DANGER,
+                        ) {
+                            store.cancelForm(true)
+                        }
                     }
                     Row {
                         Action("Cancel", "write-dismiss") { store.cancelForm() }
@@ -238,10 +229,12 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             Action(
                                 submit,
                                 "write-submit",
-                                view.question == null &&
-                                    enabled &&
-                                    problem == null &&
-                                    (form.place.tab == ForgeTab.PULLS || view.offers(form.action)),
+                                enabled =
+                                    view.question == null &&
+                                        enabled &&
+                                        problem == null &&
+                                        (form.place.tab == ForgeTab.PULLS ||
+                                            view.offers(form.action)),
                             ) {
                                 store.submit(form, view)
                             }
@@ -297,7 +290,9 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 }
             },
             confirmButton = {
-                Action(form.action.label, "confirm", enabled) { store.confirm(request) }
+                Action(form.action.label, "confirm", enabled = enabled, look = Look.FILLED) {
+                    store.confirm(request)
+                }
             },
             dismissButton = { Action("Cancel", "cancel", onClick = store::dismissQuestion) },
         )
@@ -403,7 +398,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         Action(
             "Apply edits to this version",
             "write-compare",
-            enabled && !(latest.cut && form.body != form.original?.body.orEmpty()),
+            enabled = enabled && !(latest.cut && form.body != form.original?.body.orEmpty()),
         ) {
             edit(form.compare(latest))
         }
@@ -421,7 +416,8 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 Action(
                     "Use this head",
                     "use-head",
-                    enabled && (action != ForgeOperation.REVIEW || view.inspected == head),
+                    enabled =
+                        enabled && (action != ForgeOperation.REVIEW || view.inspected == head),
                 ) {
                     edit(form.copy(commit = head, method = ""))
                 }
@@ -432,7 +428,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 (view.anchor != form.anchor || moved)
         ) {
             Revealed(checkNotNull(view.anchor).label().forgePlain())
-            Action("Use selected line", "use-line", enabled) {
+            Action("Use selected line", "use-line", enabled = enabled) {
                 edit(form.copy(anchor = view.anchor, commit = head))
             }
         }
@@ -442,7 +438,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 (if (form.method == method) "✓ " else "") +
                     method.replaceFirstChar(Char::uppercase),
                 "method-$method",
-                !moved,
+                enabled = !moved,
             ) {
                 edit(form.copy(method = method))
             }
@@ -499,7 +495,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                     }
                 if (view.anchor != null && !moved) {
                     Revealed(checkNotNull(view.anchor).label().forgePlain())
-                    Action("Use selected line", "anchor-$i", enabled) {
+                    Action("Use selected line", "anchor-$i", enabled = enabled) {
                         edit(
                             form.copy(
                                 lines =
@@ -515,7 +511,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                         )
                     }
                 }
-                Action("Discard comment ${i+1}", "discard-line-$i", enabled) {
+                Action("Discard comment ${i+1}", "discard-line-$i", enabled = enabled) {
                     edit(
                         form.copy(
                             lines = form.lines.filterIndexed { j, _ -> i != j },
@@ -634,7 +630,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         WriteField(input, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
             copy(searches = searches + ("issue" to it))
         }
-        Action("Search issues", "find-issue", enabled) { store.related(form) }
+        Action("Search issues", "find-issue", enabled = enabled) { store.related(form) }
         ForgeStatus(store, view, Part.RELATED, enabled)
         view.related?.let { page ->
             for (row in page.items) ForgeButton("#${row.key} ${row.title}", "choose-${row.key}") {
@@ -705,7 +701,11 @@ private fun Choices(
                 ForgeButton(name, "choose-$field-$i", valid(name)) { set(selected + name) }
             }
         }
-        Action(if (people) "Add exact login" else "Add exact label", "exact-$field", valid(query)) {
+        Action(
+            if (people) "Add exact login" else "Add exact label",
+            "exact-$field",
+            enabled = valid(query),
+        ) {
             set(selected + query)
         }
         if (query.isNotEmpty() && !valid(query))
@@ -714,7 +714,10 @@ private fun Choices(
                 else "Use at most 50 distinct non-blank labels."
             )
         val login = form.place.destination.login
-        if (people) Action("Assign yourself", "write-self", valid(login)) { set(selected + login) }
+        if (people)
+            Action("Assign yourself", "write-self", enabled = valid(login)) {
+                set(selected + login)
+            }
     }
     if (
         when {
@@ -733,3 +736,190 @@ private fun Choices(
 
 internal fun Anchor.label() =
     "$path · $side · " + (startLine?.let { "lines $it–$line" } ?: "line $line")
+
+/** An operation a person can start on the open item, or on one of its sub-issues. */
+internal class ForgeControl(val action: ForgeOperation, val child: Int? = null) {
+    val tag: String
+        get() = if (child == null) "write-$action" else "write-remove-$child"
+
+    val label: String
+        get() = if (child == null) action.label else "Remove #$child"
+}
+
+internal fun Browser.controls(): List<ForgeControl> = buildList {
+    if (anchor != null) add(ForgeControl(ForgeOperation.LINE))
+    for (action in ForgeOperation.entries.filter(::offers)) {
+        if (action == ForgeOperation.REMOVE)
+            for (child in detail?.subIssueItems.orEmpty()) add(ForgeControl(action, child.number))
+        else add(ForgeControl(action))
+    }
+}
+
+/**
+ * The one or two operations that sit in the bar under an item: a quiet one first, then the one that
+ * fits the state best.
+ */
+internal fun Browser.mainControls(controls: List<ForgeControl>): List<ForgeControl> {
+    fun find(action: ForgeOperation) = controls.find { it.action == action && it.child == null }
+    val pull = selection.pull
+    return when {
+        selection.runId != null || tab == ForgeTab.RUNS ->
+            listOfNotNull(
+                find(ForgeOperation.ALL).takeIf { find(ForgeOperation.FAILED) != null },
+                find(ForgeOperation.FAILED)
+                    ?: find(ForgeOperation.CANCEL)
+                    ?: find(ForgeOperation.ALL),
+            )
+        tab == ForgeTab.PULLS -> {
+            val summary = pull?.summary
+            val asked = login != null && pull?.requestedReviewers?.any { it.login == login } == true
+            val main =
+                when {
+                    asked -> find(ForgeOperation.REVIEW)
+                    summary?.state == "open" && summary.mergeable == "clean" ->
+                        find(ForgeOperation.MERGE)
+                    summary?.state == "draft" && summary.author?.login == login ->
+                        find(ForgeOperation.READY)
+                    else -> null
+                }
+            listOfNotNull(find(ForgeOperation.COMMENT), main)
+        }
+        else -> listOfNotNull(find(ForgeOperation.COMMENT))
+    }
+}
+
+/** What a button in the bar says, shorter than the menu. */
+internal val ForgeControl.barLabel
+    get() =
+        when (action) {
+            ForgeOperation.READY -> "Mark ready"
+            ForgeOperation.FAILED -> "Rerun failed"
+            ForgeOperation.ALL -> "Rerun all"
+            else -> label
+        }
+
+internal val ForgeOperation.icon
+    get() =
+        when (this) {
+            ForgeOperation.CREATE,
+            ForgeOperation.ADD -> LineIcons.plus
+            ForgeOperation.EDIT -> LineIcons.pencil
+            ForgeOperation.COMMENT,
+            ForgeOperation.LINE,
+            ForgeOperation.REPLY -> LineIcons.messagesSquare
+            ForgeOperation.CLOSE -> LineIcons.circleX
+            ForgeOperation.REOPEN -> LineIcons.circleDot
+            ForgeOperation.LABELS -> LineIcons.pin
+            ForgeOperation.ASSIGNEES -> LineIcons.circleCheck
+            ForgeOperation.MILESTONE -> LineIcons.calendarClock
+            ForgeOperation.REMOVE -> LineIcons.x
+            ForgeOperation.ALL,
+            ForgeOperation.FAILED -> LineIcons.refreshCw
+            ForgeOperation.CANCEL -> LineIcons.square
+            ForgeOperation.REVIEW -> LineIcons.circleCheck
+            ForgeOperation.RESOLVE,
+            ForgeOperation.READY -> LineIcons.check
+            ForgeOperation.UNRESOLVE -> LineIcons.circleDot
+            ForgeOperation.DRAFT -> LineIcons.file
+            ForgeOperation.UPDATE -> LineIcons.gitBranch
+            ForgeOperation.MERGE -> LineIcons.gitMerge
+            ForgeOperation.ENABLE -> LineIcons.zap
+            ForgeOperation.DISABLE -> LineIcons.x
+        }
+
+/** Whether operations on [view] can start now: it is ready and nothing is being sent there. */
+@Composable
+internal fun forgeReady(store: ForgeStore, view: Browser): Boolean {
+    val pending by store.work.pending.collectAsState()
+    val place = store.place(view)
+    return store.ready(view) && (place == null || pending.none { it.conflicts(place) })
+}
+
+@Composable
+private fun ForgeControlButton(
+    store: ForgeStore,
+    view: Browser,
+    control: ForgeControl,
+    enabled: Boolean,
+    modal: Boolean,
+    modifier: Modifier = Modifier,
+    look: Look = Look.OUTLINED,
+) {
+    var returning by remember(store, view.version, control.tag) { mutableStateOf(false) }
+    val focus = remember(control.tag) { FocusRequester() }
+    if (!modal && returning)
+        LaunchedEffect(control.tag) {
+            withFrameNanos {}
+            if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
+            returning = false
+        }
+    Box(modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
+        Action(
+            control.barLabel,
+            control.tag,
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = enabled,
+            look = look,
+        ) {
+            store.begin(control.action, view, control.child)
+            if (control.action.question || control.action.draft) returning = true
+        }
+    }
+}
+
+/** The bar under an open item: Start session when [start] is given, then the main operations. */
+@Composable
+internal fun ForgeBar(
+    store: ForgeStore,
+    view: Browser,
+    main: List<ForgeControl>,
+    start: (() -> Unit)?,
+    startEnabled: Boolean,
+) {
+    if (main.isEmpty() && start == null) return
+    val enabled = forgeReady(store, view)
+    val modal = view.form != null || view.question != null || view.full
+    HorizontalDivider()
+    val comment = main.find { it.action == ForgeOperation.COMMENT && it.child == null }
+    val activity =
+        view.selection.pull != null &&
+            view.selection.runId == null &&
+            view.selection.section == PullTab.Activity
+    if (activity && comment != null && start == null) {
+        CommentField(
+            enabled && !modal,
+            Modifier.fillMaxWidth()
+                .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp)
+                .testTag(comment.tag),
+        ) {
+            store.begin(comment.action, view, comment.child)
+        }
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        main.forEachIndexed { i, control ->
+            ForgeControlButton(
+                store,
+                view,
+                control,
+                enabled,
+                modal,
+                Modifier.weight(1f),
+                if (i > 0 && i == main.lastIndex && start == null) Look.FILLED else Look.TONAL,
+            )
+        }
+        if (start != null)
+            Action(
+                "Start session",
+                "forge-start",
+                Modifier.weight(1f).heightIn(min = 48.dp),
+                enabled = startEnabled,
+                look = Look.FILLED,
+                onClick = start,
+            )
+    }
+}

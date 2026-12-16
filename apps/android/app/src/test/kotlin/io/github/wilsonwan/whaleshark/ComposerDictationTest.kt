@@ -8,7 +8,6 @@ import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -168,7 +167,7 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun previewsAndRevisionsStayOnTheOriginalSelectionThroughSend() = runTest {
+    fun previewsAndRevisionsStayOnTheOriginalSelectionAfterDone() = runTest {
         with(Rig(this)) {
             open()
             owner.input.change(TextFieldValue("hi xxthere", TextRange(3, 5)))
@@ -185,8 +184,7 @@ class ComposerDictationTest {
             assertEquals("hi xxthere", owner.draft.text)
             preview("", "")
             assertNull(active.preview)
-            active.send(SendAction.SEND)
-            active.send(SendAction.QUEUE)
+            repeat(2) { controller.stop(owner) }
             run()
             assertEquals(1, mic.releases)
             assertTrue(sent.isEmpty())
@@ -208,10 +206,8 @@ class ComposerDictationTest {
             fake.piece("late", 1, true)
             fake.ended()
             run()
-            assertEquals(
-                sendMessage("s", "hi 🐋! two there", attachments = listOf("a")).params,
-                sent.single(),
-            )
+            assertTrue(sent.isEmpty())
+            assertEquals("hi 🐋! two there", owner.draft.text)
             assertEquals("clean-up failed", owner.cleanUpFailure)
             assertFalse(owner.dictating)
         }
@@ -236,7 +232,7 @@ class ComposerDictationTest {
             owner.draft =
                 Draft(if (case in listOf("overflow", "revision")) "🐋".repeat(99998) else "before")
             press()
-            active.send(SendAction.SEND)
+            controller.stop(owner)
             fake.piece("x")
             run()
             val previous = owner.draft
@@ -272,11 +268,11 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun leavingClearsSendButFinishesInTheOldDraft() = runTest {
+    fun leavingFinishesInTheOldDraft() = runTest {
         with(Rig(this)) {
             open()
             press()
-            active.send(SendAction.SEND)
+            controller.stop(owner)
             machine.selected.value = "other"
             run()
             val other = checkNotNull(machine.composer)
@@ -291,30 +287,6 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun workerRechecksTheDraftAfterSuccessfulEnd() = runTest {
-        for (change in listOf("edit", "leave", "archive")) with(Rig(this)) {
-            open()
-            press()
-            fake.piece("keep")
-            active.send(SendAction.SEND)
-            run()
-            worker.paused = true
-            scope.backgroundScope.launch { fake.ended() }
-            run()
-            assertTrue(owner.busy(Operation.SEND))
-            when (change) {
-                "edit" -> owner.draft = Draft("changed")
-                "leave" -> controller.leave(owner)
-                "archive" -> scope.backgroundScope.launch { fake.archive("s") }
-            }
-            run()
-            worker.resume()
-            run()
-            assertTrue(sent.isEmpty())
-        }
-    }
-
-    @Test
     fun unsuccessfulEndsNeverSend() = runTest {
         for (reason in listOf("cancelled", "limit", "too_slow", "failed")) with(Rig(this)) {
             open()
@@ -323,7 +295,7 @@ class ComposerDictationTest {
             preview("ignored", "?")
             assertNull(active.preview)
             fake.piece("stay")
-            active.send(SendAction.SEND)
+            controller.stop(owner)
             fake.ended(reason, "warning")
             run()
             assertTrue(sent.isEmpty())
@@ -422,7 +394,7 @@ class ComposerDictationTest {
                     when (code) {
                         "dictation_busy" -> "Another dictation is running on desk."
                         "other" -> "bad reply"
-                        else -> "$code. Finish cloud dictation setup on desktop."
+                        else -> "Finish cloud dictation setup in Settings, Dictation."
                     },
                     owner.failure,
                 )
@@ -454,34 +426,6 @@ class ComposerDictationTest {
             assertEquals("nano", controller.offer(owner)?.id)
             assertEquals(1, mic.releases)
             assertTrue(fake.params("dictation.audio").isEmpty())
-        }
-    }
-
-    @Test
-    fun steerAndQueueKeepTheChosenDeliveryAndNeverSwitch() = runTest {
-        for (action in
-            listOf(SendAction.STEER, SendAction.INSTEAD, SendAction.QUEUE, SendAction.SEND)) with(
-            Rig(this)
-        ) {
-            open()
-            if (action == SendAction.QUEUE) {
-                fake.capabilities("files")
-                machine.agents.refresh(checkNotNull(machine.connection))
-            }
-            fake.setQueue("s", listOf(queued()))
-            fake.play("s", Turn.QUESTION)
-            run()
-            press()
-            fake.piece("new")
-            run()
-            active.send(action)
-            fake.ended()
-            run()
-            if (action == SendAction.SEND) {
-                assertTrue(sent.isEmpty())
-                assertEquals("new", owner.draft.text)
-            } else assertEquals(sendMessage("s", "new", action.delivery).params, sent.single())
-            machine.cancel()
         }
     }
 
@@ -610,7 +554,7 @@ class ComposerDictationTest {
             press()
             fake.piece("review")
             fake.failNext("dictation.finish", "bad", "refused")
-            active.send(SendAction.SEND)
+            controller.stop(owner)
             run()
             fake.ended()
             run()
@@ -639,7 +583,7 @@ class ComposerDictationTest {
             open()
             press()
             if (lost == "audio") assertTrue(mic.samples(shortArrayOf(1)))
-            if (lost == "finish") active.send(SendAction.SEND)
+            if (lost == "finish") controller.stop(owner)
             run()
             assertEquals(lost, "Lost the connection to desk. Dictation stopped.", owner.failure)
             assertEquals(mic.starts, mic.releases)
@@ -710,6 +654,42 @@ class ComposerDictationTest {
             assertEquals("", owner.draft.text)
             assertEquals("warning", owner.cleanUpFailure)
             assertEquals(1, mic.releases)
+        }
+    }
+
+    @Test
+    fun aNewSessionTakesDictatedTextAndWaitsToStart() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            run()
+            form.input.change(TextFieldValue("fix  now", TextRange(4)))
+            val connection = checkNotNull(machine.connection)
+            controller.toggle(form, connection, mic) { true }
+            run()
+            assertTrue(form.dictating)
+            assertEquals(
+                beginDictation("p", "fake").params,
+                fake.params("dictation.begin").single(),
+            )
+            form.edit("ignored")
+            fake.piece("the search")
+            run()
+            assertEquals("fix the search now", form.draft.text)
+            val snapshot = fake.directory.snapshot.value
+            fun choices() = form.choices(snapshot, snapshot.projectList(null))
+            form.start(connection, choices())
+            run()
+            assertTrue(fake.params("sessions.start").isEmpty())
+            controller.stop(form)
+            run()
+            fake.ended()
+            run()
+            assertFalse(form.dictating)
+            form.start(connection, choices())
+            run()
+            assertEquals("fix the search now", sent.single().getValue("text").jsonPrimitive.content)
         }
     }
 }

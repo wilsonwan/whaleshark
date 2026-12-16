@@ -105,7 +105,7 @@ class RequestPanelTest : ConversationFixture() {
             assertTrue(first())
             assertTrue(if (write) edit(AnnotatedString("also")) else second())
         }
-        send.performScrollTo().performClick()
+        send.reach().performClick()
         settle()
         val answer = machine.answers().single().getValue("answers").jsonArray[1].jsonObject
         assertEquals(
@@ -163,7 +163,7 @@ class RequestPanelTest : ConversationFixture() {
                 machine.failNext("sessions.answer", "internal", "echoed")
                 tag("choice-$i")
                     .assertContentDescriptionEquals("choice$i$spoken")
-                    .performScrollTo()
+                    .reach()
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 settle()
@@ -225,7 +225,7 @@ class RequestPanelTest : ConversationFixture() {
         text("Answers are limited to 10,000 characters. You entered 10,001.").assertExists()
         tag("written-1").performTextReplacement("  both  ")
         assertTrue(machine.answers().isEmpty())
-        send.performScrollTo().performClick()
+        send.reach().performClick()
         send.assertIsNotEnabled()
         settle()
         val answers = machine.answers().single().getValue("answers").jsonArray
@@ -275,7 +275,7 @@ class RequestPanelTest : ConversationFixture() {
         tag("question-7").assertContentDescriptionEquals("group7")
         tag("option-7-15").performScrollTo().assertIsDisplayed().performClick()
         send.assertIsNotEnabled()
-        tag("dismiss-request").performScrollTo().performClick()
+        tag("dismiss-request").reach().performClick()
         settle()
         assertEquals(JsonNull, machine.answers().single()["answers"])
     }
@@ -346,13 +346,13 @@ class RequestPanelTest : ConversationFixture() {
         panelText("Token$spoken").assertExists()
         panelText("Download$spoken").assertExists()
         await(hasContentDescription("Token$spoken\nWaiting for you"))
-        tag("give-secret").performScrollTo().performClick()
+        tag("give-secret").reach().performClick()
         await(hasTestTag("provide-secret"))
         for (word in listOf("Token$spoken", "Download$spoken")) compose
             .onNode(hasText(word) and hasAnyAncestor(isDialog()))
             .assertExists()
         tag("cancel-secret").performScrollTo().performClick()
-        tag("decline-secret").performScrollTo().performClick()
+        tag("decline-secret").reach().performClick()
         settle()
         await(hasContentDescription("Token$spoken\nDeclined"))
     }
@@ -434,8 +434,53 @@ class RequestPanelTest : ConversationFixture() {
             settle()
             if (seq == 39) panelText("tool$spoken").assertExists()
             compose.onNodeWithText("start$spoken", substring = true).assertExists()
-            tag("wide-line").performScrollToIndex(lineChunks(value).lastIndex)
-            compose.onNodeWithText("…!", substring = true).assertExists()
+            compose.onNodeWithText("…!", substring = true).performScrollTo().assertIsDisplayed()
+            tag("choice-0").assertIsDisplayed()
         }
+    }
+
+    private fun approval(command: String) =
+        details(32).changed {
+            putJsonObject("subject") {
+                put("kind", "command")
+                put("command", command)
+            }
+        }
+
+    @Test
+    fun aLongCommandWrapsAndLeavesTheChoicesInSight() = runTest {
+        val machine = open(30)
+        machine.showRequest(100, approval("run " + "word ".repeat(400) + "end"))
+        settle()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val command = compose.onNodeWithText("run word", substring = true)
+        command.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        assertTrue(layouts.single().lineCount > 10)
+        assertFalse(layouts.single().didOverflowWidth)
+        val box = tag("message").getUnclippedBoundsInRoot()
+        for (i in 0..2) {
+            tag("choice-$i").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            assertTrue(tag("choice-$i").getUnclippedBoundsInRoot().bottom <= box.top)
+        }
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w720dp-h400dp-land")
+    fun aShortScreenScrollsTheChoicesWithTheRequest() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, approval("pnpm test"))
+        settle()
+        for (i in 0..2) tag("choice-$i").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun aConversationThatOpensOnARequestStartsAtItsEnd() = runTest {
+        open(30) { showRequest(31, approval("pnpm test")) }
+        settle()
+        tag("choice-0").assertIsDisplayed()
+        tag("jump-latest").assertDoesNotExist()
+        compose.onNodeWithText("message 30").assertIsDisplayed()
     }
 }

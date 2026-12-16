@@ -121,6 +121,10 @@ internal class MessageInput(
         attachmentErrors = emptyList()
     }
 
+    fun report(error: String) {
+        attachmentErrors = listOf(error)
+    }
+
     fun attachmentTarget(): AttachmentTarget? {
         if (!machine.scope.isActive || !editable() || machine.drafts.sending(key)) return null
         val connection = machine.connection ?: return null
@@ -191,7 +195,8 @@ internal class MessageInput(
     val value
         get() = TextFieldValue(draft.text, selection ?: TextRange(draft.text.length), composition)
 
-    private var focused = false
+    var focused by mutableStateOf(false)
+        private set
 
     private class Opening(
         val connection: Connected,

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   eventExamples,
   forgeCommentFooter,
+  machineIcons,
   messageExamples,
   methodExamples,
   protocolMajor,
@@ -44,6 +45,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxEntityIdLength: 200,
     maxEpochLength: 100,
     maxMachineNameLength: 255,
+    maxMachineIconLength: 32,
+    maxDisplayNameLength: 64,
     maxProjectNameLength: 100,
     maxPathLength: 4096,
     maxProjectTrustLength: 64,
@@ -146,11 +149,14 @@ test("the export holds the major, the limits, the states and every example of ev
     maxStreamControlBody: 2048,
     maxStreamDataBody: 16388,
     maxForgeLogBytes: 1024 * 1024,
+    maxForgeLogEndBytes: 32 * 1024,
+    maxForgeLogEndLines: 40,
     maxGitDiffLines: 20_000,
     maxGitDiffLineLength: 10_000,
   });
   expect(exported.streamFrames.map((bytes: number[]) => bytes[4])).toEqual([3, 4]);
   expect(exported.streamFrames[1]).toEqual([0, 0, 0, 7, 4, 0, 0, 0, 1, 0, 255]);
+  expect(exported.machineIcons).toEqual([...machineIcons]);
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());
   expect(Object.keys(exported.methods).sort()).toEqual(Object.keys(methodExamples).sort());

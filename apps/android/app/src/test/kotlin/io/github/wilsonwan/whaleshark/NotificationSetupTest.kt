@@ -41,8 +41,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     private fun menu() {
-        tap("menu-Machines")
-        tap("menu-Notifications")
+        openSettings("notifications")
         awaitTag("notification-settings")
     }
 
@@ -74,16 +73,16 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
         fake.connect()
         load(fake, "192.168.1.2")
-        awaitTag("open-m")
+        awaitTag("filter")
         assertNull(shell.machines.value!!.single().sessions)
         assertFalse(owner.connectedOnce)
-        tap("add")
-        awaitTag("name")
+        openSettings("notifications")
         load(fake)
         compose.waitForIdle()
         assertTrue(owner.connectedOnce)
-        tag("name").assertExists()
+        tag("notification-settings").assertExists()
         assertFalse(owner.setup!!.shown)
+        back()
         back()
         awaitTag("finish-setup")
     }
@@ -93,7 +92,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
         load(fake)
         owner.tap(Opening(NoticeDestination("m", "s1")))
-        awaitTag("machine")
+        awaitTag("home")
         fake.connect()
         awaitTag("conversation")
         assertFalse(owner.setup!!.shown)
@@ -109,7 +108,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         fake.connect()
         supply(fake)
         tap("add")
-        tag("name").performTextInput("studio")
         tag("user").performTextInput("sam")
         tag("host0").performTextInput("work.example")
         click("save")
@@ -118,8 +116,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         awaitTag("finish-setup")
         back()
         awaitTag("session-s1")
-        back()
-        awaitTag("menu-Machines")
     }
 
     private fun requestPermission(grant: Boolean) {
@@ -184,8 +180,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
                 )
             )
         shell.load()
-        tap("open-m")
-        awaitTag("machine")
+        awaitTag("home")
         scenario.moveToState(Lifecycle.State.STARTED)
         fake.connect()
         compose.waitForIdle()
@@ -209,7 +204,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         assertFalse(owner.explain.value)
         click("finish-setup")
         awaitTag("session-s1")
-        back()
         awaitTag("notification-setup")
         assertEquals(0, app.watchStarts)
         fake.drop()
@@ -240,7 +234,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         app.watchWall = System.currentTimeMillis() + 365L * 86400000
         owner.refresh()
         scenario.recreate()
-        awaitTag("open-m")
+        awaitTag("filter")
         tag("notification-setup").assertDoesNotExist()
         assertTrue(owner.watching)
         assertTrue(owner.setup!!.hidden)
@@ -292,7 +286,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         back()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         scenario.recreate()
-        awaitTag("menu-Machines")
+        awaitTag("places")
         menu()
         for (maker in listOf("samsung", "SAMSUNG")) {
             resume(off.copy(manufacturer = maker))
@@ -304,8 +298,8 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         scenario.recreate()
         resume(off.copy(manufacturer = "samsung"))
         compose.onNodeWithText("You marked this as done.").assertExists()
-        tap("back")
-        awaitTag("menu-Machines")
+        back()
+        tag("notification-settings").assertDoesNotExist()
     }
 
     @Test
@@ -404,12 +398,11 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
             app.pauseStorage = { check(release.await(30, TimeUnit.SECONDS)) }
             app.watch = app.createWatch(scope)
             scenario.recreate()
-            awaitTag("menu-Machines")
-            tap("menu-Machines")
-            tap("menu-Notifications")
+            awaitTag("places")
+            openSettings("notifications")
             compose.waitForIdle()
             assertFalse(owner.settingsLoaded)
-            tag("menu-Machines").assertDoesNotExist()
+            tag("settings").assertDoesNotExist()
             release.countDown()
             awaitTag("notification-settings")
             val date = DateFormat.getDateTimeInstance().format(Date(time))

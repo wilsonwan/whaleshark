@@ -15,6 +15,8 @@ export interface Converted {
  */
 export const nonPairColourTokens: ReadonlyMap<string, string> = new Map([
   ["--shadow-float", "a whole box shadow, whose colour part alone switches with light-dark()"],
+  ["--composer-shadow-1", "rgb() colours with an alpha, which the pair form has no place for"],
+  ["--composer-shadow-2", "rgb() colours with an alpha, which the pair form has no place for"],
   ["--backdrop", "rgb() colours with an alpha, which the pair form has no place for"],
   ["--composer-shadow-1", "an rgb() colour with an alpha, like the backdrop"],
   ["--composer-shadow-2", "an rgb() colour with an alpha, like the backdrop"],

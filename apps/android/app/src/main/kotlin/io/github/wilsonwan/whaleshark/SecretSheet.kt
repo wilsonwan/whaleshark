@@ -97,17 +97,27 @@ internal fun SecretSheet(
                 )
                 field.feedback?.let { MessageLine(it) }
                 Row {
-                    Action(if (field.visible) "Hide" else "Show", "show-secret", !request.busy) {
+                    Action(
+                        if (field.visible) "Hide" else "Show",
+                        "show-secret",
+                        enabled = !request.busy,
+                    ) {
                         field.display(!field.visible)
                     }
-                    Action("Paste", "paste-secret", !request.busy) {
+                    Action("Paste", "paste-secret", enabled = !request.busy) {
                         field.onTextContextMenuItem(android.R.id.paste)
                     }
                 }
                 if (connection == null) MessageLine("Not connected to $machine.")
                 request.failure?.let { MessageLine(it) }
                 if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Action("Provide", "provide-secret", ready && field.valid, ::provide)
+                Action(
+                    "Provide",
+                    "provide-secret",
+                    enabled = ready && field.valid,
+                    look = Look.FILLED,
+                    onClick = ::provide,
+                )
                 Action("Cancel", "cancel-secret", onClick = ::cancel)
             }
         }

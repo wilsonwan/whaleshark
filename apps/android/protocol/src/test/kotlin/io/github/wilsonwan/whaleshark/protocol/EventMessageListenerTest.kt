@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,15 +44,12 @@ class EventMessageListenerTest {
     }
 
     @Test
-    fun anInvalidKnownEventEndsTheConnectionAndIsNotDelivered() {
-        val seen = mutableListOf<String>()
-        server.connection.addEventMessageListener { seen += it.name }
-        server.send(
-            """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":2,"seq":2,"entities":[]}}"""
+    fun anInvalidKnownEventIsNotDeliveredAndTheConnectionStaysOpen() {
+        assertEventLeftOut(
+            "directory.changed",
+            Json.parseToJsonElement("""{"epoch":"e","previous":2,"seq":2,"entities":[]}""")
+                .jsonObject,
         )
-        assertTrue(seen.isEmpty())
-        val end = (server.connection.state.value as ConnectionState.Ended).end
-        assertTrue("$end", end is ConnectionEnd.ProtocolError)
     }
 
     @Test
@@ -61,4 +60,18 @@ class EventMessageListenerTest {
         server.send(directoryChanged(0, 1))
         assertTrue(seen.isEmpty())
     }
+}
+
+internal fun assertEventLeftOut(name: String, data: JsonObject) {
+    val server = FakeServer().apply { accept() }
+    val seen = mutableListOf<Any>()
+    server.connection.addEventListener { seen += it }
+    server.connection.addEventMessageListener { seen += it }
+    server.receive(encodeMessage(Event(name, data)))
+    assertEquals(2, seen.size)
+    assertEquals(name, (seen[0] as KnownEvent.LeftOut).name)
+    val marker = seen[1] as Event
+    assertEquals(LEFT_OUT_EVENT, marker.name)
+    assertEquals(JsonPrimitive(name), marker.data["name"])
+    assertTrue(server.connection.state.value is ConnectionState.Open)
 }

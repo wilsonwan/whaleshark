@@ -87,7 +87,7 @@ class ModelRulesTest {
 
     @Test
     fun modelsAndLevelsAreUniqueWithConsistentDefaults() {
-        for (key in model.keys) broken { read(JsonObject(model - key)) }
+        for (key in model.keys - "provider" - "fast") broken { read(JsonObject(model - key)) }
         for (key in level.keys) broken { read(levels(JsonObject(level - key))) }
         broken { read(model.with("default", "true")) }
         broken { read(model.with("defaultThinkingLevel", "other")) }
@@ -96,6 +96,32 @@ class ModelRulesTest {
         broken { read(model, model.with("id", "another")) }
         assertEquals("medium", read(model.with("later", "unknown")).single().defaultThinkingLevel)
         assertNull(read(levels()).single().defaultThinkingLevel)
+        assertEquals("Moon", read(model.with("provider", "Moon")).single().provider)
+        assertNull(read(JsonObject(model - "provider")).single().provider)
+    }
+
+    @Test
+    fun aModelAddedByAPersonIsMarked() {
+        assertEquals(true, read(model.with("added", JsonPrimitive(true))).single().added)
+        assertEquals(false, read(model).single().added)
+        broken { read(model.with("added", "yes")) }
+    }
+
+    @Test
+    fun fastModeIsReadAndSentOnlyWithAModel() {
+        assertEquals(true, read(model.with("fast", JsonPrimitive(true))).single().fast)
+        assertEquals(false, read(JsonObject(model - "fast")).single().fast)
+        broken { read(model.with("fast", "true")) }
+        assertEquals(JsonPrimitive(true), setModel("s", "m", null, true).params["fast"])
+        assertEquals(JsonPrimitive(false), setModel("s", null, null, false).params["fast"])
+        assertNull(setModel("s", "m", null).params["fast"])
+        assertEquals(
+            JsonPrimitive(true),
+            startSession("p", "fake", model = "m", fast = true).params["fast"],
+        )
+        assertNull(startSession("p", "fake", model = "m").params["fast"])
+        refused { setModel("s", null, null, true) }
+        refused { startSession("p", "fake", fast = true) }
     }
 
     @Test
@@ -105,6 +131,7 @@ class ModelRulesTest {
             for (n in listOf(0, max + 1)) broken { read(field("🐋".repeat(n))) }
         }
         bound(200) { model.with("name", it) }
+        bound(200) { model.with("provider", it) }
         bound(1000) { model.with("description", it) }
         bound(100) { levels(level.with("name", it)) }
     }

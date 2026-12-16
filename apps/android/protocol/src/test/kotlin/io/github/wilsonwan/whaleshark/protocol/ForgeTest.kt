@@ -489,8 +489,10 @@ class ForgeTest {
             JsonPrimitive(MAX_SAFE_INTEGER),
             JsonPrimitive(0),
         )
-        boundary(Forge.run, "run.jobs.steps.result", JsonNull, JsonPrimitive("error"))
-        boundary(Forge.run, "run.jobs.status", JsonPrimitive("completed"), JsonPrimitive("done"))
+        boundary(Forge.run, "run.jobs.steps.result", JsonNull)
+        boundary(Forge.run, "run.jobs.status", JsonPrimitive("completed"))
+        val unknown = Fields(JsonObject(mapOf("status" to JsonPrimitive("done"))), "run")
+        assertEquals(UNKNOWN_WORD, unknown.word("status", "queued", "completed"))
         boundary(Forge.changedFiles, "unreadable", JsonPrimitive(98), JsonPrimitive(99))
         length(Forge.changedFiles, "items.path", 1024)
         length(Forge.fileDiff, "diff.hunks.lines.text", 9999)
@@ -612,6 +614,111 @@ class ForgeTest {
                 .with("matches", JsonArray(List(200) { JsonPrimitive(MAX_SAFE_INTEGER) })),
             8192,
         )
+    }
+
+    @Test
+    fun checkResultsAndTimesAreOptional() {
+        val raw = sample(Forge.pullRequest)
+        val pull = raw.obj("pullRequest")
+        val check = pull.obj("checks").objects("items").first()
+        fun read(c: JsonObject) =
+            Forge.pullRequest
+                .result(
+                    raw.with(
+                        "pullRequest",
+                        pull.with(
+                            "checks",
+                            pull.obj("checks").with("items", JsonArray(listOf(c))),
+                        ),
+                    )
+                )
+                .pull
+                .checks
+                .single()
+        val bare = JsonObject(check - "result" - "startedAt" - "completedAt")
+        assertEquals(
+            Triple(null, null, null),
+            read(bare).let { Triple(it.result, it.startedAt, it.completedAt) },
+        )
+        val timed =
+            read(
+                bare
+                    .with("result", JsonPrimitive("timed-out"))
+                    .with("startedAt", JsonPrimitive(5))
+                    .with("completedAt", JsonNull)
+            )
+        assertEquals(
+            Triple("timed-out", 5L, null),
+            Triple(timed.result, timed.startedAt, timed.completedAt),
+        )
+        assertEquals(UNKNOWN_WORD, read(bare.with("result", JsonPrimitive("exploded"))).result)
+    }
+
+    @Test
+    fun logEndKeepsItsLimits() {
+        val end = sample(Forge.logEnd)
+        assertEquals(3, Forge.logEnd.result(end).lines.size)
+        assertEquals(LogEnd(emptyList(), 0), Forge.logEnd.result(sample(Forge.logEnd, 1)))
+        val line = end.objects("lines").first()
+        fun lines(n: Int, l: JsonObject = line) = end.with("lines", JsonArray(List(n) { l }))
+        assertEquals(40, Forge.logEnd.result(lines(40)).lines.size)
+        assertThrows(JsonReadException::class.java) { Forge.logEnd.result(lines(41)) }
+        val long = line.with("text", "x".repeat(2000))
+        assertThrows(JsonReadException::class.java) { Forge.logEnd.result(lines(17, long)) }
+        assertEquals(
+            buildJsonObject {
+                putJsonObject("target") { put("session", "s1") }
+                put("job", "2001")
+            },
+            forgeLogEnd(FileTarget.Session("s1"), "2001").params,
+        )
+        rejects { forgeLogEnd(FileTarget.Session("s1"), "0") }
+    }
+
+    @Test
+    fun itemsCarryTheirSessionsAndFork() {
+        val pull = sample(Forge.pullRequest)
+        val summary = pull.obj("pullRequest")
+        assertEquals(false, Forge.pullRequest.result(pull).pull.summary.fromFork)
+        assertEquals(
+            true,
+            Forge.pullRequest
+                .result(pull.with("pullRequest", summary.with("fromFork", JsonPrimitive(true))))
+                .pull
+                .summary
+                .fromFork,
+        )
+        val issue = sample(Forge.issue)
+        val raw = issue.obj("issue")
+        assertEquals(emptyList<String>(), Forge.issue.result(issue).issue.startedSessions)
+        val started = JsonArray(listOf(JsonPrimitive("s2"), JsonPrimitive("s1")))
+        assertEquals(
+            listOf("s2", "s1"),
+            Forge.issue
+                .result(issue.with("issue", raw.with("startedSessions", started)))
+                .issue
+                .startedSessions,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("kind", "pullRequest")
+                put("number", 421)
+            },
+            startSession("p1", "claude", from = StartedFrom(pull = true, number = 421))
+                .params["from"],
+        )
+        assertEquals(
+            JsonPrimitive("issue"),
+            startSession("p1", "claude", from = StartedFrom(pull = false, number = 7))
+                .params
+                .obj("from")["kind"],
+        )
+        assertFalse("from" in startSession("p1", "claude").params)
+        rejects { startSession("p1", "claude", from = StartedFrom(pull = false, number = 0)) }
+        val eleven = JsonArray(List(11) { JsonPrimitive("s$it") })
+        assertThrows(JsonReadException::class.java) {
+            Forge.issue.result(issue.with("issue", raw.with("startedSessions", eleven)))
+        }
     }
 
     @Test

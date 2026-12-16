@@ -113,7 +113,7 @@ class UploadActionsTest {
         val special =
             mapOf(
                 "too_many_uploads" to "Too many uploads at once. Try again when one finishes.",
-                "storage_full" to "The machine has no room for this attachment.",
+                "storage_full" to "The server has no room for this attachment.",
             )
         for (code in
             special.keys +

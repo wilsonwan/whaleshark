@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 internal fun keyQr(line: String) = QRCodeWriter().encode(line, BarcodeFormat.QR_CODE, 0, 0)
 
 @Composable
-internal fun PhoneKeyScreen(keys: PhoneKeys, back: () -> Unit) {
+internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
     val context = LocalContext.current
     var key by remember { mutableStateOf<PhoneKey?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -53,22 +53,21 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: () -> Unit) {
         failed = key == null
         if (failed) replace = false
     }
-    Column(Modifier.fillMaxSize()) {
-        Header("Phone key", back)
+    Page("Phone key", back) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (failed) {
                 Text(
-                    "The phone's key cannot be read. Make a new key, then add it to your machines again."
+                    "The phone's key cannot be read. Make a new key, then add it to your computers again."
                 )
                 Action("Make a new key", "replace") { confirm = true }
             }
             key?.let { phone ->
                 val line = phone.openSshLine
                 Text(
-                    "Add this line to ~/.ssh/authorized_keys on each machine you want to reach from this phone. Machines with Tailscale SSH need no key."
+                    "Add this line to ~/.ssh/authorized_keys on each computer you want to reach from this phone. Computers with Tailscale SSH need no key."
                 )
                 Text(line, Modifier.testTag("public-key"))
                 Text(phone.fingerprint)
@@ -117,7 +116,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: () -> Unit) {
     }
     if (confirm)
         Confirm(
-            "Make a new phone key? You will need to add it to your machines again.",
+            "Make a new phone key? You will need to add it to your computers again.",
             "Make a new key",
             { confirm = false },
         ) {

@@ -24,7 +24,7 @@ import kotlinx.coroutines.plus
 
 internal class MachineSessions(
     val link: MachineLink,
-    val name: String,
+    name: String,
     parent: CoroutineScope,
     val project: MutableStateFlow<String?>,
     val worker: CoroutineDispatcher = Dispatchers.Default,
@@ -32,10 +32,19 @@ internal class MachineSessions(
     val drafts: Drafts = Drafts(),
     val clock: TimeSource = TimeSource.Monotonic,
 ) {
+    /** What messages call this connection. */
+    var name by mutableStateOf(name)
+
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
-    val actions = SessionActions(link, name, scope, worker)
-    val dictation = ComposerDictation(this, name)
+    val actions = SessionActions(link, { this.name }, scope, worker)
+    val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
+
+    /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
+    var fetchFirst: () -> Boolean = { true }
+
+    /** The engine the person chose for dictation on this connection. */
+    var dictationEngine: () -> String = { LOCAL_ENGINE }
     val selected = MutableStateFlow<String?>(null)
 
     val connection
@@ -46,11 +55,16 @@ internal class MachineSessions(
     val fileRequests = FileRequests(clock)
     val watching = PullWatchActions(this)
     val rowActions = RowActions(this)
+    val identity = IdentityChange(this)
+    val serverSettings = ServerSettings(this)
+    val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
+    val stars = ServerStars(this)
+    val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()

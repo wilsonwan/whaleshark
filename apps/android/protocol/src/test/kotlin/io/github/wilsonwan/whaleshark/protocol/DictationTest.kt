@@ -78,9 +78,7 @@ class DictationTest {
                 }
                 received.clear()
             }
-            val invalid = FakeServer().apply { accept() }
-            invalid.receive(encodeMessage(Event(name, JsonObject(emptyMap()))))
-            assertEquals("protocol_error", invalid.lastSent.str("reason"))
+            assertEventLeftOut(name, JsonObject(emptyMap()))
         }
     }
 

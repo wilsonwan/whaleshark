@@ -67,14 +67,20 @@ sealed interface SessionResult<out T> {
     ) : SessionResult<Nothing>
 }
 
-internal class SessionClient(val link: MachineLink, private val machine: String) {
+internal class SessionClient(val link: MachineLink, private val machine: () -> String) {
     val online
         get() = link.state.value as? MachineState.Connected
 
-    fun disconnected() = SessionResult.Failure(cutMessage("Not connected to $machine."))
+    fun disconnected() = SessionResult.Failure(cutMessage("Not connected to ${machine()}."))
+
+    private fun unreadable() =
+        SessionResult.Failure(
+            cutMessage("The reply could not be read. Check before you try again."),
+            replyLost = true,
+        )
 
     private fun lost() =
-        SessionResult.Failure(cutMessage("Lost the connection to $machine."), replyLost = true)
+        SessionResult.Failure(cutMessage("Lost the connection to ${machine()}."), replyLost = true)
 
     suspend fun <T> call(
         call: SessionCall<T>,
@@ -108,6 +114,7 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
                 is CallFailure.Ended -> if (e.sent) lost() else disconnected()
                 CallFailure.TooManyWaiting ->
                     SessionResult.Failure("Too many calls are waiting. Try again.")
+                is CallFailure.Unreadable -> unreadable()
                 is CallFailure.Server -> {
                     val error = failure.error
                     val message =
@@ -117,7 +124,7 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
                                 "Too many uploads at once. Try again when one finishes."
                             method == SessionMethods.upload &&
                                 error.code == ErrorCodes.STORAGE_FULL ->
-                                "The machine has no room for this attachment."
+                                "The server has no room for this attachment."
                             method in ForgeWrites.methods -> forgeMessage(error.message)
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')

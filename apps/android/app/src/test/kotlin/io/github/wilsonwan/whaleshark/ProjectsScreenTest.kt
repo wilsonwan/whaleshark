@@ -31,10 +31,8 @@ class ProjectsScreenTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         testScheduler.runCurrent()
-        tap("menu-office")
-        tap("menu-Projects")
+        openSettings("projects")
         awaitTag("projects")
         return fake
     }
@@ -221,7 +219,7 @@ class ProjectsScreenTest : ShellFixture() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         tag("add-project").assertExists()
         tap("back")
-        tag("machine").assertExists()
+        tag("home").assertExists()
     }
 
     @Test
@@ -244,7 +242,8 @@ class ProjectsScreenTest : ShellFixture() {
         tap("sheet-back")
         tag("project-row-added-2").assertIsNotSelected()
         tap("back")
-        tap("project")
+        tap("place-SESSIONS")
+        tap("filter")
         tag("project-added-2").assertExists().performClick()
         tap("new-session")
         testScheduler.runCurrent()

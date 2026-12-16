@@ -92,19 +92,20 @@ class PairingTest {
         val base = Form(" a ", "_a.b-0", listOf(Endpoint("[::1]")))
         assertEquals("a", base.entry("id").name)
         assertEquals(Address("::1", 22), base.entry("id").addresses.single())
-        assertEquals("name", Form().error(emptyList())?.field)
-        assertNull(base.copy(name = "😀".repeat(64), user = "a".repeat(32)).error(emptyList()))
-        for (name in listOf(" ", "a\nb", "a".repeat(65))) assertEquals(
-            "name",
-            base.copy(name = name).error(emptyList())?.field,
-        )
-        assertEquals("name", base.copy(name = "A").error(listOf(base.entry("id")))?.field)
+        assertEquals("user", Form().error()?.field)
+        val unnamed = base.copy(name = "", endpoints = listOf(Endpoint("h".repeat(65))))
+        assertTrue(unnamed.valid)
+        assertEquals("h".repeat(64), unnamed.entry("id").name)
+        assertEquals("", Form(unnamed.entry("id")).name)
+        assertEquals("a", Form(base.entry("id")).name)
+        assertTrue(base.copy(name = "😀".repeat(64), user = "a".repeat(32)).valid)
+        for (name in listOf(" ", "a\nb", "a".repeat(65))) assertFalse(base.copy(name = name).valid)
         for (user in listOf("", "a".repeat(33), "0", "-x", "Root", "a b")) assertEquals(
             "user",
-            base.copy(user = user).error(emptyList())?.field,
+            base.copy(user = user).error()?.field,
         )
         fun issue(host: String, port: String = "22") =
-            base.copy(endpoints = listOf(Endpoint(host, port))).error(emptyList())?.field
+            base.copy(endpoints = listOf(Endpoint(host, port))).error()?.field
         assertNull(issue("a".repeat(253), "65535"))
         assertNull(issue("_A.0-%", "1"))
         for (h in listOf("", "-a", "a b", "a".repeat(254), "[host]", "a@b")) assertEquals(
@@ -114,11 +115,11 @@ class PairingTest {
         for (p in listOf("", "-1", "0", "65536", "+1")) assertEquals("port0", issue("a", p))
         assertEquals(
             "host1",
-            base.copy(endpoints = listOf(Endpoint("a"), Endpoint("A"))).error(emptyList())?.field,
+            base.copy(endpoints = listOf(Endpoint("a"), Endpoint("A"))).error()?.field,
         )
-        assertNull(base.copy(endpoints = List(4) { Endpoint("a$it") }).error(emptyList()))
-        assertNotNull(base.copy(endpoints = List(5) { Endpoint("a$it") }).error(emptyList()))
-        assertNotNull(base.copy(endpoints = emptyList()).error(emptyList()))
+        assertNull(base.copy(endpoints = List(4) { Endpoint("a$it") }).error())
+        assertNotNull(base.copy(endpoints = List(5) { Endpoint("a$it") }).error())
+        assertNotNull(base.copy(endpoints = emptyList()).error())
     }
 
     @Test

@@ -1,9 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.*
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.launch
@@ -30,16 +32,16 @@ internal enum class Snooze(val label: String) {
     }
 }
 
-internal enum class RowAction(val label: String) {
-    PIN("Pin"),
-    UNPIN("Unpin"),
-    RENAME("Rename"),
-    READ("Mark as read"),
-    UNREAD("Mark as unread"),
-    SNOOZE("Snooze"),
-    WAKE("Wake now"),
-    ARCHIVE("Archive"),
-    UNARCHIVE("Unarchive"),
+internal enum class RowAction(val label: String, val icon: ImageVector) {
+    PIN("Pin", LineIcons.pin),
+    UNPIN("Unpin", LineIcons.pin),
+    RENAME("Rename", LineIcons.pencil),
+    READ("Mark as read", LineIcons.circleCheck),
+    UNREAD("Mark as unread", LineIcons.circleDot),
+    SNOOZE("Snooze", LineIcons.clock),
+    WAKE("Wake now", LineIcons.bell),
+    ARCHIVE("Archive", LineIcons.archive),
+    UNARCHIVE("Unarchive", LineIcons.archive),
 }
 
 internal fun EntityData.Session.choices(section: Section) = buildList {

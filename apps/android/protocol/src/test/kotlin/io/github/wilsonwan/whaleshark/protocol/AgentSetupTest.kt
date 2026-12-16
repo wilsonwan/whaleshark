@@ -39,10 +39,7 @@ class AgentSetupTest {
             assertEquals(event["link"]?.jsonPrimitive?.content, value.link)
             assertEquals("replace" in event, value.replace)
         }
-        server.receive(
-            encodeMessage(Event("agents.setupOutput", output.with("replace", JsonPrimitive(false))))
-        )
-        assertEquals("protocol_error", server.lastSent.str("reason"))
+        assertEventLeftOut("agents.setupOutput", output.with("replace", JsonPrimitive(false)))
     }
 
     @Test

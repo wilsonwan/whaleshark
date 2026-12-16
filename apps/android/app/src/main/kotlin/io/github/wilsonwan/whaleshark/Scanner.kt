@@ -29,6 +29,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.ResultMetadataType
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.nio.charset.CharacterCodingException
 import java.util.concurrent.Executors
 
@@ -70,7 +71,7 @@ private fun scan(image: ImageProxy): String? {
 }
 
 @Composable
-internal fun Scanner(onCode: (String) -> Unit) {
+internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var active by rememberSaveable { mutableStateOf(false) }
@@ -81,7 +82,7 @@ internal fun Scanner(onCode: (String) -> Unit) {
             denied = !granted
             active = granted
         }
-    Action("Scan a QR code", "scan") {
+    fun begin() {
         unavailable = false
         if (
             context.checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -91,6 +92,18 @@ internal fun Scanner(onCode: (String) -> Unit) {
             denied = false
         } else request.launch(Manifest.permission.CAMERA)
     }
+    var waiting by rememberSaveable { mutableStateOf(start) }
+    LaunchedEffect(Unit) {
+        if (waiting) begin()
+        waiting = false
+    }
+    Action(
+        "Scan a QR code",
+        "scan",
+        look = Look.FILLED,
+        icon = LineIcons.scanLine,
+        onClick = ::begin,
+    )
     if (denied) {
         Text(
             "Whaleshark needs the camera to scan a code. You can type or paste the details instead."
@@ -159,6 +172,6 @@ internal fun Scanner(onCode: (String) -> Unit) {
             factory = { preview },
             modifier = Modifier.fillMaxWidth().height(300.dp).testTag("preview"),
         )
-        Action("Stop scanning", "stop-scan") { active = false }
+        Action("Stop scanning", "stop-scan", look = Look.DANGER) { active = false }
     }
 }

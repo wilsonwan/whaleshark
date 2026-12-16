@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.Cursor
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.TimelineChange
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
@@ -30,6 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 
 private const val MAX_OPEN = 4
 private const val MAX_ITEMS = 1000
@@ -79,6 +81,11 @@ internal class Timelines(
                 if (event.name == "timeline.changed") {
                     val change = readTimelineChange(event.data)
                     stores[change.session]?.receive(change, event)
+                } else if (
+                    event.name == LEFT_OUT_EVENT &&
+                        event.data["name"] == JsonPrimitive("timeline.changed")
+                ) {
+                    stores.values.toList().forEach { it.readAgain() }
                 }
             }
         }
@@ -173,6 +180,14 @@ internal constructor(
                 mutable.value = mutable.value.copy(problem = mutable.value.pageFailure)
             }
         }
+    }
+
+    /** Reads the timeline afresh, after one of its changes could not be read. */
+    internal fun readAgain() {
+        if (mode == Mode.CLOSED) return
+        val current = connection
+        connection = null
+        connect(current)
     }
 
     internal fun connect(next: MachineState.Connected?) {

@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -110,6 +111,68 @@ class FakeMachine(
             }
         }
 
+        /** The machine's settings as a current server sends them, with [values] on top. */
+        fun settings(vararg values: Pair<String, JsonElement>) = buildJsonObject {
+            put("id", "machine")
+            put("seq", 3)
+            put("kind", "settings")
+            put(
+                "data",
+                JsonObject(
+                    buildJsonObject {
+                        put("defaultPermissionMode", "ask")
+                        put("defaultProjectTrust", "ask")
+                        put("newSessionAgent", JsonNull)
+                        put("worktreeFolder", JsonNull)
+                        put("branchPrefix", "ws/")
+                        put("branchNaming", "prefix")
+                        put("branchInstructions", "")
+                        put("continueAfterLimit", false)
+                        put("snoozeUntilLimit", false)
+                        put("worktreeSweep", false)
+                        put("worktreeIdleDays", 30)
+                    } + values
+                ),
+            )
+        }
+
+        /** [servers] are pairs of name and whether it is on; the first is remote. */
+        fun mcp(vararg servers: Pair<String, Boolean>) = buildJsonObject {
+            put("id", "machine")
+            put("seq", 4)
+            put("kind", "mcp")
+            putJsonObject("data") {
+                putJsonArray("servers") {
+                    servers.forEachIndexed { index, (name, on) ->
+                        addJsonObject {
+                            put("id", "m$index")
+                            put("name", name)
+                            put("enabled", on)
+                            put("status", if (index == 1) "needs-secret" else "ok")
+                            put("createdAt", 1)
+                            put("updatedAt", 1)
+                            putJsonObject("transport") {
+                                if (index == 0) {
+                                    put("kind", "http")
+                                    put("url", "https://tools.example/mcp")
+                                    putJsonObject("headers") {}
+                                    put("auth", "none")
+                                    putJsonArray("secretHeaders") {}
+                                } else {
+                                    put("kind", "command")
+                                    put("command", name)
+                                    putJsonArray("args") {}
+                                    putJsonObject("env") {}
+                                    putJsonArray("secretEnv") {}
+                                }
+                            }
+                        }
+                    }
+                }
+                putJsonArray("switches") {}
+            }
+        }
+
         private fun defaultAgents() = buildJsonObject {
             putJsonArray("agents") {
                 addJsonObject {
@@ -153,6 +216,7 @@ class FakeMachine(
         get() = "epoch-$generation"
 
     private var peer: ClientConnection? = null
+    private val delivered = mutableListOf<Event>()
     private val subscriptions = mutableSetOf<String>()
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
@@ -180,7 +244,33 @@ class FakeMachine(
         put("known", false)
     }
     val files = ScriptedFiles()
+    val usage = ScriptedUsage()
     val forge by lazy { ScriptedForge() }
+    /** How many favourite models the server keeps. */
+    var favoriteLimit = 50
+
+    /** Gives the server the `favorites` feature with these starred models. */
+    fun favorites(vararg models: JsonObject) {
+        features = features + "favorites"
+        entries[EntityKey("favorites", "machine")] = buildJsonObject {
+            put("id", "machine")
+            put("seq", 1)
+            put("kind", "favorites")
+            put("data", buildJsonObject { put("models", JsonArray(models.toList())) })
+        }
+    }
+
+    /** Each project's icon as its version, type and padded base64 bytes. Others have none. */
+    val icons = ConcurrentHashMap<String, Triple<String, String, String>>()
+
+    /** Gives the server the `project-icons` feature. */
+    fun projectIcons() {
+        features = features + "project-icons"
+    }
+
+    /** What each project offers to start a worktree from. Others are not in a repository. */
+    val bases = ConcurrentHashMap<String, JsonObject>()
+
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
@@ -274,6 +364,7 @@ class FakeMachine(
                 "1",
                 features,
             )
+        client.addEventMessageListener { delivered += it }
         peer = client
         directory.follow(client)
         client.open()
@@ -354,8 +445,10 @@ class FakeMachine(
             return
         }
         val client = peer ?: return
+        delivered.clear()
         client.receive(encodeMessage(event))
-        if (client.state.value is ConnectionState.Open) changes.emit(event) else drop()
+        if (client.state.value !is ConnectionState.Open) drop()
+        else delivered.toList().forEach { changes.emit(it) }
     }
 
     private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }
@@ -549,6 +642,32 @@ class FakeMachine(
                     }
                 )
             }
+            "settings.update" -> {
+                val key = EntityKey("settings", "machine")
+                val stored = entries[key] ?: return ok()
+                val data = stored.getValue("data").jsonObject
+                change(stored.updated { put("data", JsonObject(data + params)) })
+                return ok()
+            }
+            "mcp.update" -> {
+                val key = EntityKey("mcp", "machine")
+                val stored = entries[key] ?: return refused("unknown_method")
+                val data = stored.getValue("data").jsonObject
+                val servers = data.getValue("servers").jsonArray.map { it.jsonObject }
+                if (servers.none { it["id"] == params["id"] }) return refused("not_found")
+                val next = servers.map { server ->
+                    if (server["id"] != params["id"]) server
+                    else JsonObject(server + params.filterKeys { it != "id" })
+                }
+                change(
+                    stored.updated {
+                        put("data", JsonObject(data + ("servers" to JsonArray(next))))
+                    }
+                )
+                return ok(
+                    buildJsonObject { put("server", next.first { it["id"] == params["id"] }) }
+                )
+            }
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {
@@ -640,11 +759,73 @@ class FakeMachine(
                     else -> ok(files.search(params))
                 }
             }
+            "usage.report" ->
+                return if (usage.supported) ok(usage.report(params)) else refused("unknown_method")
+            "usage.limits" ->
+                return if (usage.supported) ok(usage.limits) else refused("unknown_method")
+            "git.status",
+            "git.diff" -> {
+                val target = params.getValue("target").jsonObject.string("session")
+                if (EntityKey("session", target) !in entries) return refused("not_found")
+                if (call.method == "git.status")
+                    return ok(
+                        files.status
+                            ?: buildJsonObject {
+                                put("folder", "/work/app")
+                                put("repository", JsonNull)
+                            }
+                    )
+                val key = "${params.string("side")}:${params.string("path")}"
+                return ok(files.diffs[key] ?: return refused("not_found"))
+            }
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
                     return refused("not_found")
                 return ok(foundFiles)
+            }
+            "favorites.add",
+            "favorites.remove" -> {
+                val key = EntityKey("favorites", "machine")
+                val listed =
+                    entries[key]?.getValue("data")?.jsonObject?.get("models")?.jsonArray
+                        ?: return refused("unknown_method")
+                val same = { row: JsonElement ->
+                    row.jsonObject["agent"] == params["agent"] &&
+                        row.jsonObject["model"] == params["model"]
+                }
+                val next =
+                    if (call.method == "favorites.remove") listed.filterNot(same)
+                    else if (listed.any(same)) listed
+                    else if (listed.size >= favoriteLimit) return refused("limit_reached")
+                    else listed + params
+                if (next != listed)
+                    change(
+                        entries.getValue(key).updated {
+                            put("data", buildJsonObject { put("models", JsonArray(next)) })
+                        }
+                    )
+                return ok()
+            }
+            "worktrees.bases" -> {
+                val project = params.string("project")
+                if (EntityKey("project", project) !in entries) return refused("not_found")
+                return bases[project]?.let { ok(it) } ?: refused("not_a_repository")
+            }
+            "projects.icon" -> {
+                val icon = icons[params.string("project")]
+                return ok(
+                    buildJsonObject {
+                        if (icon == null) put("icon", JsonNull)
+                        else
+                            putJsonObject("icon") {
+                                put("version", icon.first)
+                                put("type", icon.second)
+                                if (params["version"]?.jsonPrimitive?.content != icon.first)
+                                    put("data", icon.third)
+                            }
+                    }
+                )
             }
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")
@@ -669,6 +850,7 @@ class FakeMachine(
                         new.getValue("data").jsonObject.updated {
                             params["model"]?.let { put("model", it) }
                             params["thinkingLevel"]?.let { put("thinkingLevel", it) }
+                            params["fast"]?.let { put("fast", it) }
                         },
                     )
                 }
@@ -754,7 +936,17 @@ class FakeMachine(
                 update(id) {
                     put("model", params.getValue("model"))
                     put("thinkingLevel", params.getValue("thinkingLevel"))
+                    params["fast"]?.let { put("fast", it) }
+                    params["ultracode"]?.let { put("ultracode", it) }
                 }
+            "sessions.switchAgent" -> {
+                if (id in running) return refused("session_busy")
+                update(id) {
+                    put("agent", params.string("agent"))
+                    put("model", JsonNull)
+                    put("thinkingLevel", JsonNull)
+                }
+            }
             "sessions.compact" -> {
                 if (!running.add(id)) return refused("session_busy")
                 state(id, "working")

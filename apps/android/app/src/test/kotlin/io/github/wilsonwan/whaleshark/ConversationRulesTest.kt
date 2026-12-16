@@ -291,4 +291,65 @@ class ConversationRulesTest {
         val list = parseMarkdown("-     x\n      y").single() as MarkdownBlock.Indented
         assertEquals(MarkdownBlock.Code(null, "x\ny"), list.body.single())
     }
+
+    private fun rowsOf(vararg parts: ItemContent) =
+        conversationRows(
+            parts.mapIndexed { i, part -> TimelineItem("i$i", i.toLong(), 1, 1, part, 1) }
+        )
+
+    @Test
+    fun onlyLongRunsOfFinishedStepsAreGrouped() {
+        val none = ToolOutput(null, false)
+        fun run(tool: Tool, status: ToolStatus = ToolStatus.DONE) =
+            ItemContent.ToolRun(tool, status, null)
+        val command = run(Tool.Command("a", none, 0))
+        val read = run(Tool.Read("f", null))
+        val change = FileChange(ChangeKind.MODIFIED, "f", null, false, null, 0)
+        val edit = run(Tool.Edit(listOf(change, change.copy(path = "g")), 1))
+        val thought = ItemContent.Thinking("x", false)
+        val user = ItemContent.User("hello")
+        fun keys(vararg parts: ItemContent) = groupSteps(rowsOf(*parts)).map { it.key }
+        assertEquals(
+            listOf("i0", "i1", "i2", "i3"),
+            keys(command, command, command, thought),
+        )
+        assertEquals(
+            listOf("i0", "steps-i1", "i6", "i7"),
+            keys(
+                user,
+                thought,
+                command,
+                read,
+                read,
+                edit,
+                run(command.tool, ToolStatus.RUNNING),
+                user,
+            ),
+        )
+        val failed = run(Tool.Search("q", null, null, none), ToolStatus.FAILED)
+        val group = groupSteps(rowsOf(command, command, read, read, edit, failed)).single()
+        assertEquals(
+            "Ran 2 commands, edited 3 files, read 1 file, searched 1 time, 1 failed",
+            stepsLine(group.steps).name,
+        )
+    }
+
+    @Test
+    fun aGroupKeepsItsKeyWhenOlderStepsJoinIt() {
+        val step = ItemContent.ToolRun(Tool.Read("f", null), ToolStatus.DONE, null)
+        val rows = rowsOf(step, step, step, step, step, step)
+        val before = groupSteps(rows.drop(2)).single().key
+        assertEquals("steps-i2", before)
+        assertEquals(before, groupSteps(rows, setOf(before)).single().key)
+    }
+
+    @Test
+    fun aReplyIsNamedOnlyWhenItsAuthorOrModelChanges() {
+        fun reply(model: String) = ItemContent.Agent("Agent", model, "text", false)
+        val user = ItemContent.User("hello")
+        assertEquals(
+            listOf(true, true, false, true, true),
+            rowsOf(reply("a"), user, reply("a"), user, reply("b")).map { it.named },
+        )
+    }
 }

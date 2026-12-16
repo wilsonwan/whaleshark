@@ -10,7 +10,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -88,7 +89,12 @@ private fun MoreFiles(edit: Tool.Edit) {
 }
 
 @Composable
-internal fun DiffText(line: DiffLine, coordinates: String = "") {
+internal fun DiffText(
+    line: DiffLine,
+    modifier: Modifier = Modifier,
+    coordinates: String = "",
+    inset: Dp = 0.dp,
+) {
     val colors = LocalWhalesharkColors.current
     val (prefix, word, background, foreground) =
         when (line.kind) {
@@ -110,14 +116,16 @@ internal fun DiffText(line: DiffLine, coordinates: String = "") {
                     .let { if (coordinates.isEmpty()) it.drop(1) else it }
         }
     Row(
-        Modifier.background(colors[background]).semantics(mergeDescendants = true) {
+        modifier.background(colors[background]).padding(horizontal = inset).semantics(
+            mergeDescendants = true
+        ) {
             contentDescription = spoken
         }
     ) {
         for (piece in pieces) Text(
             piece,
             color = colors[foreground],
-            fontFamily = FontFamily.Monospace,
+            style = codeStyle(LocalTextStyle.current),
             softWrap = false,
             inlineContent = marks,
         )

@@ -1,9 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -11,7 +15,28 @@ import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-class NewSessionPaneTest : ShellFixture() {
+class StartComposerTest : ShellFixture() {
+    private fun state(value: String) =
+        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
+
+    private fun inBox(name: String) =
+        compose.onNode(hasTestTag(name) and hasAnyAncestor(hasTestTag("start-composer")))
+
+    private fun inModels(act: () -> Unit) {
+        inBox("model").performClick()
+        act()
+        dismissSheet("Agent and model")
+    }
+
+    private fun chooseMode(mode: String) = inModels {
+        tap("sheet-mode")
+        tap("sheet-mode-$mode")
+    }
+
+    private fun assertMode(name: String) = inModels {
+        tag("sheet-mode").assertContentDescriptionEquals("Permission mode: $name")
+    }
+
     @Test
     fun rotationKeepsOneUploadAndAnAttachmentOnlyStart() = runTest {
         val fake = openList()
@@ -25,11 +50,11 @@ class NewSessionPaneTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("start").assertIsNotEnabled()
         compose.activityRule.scenario.recreate()
-        awaitTag("new-session-pane")
+        awaitTag("start-composer")
         compose.onNodeWithText("Waiting for uploads").assertExists()
         gate.complete(Unit)
         testScheduler.runCurrent()
-        compose.onNodeWithText("Attachment ready").assertExists()
+        compose.onNodeWithText("Attachment ready", substring = true).assertExists()
         tag("start").assertIsEnabled().performClick()
         testScheduler.runCurrent()
         awaitTag("conversation")
@@ -45,21 +70,21 @@ class NewSessionPaneTest : ShellFixture() {
     fun newSessionKeepsTheListAndFormAcrossWidthsAndBack() = runTest {
         val fake = openList(200)
         testScheduler.runCurrent()
-        tap("project")
+        tap("filter")
         tap("project-p")
-        tag("sessions").performScrollToKey("s70")
+        tag("sessions").performScrollToKey("m/s70")
         val before = tag("session-s70").getUnclippedBoundsInRoot().top
         tag("new-session")
-            .assertTextEquals("New session")
+            .assertContentDescriptionEquals("Start a session")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         testScheduler.runCurrent()
-        tag("machine").assertDoesNotExist()
-        tag("new-project").assertContentDescriptionEquals("Project")
-        tag("new-agent").assertContentDescriptionEquals("Agent")
-        tag("permission-mode").assertContentDescriptionEquals("Permission mode")
+        tag("sessions").assertDoesNotExist()
+        tag("places").assertDoesNotExist()
+        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+        tag("model").assertContentDescriptionEquals("Agent and model")
         tag("start")
-            .assertTextEquals("Start")
+            .assertContentDescriptionEquals("Start")
             .assertIsNotEnabled()
             .assert(
                 SemanticsMatcher.expectValue(
@@ -68,52 +93,52 @@ class NewSessionPaneTest : ShellFixture() {
                 )
             )
         assertControls()
-        val message = tag("message").assertTextContains("Message")
+        val message = tag("message")
         message.performClick()
         compose
-            .onNodeWithText("Describe a task or ask a question", useUnmergedTree = true)
+            .onNode(
+                hasText("Start a session") and hasAnyAncestor(hasTestTag("start-composer")),
+                useUnmergedTree = true,
+            )
             .assertExists()
         message.performTextReplacement("\ufeff\u00a0")
         tag("start").assertIsNotEnabled()
-        val eight = (1..8).joinToString("\n")
-        message.performTextReplacement(eight)
+        val long = (1..30).joinToString("\n")
+        message.performTextReplacement(long)
         val height = message.getUnclippedBoundsInRoot().let { it.bottom - it.top }
-        message.performTextReplacement("$eight\n9")
+        assertTrue(height <= 300.dp)
+        message.performTextReplacement("$long\n31")
         assertEquals(height, message.getUnclippedBoundsInRoot().let { it.bottom - it.top })
         message.performTextReplacement("🦈".repeat(100001))
-        message.assertTextContains("$eight\n9")
+        message.assertTextContains("$long\n31")
         tag("start").assertIsNotEnabled()
         compose
             .onNodeWithText("Messages are limited to 100,000 characters. You entered 100,001.")
             .assertExists()
         message.performTextReplacement("first\nmessage")
-        tap("permission-mode")
-        tap("mode-ask")
+        chooseMode("ask")
         RuntimeEnvironment.setQualifiers("w600dp-h900dp")
         compose.activityRule.scenario.recreate()
-        awaitTag("new-session-pane")
-        tag("session-s70").assertIsDisplayed()
-        tag("project").assertTextEquals("Project: Demo (200)")
-        tag("permission-mode").assertTextEquals("Permission mode · Ask for everything")
+        awaitTag("start-composer")
+        assertMode("Ask for everything")
         tag("message").assertTextContains("first\nmessage")
         tag("start").assertIsEnabled()
         testScheduler.runCurrent()
         assertTrue(fake.timelineCalls().isEmpty())
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
-        tap("back")
-        tag("new-session-pane").assertDoesNotExist()
+        systemBack()
+        tag("start-composer").assertDoesNotExist()
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
         assertEquals(before, tag("session-s70").getUnclippedBoundsInRoot().top)
+        tag("new-session").assert(state("first\nmessage"))
         tap("session-s70")
         tap("new-session")
         testScheduler.runCurrent()
-        tag("message").assertTextContains("first\nmessage")
-        tag("permission-mode").assertTextEquals("Permission mode · Full access")
-        tap("back")
+        inBox("message").assertTextContains("first\nmessage")
+        assertMode("Ask for everything")
+        tag("shade").performTouchInput { click(Offset(40f, 40f)) }
+        tag("start-composer").assertDoesNotExist()
         tag("session-s70").assertIsSelected()
-        tap("new-session")
-        tap("session-s71")
-        tag("session-s71").assertIsSelected()
-        tag("new-session-pane").assertDoesNotExist()
     }
 
     @Test
@@ -124,19 +149,15 @@ class NewSessionPaneTest : ShellFixture() {
         tap("new-session")
         testScheduler.runCurrent()
         tag("message").performTextReplacement("  build\nthis ")
-        tap("permission-mode")
-        tap("mode-auto")
+        chooseMode("auto")
         val tapStart = tag("start").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnIdle { repeat(2) { assertTrue(tapStart()) } }
         fun rotate() {
             testScheduler.runCurrent()
             compose.activityRule.scenario.recreate()
-            awaitTag("starting")
-            tag("start").assertIsNotEnabled()
-            tag("message").assertIsNotEnabled().assertTextContains("  build\nthis ")
-            tag("new-project").assertIsNotEnabled()
-            tag("new-agent").assertIsNotEnabled()
-            tag("permission-mode").assertIsNotEnabled().assertTextEquals("Permission mode · Auto")
+            awaitTag("starting-pane")
+            compose.onNodeWithText("  build\nthis ").assertIsDisplayed()
+            compose.onNodeWithText("office · Demo").assertIsDisplayed()
         }
         rotate()
         assertTrue(fake.params("sessions.send").isEmpty())
@@ -169,9 +190,9 @@ class NewSessionPaneTest : ShellFixture() {
             fake.params("sessions.send").single(),
         )
         tap("back")
-        tag("new-session-pane").assertDoesNotExist()
-        tap("new-session")
-        tag("message").assertTextContains("")
+        tag("start-composer").assertDoesNotExist()
+        tag("new-session")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 
     @Test
@@ -190,7 +211,7 @@ class NewSessionPaneTest : ShellFixture() {
         tag("start").assertIsNotEnabled()
         start.complete(Unit)
         testScheduler.runCurrent()
-        tap("back")
+        systemBack()
         tap("session-s1")
         compose.waitForIdle()
         testScheduler.runCurrent()
@@ -220,7 +241,6 @@ class NewSessionPaneTest : ShellFixture() {
         val fake = FakeMachine(backgroundScope, emptyList())
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         val hint = compose.onNodeWithText("Add a project on office to start a session.")
         hint.assertDoesNotExist()
         tag("new-session").assertDoesNotExist()
@@ -231,7 +251,7 @@ class NewSessionPaneTest : ShellFixture() {
         fake.change(FakeMachine.project())
         testScheduler.runCurrent()
         hint.assertDoesNotExist()
-        compose.onNodeWithText("No sessions on office yet.").assertIsDisplayed()
+        compose.onNodeWithText("No sessions yet. Start one below.").assertIsDisplayed()
         tag("new-session").assertIsDisplayed()
     }
 
@@ -257,10 +277,10 @@ class NewSessionPaneTest : ShellFixture() {
         tag("start").assertIsEnabled()
         fake.drop()
         testScheduler.runCurrent()
-        tap("back")
+        systemBack()
         tap("new-session")
-        compose.onNodeWithText("Not up to date").assertIsDisplayed()
-        tag("new-agent").assertTextEquals("Agent · Fake agent")
+        compose.onNodeWithText("Not connected to office.").assertIsDisplayed()
+        tag("model").assert(state("Fake agent"))
         tag("start")
             .assertIsNotEnabled()
             .assert(
@@ -277,6 +297,7 @@ class NewSessionPaneTest : ShellFixture() {
         fake.failNext("sessions.start", "agent_unavailable", "signed out")
         tap("start")
         testScheduler.runCurrent()
+        awaitTag("start-composer")
         compose.onNodeWithText("signed out").assert(polite)
         tag("message").assertTextContains("work")
         assertEquals(5, fake.params("agents.list").size)
@@ -295,20 +316,21 @@ class NewSessionPaneTest : ShellFixture() {
         fake.drop()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         tap("new-session")
         testScheduler.runCurrent()
         tag("message").performTextReplacement("go")
         tag("start").assertIsNotEnabled()
-        tag("new-agent").assertIsNotEnabled()
+        tag("model").assertIsNotEnabled()
         compose.onNodeWithText("Not connected to office.").assertIsDisplayed()
         fake.connect()
         testScheduler.runCurrent()
         compose.onNodeWithText("No agent can run").assertExists()
         compose.onNodeWithText("Install it").assertExists()
         tag("start").assertIsNotEnabled()
-        tap("new-agent")
-        tag("agent-a").assertIsNotEnabled().assertContentDescriptionEquals("Agent a, Install it")
+        tap("model")
+        tag("agent-a").assertContentDescriptionEquals("Agent a").assert(state("Install it"))
+        tap("agent-a")
+        compose.onNodeWithText("Agent a: Install it").assertIsDisplayed()
     }
 
     @Test
@@ -334,14 +356,13 @@ class NewSessionPaneTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
-        tap("project")
+        tap("filter")
         tap("project-b")
         tap("new-session")
         testScheduler.runCurrent()
         tap("new-project")
-        tag("new-project-a").assertTextEquals("Demo").performClick()
-        tag("new-agent").assertTextEquals("Agent · Agent newer").performClick()
+        tag("new-project-a").assertTextEquals("D", "Demo").performClick()
+        tag("model").assert(state("Agent newer")).performClick()
         val reasons =
             mapOf(
                 "z" to "Install this",
@@ -351,18 +372,18 @@ class NewSessionPaneTest : ShellFixture() {
             )
         var top = 0.dp
         for ((id, reason) in reasons) {
-            val node =
-                tag("agent-$id")
-                    .assertIsNotEnabled()
-                    .assertContentDescriptionEquals("Agent $id, $reason")
+            val node = tag("agent-$id").assert(state(reason)).performClick()
+            compose.onNodeWithText("Agent $id: $reason").assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
             val next = node.getUnclippedBoundsInRoot().top
             assertTrue(next > top)
             top = next
         }
         tap("agent-older")
-        tag("permission-mode").assertDoesNotExist()
+        tag("sheet-mode").assertDoesNotExist()
+        dismissSheet("Agent and model")
         tag("message").performTextReplacement("go")
+        testScheduler.runCurrent()
         tap("start")
         testScheduler.runCurrent()
         awaitTag("conversation")
@@ -374,7 +395,7 @@ class NewSessionPaneTest : ShellFixture() {
             fake.params("sessions.start").single(),
         )
         tap("back")
-        tag("project").assertTextEquals("Project: Demo (1)")
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
         tag("session-s").assertExists()
     }
 
@@ -394,12 +415,81 @@ class NewSessionPaneTest : ShellFixture() {
         testScheduler.runCurrent()
         compose.waitForIdle()
         testScheduler.runCurrent()
-        tag("new-session-pane").assertIsDisplayed()
+        tag("start-composer").assertIsDisplayed()
         tag("message").assertIsEnabled().assertTextContains("")
         tag("message").performTextReplacement("another")
         tag("start").assertIsEnabled()
         assertTrue(fake.timelineCalls().isEmpty())
         assertEquals(1, fake.params("sessions.start").size)
         assertEquals(1, fake.params("sessions.send").size)
+    }
+
+    @Test
+    fun theMicrophoneIsInTheBoxWhereTheServerOffersDictation() = runTest {
+        val fake = openList()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("dictate").assertDoesNotExist()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        testScheduler.runCurrent()
+        tag("dictate").assertContentDescriptionEquals("Dictate").assertIsEnabled()
+        tag("message").performTextReplacement("typed")
+        tag("start").assertIsEnabled()
+    }
+
+    @Test
+    fun aProjectOfAnotherConnectionTakesTheTextThere() = runTest {
+        fun fake(vararg projects: JsonObject) = FakeMachine(backgroundScope, projects.toList())
+        val studio =
+            fake(
+                projectEntry("p1", "Both"),
+                projectEntry("p2", "Here"),
+                FakeMachine.session("s", "p1"),
+            )
+        val attic = fake(projectEntry("q1", "Both"), projectEntry("q2", "There"))
+        app.sessions = { connection, project ->
+            MachineSessions(
+                if (connection.entry.id == "m") studio else attic,
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        }
+        studio.connect()
+        attic.connect()
+        val entries =
+            listOf("m" to "studio", "n" to "attic").map { (id, name) ->
+                MachineEntry(id, name, "sam", listOf(Address("$name.example", 22)))
+            }
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        shell.load()
+        awaitTag("new-session")
+        testScheduler.runCurrent()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: Both").performClick()
+        tag("new-project-p1").assertTextEquals("B", "Both", "studio, attic").assertIsSelected()
+        tag("new-project-p2").assertTextEquals("H", "Here", "studio")
+        dismissSheet("Project")
+        tag("message").performTextReplacement("go there")
+        tap("new-project")
+        tag("new-project-q2").assertTextEquals("T", "There", "attic").performClick()
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: There")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: attic").performClick()
+        tag("message").assertTextContains("go there")
+        tap("connection-m")
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Project: Both")
+        tag("message").assertTextContains("go there")
+        tap("start")
+        testScheduler.runCurrent()
+        awaitTag("conversation")
+        assertEquals(JsonPrimitive("p1"), studio.params("sessions.start").single()["project"])
+        assertTrue(attic.params("sessions.start").isEmpty())
     }
 }

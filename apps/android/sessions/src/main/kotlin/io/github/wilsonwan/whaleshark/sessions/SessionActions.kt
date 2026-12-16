@@ -5,26 +5,38 @@ import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.StartedFrom
+import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
+import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
+import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
+import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
+import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
 import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
@@ -34,9 +46,11 @@ import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
 import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -46,7 +60,11 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
+import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
+import io.github.wilsonwan.whaleshark.protocol.updateIdentity
+import io.github.wilsonwan.whaleshark.protocol.usageLimits as limitsCall
+import io.github.wilsonwan.whaleshark.protocol.usageReport as reportCall
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
@@ -75,7 +93,7 @@ sealed interface StartResult {
 /** One instance per machine. Cancelling [scope] stops its subscriptions and pending reads. */
 class SessionActions(
     link: MachineLink,
-    machine: String,
+    machine: () -> String,
     scope: CoroutineScope,
     worker: CoroutineDispatcher = Dispatchers.Default,
     random: () -> Double = Math::random,
@@ -237,8 +255,54 @@ class SessionActions(
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
         }
 
+    suspend fun usageReport(
+        connection: Connected,
+        since: Long,
+        until: Long,
+        buckets: List<Long>,
+        by: UsageGroup,
+        agent: String?,
+        offset: Long,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                reportCall(since, until, buckets, by, agent, offset),
+                writeOn = connection,
+            )
+        }
+
+    suspend fun usageLimits(connection: Connected, refresh: Boolean) =
+        withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
+
+    suspend fun gitStatus(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
+        }
+
+    suspend fun gitDiff(
+        connection: Connected,
+        session: String,
+        path: String,
+        side: GitSide,
+        oldPath: String?,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                diffCall(FileTarget.Session(session), path, side, oldPath),
+                writeOn = connection,
+            )
+        }
+
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
+
+    suspend fun projectIcon(connection: Connected, project: String, version: String?) =
+        withContext(dispatcher) {
+            client.call(projectIconCall(project, version), writeOn = connection)
+        }
+
+    suspend fun bases(connection: Connected, project: String) =
+        withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
 
     suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
         withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
@@ -261,7 +325,11 @@ class SessionActions(
         connection: Connected? = client.online,
         model: String? = null,
         thinkingLevel: String? = null,
+        fast: Boolean = false,
+        worktree: Base? = null,
+        ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
+        from: StartedFrom? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -283,7 +351,17 @@ class SessionActions(
                 when (
                     val result =
                         client.call(
-                            startSession(project, agent, mode, model, thinkingLevel),
+                            startSession(
+                                project,
+                                agent,
+                                mode,
+                                model,
+                                thinkingLevel,
+                                fast,
+                                worktree,
+                                ultracode,
+                                from,
+                            ),
                             writeOn = connection,
                         )
                 ) {
@@ -382,6 +460,15 @@ class SessionActions(
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
 
+        suspend fun identify(name: String?, icon: String?) =
+            client.call(updateIdentity(name, icon), writeOn = connection)
+
+        suspend fun changeSettings(change: SettingsChange) =
+            client.call(settingsCall(change), writeOn = connection)
+
+        suspend fun enableMcp(id: String, enabled: Boolean) =
+            client.call(enableMcpServer(id, enabled), writeOn = connection)
+
         suspend fun rename(session: String, title: String) =
             client.call(renameSession(session, title), writeOn = connection)
 
@@ -402,8 +489,26 @@ class SessionActions(
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
 
-        suspend fun setModel(session: String, model: String?, thinkingLevel: String?) =
-            client.call(modelChange(session, model, thinkingLevel), writeOn = connection)
+        suspend fun setModel(
+            session: String,
+            model: String?,
+            thinkingLevel: String?,
+            fast: Boolean? = null,
+            ultracode: Boolean? = null,
+        ) =
+            client.call(
+                modelChange(session, model, thinkingLevel, fast, ultracode),
+                writeOn = connection,
+            )
+
+        suspend fun switchAgent(session: String, agent: String) =
+            client.call(agentSwitch(session, agent), writeOn = connection)
+
+        suspend fun addFavorite(favorite: FavoriteModel) =
+            client.call(favoriteAdd(favorite), writeOn = connection)
+
+        suspend fun removeFavorite(agent: String, model: String) =
+            client.call(favoriteRemove(agent, model), writeOn = connection)
 
         suspend fun compact(session: String) =
             client.call(compactSession(session), writeOn = connection)

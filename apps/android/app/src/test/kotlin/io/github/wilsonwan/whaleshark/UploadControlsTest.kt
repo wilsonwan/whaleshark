@@ -27,23 +27,20 @@ class UploadControlsTest : ConversationFixture() {
         settle()
         await(hasText("Waiting for uploads"))
         val send = compose.onNodeWithTag("send")
-        send.assertIsNotEnabled()
+        send.assertDoesNotExist()
         compose.onNodeWithTag("stop").assertIsEnabled()
         compose.onNodeWithTag("choice-0").assertIsEnabled()
         compose
-            .onNode(
-                hasText("File · ahidden character U+202E · 1 bytes") and
-                    hasText("Uploading 1 of 1 bytes")
-            )
+            .onNode(hasText("ahidden character U+202E") and hasText("Uploading 1 B of 1 B"))
             .assert(polite)
         gate.complete(Unit)
         settle()
         text("Too many uploads at once. Try again when one finishes.").assert(polite)
         text("Remove the attachments that failed").assert(polite)
-        send.assertIsNotEnabled()
-        text("Try again").performClick()
+        send.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Try again").performClick()
         settle()
-        text("Attachment ready").assert(polite)
+        compose.onNodeWithText("Attachment ready", substring = true).assert(polite)
         send.assertIsEnabled().performClick()
         settle()
         assertEquals(JsonPrimitive("steer"), fake.params("sessions.send").single()["delivery"])
@@ -54,7 +51,7 @@ class UploadControlsTest : ConversationFixture() {
         input.add(picked("file"))
         settle()
         send.performTouchInput { longClick() }
-        text("Queue instead").performClick()
+        text("Send when done").performClick()
         settle()
         assertEquals(JsonPrimitive("queue"), fake.params("sessions.send").last()["delivery"])
         assertEquals(
@@ -79,6 +76,6 @@ class UploadControlsTest : ConversationFixture() {
         gate.complete(Unit)
         settle()
         for (tag in listOf("edit-one", "now-one")) compose.onNodeWithTag(tag).assertIsEnabled()
-        text("Attachment ready").assertDoesNotExist()
+        compose.onNodeWithText("Attachment ready", substring = true).assertDoesNotExist()
     }
 }

@@ -310,7 +310,12 @@ class ScriptedForge {
 
     fun answer(name: String, params: JsonObject): JsonObject {
         val method = name.removePrefix("forge.")
-        scripts[method]?.removeFirstOrNull()?.let {
+        val review =
+            (params["filter"] as? JsonObject)?.get("review")?.let { it as? JsonPrimitive }?.content
+        val scripted =
+            if (method == "pullRequests" && review == "requested-from-me") null
+            else scripts[method]?.removeFirstOrNull()
+        scripted?.let {
             if (method == "pullRequest")
                 it["pullRequest"]?.jsonObject?.let { pull ->
                     if (pull["number"] == params["number"])

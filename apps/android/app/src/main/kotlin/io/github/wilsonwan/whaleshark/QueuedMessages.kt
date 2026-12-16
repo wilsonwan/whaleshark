@@ -1,17 +1,19 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private fun description(kind: AttachmentKind, name: String, size: Long) =
     "${if (kind == AttachmentKind.IMAGE) "Image" else "File"} · $name · $size bytes"
@@ -20,66 +22,92 @@ internal fun Attachment.description() = description(kind, name, size)
 
 @Composable
 internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) {
-    val target = input.attachmentTarget()
-    if (target != null && !busy) {
-        AttachButton(target.agent.images, target.agent.files, target, { input.current(target) }) {
-            files,
-            errors ->
-            input.attach(target, files, errors)
+    if (draft.chips.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 8.dp, top = 8.dp, end = 8.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        for ((index, chip) in draft.chips.withIndex()) key(chip) {
+            DraftAttachment(input, draft, chip, index, busy)
         }
     }
-    for (error in input.attachmentErrors) MessageLine(revealHidden(error).text)
-    for ((index, chip) in draft.chips.withIndex()) key(chip) {
-        val state = chip.state
-        val status =
-            when (state) {
-                ChipState.Waiting -> "Waiting"
-                is ChipState.Uploading -> "Uploading ${state.bytes} of ${chip.size} bytes"
-                is ChipState.Failed -> "Failed"
-                is ChipState.Ready -> "Attachment ready"
+}
+
+private val attachmentWidth = 240.dp
+
+@Composable
+private fun DraftAttachment(
+    input: MessageInput,
+    draft: Draft,
+    chip: UploadChip,
+    index: Int,
+    busy: Boolean,
+) {
+    val state = chip.state
+    val size = fileSize(chip.size)
+    val status =
+        when (state) {
+            ChipState.Waiting -> "Waiting"
+            is ChipState.Uploading -> "Uploading ${fileSize(state.bytes)} of $size"
+            is ChipState.Failed -> revealHidden(state.message).text
+            is ChipState.Ready -> "$size · Attachment ready"
+        }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        Modifier.width(attachmentWidth),
+        shape = MaterialTheme.shapes.large,
+        color = colors.surfaceContainerHighest,
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (chip.kind == AttachmentKind.IMAGE) LineIcons.image else LineIcons.file,
+                contentDescription = null,
+                Modifier.size(20.dp),
+                tint = colors.onSurfaceVariant,
+            )
+            Column(
+                Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp).semantics(
+                    mergeDescendants = true
+                ) {
+                    if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
+                }
+            ) {
+                Text(
+                    revealHidden(chip.name),
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    status,
+                    color =
+                        if (state is ChipState.Failed) colors.error else colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
-        val description = description(chip.kind, chip.name, chip.size)
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-        ) {
-            Column(Modifier.padding(horizontal = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        Modifier.weight(1f).semantics(mergeDescendants = true) {
-                            if (state is ChipState.Ready || state is ChipState.Uploading)
-                                liveRegion = LiveRegionMode.Polite
-                        }
-                    ) {
-                        Revealed(description)
-                        Text(status, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(
-                        onClick = { input.remove(draft, chip) },
-                        enabled = !busy,
-                        modifier =
-                            Modifier.heightIn(min = 48.dp)
-                                .testTag("remove-attachment-$index")
-                                .semantics {
-                                    contentDescription = "Remove ${revealHidden(chip.name).text}"
-                                },
-                    ) {
-                        Text("Remove")
-                    }
+            if (state is ChipState.Failed) {
+                val target = input.attachmentTarget()
+                IconAction(
+                    LineIcons.refreshCw,
+                    "Try again",
+                    "retry-attachment-$index",
+                    enabled = !busy && target != null,
+                ) {
+                    if (target != null) input.retry(target, chip)
                 }
-                if (state is ChipState.Failed) {
-                    MessageLine(revealHidden(state.message).text)
-                    TextButton(
-                        enabled = !busy && target != null,
-                        modifier =
-                            Modifier.heightIn(min = 48.dp).testTag("retry-attachment-$index"),
-                        onClick = {
-                            if (target != null) input.retry(target, chip)
-                        },
-                    ) {
-                        Text("Try again")
-                    }
-                }
+            }
+            IconAction(
+                LineIcons.x,
+                "Remove ${revealHidden(chip.name).text}",
+                "remove-attachment-$index",
+                enabled = !busy,
+            ) {
+                input.remove(draft, chip)
             }
         }
     }
@@ -96,45 +124,65 @@ internal fun QueuedMessages(
     val queue = controls.machine.queue
     val result = queue.current(controls, connection) ?: return
     if (result is SessionResult.Failure) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { MessageLine(result.displayMessage()) }
-            Action("Try again", "retry-queue") { queue.refresh(controls, connection) }
-        }
+        FailureLine(result.displayMessage(), "retry-queue") { queue.refresh(controls, connection) }
         return
     }
     val entries = (result as SessionResult.Success).value
     if (entries.isEmpty()) return
     var expanded by remember(controls) { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
         "Queued messages",
         Modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleSmall,
+        color = muted,
+        style = MaterialTheme.typography.labelMedium,
     )
     if (
         (session.state == SessionState.STOPPED || session.state == SessionState.ERROR) &&
             entries.any { it.kind == "follow-up" }
     )
-        Text("Queued messages are waiting.")
+        Text(
+            "Queued messages are waiting.",
+            color = muted,
+            style = MaterialTheme.typography.bodySmall,
+        )
     for (entry in if (expanded) entries else entries.take(3)) {
-        QueueTitle(entry)
-        if (entry.kind == "steer") Text("Waiting for the agent")
-        if (entry.kind != "follow-up") continue
         val free = !controls.busy(Operation.UNQUEUE)
         val recover = free && controls.canRecover
         val problem = if (!session.running) entry.asDraft().attachmentProblem(agent) else null
         fun act(action: QueueAction) = controls.unqueue(connection, session.agent, entry, action)
-        Row {
-            Action("Edit", "edit-${entry.id}", recover) { act(QueueAction.EDIT) }
-            if (!session.running)
-                Action("Send now", "now-${entry.id}", recover && problem == null) {
-                    act(QueueAction.SEND_NOW)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                QueueTitle(entry)
+                if (entry.kind == "steer")
+                    Text(
+                        "Waiting for the agent",
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+            }
+            if (entry.kind == "follow-up") {
+                IconAction(LineIcons.pencil, "Edit", "edit-${entry.id}", enabled = recover) {
+                    act(QueueAction.EDIT)
                 }
-            Action("Remove", "remove-${entry.id}", free) { act(QueueAction.REMOVE) }
+                if (!session.running)
+                    IconAction(
+                        LineIcons.arrowUp,
+                        "Send now",
+                        "now-${entry.id}",
+                        enabled = recover && problem == null,
+                    ) {
+                        act(QueueAction.SEND_NOW)
+                    }
+                IconAction(LineIcons.x, "Remove", "remove-${entry.id}", enabled = free) {
+                    act(QueueAction.REMOVE)
+                }
+            }
         }
-        problem?.let { MessageLine(it) }
+        if (entry.kind == "follow-up") problem?.let { MessageLine(it) }
     }
     if (!expanded && entries.size > 3)
-        Action("${entries.size - 3} more", "more-queued") { expanded = true }
+        Chip("${entries.size - 3} more", "more-queued") { expanded = true }
 }
 
 @Composable
@@ -160,12 +208,16 @@ private fun QueueTitle(entry: QueueEntry) {
     var expanded by remember(entry) { mutableStateOf(false) }
     var overflow by remember(entry) { mutableStateOf(false) }
     Column(Modifier.clearAndSetSemantics { contentDescription = label }) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
+        Text(
+            title,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+        )
         if (text.isNotEmpty())
             Text(
                 text,
                 inlineContent = marks,
-                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = {
                     overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
@@ -173,5 +225,5 @@ private fun QueueTitle(entry: QueueEntry) {
             )
         if (count.isNotEmpty()) Text(count)
     }
-    if (overflow && !expanded) Action("Show more", "show-queued-${entry.id}") { expanded = true }
+    if (overflow && !expanded) Chip("Show more", "show-queued-${entry.id}") { expanded = true }
 }

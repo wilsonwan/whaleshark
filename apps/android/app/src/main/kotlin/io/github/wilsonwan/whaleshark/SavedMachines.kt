@@ -82,7 +82,7 @@ internal class SavedMachines(
             val previous = entries.take(i)
             require(previous.none { it.id == entry.id } && entry.id.none { it.isISOControl() })
             val form = Form(entry)
-            require(form.error(previous) == null && form.entry(entry.id) == entry)
+            require(form.valid && form.entry(entry.id) == entry)
         }
     }
 
@@ -115,7 +115,7 @@ internal class SavedMachines(
     ) {
         validate(entries)
         val bytes = encode(entries).toString().toByteArray()
-        if (bytes.size > limit) throw IOException("The machines file is full.")
+        if (bytes.size > limit) throw IOException("The connections file is full.")
         val file = machinesFile()
         val temporary = Files.createTempFile(file.parentFile!!.toPath(), "machines", ".tmp")
         val inserted = mutableListOf<Address>()

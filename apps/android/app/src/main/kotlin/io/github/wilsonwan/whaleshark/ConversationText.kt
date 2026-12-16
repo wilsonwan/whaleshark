@@ -12,17 +12,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private fun Context.copyText(text: String) {
     getSystemService(ClipboardManager::class.java)
@@ -73,6 +74,41 @@ internal fun lineChunks(text: String): List<String> = buildList {
     } while (start < text.length)
 }
 
+internal fun wrappedChunks(text: String): List<String> = buildList {
+    var start = 0
+    do {
+        var end = text.chunkEnd(start, PROSE_CHUNK_SIZE)
+        var next = end
+        val line = if (end < text.length) text.lastIndexOf('\n', end - 1) else -1
+        if (line > start) {
+            end = line
+            next = line + 1
+        }
+        add(text.substring(start, end))
+        start = next
+    } while (start < text.length)
+}
+
+/**
+ * Monospace text that breaks at the edge, so that all of it can be read without scrolling aside.
+ */
+@Composable
+internal fun Wrapped(text: String) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        MaterialTheme.shapes.small,
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            for (piece in remember(text) { wrappedChunks(text) }) Text(
+                remember(piece) { revealHidden(piece) },
+                inlineContent = marks,
+                style = codeStyle(MaterialTheme.typography.bodyMedium),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun Monospace(text: String, reveal: Boolean = true) {
     val lines = remember(text) { if (text.length > 1024) text.lines() else emptyList() }
@@ -80,8 +116,8 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
     fun piece(value: String) {
         Text(
             remember(value, reveal) { if (reveal) revealHidden(value) else AnnotatedString(value) },
-            fontFamily = FontFamily.Monospace,
             softWrap = false,
+            style = codeStyle(),
             inlineContent = marks,
         )
     }
@@ -114,7 +150,7 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
             }
     }
     var address by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MarkdownBlocks(blocks, source.reveal) { address = it }
         if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
     }
@@ -135,7 +171,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
             )
         },
         confirmButton = {
-            Action("Open", "open-link") {
+            Action("Open", "open-link", look = Look.FILLED) {
                 dismiss()
                 try {
                     context.startActivity(
@@ -167,14 +203,35 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, reveal: Boolean, open: (
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Code -> {
             val context = LocalContext.current
-            Row {
-                block.language?.let {
-                    if (reveal) Revealed(it)
-                    else Text(it, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+            Surface(
+                Modifier.fillMaxWidth(),
+                MaterialTheme.shapes.medium,
+                MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column {
+                    Row(
+                        Modifier.padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                                block.language?.let { if (reveal) Revealed(it) else Text(it) }
+                            }
+                        }
+                        IconAction(
+                            LineIcons.copy,
+                            "Copy code",
+                            "copy-code",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            context.copyText(block.text)
+                        }
+                    }
+                    Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                        Monospace(block.text, reveal = reveal)
+                    }
                 }
-                Action("Copy", "copy-code") { context.copyText(block.text) }
             }
-            Monospace(block.text, reveal = reveal)
         }
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
