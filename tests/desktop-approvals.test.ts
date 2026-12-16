@@ -63,6 +63,7 @@ describe("approvals and permissions through a real server", () => {
       subagentFailures: 3,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
 
     const started = await source.startSession({
@@ -175,6 +176,7 @@ describe("approvals and permissions through a real server", () => {
       subagentFailures: 3,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
   }, 60_000);
 });
