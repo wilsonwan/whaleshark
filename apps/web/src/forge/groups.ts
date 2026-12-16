@@ -32,9 +32,11 @@ function loginOn(source: SessionSource, project: Project) {
     login = source
       .forge(project.id)
       .account({})
-      .then((result) =>
-        result.ok && result.value.state === "signed-in" ? result.value.login : null,
-      );
+      .then((result) => {
+        if (result.ok && result.value.state === "signed-in") return result.value.login;
+        logins.delete(project.machine);
+        return null;
+      });
     logins.set(project.machine, login);
   }
   return login;
@@ -42,8 +44,16 @@ function loginOn(source: SessionSource, project: Project) {
 
 export const itemKey = (project: string, row: Row) => project + "#" + row.number;
 
-/** Who the open pull requests wait for, read only when the list shows everything. */
-export function usePeople(source: SessionSource, projects: readonly Project[], wanted: boolean) {
+/**
+  Who the open pull requests wait for, read only when the list shows everything, and read again
+  when `round` changes. A login is kept only once it is signed in.
+*/
+export function usePeople(
+  source: SessionSource,
+  projects: readonly Project[],
+  wanted: boolean,
+  round = 0,
+) {
   const [people, setPeople] = useState<People>(nobody);
   const latest = useRef(projects);
   latest.current = projects;
@@ -77,7 +87,7 @@ export function usePeople(source: SessionSource, projects: readonly Project[], w
     return () => {
       alive = false;
     };
-  }, [source, ids, wanted]);
+  }, [source, ids, wanted, round]);
   return people;
 }
 

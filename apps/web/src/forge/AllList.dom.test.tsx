@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
+import { folder } from "../sessions/mock-folders";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
@@ -29,7 +30,11 @@ const allView = {
 } as const;
 
 function setup(ids: string[], forges: Record<string, Partial<ForgeSource>> = {}) {
-  const source = createMockSource({ projects: ids.map((id) => project(id)), sessions: [] });
+  const source = createMockSource({
+    projects: ids.map((id) => project(id)),
+    sessions: [],
+    folders: { home: "/home/u", root: folder({ home: folder({ u: folder({ a: folder() }) }) }) },
+  });
   const made = new Map<string, ForgeSource>();
   source.forge = (id) => {
     if (!made.has(id)) made.set(id, { ...createMockForgeSource(id), ...forges[id] });
@@ -156,6 +161,37 @@ test("Load more never sends the earlier search's cursors with a newer search", a
   if (more) await act(async () => fireEvent.click(more));
   for (const [params] of reads.mock.calls)
     if (params.cursor) expect(params.filter).not.toHaveProperty("query", "sidebar");
+});
+
+test("a project added while All projects is open is read without Refresh", async () => {
+  const { source } = setup(["alpha", "beta"]);
+  await act(async () => showView(allView));
+  await settle();
+  const added = await act(async () => source.addProject("~/a"));
+  await settle();
+  expect(added).toMatchObject({ ok: true, value: { name: "a" } });
+  expect(within(region()).queryByRole("status")).toBeNull();
+  expect(within(region()).getAllByRole("button", { name: /· a$/ }).length).toBeGreaterThan(0);
+});
+
+test("a sign-in after a signed-out answer shows Yours on Refresh", async () => {
+  showEverythingInForge();
+  const account = vi.fn(
+    async () =>
+      failed("gh is not signed in.", "forge_signed_out") as Awaited<
+        ReturnType<ForgeSource["account"]>
+      >,
+  );
+  const { forge } = setup(["alpha", "beta"], { alpha: { account }, beta: { account } });
+  await act(async () => showView(allView));
+  await settle();
+  expect(within(region()).queryByRole("heading", { name: /^Yours/ })).toBeNull();
+  account.mockImplementation(() => createMockForgeSource("alpha").account({}));
+  await act(async () => fireEvent.click(within(region()).getByRole("button", { name: "Refresh" })));
+  await settle();
+  expect(account.mock.calls.length).toBeGreaterThan(1);
+  expect(forge("alpha")).toBeTruthy();
+  expect(within(region()).getByRole("heading", { name: /^Yours/ })).toBeTruthy();
 });
 
 test("a signed-out connection shows once with Copy command and Check again", async () => {

@@ -98,7 +98,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
           </p>
         )}
         {view.all ? (
-          <AllList key={visit + "/" + view.tab} view={view} projects={options} />
+          <AllList key={visit + "/" + view.tab + "/" + key} view={view} projects={options} />
         ) : !project ? (
           !items.length && (
             <Button className="m-auto" onClick={() => runCommand(commandById("project.add"))}>
