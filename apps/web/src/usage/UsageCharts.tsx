@@ -2,7 +2,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Select } from "../ui/SearchSelect";
 import { agentColor, agentShares, agentName, trends } from "./dashboard";
-import { combine, dollars, tokens, type Query, type Report, type Figures } from "./report";
+import {
+  combine,
+  dollars,
+  projectLabel,
+  tokens,
+  type Query,
+  type Report,
+  type Figures,
+} from "./report";
 
 type Line = [string, number[]];
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
@@ -318,7 +326,7 @@ export function UsageCharts({
                 "model" in row
                   ? (row.model ?? "Default")
                   : "project" in row
-                    ? row.name
+                    ? projectLabel(row)
                     : row.title || "Untitled session";
               return (
                 <div key={JSON.stringify([name, i])}>

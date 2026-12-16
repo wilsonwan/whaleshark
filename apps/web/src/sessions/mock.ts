@@ -25,7 +25,10 @@ import {
   withAddedModels,
   type AgentVariable,
   type Attachment,
+  type KeptWorktrees,
+  type ProjectRemoval,
 } from "@whaleshark/protocol";
+import { agentRunning } from "./current";
 import {
   pageSize,
   type TimelineItem,
@@ -472,6 +475,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.removedOnServer && { removedOnServer: change.removedOnServer }),
       ...(change.mcp && { mcp: change.mcp }),
       ...(change.settings !== undefined && { settings: change.settings }),
     };
@@ -1514,6 +1518,40 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  function projectRemoval(id: string): Promise<Outcome<ProjectRemoval>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const owned = state.sessions.filter((session) => session.project === id);
+    return Promise.resolve(
+      ok({
+        sessions: owned.length,
+        running: owned.filter((session) => agentRunning(session)).length,
+        terminals: 0,
+        automations: 0,
+        variables: project.env?.length ?? 0,
+        worktrees: owned.filter((session) => session.worktree?.state === "ready").length,
+        kept: { count: 0, listed: [] },
+      }),
+    );
+  }
+
+  function removeProject(id: string): Promise<Outcome<KeptWorktrees>> {
+    const owned = state.sessions.filter((session) => session.project === id).map(({ id }) => id);
+    if (state.projects.some((project) => project.id === id)) {
+      for (const session of owned) {
+        players.get(session)?.stop();
+        cancelExpiry(session);
+        queues.delete(session);
+      }
+      publish({ removedProjects: [id], removedOnServer: [id], removedSessions: owned });
+    }
+    return Promise.resolve(ok({ count: 0, listed: [] }));
+  }
+
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
@@ -1748,6 +1786,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setProjectVariables: (id: string, env: AgentVariable[]) =>
       changeProjectVariables(id, () => env),
     setProjectSecret,
+    projectRemoval,
+    removeProject,
     ...trees.actions,
     updateSettings,
     setAgentSecret,

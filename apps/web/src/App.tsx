@@ -37,7 +37,12 @@ import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
-import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
+import {
+  SourceProvider,
+  type SessionSource,
+  type SourceChange,
+  type SourceState,
+} from "./sessions/data";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider } from "./read-aloud/context";
@@ -50,6 +55,16 @@ import { CrashBoundary } from "./shell/CrashBoundary";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
+function removedProjectOf(
+  before: SourceState | undefined,
+  change: SourceChange | undefined,
+  session: string | undefined,
+): string | undefined {
+  const project = before?.sessions.find((row) => row.id === session)?.project;
+  if (project === undefined || !change?.removedOnServer?.includes(project)) return undefined;
+  return before?.projects.find((row) => row.id === project)?.name;
+}
+
 function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
   const [notice, setNotice] = useState<string>();
   useEffect(() => {
@@ -59,7 +74,11 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       const state = source.getState();
       const ids = new Set(state?.sessions.map((session) => session.id));
       const view = currentView(getHistory());
-      if (source.forMachine && view.kind === "session" && !ids.has(view.id)) {
+      const shown = view.kind === "session" ? view.id : undefined;
+      const removedProject = removedProjectOf(before, change, shown);
+      if (shown !== undefined && !ids.has(shown) && removedProject)
+        setNotice(`The project ${removedProject} was removed`);
+      else if (source.forMachine && view.kind === "session" && !ids.has(view.id)) {
         const id = splitId(view.id)?.machine;
         const machine = before?.machines.find((m) => m.id === id);
         if (machine && change?.retired?.includes(machine.id))

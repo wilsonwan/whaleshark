@@ -19,6 +19,8 @@ import type {
   FilesFindResult,
   GitTarget,
   SessionsCommandsResult,
+  KeptWorktrees,
+  ProjectRemoval,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -160,6 +162,11 @@ export interface SourceChange {
   /** Sessions added or changed. */
   sessions: readonly Session[];
   removedProjects: readonly string[];
+  /**
+   * The projects among removedProjects that their server removed. The others left for another
+   * reason, such as a lost link or a retired machine.
+   */
+  removedOnServer?: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */
@@ -521,6 +528,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
   /** Saves the value of a secret variable of a project, or deletes it with a null value. */
   setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
+  /** What removing the project would stop and delete now, as its server counts it. */
+  projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
+  /**
+    Removes the project. It and its sessions leave the UI through a change. The value lists the
+    worktrees kept on disk because they hold unsaved work.
+  */
+  removeProject: (id: string) => Promise<Outcome<KeptWorktrees>>;
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;

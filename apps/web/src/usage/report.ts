@@ -66,3 +66,8 @@ export function combine(rows: Figures[]) {
     denominator === 0n ? null : Number((read * 10000n + denominator / 2n) / denominator) / 10000;
   return total;
 }
+
+/** A project's name in the usage breakdown, marked when the project was removed. */
+export function projectLabel(row: { name: string; removed?: true }): string {
+  return row.removed ? `${row.name} (removed)` : row.name;
+}

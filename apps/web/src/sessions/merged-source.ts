@@ -82,6 +82,7 @@ export function mergedSource(
   const notifications = new Set<Receive>();
   let pending: { part: Part; item: Notification; first: boolean }[] = [];
   const removedProjects = new Set<string>();
+  const removedOnServer = new Set<string>();
   const removed = new Set<string>();
   const retired = new Set<string>();
   let frame: number | undefined;
@@ -188,12 +189,14 @@ export function mergedSource(
       projects: changedProjects,
       sessions: changedSessions,
       removedProjects: [...removedProjects],
+      ...(removedOnServer.size > 0 && { removedOnServer: [...removedOnServer] }),
       removedSessions: [...removed],
       ...(settings !== before?.settings && { settings }),
       ...(archivedCount !== before?.archivedCount && { archivedCount }),
       archived,
     };
     removedProjects.clear();
+    removedOnServer.clear();
     removed.clear();
     retired.clear();
     for (const listener of listeners) listener(change);
@@ -231,6 +234,7 @@ export function mergedSource(
         identities.delete(id);
         removedProjects.add(translate.key(id));
       }
+      for (const id of change.removedOnServer ?? []) removedOnServer.add(translate.key(id));
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();
     });

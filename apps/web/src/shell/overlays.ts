@@ -219,6 +219,15 @@ export function showAddedProject(id: string, source: SessionSource) {
   publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
+/** Opens the Projects page of the settings and brings the project's row into view. */
+export function openProjectSettings(id: string, source: SessionSource) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
+}
+
 export function revealed() {
   if (current.reveal !== null) publish({ ...current, reveal: null, revealSource: undefined });
 }

@@ -439,26 +439,48 @@ export function createServerSource(
   function apply(
     entities: readonly Entity[],
     epoch: string,
-  ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
+  ): Pick<
+    SourceChange,
+    | "projects"
+    | "sessions"
+    | "settings"
+    | "mcp"
+    | "removedProjects"
+    | "removedOnServer"
+    | "removedSessions"
+  > {
     schedules.apply(entities);
     favorites.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
+    const removedProjects: string[] = [];
+    const removedSessions: string[] = [];
     let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
       if (entity.kind === "machine") machines.set(entity.id, entity);
       else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
-        const { name, path } = entity.data;
+        const { data } = entity;
+        if ("removed" in data) {
+          projects.delete(entity.id);
+          removedProjects.push(entity.id);
+          for (const [id, session] of sessions) {
+            if (session.project !== entity.id) continue;
+            forget(id);
+            removedSessions.push(id);
+          }
+          continue;
+        }
+        const { name, path } = data;
         if (typeof name !== "string" || typeof path !== "string") continue;
         const project = {
           machine: state.machine ?? "local",
           id: entity.id,
           name,
           path,
-          trust: entity.data.trust ?? null,
-          ...(entity.data.env ? { env: entity.data.env } : {}),
+          trust: data.trust ?? null,
+          ...(data.env ? { env: data.env } : {}),
         };
         const before = projects.get(project.id);
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
@@ -522,8 +544,11 @@ export function createServerSource(
     }
     return {
       ...(previousMcp !== mcp && { mcp }),
-      projects: changedProjects,
-      sessions: changedSessions,
+      projects: changedProjects.filter((project) => projects.has(project.id)),
+      sessions: changedSessions.filter((session) => sessions.has(session.id)),
+      removedProjects,
+      ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
+      removedSessions,
       ...(changedSettings && { settings: changedSettings }),
     };
   }
@@ -789,6 +814,12 @@ export function createServerSource(
         const before = { projects, sessions, settings, mcp };
         if (result.reset) reset(result.entities);
         const changed = apply(result.entities, result.epoch);
+        const removedOnServer = [
+          ...new Set([
+            ...(changed.removedOnServer ?? []),
+            ...[...before.projects.keys()].filter((id) => !projects.has(id)),
+          ]),
+        ];
         if (mcp && mcp === before.mcp) {
           mcp = { ...mcp };
           changed.mcp = mcp;
@@ -801,8 +832,14 @@ export function createServerSource(
             ...changed,
             ...(before.mcp && !mcp && { mcp: null }),
             ...(before.settings !== null && settings === null && { settings: null }),
-            removedProjects: [...before.projects.keys()].filter((id) => !projects.has(id)),
-            removedSessions: [...before.sessions.keys()].filter((id) => !sessions.has(id)),
+            removedProjects: [...new Set([...changed.removedProjects, ...removedOnServer])],
+            ...(removedOnServer.length > 0 && { removedOnServer }),
+            removedSessions: [
+              ...new Set([
+                ...changed.removedSessions,
+                ...[...before.sessions.keys()].filter((id) => !sessions.has(id)),
+              ]),
+            ],
           },
           data === undefined,
         );
@@ -1111,7 +1148,7 @@ export function createServerSource(
     if (change.previous !== cursor.seq) return subscribe();
     const changed = apply(change.entities, change.epoch);
     cursor = { epoch: change.epoch, seq: change.seq };
-    report({ ...changed, removedProjects: [], removedSessions: [] });
+    report(changed);
     notifyConnection();
   }
 
@@ -1594,6 +1631,8 @@ export function createServerSource(
     setProjectVariables: (project, env) => call("projects.setVariables", { project, env }, done),
     setProjectSecret: (project, name, value) =>
       call("projects.setSecret", { project, name, value }, done),
+    projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
+    removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const machine = state.machine ?? "local";

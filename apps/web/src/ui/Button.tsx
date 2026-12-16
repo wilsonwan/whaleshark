@@ -2,7 +2,7 @@ import { Button as BaseButton } from "@base-ui/react/button";
 import type { ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 
-export type ButtonVariant = "default" | "primary";
+export type ButtonVariant = "default" | "primary" | "danger";
 
 export interface ButtonProps extends Omit<BaseButton.Props, "className"> {
   variant?: ButtonVariant;
@@ -24,6 +24,7 @@ const variants: Record<ButtonVariant, string> = {
     "border-btn-primary bg-btn-primary text-btn-primary-fg",
     "not-data-disabled:hover:border-btn-primary-hover not-data-disabled:hover:bg-btn-primary-hover",
   ),
+  danger: "border-error bg-error text-btn-primary-fg not-data-disabled:hover:opacity-90",
 };
 
 export function Button({ variant = "default", icon, className, children, ...props }: ButtonProps) {

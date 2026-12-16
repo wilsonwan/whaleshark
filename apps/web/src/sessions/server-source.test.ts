@@ -389,6 +389,59 @@ describe("projects", () => {
   });
 });
 
+describe("a removed project", () => {
+  test("its tombstone drops the project and its sessions, and keeps the others", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 4,
+      reset: true,
+      entities: [
+        projectEntity("p1", "One", 1),
+        projectEntity("p2", "Two", 2),
+        sessionEntity("s1", 3),
+        sessionEntity("s2", 4, { project: "p2" }),
+      ],
+    });
+    await flush();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 4, 5, [{ kind: "project", id: "p1", seq: 5, data: { removed: true } }]);
+    expect(source.getState()?.projects.map((project) => project.id)).toEqual(["p2"]);
+    expect(source.getState()?.sessions.map((session) => session.id)).toEqual(["s2"]);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        removedProjects: ["p1"],
+        removedOnServer: ["p1"],
+        removedSessions: ["s1"],
+      }),
+    );
+  });
+
+  test("removal sends projects.removal and projects.remove, and gives the kept worktrees", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const counted = source.projectRemoval("p1");
+    expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
+    const removal = {
+      sessions: 2,
+      running: 0,
+      terminals: 0,
+      automations: 0,
+      variables: 0,
+      worktrees: 0,
+      kept: { count: 0, listed: [] },
+    };
+    fake.reply({ outcome: "result", connection: 1, result: removal });
+    expect(await counted).toEqual({ ok: true, value: removal });
+    const removed = source.removeProject("p1");
+    expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
+    const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
+    fake.reply({ outcome: "result", connection: 1, result: { kept } });
+    expect(await removed).toEqual({ ok: true, value: kept });
+  });
+});
+
 describe("project actions", () => {
   const listingResult = {
     path: "/home/u",

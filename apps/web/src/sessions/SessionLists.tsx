@@ -35,6 +35,7 @@ import {
 import { arrange, orders, folderOwner, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
+import { ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
@@ -701,9 +702,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     cancelRename: (session) => cancelRename(session.id),
   };
   const projectRuns = new Map<string, boolean>();
+  const projectRows = new Map((state?.projects ?? []).map((project) => [project.id, project]));
   const rows = (list: RowList) =>
     lines[list].map((line) => {
       const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
+      const grouped = !session && grouping === "project" ? projectRows.get(key.slice(6)) : null;
+      if (grouped)
+        return <ProjectGroupHeading key={key} project={grouped} indent={depth * levelIndent} />;
       if (!session)
         return (
           <li

@@ -2,6 +2,7 @@ import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection/status";
 import { useSeveralMachines } from "../machines/several";
 import { ProjectIcon } from "../projects/ProjectIcon";
+import { RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { Clones } from "../projects/Clones";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
@@ -12,7 +13,7 @@ import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
-import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { useSelectAction } from "../ui/useSelectAction";
 import { MachineCaption } from "./MachineCaption";
@@ -138,6 +139,7 @@ function ProjectRow({
   const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
   const [variables, showVariables] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameChosen = useRef(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
@@ -226,8 +228,11 @@ function ProjectRow({
           >
             MCP file in this repository
           </MenuCheckboxItem>
+          <MenuSeparator />
+          <MenuItem onClick={() => setRemoving(true)}>Remove project…</MenuItem>
         </Menu>
       </div>
+      {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
       {variables && <ProjectVariables project={project} offline={offline} />}
       {repository.panel}
