@@ -20,7 +20,13 @@ test.each(["ready", "missing", "removed"] as const)(
     const entry = task(state);
     entry.pullRequest = { number: 12, state: "open", checks: "passed", failed: 0, pending: 0 };
     const source = createAgentSource({ sessions: [entry] });
-    const details = vi.spyOn(source, "worktreeDetails").mockResolvedValueOnce(failed("No details"));
+    const read = source.worktreeDetails.bind(source);
+    let failNext = false;
+    const details = vi.spyOn(source, "worktreeDetails").mockImplementation(async (id) => {
+      if (!failNext) return read(id);
+      failNext = false;
+      return failed("No details");
+    });
     const { user } = renderApp({ source });
     await openSession();
     const description = document.getElementById(
@@ -34,6 +40,7 @@ test.each(["ready", "missing", "removed"] as const)(
     await user.click(branchButton());
     const menu = await screen.findByRole("menu");
     expect(!!within(menu).queryByText("Remove worktree…")).toBe(state !== "removed");
+    failNext = true;
     await user.click(within(menu).getByText("Worktree details"));
     const dialog = await screen.findByRole("dialog", { name: "Worktree details" });
     expect(dialog.textContent).toContain("No details");
