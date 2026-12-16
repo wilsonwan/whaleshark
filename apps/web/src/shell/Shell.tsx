@@ -509,13 +509,20 @@ export function Shell({
                 )}
               </div>
               {instance?.kind === "other" ? (
-                <Badge variant="accent" className="max-w-[30%]">
-                  <span role="note" aria-label={`Instance ${instance.label}`}>
-                    {instance.label}
-                  </span>
-                </Badge>
+                <span className="flex max-w-[30%] min-w-0">
+                  <Badge variant="accent">
+                    <span role="note" aria-label={`Instance ${instance.label}`}>
+                      {instance.label}
+                    </span>
+                  </Badge>
+                </span>
               ) : null}
-              <div className="flex flex-1 items-center justify-end">
+              <div
+                className={cx(
+                  "flex items-center justify-end",
+                  instance?.kind === "other" ? "shrink-0" : "flex-1",
+                )}
+              >
                 {state.tools ? null : cluster}
               </div>
             </TopBar>
