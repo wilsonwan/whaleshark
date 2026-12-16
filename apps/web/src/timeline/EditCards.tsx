@@ -142,7 +142,7 @@ function ShowInChanges({ path }: { path: string }) {
     <IconButton
       label={"Show " + plainText(path) + " in Changes"}
       icon={<FileDiff />}
-      className="size-6"
+      className="[--icon-button-size:calc(var(--spacing)*6)]"
       onClick={() => showInChanges(path, "session")}
     />
   );

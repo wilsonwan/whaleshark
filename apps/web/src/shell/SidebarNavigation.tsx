@@ -18,7 +18,7 @@ export function SidebarNavigation() {
   const entries = useSidebarEntries().filter((entry) => entry.shown);
   if (!entries.length) return null;
   return (
-    <nav aria-label="Pages" className="mx-3 mb-2 flex shrink-0 flex-col gap-0.5">
+    <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-2 flex shrink-0 flex-col gap-0.5">
       {entries.map(({ id }) =>
         id === "forge" ? <ForgeEntry key={id} /> : <Entry key={id} id={id} />,
       )}
@@ -41,10 +41,10 @@ function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
     <Button
       aria-description={waiting}
       title={waiting}
-      className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
+      className="flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small hover:bg-hover"
       onClick={() => runCommand(commandById(command))}
     >
-      <Icon aria-hidden className="size-3.5 stroke-[1.75]" />
+      <Icon aria-hidden className="size-(--sidebar-icon) shrink-0" />
       {name}
       {waiting && (
         <span

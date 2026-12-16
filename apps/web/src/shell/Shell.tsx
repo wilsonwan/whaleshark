@@ -154,7 +154,10 @@ function TopBar({
   return (
     <div
       data-drag-region={desktop ? "" : undefined}
-      className={cx("flex h-11 shrink-0 items-center gap-1 px-2", className)}
+      className={cx(
+        "flex h-(--bar-height) shrink-0 items-center gap-1 px-(--bar-inset)",
+        className,
+      )}
     >
       {children}
     </div>
@@ -261,7 +264,7 @@ function HistoryButtons() {
   const back = commandById("history.back");
   const forward = commandById("history.forward");
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div className="flex shrink-0 items-center gap-1">
       <IconButton
         label={back.title}
         icon={<ArrowLeft />}
@@ -303,16 +306,16 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-3 mt-2 mb-0.5 flex shrink-0 items-center gap-1">
+      <div className="mx-(--sidebar-inset) mt-2 mb-0.5 flex shrink-0 items-center gap-1">
         <Button
           ref={search}
           aria-label="Search"
           aria-haspopup="dialog"
           onClick={() => runCommand(palette)}
           className={cx(
-            "group flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2",
+            "group flex h-(--sidebar-row) min-w-0 flex-1 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad)",
             "text-left text-small text-primary transition-colors hover:bg-hover",
-            "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
+            "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
           )}
         >
           <Search />
@@ -337,7 +340,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <SessionLists fallbackFocus={() => search.current} />
       <NewerServerNotice />
       <UpdateNotice />
-      <div className="flex h-11.5 shrink-0 items-center gap-1 px-2">
+      <div className="flex h-(--bar-height) shrink-0 items-center gap-1 px-(--bar-inset)">
         <IconButton
           label="Settings"
           icon={<Settings />}
@@ -510,7 +513,7 @@ export function Shell({
         shown={state.sidebar}
         axis="width"
         size={sizes.sidebarWidth}
-        className="border-r border-line bg-surface"
+        className="sidebar-metrics border-r border-line bg-surface"
       >
         <SourceProvider source={directory ?? scope}>
           <Sidebar desktop={desktop} shown={state.sidebar} />

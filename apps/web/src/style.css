@@ -338,3 +338,30 @@
     opacity: 0;
   }
 }
+
+:root {
+  --bar-height: calc(var(--spacing) * 11);
+  --bar-inset: calc(var(--spacing) * 2);
+  --icon-button-size: calc(var(--spacing) * 7);
+  --icon-button-icon: calc(var(--spacing) * 4);
+  --icon-button-radius: var(--radius-md);
+}
+
+.sidebar-metrics {
+  --sidebar-inset: calc(var(--spacing) * 2);
+  --sidebar-pad: calc(var(--spacing) * 1.5);
+  --sidebar-icon: calc(var(--spacing) * 4);
+  --sidebar-gap: calc(var(--spacing) * 2.5);
+  --sidebar-glyph: calc(var(--spacing) * 3);
+  --sidebar-row: calc(var(--sidebar-pad) * 2 + var(--sidebar-icon));
+  --sidebar-radius: var(--radius-md);
+  --sidebar-stroke: 1.5;
+  --bar-inset: var(--sidebar-inset);
+  --icon-button-size: var(--sidebar-row);
+  --icon-button-icon: var(--sidebar-icon);
+  --icon-button-radius: var(--sidebar-radius);
+}
+
+.sidebar-metrics svg.lucide {
+  stroke-width: var(--sidebar-stroke);
+}

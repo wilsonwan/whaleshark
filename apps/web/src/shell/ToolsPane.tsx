@@ -309,7 +309,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
           <IconButton
             label={"Close " + toolTabLabels[value]}
             icon={<X />}
-            className="-ml-1 size-6 shrink-0"
+            className="-ml-1 shrink-0 [--icon-button-size:calc(var(--spacing)*6)]"
             onClick={() => closeTab(value)}
           />
         ) : undefined,

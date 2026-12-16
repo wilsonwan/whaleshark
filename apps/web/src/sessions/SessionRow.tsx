@@ -114,7 +114,7 @@ function StateDisplay({ session, waiting }: { session: Session; waiting?: boolea
       title={waiting ? waitingText(session) : stateText(session)}
       className={cx("ml-auto flex shrink-0 items-center gap-1 text-meta font-medium", color)}
     >
-      <Icon aria-hidden data-icon={shown} className="size-3.5" />
+      <Icon aria-hidden data-icon={shown} className="size-(--sidebar-glyph)" />
       {label}
     </span>
   );
@@ -137,7 +137,7 @@ export interface RowKeys {
 }
 
 const rowBase =
-  "flex w-full min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2.5 text-left transition-colors outline-offset-[-2px]";
+  "flex w-full min-w-0 flex-col gap-1 rounded-(--sidebar-radius) px-(--sidebar-pad) py-2.5 text-left transition-colors outline-offset-[-2px]";
 function rowLook(current: boolean, selected = false) {
   if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
   return current ? "bg-active shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
@@ -154,25 +154,32 @@ function ProjectLine({
 }) {
   const lead = useRowIcon();
   return (
-    <span className="flex w-full items-center gap-1.5 text-meta text-muted">
-      {lead === "agent" ? (
-        <span data-agent title={session.agentName} className="flex shrink-0 items-center">
-          <AgentMark agent={session.agent} />
-        </span>
-      ) : (
-        <ProjectIcon project={session.project} name={project} />
-      )}
+    <span className="flex w-full items-center text-meta text-muted">
+      <span className="me-(--sidebar-gap) flex w-(--sidebar-icon) shrink-0 items-center justify-center">
+        {lead === "agent" ? (
+          <span data-agent title={session.agentName} className="flex shrink-0 items-center">
+            <AgentMark agent={session.agent} />
+          </span>
+        ) : (
+          <ProjectIcon project={session.project} name={project} />
+        )}
+      </span>
       <span className="session-project min-w-0 truncate">
         <Revealed text={project} />
       </span>
       {session.pinnedAt !== null && (
-        <svg data-pinned aria-hidden className="size-3 shrink-0 fill-current" viewBox="0 0 24 24">
+        <svg
+          data-pinned
+          aria-hidden
+          className="ms-1.5 size-(--sidebar-glyph) shrink-0 fill-current"
+          viewBox="0 0 24 24"
+        >
           <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
         </svg>
       )}
       {machine && (
-        <span className="ml-auto flex max-w-[48%] shrink-0 items-center gap-1 session-machine">
-          <ConnectionIcon machine={machine.id} className="size-3 shrink-0" />
+        <span className="ms-auto flex max-w-[48%] shrink-0 items-center gap-1 ps-1.5 session-machine">
+          <ConnectionIcon machine={machine.id} className="size-(--sidebar-glyph) shrink-0" />
           <span className="truncate">
             <Revealed text={machine.name} />
           </span>
@@ -208,7 +215,8 @@ function Details({ session, branch, time }: { session: Session; branch?: string;
   const issue = useIssueLink(session);
   const Issue =
     issue?.state === "open" ? CircleDot : issue?.state === "completed" ? CircleCheck : CircleOff;
-  const link = "inline-flex shrink-0 items-center gap-0.5 font-medium [&_svg]:size-3";
+  const link =
+    "inline-flex shrink-0 items-center gap-0.5 font-medium [&_svg]:size-(--sidebar-glyph)";
   return (
     <span className="flex w-full items-center gap-1.5 text-meta text-muted">
       <span className="min-w-0 flex-1 truncate" title={branch}>

@@ -106,7 +106,7 @@ function DrawerPart({
     >
       <Collapsible.Trigger
         className={cx(
-          "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-ui text-muted",
+          "flex h-(--sidebar-row) w-full items-center gap-2 rounded-(--sidebar-radius) px-(--sidebar-pad) text-ui text-muted",
           "transition-colors select-none hover:bg-hover hover:text-primary",
         )}
       >
@@ -115,7 +115,7 @@ function DrawerPart({
         <ChevronRight
           aria-hidden
           className={cx(
-            "size-3.5 shrink-0 stroke-[1.75] transition-transform duration-(--motion-panel)",
+            "size-(--sidebar-icon) shrink-0 transition-transform duration-(--motion-panel)",
             open && "rotate-90",
           )}
         />
@@ -127,11 +127,11 @@ function DrawerPart({
           "data-ending-style:h-0 data-starting-style:h-0",
         )}
       >
-        <ScrollArea className="-mx-2 max-h-[50cqh]">
+        <ScrollArea className="-mx-(--sidebar-inset) max-h-[50cqh]">
           <ul
             ref={listRef}
             aria-label={label}
-            className="flex flex-col gap-0.5 px-2 py-0.5 [contain:inline-size]"
+            className="flex flex-col gap-0.5 px-(--sidebar-inset) py-0.5 [contain:inline-size]"
           >
             {children}
           </ul>
@@ -777,7 +777,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             from widening it, so the title is cut instead. */}
         <div className="[contain:inline-size]">
           {listed.length > 0 ? (
-            <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-2 pb-2">
+            <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
               {rows("sessions")}
             </ul>
           ) : null}
@@ -803,7 +803,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       )}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {drawers.length > 0 ? (
-        <div className="flex shrink-0 flex-col px-2 py-1.5">
+        <div className="flex shrink-0 flex-col px-(--sidebar-inset) py-1.5">
           {drawers.map((drawer) =>
             drawer === "archived" ? (
               <DrawerPart
