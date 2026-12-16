@@ -44,6 +44,7 @@ class ManifestTest {
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.POST_PROMOTED_NOTIFICATIONS",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.CAMERA",
                 "android.permission.RECORD_AUDIO",

@@ -121,7 +121,7 @@ class NoticesTest {
                 .putExtra("session", "s")
                 .opening()
         )
-        val ongoing = notices.ongoing(Ongoing(2, listOf("private machine")), "run")
+        val ongoing = notices.ongoing(Ongoing(names = listOf("private machine")), "run")
         redacted(ongoing)
         assertNull(ongoing.deleteIntent)
         assertTrue(ongoing.actions.single().actionIntent.isImmutable)

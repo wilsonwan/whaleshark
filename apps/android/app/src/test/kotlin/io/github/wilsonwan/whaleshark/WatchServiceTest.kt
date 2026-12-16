@@ -136,17 +136,14 @@ class WatchServiceTest : ShellFixture() {
         val fake = openList()
         fake.setState("working")
         val ongoing = promote()
-        assertEquals(
-            "Watching 1 sessions",
-            ongoing.extras.getCharSequence(Notification.EXTRA_TITLE),
-        )
+        assertEquals("New session", ongoing.extras.getCharSequence(Notification.EXTRA_TITLE))
         app.elapsed = 4999
         fake.setState("working", "s2")
         assertTrue(active.isEmpty())
         app.elapsed++
         owner.refresh()
         assertEquals(
-            "Watching 2 sessions",
+            "2 sessions running",
             active.single().notification.extras.getCharSequence(Notification.EXTRA_TITLE),
         )
         fake.setState("done", "s2")
