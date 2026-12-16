@@ -647,6 +647,7 @@ internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?) {
             InfoRow("Whaleshark for Android", "Version ${BuildConfig.VERSION_NAME}", "about-app")
             InfoRow("Protocol", "1", "about-protocol")
             UpdateSection()
+            StartAgainRow()
             if (machines.isNotEmpty()) Group("Connections")
             for (machine in machines) {
                 val state = machine.state()

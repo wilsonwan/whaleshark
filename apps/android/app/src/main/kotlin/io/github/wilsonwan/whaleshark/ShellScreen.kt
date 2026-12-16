@@ -228,6 +228,14 @@ internal fun ShellScreen(shell: Shell) {
             else -> archived?.sessions?.archives?.close()
         }
     }
+    val reopened = (activity?.application as? WhalesharkApp)?.start?.reopened ?: 0
+    var seenReopened by rememberSaveable { mutableIntStateOf(reopened) }
+    LaunchedEffect(reopened) {
+        if (reopened != seenReopened) {
+            seenReopened = reopened
+            go(Place.SESSIONS)
+        }
+    }
     val dialogs = retain { ServerDialogs() }
     val usage = retain { UsageState() }
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
@@ -238,6 +246,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
+        LocalStart provides (app?.start ?: LocalStart.current),
     ) {
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
@@ -324,9 +333,18 @@ internal fun ShellScreen(shell: Shell) {
                             show("connection", connection = id)
                         }
                     }
+                    val gettingStarted = showsGettingStarted(all)
                     val home: @Composable () -> Unit = {
                         val showing = archived
-                        if (all.isEmpty())
+                        if (gettingStarted)
+                            TabPage(frame) {
+                                GettingStarted(all, { show("add") }, { show("scan") }) {
+                                    page,
+                                    connection ->
+                                    show(page, connection = connection)
+                                }
+                            }
+                        else if (all.isEmpty())
                             TabPage(frame) { StartScreen({ show("add") }, { show("scan") }) }
                         else if (showing?.sessions != null)
                             key(showing.sessions) {

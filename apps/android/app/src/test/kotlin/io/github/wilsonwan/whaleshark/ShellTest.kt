@@ -53,6 +53,7 @@ class ScriptedApp : WhalesharkApp() {
     override fun onCreate() {
         super.onCreate()
         runBlocking { lock.load() }
+        start.finish()
     }
 
     fun restartWith(previous: ScriptedApp) {

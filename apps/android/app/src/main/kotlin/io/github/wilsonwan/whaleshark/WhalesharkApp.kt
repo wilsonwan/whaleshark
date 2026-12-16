@@ -46,6 +46,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
     internal lateinit var voice: VoiceSettings
+    internal val start by lazy { StartSetting(scope, this) }
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
@@ -123,7 +124,10 @@ open class WhalesharkApp : Application() {
             }
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
-        scope.launch { shell.load() }
+        scope.launch {
+            shell.load()
+            start.load { !shell.machines.value.isNullOrEmpty() }
+        }
         scope.launch { lock.load() }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
         widgets.follow(shell.machines)

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,14 +25,14 @@ class MachinesScreenTest {
 
     @Test
     @Config(qualifiers = "notnight")
-    fun showsTheStartScreenInLight() {
+    fun showsGettingStartedThenTheStartScreenInLight() {
         assertShowsStartScreen()
         assertTrue(backgroundLuminance() > 0.5f)
     }
 
     @Test
     @Config(qualifiers = "night")
-    fun showsTheStartScreenInDark() {
+    fun showsGettingStartedThenTheStartScreenInDark() {
         assertShowsStartScreen()
         assertTrue(backgroundLuminance() < 0.5f)
     }
@@ -40,6 +41,9 @@ class MachinesScreenTest {
         compose.waitUntil(10000) {
             (compose.activity.application as WhalesharkApp).shell.machines.value != null
         }
+        compose.onNodeWithText("Getting started").assertIsDisplayed()
+        compose.onNodeWithTag("start-add").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("start-later").performScrollTo().performClick()
         compose.onNodeWithText("Welcome to Whaleshark").assertIsDisplayed()
         for (tag in listOf("add", "start-scan")) compose
             .onNodeWithTag(tag)
