@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from "react";
 import { projectWork } from "./work";
-import { currentView, getHistory, showView } from "../history/history";
+import { currentView, getHistory, goBack, showView } from "../history/history";
 import type { SessionSource, SourceMachine, SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import type {
@@ -134,9 +135,41 @@ export const forgeActions = () => actions;
 export const forgeFocus = () => document.querySelector<HTMLElement>("[data-forge] [data-focus]");
 
 export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
+/**
+  Shows the list `view` was opened from: the previous view when it is that list, as it was,
+  otherwise the list of the item's own project.
+*/
+export function showListOf(view: ForgeView) {
+  const { views, index } = getHistory();
+  const previous = views[index - 1];
+  const fromList =
+    previous?.kind === "forge" &&
+    !previous.item &&
+    (!!previous.all || (previous.project === view.project && previous.machine === view.machine));
+  if (fromList) goBack();
+  else showView(listFor(view));
+}
 export function listFor({ machine, project, tab, all }: ForgeView, selected = tab): ForgeView {
   return { kind: "forge", machine, project, tab: selected, ...(all && { all }) };
 }
 export function repositoryKey({ owner, name }: { owner: string; name: string }) {
   return (owner + "/" + name).toLowerCase();
+}
+
+const shownNumbers = new WeakMap<ForgeView, number>();
+const numberListeners = new Set<() => void>();
+/** Records the number of the item `view` shows, such as a run's number, for the top bar. */
+export function setShownNumber(view: ForgeView, number: number) {
+  if (shownNumbers.get(view) === number) return;
+  shownNumbers.set(view, number);
+  for (const listener of numberListeners) listener();
+}
+export function useShownNumber(view: ForgeView) {
+  return useSyncExternalStore(
+    (listener) => {
+      numberListeners.add(listener);
+      return () => numberListeners.delete(listener);
+    },
+    () => shownNumbers.get(view),
+  );
 }

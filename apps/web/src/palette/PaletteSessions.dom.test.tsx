@@ -336,6 +336,6 @@ test("a session's connection shows by name, with its state only while it is not 
   const dialog = await openPalette(user);
   await user.keyboard("OpenAPI");
   const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
-  expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, Connected");
-  expect(option.querySelector(".sr-only")?.textContent).toBe(", On build-linux, Connected");
+  expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, connected");
+  expect(option.querySelector(".sr-only")?.textContent).toBe(", On build-linux, connected");
 });

@@ -6,7 +6,7 @@ import { DiffView } from "../diff/DiffView";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
-import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { useRead } from "./reads";
 import type { Reply } from "./source";
@@ -118,55 +118,83 @@ export function Files({
       {page?.filesCapped && <p>GitHub lists only the first 3,000 changed files.</p>}
       {!!page?.unreadable && <p>Unreadable files: {page.unreadable}</p>}
       {page && !page.next && !page.items.length && <p>No readable files.</p>}
-      <div className="max-h-64 overflow-auto">
-        {page?.items.map((f) => (
-          <div key={f.path}>
-            <Button aria-label={plainText(f.path)} onClick={() => open(f.path)}>
-              <PathText text={f.path} />
-            </Button>
-            {f.oldPath && (
-              <>
-                {" "}
-                from <PathText text={f.oldPath} />
-              </>
-            )}{" "}
-            <Revealed controls text={f.change} />{" "}
-            {f.additions > 0 && <span className="text-diff-add-fg">+{f.additions}</span>}{" "}
-            {f.deletions > 0 && <span className="text-diff-del-fg">−{f.deletions}</span>}{" "}
-            {f.binary && "Binary file"}
-          </div>
-        ))}
-      </div>
-      {path && (
-        <h3>
-          <PathText text={path} />
-        </h3>
+      {page && page.items.length > 0 && (
+        <ul
+          aria-label="Changed files"
+          className="max-h-64 divide-y divide-line overflow-auto rounded-lg border border-line bg-surface"
+        >
+          {page.items.map((f) => (
+            <li key={f.path}>
+              <button
+                type="button"
+                aria-label={plainText(f.path)}
+                aria-current={f.path === path || undefined}
+                onClick={() => open(f.path)}
+                className={cx(
+                  "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-small hover:bg-hover",
+                  f.path === path && "bg-active",
+                )}
+              >
+                <span className="min-w-0 truncate">
+                  <PathText text={f.path} />
+                  {f.oldPath && (
+                    <span className="text-muted">
+                      {" from "}
+                      <PathText text={f.oldPath} />
+                    </span>
+                  )}
+                </span>
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta">
+                  <span className="text-muted">
+                    <Revealed controls text={f.change} />
+                  </span>
+                  {f.binary && <span className="text-muted">binary</span>}
+                  {f.additions > 0 && <span className="text-diff-add-fg">+{f.additions}</span>}
+                  {f.deletions > 0 && <span className="text-diff-del-fg">−{f.deletions}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-      {diff.status}
-      {file && (
-        <>
-          <p>{lineCountsText(file.added, file.removed)}</p>
-          {file.shown === true ? (
-            <DiffView
-              key={path}
-              onSelectLine={diff.stale || load.stale ? undefined : tools?.select}
-              path={file.diff.path}
-              hunks={file.diff.hunks ?? []}
-              full
-              annotations={(oldLine, newLine) =>
-                placed
-                  .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
-                  .map(renderThread)
-              }
-            />
-          ) : (
-            <p>
-              {file.shown === "unavailable"
-                ? "GitHub does not show this file's changes."
-                : hiddenDiffText[file.shown]}
-            </p>
-          )}
-        </>
+      {path && (
+        <section
+          aria-label={"Changes in " + plainText(path)}
+          className="overflow-hidden rounded-lg border border-line"
+        >
+          <h3 className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-line bg-canvas px-3 text-small font-medium">
+            <span className="min-w-0 truncate">
+              <PathText text={path} />
+            </span>
+            {file && (
+              <span className="ml-auto shrink-0 text-meta font-normal text-muted">
+                {lineCountsText(file.added, file.removed)}
+              </span>
+            )}
+          </h3>
+          {diff.status}
+          {file &&
+            (file.shown === true ? (
+              <DiffView
+                key={path}
+                onSelectLine={diff.stale || load.stale ? undefined : tools?.select}
+                path={file.diff.path}
+                hunks={file.diff.hunks ?? []}
+                full
+                annotations={(oldLine, newLine) =>
+                  placed
+                    .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
+                    .map(renderThread)
+                }
+              />
+            ) : (
+              <p className="px-3 py-2 text-small text-muted">
+                {file.shown === "unavailable"
+                  ? "GitHub does not show this file's changes."
+                  : hiddenDiffText[file.shown]}
+              </p>
+            ))}
+        </section>
       )}
     </>
   );

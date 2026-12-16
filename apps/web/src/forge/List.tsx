@@ -20,7 +20,7 @@ import {
 import { useForge, useRead } from "./reads";
 import { Empty, ListBar, readingText, searchText } from "./ListParts";
 import { RowList } from "./ListRow";
-import { groupRows, isAsked, usePeople } from "./groups";
+import { groupRows, isAsked, narrowed, usePeople } from "./groups";
 import { useSource } from "../sessions/data";
 import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
@@ -59,10 +59,12 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     .getState()
     ?.projects.find((p) => p.id === view.project && p.machine === view.machine);
   const show = tab === "runs" ? undefined : showOf(fields);
+  const [round, setRound] = useState(0);
   const people = usePeople(
     source,
     project ? [project] : [],
     tab === "pullRequests" && show === "everything",
+    round,
   );
   function fetchPage(values: Fields, previous?: Page, refresh = false) {
     clearTimeout(timer.current);
@@ -122,6 +124,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   function refresh() {
     if (load.pending()) return;
     restore.current = undefined;
+    setRound((r) => r + 1);
     fetchPage(fields, undefined, true);
   }
   const loadInitialPage = useEffectEvent(() => {
@@ -221,6 +224,8 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             tab,
             show,
             people,
+            page?.total,
+            narrowed(valid),
           )}
         />
       )}

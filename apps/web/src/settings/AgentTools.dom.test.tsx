@@ -12,7 +12,7 @@ async function open() {
   act(() => {
     runCommand(commandById("settings.agent-tools"));
   });
-  await screen.findByRole("dialog", { name: "Agent Tools" });
+  await screen.findByRole("dialog", { name: "Agent tools" });
   return screen.getAllByRole<HTMLInputElement>("textbox");
 }
 
@@ -223,7 +223,7 @@ test("unknown access values leave snapshots and changes readable without accepti
   expect(fake.waiting()).not.toContain("settings.update");
 });
 
-test("pending access survives leaving Agent Tools and only blocks that field", async () => {
+test("pending access survives leaving Agent tools and only blocks that field", async () => {
   const { source, fake } = await liveSource({
     entities: [
       {
@@ -240,7 +240,7 @@ test("pending access survives leaving Agent Tools and only blocks that field", a
   fireEvent.click(access());
   fireEvent.click(screen.getByRole("button", { name: "General" }));
   expect(screen.queryByRole("switch", { name: /propose changes/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Agent Tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent tools" }));
   fireEvent.click(access());
   expect(fake.waiting().filter((m) => m === "settings.update")).toHaveLength(1);
   expect(access().getAttribute("aria-disabled")).toBe("true");

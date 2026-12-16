@@ -20,7 +20,7 @@ import { filterFor } from "./Filters";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply } from "./source";
-import { showEverythingInForge, workOnThis } from "../test/forge";
+import { showEverythingInForge, workOnThis, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -29,7 +29,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const region = () => screen.getByRole("region", { name: "Forge" });
-const button = (name: string | RegExp) => within(region()).getByRole("button", { name });
+const button = (name: string | RegExp) => actionButton(region(), name);
 const row = (id: number) => region().querySelector<HTMLElement>('[data-row="' + id + '"]')!;
 const command = async (id: string) => {
   await act(async () => {
@@ -92,11 +92,11 @@ test("the shell, scoped commands, overlays, summary, session link and history fo
   });
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
   await click(row(100));
-  expect(document.activeElement?.textContent).toContain("checks pending");
+  expect(document.activeElement?.textContent).toContain("Update the sidebar 100");
   expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
   expect(commandById("forge.external").available()).toBe(true);
   expect(commandById("forge.start").available()).toBe(true);
-  await click(button(/Linked to a session.*Session s/));
+  await click(button(/Session s/));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
   expect(retain).toHaveBeenLastCalledWith(["s"]);
   await act(async () => {
@@ -228,6 +228,7 @@ test("untrusted issue text, related issues and bounded comment expansion", async
   for (const code of ["U+202E", "U+200B"])
     expect(region().querySelector('[data-hidden-character="' + code + '"]')).toBeTruthy();
   expect(region().textContent).toContain("Body cut short");
+  await click(within(region()).getByRole("tab", { name: "Activity" }));
   expect(region().textContent).toContain("ghost");
   expect(within(region()).getAllByText(/Sent from Whaleshark/)).toHaveLength(1);
   const expand = () => within(region()).getAllByText("Show the whole comment")[0]!;
@@ -244,10 +245,11 @@ test("untrusted issue text, related issues and bounded comment expansion", async
     { number: 1, cursor: "100" },
   ]);
   expect(region().querySelectorAll("article")).toHaveLength(120);
+  await click(within(region()).getByRole("tab", { name: "Overview" }));
   await click(button(/^#7 /));
-  expect(region().textContent).toContain("completed");
+  expect(region().textContent).toContain("Completed");
   await click(button(/^#1 /));
-  expect(region().textContent).toContain("120 comments");
+  expect(within(region()).getByRole("tab", { name: "Activity" }).textContent).toContain("120");
 });
 test.each([true, false])("the 500 and 1,000 bounds with more=%s", async (more) => {
   const f = createMockForgeSource("p1");
@@ -415,6 +417,7 @@ test.each([true, false])(
   "invalid comment cursor restarts and the 500-comment notice follows the cursor (more=%s)",
   async (hasMore) => {
     const { forge } = await opened();
+    await click(within(region()).getByRole("tab", { name: "Activity" }));
     const detail = vi.spyOn(forge, "issue");
     const page = await forge.comments({ number: 1 });
     if (!page.ok) throw Error();
@@ -640,7 +643,7 @@ test("row titles, summaries, linked sessions and workflows reveal hidden charact
   const marks = '[data-hidden-character="U+200B"]';
   await command("pullRequests");
   expect(row(100).querySelector(marks)).toBeTruthy();
-  expect(button(/Linked to a session/).querySelector(marks)).toBeTruthy();
+  expect(button(/^Session: /).querySelector(marks)).toBeTruthy();
   expect(row(100).parentElement?.querySelectorAll(marks)).toHaveLength(2);
   expect(region().querySelector("strong")).toBeNull();
   await command("runs");
@@ -667,6 +670,7 @@ test("only comment bodies render Markdown and related issues stop at fifty", asy
   expect(related).toHaveLength(50);
   expect(related[0]?.querySelector(mark)).toBeTruthy();
   expect(related[0]?.textContent).toContain("**hidden**");
+  await click(within(region()).getByRole("tab", { name: "Activity" }));
   const article = region().querySelector("article")!;
   expect(article.querySelector("p")?.querySelector(mark)).toBeTruthy();
   expect(article.querySelector("p")?.textContent).toContain("**hidden**");
@@ -757,6 +761,33 @@ test("Work on this fills the new session with the chosen request and a worktree 
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
+test.each([
+  [true, "This pull request comes from a fork"],
+  [undefined, "The server did not say whether this pull request comes from a fork"],
+])(
+  "Work on this for a pull request whose branch may be in a fork (%s) starts from its base",
+  async (fromFork, line) => {
+    const { forge } = setup();
+    const pull = forge.pullRequest.bind(forge);
+    vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+      const result = await pull(params);
+      if (!result.ok) return result;
+      return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, fromFork } });
+    });
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    expect(getMemory().choice).toMatchObject({
+      base: { kind: "remote", remote: "origin", branch: "main" },
+    });
+    expect(newSessionView()?.querySelector("textarea")?.value).toContain(
+      line +
+        ", so the worktree starts from main. Fetch its commit " +
+        "a".repeat(40) +
+        " with `git fetch origin pull/101/head` before you change anything.",
+    );
+  },
+);
 test("the composer draft itself stops at 16,384 code points", async () => {
   const { forge } = await opened();
   const text = "😀".repeat(16384);
@@ -841,6 +872,7 @@ test("a filter change cancels a pending account retry and page restoration", asy
 });
 test("refresh discards whole comments and cancels both outstanding comment reads", async () => {
   const { forge } = await opened();
+  await click(within(region()).getByRole("tab", { name: "Activity" }));
   const expand = () => within(region()).getAllByText("Show the whole comment");
   await click(expand()[0]!);
   expect(region().textContent).toContain("Reply 1 in full");
@@ -997,4 +1029,70 @@ test("readers check currency before, after and on retry, including stale retry c
     retry();
   });
   expect(request).toHaveBeenCalledTimes(3);
+});
+test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
+  const { forge } = setup();
+  const pull = forge.pullRequest.bind(forge);
+  vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+    const result = await pull(params);
+    if (!result.ok || params.number !== 102) return result;
+    return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
+  });
+  await command("pullRequests");
+  await click(row(102));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(entries()).not.toContain("Fix the failing checks");
+  expect(entries()).not.toContain("Answer the review comments");
+  await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+  await command("pullRequests");
+  await click(row(101));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  expect(entries()).toContain("Fix the failing checks");
+  expect(entries()).toContain("Answer the review comments");
+});
+test("rows are one Tab stop moved through with the arrow keys, and Escape on an item returns to the list", async () => {
+  setup();
+  await command("pullRequests");
+  const rows = () => [...region().querySelectorAll<HTMLElement>("button[data-row]")];
+  expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  act(() => rows()[0]!.focus());
+  fireEvent.keyDown(rows()[0]!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(rows()[1]!.tabIndex).toBe(0);
+  fireEvent.keyDown(rows()[1]!, { key: "End" });
+  expect(document.activeElement).toBe(rows().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(rows()[0]);
+  const list = currentView(getHistory());
+  await click(row(101));
+  await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+  expect(currentView(getHistory())).toBe(list);
+});
+test("an unread pull request shows a dot until it is opened, and a server without markSeen is ignored", async () => {
+  const { forge } = setup();
+  const seen = vi.spyOn(forge, "markSeen");
+  await click(screen.getByRole("button", { name: "Forge" }));
+  const dot = (id: number) => row(id).querySelector("[data-unread]");
+  expect(dot(112)).toBeTruthy();
+  expect(dot(100)).toBeNull();
+  expect(row(112).getAttribute("aria-label")).toContain("unread");
+  seen.mockResolvedValueOnce(
+    failed("This server cannot show the forge yet. Update the server.") as Outcome<
+      Record<string, never>
+    >,
+  );
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await click(row(112));
+  expect(seen).not.toHaveBeenCalled();
+  focused.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(seen).toHaveBeenCalledExactlyOnceWith({ number: 112, updatedAt: expect.any(Number) });
+  await act(async () => {
+    goBack();
+  });
+  expect(dot(112)).toBeNull();
+  expect(row(112).getAttribute("aria-label")).not.toContain("unread");
 });

@@ -377,7 +377,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="absolute top-2 right-4 z-10 flex gap-1.5">
+      <div className="absolute top-2 right-4 z-10 flex gap-1.5 @max-[960px]:static @max-[960px]:shrink-0 @max-[960px]:justify-end @max-[960px]:px-4 @max-[960px]:pt-2">
         <MessageList
           timeline={view.timeline}
           loading={view.loadingOlder}
@@ -412,7 +412,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             key="column"
             ref={content}
             data-column
-            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6 @max-[900px]:pt-11"
+            className="mx-auto flex w-full max-w-[calc(780px+32px)] min-w-0 flex-col gap-[16px] px-[16px] pt-4 pb-6"
           >
             {view.loadingOlder ? (
               <p className="flex items-center justify-center gap-1.5 text-small text-muted">

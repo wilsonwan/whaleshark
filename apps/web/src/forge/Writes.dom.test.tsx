@@ -14,12 +14,13 @@ import * as overlays from "../shell/overlays";
 import { registerMove } from "../worktrees/move-command";
 import { classifyFailure, projectWork, remember } from "./work";
 import { initial } from "./draft";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
-const region = () => screen.getByRole("region", { name: "Forge actions" });
-const button = (name: string | RegExp) => within(region()).getByRole("button", { name });
+const region = () => screen.getByRole("region", { name: "Forge" });
+const actions = () => screen.getByRole("region", { name: "Forge actions" });
+const button = (name: string | RegExp) => actionButton(region(), name);
 const field = (name: string) => within(region()).getByLabelText<HTMLInputElement>(name);
 const click = async (el: HTMLElement) => {
   await act(async () => {
@@ -178,6 +179,7 @@ test("comments guard shortcuts, take one request and keep edits made after sendi
   expect(region().textContent).toContain("Comment posted.");
   await press("Post comment");
   expect(send).toHaveBeenCalledTimes(2);
+  await click(within(region()).getByRole("tab", { name: "Activity" }));
   expect(screen.getByText(/second/)).toBeTruthy();
 });
 test("a close confirms once, keeps a cancelled draft and never reposts a successful comment", async () => {
@@ -313,8 +315,8 @@ test.each(["forge_rate_limited", "forge_no_permission", "uncertain", "forge_fail
     await press("Comment");
     change("Comment", "held");
     await press("Post comment");
-    expect(region().querySelector("a")).toBeNull();
-    expect(region().querySelector("[data-hidden-character]")).toBeTruthy();
+    expect(actions().querySelector("a")).toBeNull();
+    expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
     expect(field("Comment").value).toBe("held");
     if (code !== "forge_no_permission") {
       if (code !== "forge_rate_limited")
@@ -414,16 +416,22 @@ test("read-only permissions hide actions and commands, including failed jobs on 
   vi.spyOn(forge, "issue").mockResolvedValue(r);
   await command("issues");
   await click(row(2));
-  expect(within(region()).queryAllByRole("button")).toHaveLength(0);
+  expect(within(actions()).queryAllByRole("button")).toHaveLength(0);
+  expect(
+    within(region())
+      .queryAllByRole("button", { hidden: true })
+      .map((b) => b.textContent),
+  ).not.toContain("Comment");
+  expect(within(region()).queryByRole("button", { name: "Labels" })).toBeNull();
   expect(cmd("comment").available()).toBe(false);
   await command("runs");
   await click(row(1001));
   expect(cmd("rerunFailed").available()).toBe(false);
-  expect(
-    within(region())
-      .getAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["Rerun all jobs"]);
+  const shown = within(region())
+    .getAllByRole("button", { hidden: true })
+    .map((b) => b.textContent);
+  expect(shown).toContain("Rerun all jobs");
+  expect(shown).not.toContain("Rerun failed jobs");
 });
 test("a project holds 32 drafts and refuses a 33rd without dropping work", () => {
   const work = projectWork();

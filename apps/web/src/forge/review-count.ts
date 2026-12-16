@@ -1,21 +1,30 @@
 import { useEffect, useState } from "react";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
-import { readProjectPage } from "./all-reads";
+import { distinctTotal, readProjectPage } from "./all-reads";
 import { waitingForMe } from "./groups";
-import { eligible, repositoryKey } from "./navigation";
+import { eligible } from "./navigation";
+import { outsideGitHub } from "./Problem";
 
 /** How often the sidebar asks again while the window is in front. */
 export const reviewCountEveryMs = 10 * 60_000;
 
-/** Open pull requests waiting for my review across the listed projects, or null before the first answer. */
+/**
+  Open pull requests waiting for my review across the listed projects. Null while offline and
+  until the first answer. When a project's read fails, the last whole count stays.
+*/
 export function useReviewCount() {
   const source = useSource();
   const online = ready(useConnection());
-  const listing = eligible(useSourceState()).length > 0;
+  const listed = eligible(useSourceState())
+    .map((p) => p.machine + "/" + p.id)
+    .join("\n");
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
-    if (!online || !listing) return;
+    if (!online || !listed) {
+      setCount(null);
+      return;
+    }
     let stopped = false;
     let last = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,10 +37,11 @@ export function useReviewCount() {
         listed.map((p) => readProjectPage(source, p, waitingForMe, { wanted: () => !stopped })),
       );
       if (stopped) return;
-      const totals = new Map<string, number>();
-      for (const outcome of outcomes)
-        if (outcome.ok) totals.set(repositoryKey(outcome.value.repository), outcome.value.total);
-      setCount(totals.size ? [...totals.values()].reduce((a, b) => a + b, 0) : null);
+      const partial = outcomes.some(
+        (outcome) => !outcome.ok && !outsideGitHub.has(outcome.failure.code ?? ""),
+      );
+      const total = distinctTotal(outcomes);
+      setCount((last) => (partial && last !== null ? last : total));
       timer = setTimeout(() => void read(), reviewCountEveryMs);
     }
     function shown() {
@@ -44,6 +54,6 @@ export function useReviewCount() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [source, online, listing]);
+  }, [source, online, listed]);
   return count;
 }

@@ -11,7 +11,7 @@ import { createMockForgeSource } from "./mock-source";
 import { forgeActions } from "./navigation";
 import type { Reply } from "./source";
 import { appendFiles } from "./Files";
-import { showEverythingInForge, workOnThis } from "../test/forge";
+import { showEverythingInForge, workOnThis, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -41,7 +41,7 @@ const click = async (el: HTMLElement) =>
   act(async () => {
     fireEvent.click(el);
   });
-const button = (name: string | RegExp) => within(region()).getByRole("button", { name });
+const button = (name: string | RegExp) => actionButton(region(), name);
 const tab = (name: string) => click(within(region()).getByRole("tab", { name }));
 const marks = () => region().querySelectorAll("[data-hidden-character]");
 const hidden = "\u202e";
@@ -86,22 +86,21 @@ test("conversation reveals each field, limits links, pages and expands a single 
   const expand = vi.spyOn(forge, "comment");
   await open();
   expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
-  for (const text of [
-    "Body cut short",
-    "more labels",
-    "more assignees",
-
-    "Automatic merging on",
-    "More review threads",
-    "More comments are available",
-    "Outdated",
-    "ghost",
-  ])
+  for (const text of ["Body cut short", "more labels", "more assignees", "Automatic merging is on"])
     expect(content()).toContain(text);
   expect(content()).not.toContain("Mergeability unknown");
-  expect(marks()).toHaveLength(14);
-  expect(within(region()).getAllByRole("button", { name: /Linked to a session/ })).toHaveLength(10);
-  const groups = region().querySelectorAll('[role="group"]');
+  const overviewMarks = marks().length;
+  expect(
+    within(region()).getAllByRole("button", { name: /Session s|Session not available here/ }),
+  ).toHaveLength(10);
+  await tab("Activity");
+  expect(region().querySelector("img,script,a[href^='javascript:']")).toBeNull();
+  for (const text of ["More review threads", "More comments are available", "Outdated", "ghost"])
+    expect(content()).toContain(text);
+  expect(overviewMarks + marks().length).toBe(19);
+  const groups = [...region().querySelectorAll('[role="group"]')].filter(
+    (group) => !["More actions", "Status"].includes(group.getAttribute("aria-label")!),
+  );
   expect(groups[1]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
   expect(groups[0]?.textContent).toContain("Resolved");
   expect(content().match(/Sent from Whaleshark/g)).toHaveLength(1);
@@ -145,6 +144,7 @@ test("a pull request proposal waits for replacement and stays editable without s
   await click(screen.getByText("Replace"));
   const field = newSessionView()!.querySelector("textarea")!;
   expect(field.value).toContain("pull request #100");
+  expect(draft.read().from).toEqual({ project: "p1", kind: "pullRequest", number: 100 });
   expect(field.value).toContain("~~~forge-quote");
   fireEvent.change(field, { target: { value: "edited" } });
   expect(field.value).toBe("edited");
@@ -187,28 +187,34 @@ test("the last hundred commits and failed checks, safe links and exact ids acros
   const log = vi.spyOn(forge, "log");
   const files = vi.spyOn(forge, "changedFiles");
   await open();
-  await tab("Commits");
+  await tab("Activity");
   expect(content()).toContain("Showing 100 of 115");
   expect(content()).not.toContain("commit 0");
   expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
   expect(marks()).toHaveLength(200);
-  await tab("Checks");
+  await tab("Overview");
+  expect(marks()).toHaveLength(1);
+  await click(button("Passed checks"));
   expect(marks()).toHaveLength(2);
   expect(within(region()).getByRole("tabpanel").textContent).toContain("2 passed1 failed");
   expect(content()).toContain("Showing 4 checks");
-  expect(content().indexOf("other")).toBeLessThan(content().indexOf("build"));
-  const panel = within(region()).getByRole("tabpanel");
-  expect(within(panel).getAllByRole("button")).toHaveLength(1);
-  expect(within(panel).getByRole("link").getAttribute("href")).toBe("https://ci.example/test");
+  expect(content().indexOf("build")).toBeLessThan(content().indexOf("other"));
+  const card = within(region()).getByRole("group", { name: "Status" });
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["", "Open log", "Rerun failed", ""]);
+  expect(within(card).getByRole("link").getAttribute("href")).toBe("https://ci.example/test");
   expect(run).not.toHaveBeenCalled();
   expect(log).not.toHaveBeenCalled();
   expect(files).not.toHaveBeenCalled();
-  await click(button(/build/));
+  await click(button(/Open log of build/));
   expect(run.mock.calls).toEqual([[{ run: runId }], [{ run: runId }], [{ run: runId }]]);
   expect(log).toHaveBeenCalledExactlyOnceWith({ job, from: -200, count: 200 });
   expect(content()).toContain("Job " + job + " is not listed");
   await act(async () => goBack());
-  expect(button(/build/)).toBeTruthy();
+  expect(button(/Open log of build/)).toBeTruthy();
   await act(async () => goForward());
   expect(log).toHaveBeenCalledTimes(2);
 });
@@ -245,7 +251,7 @@ test("changed files restart once, count skipped records and hold only the select
     );
   await open();
   expect(pages).not.toHaveBeenCalled();
-  await tab("Files changed");
+  await tab("Files");
   expect(pages.mock.calls.map(([v]) => v)).toEqual([
     { number: 100, refresh: true },
     { number: 100, cursor: page.next, refresh: true },
@@ -256,7 +262,7 @@ test("changed files restart once, count skipped records and hold only the select
   expect(content()).toContain("Unreadable files: 6");
   expect(content()).toContain("GitHub lists only the first 3,000 changed files.");
   expect(marks()).toHaveLength(3);
-  expect(content()).toContain("renamed +2 −1");
+  expect(content()).toMatch(/renamed\s*\+2\s*−1/);
   expect(diff).not.toHaveBeenCalled();
   await click(button("new[U+202E]"));
   expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
@@ -274,7 +280,7 @@ test("the second stale cursor stops and 3,000 includes unreadable records", asyn
       cursor ? failed("stale", "invalid_params") : ok(page),
     );
   await open();
-  await tab("Files changed");
+  await tab("Files");
   expect(content()).toContain("stale");
   expect(read).toHaveBeenCalledTimes(4);
   const before = { ...page, items: Array(2995).fill(file) };
@@ -299,7 +305,7 @@ test.each([
     }),
   );
   await open();
-  await tab("Files changed");
+  await tab("Files");
   await click(button("README.md"));
   expect(content()).toContain("+33 −12");
   expect(content()).toContain(message);
@@ -359,8 +365,13 @@ test("threads attach at exact context, removal, addition and range ends within t
     }),
   );
   await open("101");
-  expect(region().querySelectorAll('[role="group"]')).toHaveLength(10);
-  await tab("Files changed");
+  await tab("Activity");
+  expect(
+    [...region().querySelectorAll('[role="group"]')].filter(
+      (group) => group.getAttribute("aria-label") !== "More actions",
+    ),
+  ).toHaveLength(10);
+  await tab("Files");
   await click(button("src/a[U+202E]"));
   const diff = within(region()).getByRole("region", { name: "Diff of src/a[U+202E]" });
   expect(diff.querySelectorAll("[data-line]")).toHaveLength(2000);
@@ -385,7 +396,7 @@ test("threads attach at exact context, removal, addition and range ends within t
     "context",
     null,
   ]);
-  await tab("Conversation");
+  await tab("Activity");
   expect(content()).toContain("thread 9");
   const unplaced = within(region()).getByText("thread 6").closest('[role="group"]')!;
   expect(unplaced.getAttribute("aria-label")).toBe("src/a[U+202E] new");
@@ -398,7 +409,7 @@ test("refresh preserves detail on rate limiting, guards same-turn commands and i
   const held = deferred<Outcome<Reply<"fileDiff">>>();
   const diff = vi.spyOn(forge, "fileDiff").mockReturnValueOnce(held.promise);
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   await click(button("README.md"));
   detail.mockResolvedValueOnce(failed("Limited", "forge_rate_limited"));
   const refresh = forgeActions()!.refresh;
@@ -426,8 +437,8 @@ test("a run read cannot cross a change of repository or a return to the same his
   other.repository = { ...other.repository, name: "elsewhere" };
   vi.spyOn(forge, "run").mockReturnValueOnce(held.promise).mockResolvedValueOnce(ok(other));
   await open("101");
-  await tab("Checks");
-  await click(button(/Build/));
+  await tab("Overview");
+  await click(button(/Open log of Build/));
   await act(async () => {
     goBack();
     goForward();
@@ -466,7 +477,7 @@ test("5,000 changed files stop at 3,000 source records and the longest path is u
   });
   const diff = vi.spyOn(forge, "fileDiff");
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   expect(pages).toHaveBeenCalledTimes(30);
   expect(content()).toContain("Unreadable files: 2970");
   await click(button(path));
@@ -487,11 +498,11 @@ test("files and checks have empty states and a same-file refusal keeps the diff"
   );
   await open("101");
   expect(content()).not.toContain("No review threads");
-  await tab("Checks");
+  await tab("Overview");
   expect(content()).not.toContain("No checks");
-  await tab("Commits");
+  await tab("Activity");
   expect(content()).not.toContain("No commits");
-  await tab("Files changed");
+  await tab("Files");
   expect(content()).toContain("No readable files");
   await click(button("Refresh"));
   await click(button("README.md"));
@@ -511,8 +522,9 @@ test("checks stop at 100, showing the actual truncated count", async () => {
   data.pullRequest.checks.truncated = true;
   vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
   await open("101");
-  await tab("Checks");
+  await tab("Overview");
   expect(content()).toContain("Showing 100 checks");
+  await click(button("Passed checks"));
   expect(content()).toContain("check-99");
   expect(content()).not.toContain("check-100");
 });
@@ -529,6 +541,7 @@ test.each(["files", "diff", "comments", "comment", "proposal"] as const)(
       ),
     );
     await open();
+    await tab("Activity");
     const swap = () => {
       changed = true;
     };
@@ -537,10 +550,10 @@ test.each(["files", "diff", "comments", "comment", "proposal"] as const)(
         swap();
         return ok({ ...page, next: null });
       });
-      await tab("Files changed");
+      await tab("Files");
       expect(content()).not.toContain(file.path);
     } else if (kind === "diff") {
-      await tab("Files changed");
+      await tab("Files");
       const diff = await forge.fileDiff({ number: 100, path: "README.md" });
       vi.spyOn(forge, "fileDiff").mockImplementationOnce(async () => {
         swap();
@@ -588,7 +601,7 @@ test.each(["repository", "number", "head"] as const)(
     vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(next));
     const files = vi.spyOn(forge, "changedFiles"),
       start = vi.spyOn(forge, "startText");
-    await tab("Files changed");
+    await tab("Files");
     await workOnThis();
     expect(files).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
@@ -599,7 +612,7 @@ test("refresh bypasses every file page and retains the last list and diff on ref
   const { forge } = setup();
   const pages = vi.spyOn(forge, "changedFiles");
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   await click(button("README.md"));
   pages
     .mockResolvedValueOnce(ok(page))
@@ -616,7 +629,7 @@ test("refresh bypasses every file page and retains the last list and diff on ref
 test("rate limiting the first refreshed page keeps the selected diff", async () => {
   const { forge } = setup();
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   await click(button("README.md"));
   vi.spyOn(forge, "changedFiles").mockResolvedValueOnce(failed("Slow down", "forge_rate_limited"));
   await click(button("Refresh"));
@@ -627,6 +640,7 @@ test("rate limiting the first refreshed page keeps the selected diff", async () 
 test("refused expansion restores the last whole comment and a refused page does not restart", async () => {
   const { forge } = setup();
   await open();
+  await tab("Activity");
   const expand = () => within(region()).getAllByText("Show the whole comment")[0]!;
   await click(expand());
   vi.spyOn(forge, "comment").mockResolvedValueOnce(failed("Wait", "forge_rate_limited"));
@@ -641,7 +655,7 @@ test("refused expansion restores the last whole comment and a refused page does 
 test("only a diff of the selected path can be shown and duplicate opens do not issue reads", async () => {
   const { forge } = setup();
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   const wrong = value(await forge.fileDiff({ number: 101, path: "README.md" }));
   wrong.diff.path = "elsewhere";
   const held = deferred<Outcome<Reply<"fileDiff">>>();
@@ -716,7 +730,7 @@ test("an invalid first page never restarts and a stale continuation cancels its 
     .mockReturnValueOnce(replacement.promise);
   vi.spyOn(forge, "fileDiff").mockReturnValueOnce(diff.promise);
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   expect(pages).toHaveBeenCalledTimes(1);
   await click(button("Try again"));
   await click(button("new[U+202E]"));
@@ -737,7 +751,7 @@ test("opening another file clears the old diff, and an expired cursor clears a l
     .mockReturnValueOnce(more.promise);
   const read = vi.spyOn(forge, "fileDiff");
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   await click(button("README.md"));
   expect(content()).toContain("Welcome");
   await click(button("new[U+202E]"));
@@ -777,7 +791,7 @@ test("a repository mismatch stays pinned across a second refresh", async () => {
 test("a completed file refresh clears a selection removed during the traversal", async () => {
   const { forge } = setup();
   await open("101");
-  await tab("Files changed");
+  await tab("Files");
   const held = deferred<Outcome<Reply<"changedFiles">>>();
   vi.spyOn(forge, "changedFiles").mockReturnValueOnce(held.promise);
   await click(button("Refresh"));
@@ -786,4 +800,239 @@ test("a completed file refresh clears a selection removed during the traversal",
   await act(async () => held.resolve(ok({ ...page, next: null })));
   expect(content()).not.toContain("Welcome");
   expect(content()).toContain(file.path);
+});
+test("the header offers the next step, Work on this and the rest under More actions", async () => {
+  setup();
+  await open();
+  expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#100");
+  const more = within(region()).getByRole("button", { name: "More actions" });
+  const menu = document.getElementById(more.getAttribute("aria-controls")!)!;
+  expect(more.getAttribute("aria-expanded")).toBe("false");
+  const review = within(region()).getByRole("button", { name: "Review" });
+  expect(menu.contains(review)).toBe(false);
+  expect(within(region()).getByRole("button", { name: /Work on this/ })).toBeTruthy();
+  expect(within(menu).queryByRole("button", { name: "Comment" })).toBeNull();
+  await click(more);
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect(within(menu).getByRole("button", { name: "Comment" })).toBeTruthy();
+  expect(within(menu).getByRole("button", { name: "Refresh" })).toBeTruthy();
+  fireEvent.keyDown(within(menu).getByRole("button", { name: "Refresh" }), { key: "Escape" });
+  expect(more.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(more);
+  const items = () =>
+    [...menu.querySelectorAll<HTMLElement>("button,a[href]")].filter(
+      (item) => !item.closest("[hidden]"),
+    );
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+  });
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(items()[1]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(items().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(document.activeElement).toBe(more);
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+  });
+  expect(document.activeElement).toBe(items().at(-1));
+});
+test("the details column lists the sessions on an item and what it closes, opening each in Forge", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  data.pullRequest.sessions = ["s"];
+  Object.assign(data.pullRequest, {
+    closesIssues: [{ number: 1, title: "Fix the layout", state: "open" }],
+    closesIssuesMore: true,
+  });
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  await open();
+  const sessions = within(region()).getByRole("region", { name: "Sessions on this" });
+  expect(within(sessions).getAllByRole("button")).toHaveLength(1);
+  expect(within(sessions).getByRole("button").textContent).toContain("s on ");
+  const issues = within(region()).getByRole("region", { name: "Issues" });
+  expect(issues.textContent).toContain("There are more.");
+  await click(within(issues).getByRole("button", { name: /#1/ }));
+  expect(currentView(getHistory())).toMatchObject({ tab: "issues", item: "1" });
+});
+test("an issue without sessions or closing pull requests shows neither heading", async () => {
+  setup();
+  await act(async () =>
+    showView({ kind: "forge", project: "p1", machine: "local", tab: "issues", item: "2" }),
+  );
+  expect(within(region()).queryByRole("region", { name: "Sessions on this" })).toBeNull();
+  expect(within(region()).queryByRole("region", { name: "Pull requests" })).toBeNull();
+});
+test.each([true, false])(
+  "a failed check shows the end of its log only when the server gives it (%s)",
+  async (given) => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const job = value(await forge.run({ run: "1001" })).run.jobs[0]!.id;
+    data.pullRequest.checks = {
+      summary: "failed",
+      counts: { failed: 1, passed: 0, pending: 0, skipped: 0 },
+      truncated: false,
+      items: [{ name: "build", state: "failed", url: null, run: "1001", job }],
+    };
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    const end = vi.spyOn(forge, "logEnd");
+    if (!given) end.mockResolvedValue(failed("No such method", "unknown_method"));
+    await open();
+    expect(end).toHaveBeenCalledExactlyOnceWith({ job });
+    const excerpt = within(region()).queryByLabelText("End of the log");
+    if (given) expect(excerpt?.textContent).toContain("Error: the build failed");
+    else expect(excerpt).toBeNull();
+  },
+);
+test("a log excerpt follows its job when the failed checks change, and passed checks have a fixed toggle", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  const jobs = value(await forge.run({ run: "1001" })).run.jobs.map((j) => j.id);
+  const failedCheck = (name: string, job: string) =>
+    ({ name, state: "failed", url: null, run: "1001", job }) as const;
+  const checksOf = (items: ReturnType<typeof failedCheck>[]) => ({
+    summary: "failed" as const,
+    counts: { failed: items.length, passed: 1, pending: 0, skipped: 0 },
+    truncated: false,
+    items: [...items, { name: "lint", state: "passed" as const, url: null }],
+  });
+  data.pullRequest.checks = checksOf([failedCheck("build", jobs[0]!)]);
+  const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  const held = deferred<Awaited<ReturnType<typeof forge.logEnd>>>();
+  const end = vi.spyOn(forge, "logEnd");
+  await open();
+  expect(within(region()).getByLabelText("End of the log")).toBeTruthy();
+  end.mockReturnValueOnce(held.promise);
+  read.mockResolvedValue(
+    ok({
+      ...data,
+      pullRequest: { ...data.pullRequest, checks: checksOf([failedCheck("test", "other")]) },
+    }),
+  );
+  await act(async () => {
+    fireEvent.keyDown(region(), { key: "F5" });
+  });
+  expect(end).toHaveBeenLastCalledWith({ job: "other" });
+  expect(within(region()).queryByLabelText("End of the log")).toBeNull();
+  const toggle = within(region()).getByRole("button", { name: "Passed checks" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(region()).getByRole("button", { name: "Passed checks" })).toBe(toggle);
+});
+test("Merge is the filled step only when nothing failed or asked for changes", async () => {
+  setup();
+  await open("102");
+  expect(within(region()).getByRole("button", { name: "Merge" }).className).toContain(
+    "bg-btn-primary",
+  );
+  await act(async () => showView({ ...currentView(getHistory()), item: "101" } as never));
+  expect(actionButton(region(), "Merge").className).not.toContain("bg-btn-primary");
+});
+test("the review row names who asked for changes from each reviewer's latest review", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  const review = (
+    login: string,
+    state: "approved" | "changes-requested" | "commented",
+    at: number,
+  ) => ({
+    author: { login, avatarUrl: null },
+    state,
+    body: "",
+    submittedAt: at,
+  });
+  data.pullRequest.review = "changes-requested";
+  data.pullRequest.reviews = [
+    review("ana", "changes-requested", 1),
+    review("ana", "commented", 2),
+    review("bo", "changes-requested", 1),
+    review("bo", "approved", 3),
+  ];
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  await open();
+  const status = within(region()).getByRole("group", { name: "Status" });
+  expect(status.textContent).toContain("Changes asked for by ana. Approved by bo");
+  expect(status.textContent).not.toContain("No one has approved yet");
+});
+test("sub-issues are rows with their state, and Add sub-issue sits on the heading", async () => {
+  setup();
+  await act(async () =>
+    showView({ kind: "forge", project: "p1", machine: "local", tab: "issues", item: "1" }),
+  );
+  const subIssues = await within(region()).findByRole("region", { name: "Sub-issues" });
+  const heading = within(subIssues).getByRole("heading", { name: /Sub-issues/ });
+  expect(within(heading).getByRole("button", { name: "Add sub-issue" })).toBeTruthy();
+  const rows = within(subIssues).getAllByRole("button", { name: /^#\d+ .*, (open|closed)$/ });
+  expect(rows.map((row) => row.textContent!.split(" ")[0])).toEqual(["#2", "#7"]);
+});
+test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
+  setup();
+  await open("1001", "runs");
+  expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#1");
+  const line = within(region()).getByText(/^Attempt /).parentElement!;
+  expect(line.querySelector("code")?.textContent).toHaveLength(7);
+  expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
+  expect(
+    within(line)
+      .getByText(/^Updated /)
+      .getAttribute("title"),
+  ).toMatch(/\d{4}/);
+  const job = region().querySelector<HTMLElement>("li[data-job]")!;
+  expect(job.textContent).toMatch(/\d+m \d{2}s|\d+s/);
+  expect(job.querySelector("details, summary")).toBeNull();
+});
+test("the Activity count covers its comments, reviews and review threads, and diff line numbers are plain numbers", async () => {
+  const { forge } = setup();
+  const { pullRequest: p } = value(await forge.pullRequest({ number: 101 }));
+  await open("101");
+  const tab = within(region()).getByRole("tab", { name: /Activity/ });
+  expect(tab.textContent).toBe("Activity" + (p.comments + p.reviews.length + p.threads.length));
+  await click(within(region()).getByRole("tab", { name: /Files/ }));
+  await click(button("README.md"));
+  expect(button("Select new line 1").textContent).toBe("1");
+});
+test("with failed checks the merge line says it can be merged, in neutral words, and why to wait", async () => {
+  setup();
+  await open("101");
+  const status = within(region()).getByRole("group", { name: "Status" });
+  expect(status.textContent).toContain("Can be merged");
+  expect(status.textContent).toContain("Checks failed. Changes asked for");
+  expect(status.textContent).not.toContain("Ready to merge");
+});
+test("the sample lists the sessions linked to any pull request under Sessions on this", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("first"),
+        session("linked", {
+          title: "Linked",
+          pullRequest: { number: 101, state: "open", checks: "failed", failed: 1, pending: 0 },
+        }),
+      ],
+    },
+    { forgeLinksByNumber: true },
+  );
+  renderApp({ source });
+  await open("101");
+  const sessions = await within(region()).findByRole("region", { name: "Sessions on this" });
+  expect(sessions.textContent).toContain("Linked");
+});
+test("a merged pull request offers no Review, lists no waiting reviewers and counts one check in words", async () => {
+  setup();
+  await open("104");
+  expect(within(region()).queryByRole("button", { name: "Review", hidden: true })).toBeNull();
+  expect(within(region()).getByRole("region", { name: "Reviewers" }).textContent).not.toContain(
+    "Waiting",
+  );
+  expect(within(region()).getByRole("group", { name: "Status" }).textContent).toContain(
+    "1 check passed",
+  );
 });

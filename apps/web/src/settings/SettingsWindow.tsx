@@ -53,7 +53,7 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "general", title: "General", render: () => <GeneralPage /> },
       { id: "notifications", title: "Notifications", render: () => <NotificationsPage /> },
-      { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
+      { id: "shortcuts", title: "Keyboard shortcuts", render: () => <ShortcutsPage /> },
     ],
   },
   {
@@ -78,8 +78,8 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
       { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
-      { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
-      { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
+      { id: "mcp", title: "MCP servers", render: () => <McpPage /> },
+      { id: "agent-tools", title: "Agent tools", render: () => <AgentTools /> },
     ],
   },
   {

@@ -1,6 +1,7 @@
 import { openFile } from "../files/context";
 import { workingPath } from "../files/git-path";
-import { FileText, Minus, Plus } from "lucide-react";
+import { FileDiff, FileText, Minus, Plus } from "lucide-react";
+import { showInChanges } from "../changes/reveal";
 import {
   useEffect,
   useMemo,
@@ -168,6 +169,12 @@ function Row({
   return (
     <li className="action-row flex items-center gap-0.5 rounded-md pr-1 hover:bg-hover">
       {row.tooltip === undefined ? button : <Tooltip content={row.tooltip}>{button}</Tooltip>}
+      <IconButton
+        className="row-action"
+        label={"Show " + plainText(row.path) + " in Changes"}
+        icon={<FileDiff />}
+        onClick={() => showInChanges(row.path, "uncommitted")}
+      />
       {path ? (
         <IconButton
           className="row-action"

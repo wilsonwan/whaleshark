@@ -105,7 +105,7 @@ test("the fixed project survives machine filtering, archived links use their own
   expect(there.bind).toHaveBeenCalledWith(raw);
   expect(here.bind).not.toHaveBeenCalled();
   await tick();
-  const link = within(region()).getByRole("button", { name: /Linked to a session.*Archived/ });
+  const link = within(region()).getByRole("button", { name: /Archived/ });
   expect(link.textContent).toContain(forgeId);
   await act(async () =>
     machines.set([
@@ -134,6 +134,7 @@ test("the fixed project survives machine filtering, archived links use their own
 });
 test("disconnect, return, route replacement and removal drop pending reads, drafts and confirmations", async () => {
   const { here, there, machines } = await start();
+  const localItemReads = [vi.spyOn(here.forge, "issue"), vi.spyOn(here.forge, "startText")];
   const pending = deferred<Outcome<Reply<"startText">>>();
   vi.spyOn(there.forge, "startText").mockReturnValueOnce(pending.promise);
   await act(async () => openForge("issues"));
@@ -163,7 +164,7 @@ test("disconnect, return, route replacement and removal drop pending reads, draf
   await act(async () => machines.set([local, remote]));
   await act(async () => held.resolve(failed("#1 is a pull request.", "not_found")));
   expect(currentView(getHistory()).kind).toBe("new");
-  expect(here.bind).not.toHaveBeenCalled();
+  for (const call of localItemReads) expect(call).not.toHaveBeenCalled();
 });
 test("a late item reply after Back cannot move focus or navigate", async () => {
   const { there } = await start();

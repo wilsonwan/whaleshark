@@ -218,6 +218,10 @@ test("a manual reply appears before history, then pages merge and refresh with t
     false,
   );
   expect(section.getByText(/Manual · Failed/).parentElement?.querySelector("button")).toBeTruthy();
+  expect(section.getAllByText("Check took 10 ms, exit code 0")).toHaveLength(runs.length);
+  const started = screen.getByRole("region", { name: "Run history" }).querySelector("time")!;
+  expect(started.getAttribute("title")).toBe(when(runs[0]!.startedAt));
+  expect(started.textContent).not.toBe(when(runs[0]!.startedAt));
   await user.click(button("Show more"));
   expect(requests()[0]?.params).toEqual({ id, limit: 50, before: runs.at(-1)!.id });
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [run(1)], more: false })));
@@ -414,7 +418,9 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
   await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
   await user.click(button("Retry"));
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
-  expect(screen.getByRole("region", { name: "Run history" }).textContent).toBe("");
+  const history = screen.getByRole("region", { name: "Run history" });
+  expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
+  expect(history.querySelector("p")!.textContent).toBe("No runs yet");
 });
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});

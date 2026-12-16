@@ -304,6 +304,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "timeline.unsubscribe": noSessions,
     "git.status": noProjects,
     "git.diff": noProjects,
+    "git.baseFiles": noProjects,
     "git.stage": noProjects,
     "git.unstage": noProjects,
     "git.commit": noProjects,

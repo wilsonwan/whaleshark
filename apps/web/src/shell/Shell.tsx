@@ -1,4 +1,5 @@
 import { ProjectIcon } from "../projects/ProjectIcon";
+import { ForgePath } from "../forge/ForgePath";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
@@ -49,6 +50,7 @@ import {
   setSidebarWidth,
   setToolsWidth,
   sidebarWidths,
+  toggleTools,
   toolsWidths,
   useLayout,
 } from "../layout/layout";
@@ -87,6 +89,11 @@ const toggleCommands: Record<Toggle, string> = {
 };
 
 let pendingFocus: Toggle | null = null;
+
+function closeOverTools() {
+  pendingFocus = "tools";
+  toggleTools();
+}
 
 function RegionToggle({
   region,
@@ -434,6 +441,14 @@ export function Shell({
     return () => document.removeEventListener("keydown", leave);
   }, [toolsWide]);
   useEffect(() => {
+    if (!toolsOver) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) closeOverTools();
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsOver]);
+  useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
@@ -504,6 +519,8 @@ export function Shell({
                     <PullRequestChip session={shown.session} />
                     <SessionMenu />
                   </>
+                ) : view.kind === "forge" && view.item ? (
+                  <ForgePath view={view} />
                 ) : (
                   <span className="min-w-0 truncate px-1.5 font-semibold">{viewTitle(view)}</span>
                 )}
@@ -552,6 +569,14 @@ export function Shell({
               <NewSessionView key={scope.routeKey} />
             )}
           </main>
+          {toolsOver ? (
+            <div
+              aria-hidden
+              data-scrim
+              className="absolute inset-0 z-20 bg-backdrop"
+              onClick={closeOverTools}
+            />
+          ) : null}
           <div
             className={cx(
               "flex min-w-0 shrink-0",

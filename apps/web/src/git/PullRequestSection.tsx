@@ -94,7 +94,16 @@ function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
   );
 }
 
-export function PullRequestSection({
+/** The accessible name of the Forge item view that shows pull request `number`. */
+export const forgeRegion = (number: number) => "Pull request #" + number + " on GitHub";
+
+function linkOf(snapshot: GitSnapshot) {
+  const url = githubAddress(snapshot.reading?.pullRequest?.url);
+  return { link: snapshot.reading?.pullRequest, url };
+}
+
+/** Watch this pull request and Push to update, for the session's linked pull request. */
+export function PullRequestUpdates({
   session,
   store,
   snapshot,
@@ -103,6 +112,68 @@ export function PullRequestSection({
 }: PullRequestProps & { session: Session }) {
   const git = useGitSource();
   const connection = git.connection();
+  const { reading } = snapshot;
+  const { link } = linkOf(snapshot);
+  if (!reading || !link) return null;
+  const update =
+    (link.state === "open" || link.state === "draft") &&
+    link.head === repository.branch &&
+    repository.upstream &&
+    !repository.upstream.gone &&
+    (repository.upstream.ahead ?? 0) > 0;
+  return (
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+      <Watch
+        session={session}
+        target={{
+          repository: reading.linkedRepository,
+          number: link.number,
+          state: link.state,
+          identity: store,
+          offline: !moment.connected,
+          stale: snapshot.readingConnection !== connection,
+          current: () => store.isAttached() && git.connection() === connection,
+          verify: async (id) => {
+            const result = await git.getPullRequest(id);
+            if (!result.ok) return result;
+            const { linkedRepository: repo, pullRequest: pull } = result.value;
+            return ok(
+              !!repo &&
+                repo.forge === reading.linkedRepository?.forge &&
+                repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
+                repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
+                pull?.number === link.number &&
+                (pull.state === "open" || pull.state === "draft"),
+            );
+          },
+          refresh: () => store.readPullRequest("force"),
+        }}
+      />
+      {update ? (
+        <ActionButton
+          label={`Push to update #${link.number}`}
+          tooltip="Push to the remote"
+          icon={<ArrowUp />}
+          availability={pushAvailability(repository, moment)}
+          onClick={() => void store.push()}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+  The session's pull request as Git reads it. With `inForge`, the Forge item view shows the linked
+  pull request, so only reading errors and publishing remain here.
+*/
+export function PullRequestSection({
+  session,
+  store,
+  snapshot,
+  repository,
+  moment,
+  inForge = false,
+}: PullRequestProps & { session: Session; inForge?: boolean }) {
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const { reading, account, readError, form } = snapshot;
@@ -111,20 +182,23 @@ export function PullRequestSection({
     if (wasOpen.current && !form) (trigger.current ?? section.current)?.focus();
     wasOpen.current = !!form;
   }, [form]);
-  const link = reading?.pullRequest;
-  const url = githubAddress(link?.url);
+  const { link, url } = linkOf(snapshot);
   const error =
     reading?.repository && account && account.state !== "signed-in"
       ? diagnostic(account.message)
       : readError;
   const availability = publishAvailability(repository, moment, snapshot);
-  const update =
-    link &&
-    (link.state === "open" || link.state === "draft") &&
-    link.head === repository.branch &&
-    repository.upstream &&
-    !repository.upstream.gone &&
-    (repository.upstream.ahead ?? 0) > 0;
+  const publish = !form && offerPublish(snapshot) && (!inForge || availability.enabled);
+  const gone = inForge && !!link && !error && !publish;
+  const wasGone = useRef(gone);
+  useLayoutEffect(() => {
+    if (gone && !wasGone.current && document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>(`[aria-label="${forgeRegion(link!.number)}"] h2`)
+        ?.focus();
+    wasGone.current = gone;
+  }, [gone, link]);
+  if (gone) return null;
   return (
     <section
       ref={section}
@@ -132,7 +206,7 @@ export function PullRequestSection({
       aria-label="Pull request"
       className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-lg bg-surface px-2 py-2 text-small wrap-anywhere"
     >
-      {link ? (
+      {link && inForge ? null : link ? (
         <>
           <div className="flex items-start gap-2">
             <strong>
@@ -146,31 +220,12 @@ export function PullRequestSection({
             {plainText(link.head)} → {plainText(link.base)}
           </p>
           <Checks checks={link.checks} />
-          <Watch
+          <PullRequestUpdates
             session={session}
-            target={{
-              repository: reading.linkedRepository,
-              number: link.number,
-              state: link.state,
-              identity: store,
-              offline: !moment.connected,
-              stale: snapshot.readingConnection !== connection,
-              current: () => store.isAttached() && git.connection() === connection,
-              verify: async (id) => {
-                const result = await git.getPullRequest(id);
-                if (!result.ok) return result;
-                const { linkedRepository: repo, pullRequest: pull } = result.value;
-                return ok(
-                  !!repo &&
-                    repo.forge === reading.linkedRepository?.forge &&
-                    repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
-                    repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
-                    pull?.number === link.number &&
-                    (pull.state === "open" || pull.state === "draft"),
-                );
-              },
-              refresh: () => store.readPullRequest("force"),
-            }}
+            store={store}
+            snapshot={snapshot}
+            repository={repository}
+            moment={moment}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -199,15 +254,6 @@ export function PullRequestSection({
               tooltip="Refresh pull request"
               onClick={() => store.readPullRequest("force")}
             />
-            {update ? (
-              <ActionButton
-                label={`Push to update #${link.number}`}
-                tooltip="Push to the remote"
-                icon={<ArrowUp />}
-                availability={pushAvailability(repository, moment)}
-                onClick={() => void store.push()}
-              />
-            ) : null}
           </div>
         </>
       ) : reading && !reading.repository ? (
@@ -227,7 +273,7 @@ export function PullRequestSection({
           </Button>
         </div>
       ) : null}
-      {!form && offerPublish(snapshot) ? (
+      {publish ? (
         <Tooltip content={availability.enabled ? "Publish a pull request" : availability.reason}>
           <Button
             ref={trigger}

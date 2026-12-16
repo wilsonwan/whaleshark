@@ -18,7 +18,9 @@ export type Read =
   | "runs"
   | "run"
   | "log"
-  | "logSearch";
+  | "logEnd"
+  | "logSearch"
+  | "markSeen";
 export type PullWrite =
   | "editPullRequest"
   | "lineComment"
@@ -135,6 +137,8 @@ export function routeForge(
     runs: (p) => send("runs", p),
     run: (p) => send("run", p),
     log: (p) => send("log", p),
+    logEnd: (p) => send("logEnd", p),
     logSearch: (p) => send("logSearch", p),
+    markSeen: (p) => send("markSeen", p),
   };
 }

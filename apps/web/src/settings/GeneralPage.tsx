@@ -137,7 +137,7 @@ export function GeneralPage() {
         <SidebarEntriesSetting />
         <SettingsRow
           name="Group sessions by"
-          description="Organize the sidebar below pinned sessions."
+          description="Organise the sidebar below pinned sessions."
           control={(id) => (
             <Select
               aria-labelledby={id}

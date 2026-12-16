@@ -45,6 +45,26 @@ test("a fresh profile opens on Getting started, with the server step done and St
   expect(gettingStartedDone()).toBe(false);
 });
 
+test("the ready agents are named with and, so a comma inside a name stays readable", async () => {
+  const { fake, source } = await liveSource();
+  renderApp({ source, fresh: true });
+  await page();
+  await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
+  fake.replyTo(
+    "agents.list",
+    result({
+      agents: [
+        { ...agent("fake", "Fake agent"), state: "ready" },
+        { ...agent("other", "Other agent, no auto mode"), state: "ready" },
+      ],
+    }),
+  );
+  await flush();
+  expect(
+    within(section("Agents")).getByText("Fake agent and Other agent, no auto mode ready"),
+  ).toBeTruthy();
+});
+
 test("someone who already has a project never sees it, and it is marked finished", async () => {
   const { source } = await liveSource({ entities: [projectEntity("p1", "alpha")] });
   renderApp({ source, fresh: true });

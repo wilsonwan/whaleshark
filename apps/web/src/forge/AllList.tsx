@@ -9,7 +9,7 @@ import { Revealed } from "../ui/Revealed";
 import { filterFor } from "./Filters";
 import { Empty, ListBar, readingText, searchText, ShowSelect } from "./ListParts";
 import { RowList } from "./ListRow";
-import { forgetLogins, groupRows, isAsked, usePeople } from "./groups";
+import { forgetLogins, groupRows, isAsked, narrowed, usePeople } from "./groups";
 import {
   listView,
   registerActions,
@@ -51,19 +51,27 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [results, setResults] = useState<Record<string, Result>>({});
+  const [loaded, setLoaded] = useState<Fields>();
   const [filtering, setFiltering] = useState(false);
+  const [round, setRound] = useState(0);
   const serial = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const search = useRef<HTMLInputElement>(null);
   const valid = filterFor(tab, fields);
   const show = tab === "runs" ? undefined : showOf(fields);
-  const people = usePeople(source, projects, tab === "pullRequests" && show === "everything");
+  const people = usePeople(
+    source,
+    projects,
+    tab === "pullRequests" && show === "everything",
+    round,
+  );
 
   function load(values: Fields, refresh = false, more?: Record<string, Result>) {
     clearTimeout(timer.current);
     const id = ++serial.current;
     const filter = filterFor(tab, values);
     if (!filter) return;
+    setLoaded(values);
     const targets = projects.filter((p) => {
       if (!more) return true;
       const result = more[p.id];
@@ -107,17 +115,21 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
     if (delay) timer.current = setTimeout(() => load(next), 400);
     else load(next);
   }
-  const refresh = () => load(fields, true);
+  const refresh = () => {
+    setRound((r) => r + 1);
+    load(fields, true);
+  };
 
   const loadInitial = useEffectEvent(() => load(fields));
   const stop = useEffectEvent(() => {
     serial.current++;
     clearTimeout(timer.current);
   });
+  const listed = projects.map((p) => p.machine + "/" + p.id).join("\n");
   useEffect(() => {
     loadInitial();
     return stop;
-  }, []);
+  }, [listed]);
   useLayoutEffect(() =>
     registerActions({ refresh, search: tab === "runs" ? undefined : () => search.current }),
   );
@@ -130,6 +142,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const failures: { project: Project; failure: Failure }[] = [];
   let reading = 0;
   let more = false;
+  let total = 0;
   for (const p of projects) {
     const result = results[p.id];
     if (!result || result.state === "reading") {
@@ -150,6 +163,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
     if (seen.has(repository)) continue;
     seen.set(repository, p);
     if (result.page.next) more = true;
+    total += result.page.total;
     for (const row of result.rows) rows.push({ row, project: p, repository });
   }
   rows.sort((a, b) => sortKey(b.row, fields.sort) - sortKey(a.row, fields.sort));
@@ -220,6 +234,8 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           tab,
           show,
           people,
+          settled ? total : undefined,
+          narrowed(valid),
         )}
       />
       {reading > 0 && rows.length === 0 && <p role="status">{readingText(tab)}</p>}
@@ -239,7 +255,9 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           />
         </p>
       )}
-      {settled && more && <Button onClick={() => load(fields, false, results)}>Load more</Button>}
+      {settled && more && loaded === fields && (
+        <Button onClick={() => load(fields, false, results)}>Load more</Button>
+      )}
     </>
   );
 }

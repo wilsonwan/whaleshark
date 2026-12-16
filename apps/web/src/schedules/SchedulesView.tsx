@@ -552,7 +552,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
                   onValueChange={setFilter}
                 />
               </div>
-              <div className="flex min-h-0 flex-1 flex-wrap gap-2 overflow-auto">
+              <div className="flex min-h-0 flex-1 flex-wrap content-start gap-2 overflow-auto">
                 <section
                   ref={list}
                   tabIndex={-1}
@@ -592,6 +592,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
                     key={generation + current.id}
                     store={store}
                     row={current}
+                    name={(details.get(current.id) ?? store.known(current.id))?.name}
                     manual={
                       manual?.generation === generation && manual.run.schedule === current.id
                         ? manual.run

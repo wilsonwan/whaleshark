@@ -129,6 +129,10 @@ test.each([
     for (const name of ["Merge", "Set automatic merging", "Update branch", "Convert to draft"])
       expect(screen.queryByRole("button", { name })).toBeNull();
     if (mode === "merged") expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+    if (mode !== "draft") {
+      names.splice(names.indexOf("Review"), 1);
+      expect(screen.queryByRole("button", { name: "Review", hidden: true })).toBeNull();
+    }
   } else if (mode === "automatic") {
     pull.autoMerge = true;
     pull.threads[0]!.resolved = true;

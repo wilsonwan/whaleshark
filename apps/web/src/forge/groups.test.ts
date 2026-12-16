@@ -28,3 +28,14 @@ test("without anyone to tell apart the rows stay one group, and a chosen show na
     "Assigned to you",
   ]);
 });
+
+test("group counts give the real total, or a plus when only part is read", () => {
+  expect(groupRows(items, "pullRequests", "needs-review", people, 72)[0]?.count).toBe("72");
+  const partial = groupRows(items, "pullRequests", "everything", { ...people, needsTotal: 40 }, 90);
+  expect(partial.map((g) => g.count)).toEqual(["40", "1+", "1+"]);
+  expect(groupRows(items, "pullRequests", "everything", people, 3).map((g) => g.count)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});

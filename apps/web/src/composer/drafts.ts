@@ -58,6 +58,8 @@ export interface Insertion {
 interface DraftState {
   quote?: string;
   issue?: { project: string; number: number };
+  /** The forge item the session is started from, sent to the server with the start. */
+  from?: { project: string; kind: "issue" | "pullRequest"; number: number };
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -99,7 +101,7 @@ export class Draft {
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
-        ...(!change.text && { issue: undefined }),
+        ...(!change.text && { issue: undefined, from: undefined }),
         insertion: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
       }),

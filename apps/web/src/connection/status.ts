@@ -157,8 +157,9 @@ export function machineDescription(machine: import("../sessions/data").SourceMac
     "On " +
     inSentence(machine.name) +
     ", " +
-    summary.text +
-    (summary.tone === "connected" ? "" : ", last known")
+    summary.text.charAt(0).toLowerCase() +
+    summary.text.slice(1) +
+    (summary.tone === "connected" ? "" : " (last known state)")
   );
 }
 

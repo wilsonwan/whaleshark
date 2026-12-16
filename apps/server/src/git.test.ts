@@ -1810,3 +1810,48 @@ describe("variables inherited from whatever started the server", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe("changes against the base branch", () => {
+  test("lists what differs from where the branch left the default branch, and diffs it", async () => {
+    const { work } = remoteWithClone();
+    const harness = open(work);
+    expect(await harness.reader.baseFiles({ target: { project: harness.project } })).toEqual({
+      base: null,
+      files: [],
+      more: false,
+    });
+    expect((await failure(harness.diff("a.txt", "base" as Side))).code).toBe(errorCode.notFound);
+    git(env, work, "remote", "set-head", "origin", "main");
+    git(env, work, "checkout", "-q", "-b", "topic");
+    write(work, "a.txt", "one\ntwo\n");
+    write(work, "b.txt", "new\n");
+    commitAll(env, work, "topic");
+    write(work, "a.txt", "one  \ntwo\n");
+    write(work, "c.txt", "untracked\n");
+    const listed = await harness.reader.baseFiles({ target: { project: harness.project } });
+    methods["git.baseFiles"].result.parse(listed);
+    expect(listed).toEqual({
+      base: "origin/main",
+      files: [
+        { path: "a.txt", change: "modified" },
+        { path: "b.txt", change: "added" },
+        { path: "c.txt", change: "added" },
+      ],
+      more: false,
+    });
+    const created = await harness.diff("c.txt", "base" as Side);
+    expect(created.diff.change).toBe("added");
+    expect(created.added).toBe(1);
+    const full = await harness.diff("a.txt", "base" as Side);
+    expect(full.added).toBe(2);
+    expect(full.removed).toBe(1);
+    const spaced = await harness.reader.diff({
+      target: { project: harness.project },
+      path: "a.txt",
+      side: "base",
+      ignoreWhitespace: true,
+    });
+    expect(spaced.added).toBe(1);
+    expect(spaced.removed).toBe(0);
+  });
+});
