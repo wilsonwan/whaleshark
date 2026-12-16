@@ -65,4 +65,25 @@ describe("the desktop interface", () => {
     stop();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
+
+  test("forwards screen locks without what the shell passes, when the shell reports them", () => {
+    expect(readDesktop({ window: fullWindow() }).window!.onScreenLock).toBeUndefined();
+    let forward: (value?: unknown) => void = () => {};
+    const unsubscribe = vi.fn();
+    const window = readDesktop({
+      window: {
+        ...fullWindow(),
+        onScreenLock: (listener: (value?: unknown) => void) => {
+          forward = listener;
+          return unsubscribe;
+        },
+      },
+    }).window!;
+    const listener = vi.fn();
+    const stop = window.onScreenLock!(listener);
+    forward("anything");
+    expect(listener.mock.calls).toEqual([[]]);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
 });

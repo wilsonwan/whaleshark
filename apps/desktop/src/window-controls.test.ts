@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { windowChannels } from "./window-channels";
-import { installWindowControls, type ControlledWindow, type WindowIpc } from "./window-controls";
+import {
+  installWindowControls,
+  reportScreenLock,
+  type ControlledWindow,
+  type WindowIpc,
+} from "./window-controls";
 
 type Listener = (event: unknown) => unknown;
 
@@ -101,5 +106,19 @@ describe("window controls", () => {
       windowChannels.maximisedChanged,
       false,
     );
+  });
+
+  test("tell the page each time the screen locks, until unsubscribed", () => {
+    const { window } = context;
+    const listeners = new Set<() => void>();
+    const power = {
+      on: (_event: "lock-screen", listener: () => void) => listeners.add(listener),
+      off: (_event: "lock-screen", listener: () => void) => listeners.delete(listener),
+    };
+    const stop = reportScreenLock(window, power);
+    for (const listener of listeners) listener();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
+    stop();
+    expect(listeners.size).toBe(0);
   });
 });
