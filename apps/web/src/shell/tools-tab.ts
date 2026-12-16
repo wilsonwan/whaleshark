@@ -5,6 +5,7 @@ export type ToolsTab =
   | "git"
   | "changes"
   | "pull-request"
+  | "details"
   | "files"
   | "browser"
   | "subagents"
