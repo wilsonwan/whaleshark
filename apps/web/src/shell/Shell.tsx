@@ -4,6 +4,7 @@ import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge } from "../forge/Forge";
+import { PullRequestChip } from "../sessions/PullRequestChip";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
@@ -500,6 +501,7 @@ export function Shell({
                       title={shown.session.title}
                     />
                     <BranchMenu session={shown.session} />
+                    <PullRequestChip session={shown.session} />
                     <SessionMenu />
                   </>
                 ) : (
