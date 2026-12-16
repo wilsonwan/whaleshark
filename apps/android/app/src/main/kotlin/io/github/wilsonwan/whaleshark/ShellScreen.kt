@@ -18,11 +18,15 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.Scene
@@ -68,6 +72,42 @@ internal fun slides(from: Any, to: Any): Boolean {
 }
 
 private val still = EnterTransition.None togetherWith ExitTransition.None
+
+/** The tab [route] belongs to: a tab's root route names it, and other routes sit on [fallback]. */
+internal fun placeOfRoute(route: String, fallback: Place): Place =
+    when (route) {
+        "home" -> Place.SESSIONS
+        else -> Place.entries.find { "$it" == route } ?: fallback
+    }
+
+internal data class DisplayedEntry(val target: Boolean, val blocking: Boolean)
+
+/**
+ * The route the bar should follow: a cut page that is leaving still covers the one coming in, so it
+ * wins until it leaves composition; otherwise the target once NavDisplay has composed it, else the
+ * last route the bar followed.
+ */
+internal fun displayedRoute(
+    target: String,
+    entries: Map<String, DisplayedEntry>,
+    last: String,
+): String {
+    entries.entries
+        .lastOrNull { it.value.blocking }
+        ?.let {
+            return it.key
+        }
+    if (entries[target]?.target == true) return target
+    return last
+}
+
+/** Whether [to] is a pop of [from], as NavDisplay decides it. */
+internal fun pops(from: List<String>, to: List<String>): Boolean {
+    if (from.isEmpty() || to.isEmpty() || from.first() != to.first()) return false
+    if (to.size > from.size) return false
+    val diverging = to.indices.firstOrNull { to[it] != from[it] }
+    return diverging == null && to.size != from.size
+}
 
 /**
  * Whether the page at [route] sits above the tab bar on a narrow window. Settings and every page in
@@ -362,14 +402,16 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         go(next)
                     }
-                    val frame =
+                    fun frameAt(at: Place) =
                         Frame(
-                            place,
+                            at,
                             half.takeIf { wide },
                             sheet,
                             sources.any { it.trouble != null },
                             ::tab,
                         )
+                    val frame = frameAt(place)
+                    val latestFrame = rememberUpdatedState(frame)
                     fun fix(id: String, trouble: Trouble) {
                         if (trouble.connects)
                             all.find { it.entry.id == id }?.let { connect(it.entry) }
@@ -379,10 +421,10 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val gettingStarted = showsGettingStarted(all)
-                    val home: @Composable () -> Unit = {
+                    val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
                         if (gettingStarted)
-                            TabPage(frame) {
+                            TabPage(homeFrame) {
                                 GettingStarted(all, { show("add") }, { show("scan") }) {
                                     page,
                                     connection ->
@@ -390,7 +432,7 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                             }
                         else if (all.isEmpty())
-                            TabPage(frame) { StartScreen({ show("add") }, { show("scan") }) }
+                            TabPage(homeFrame) { StartScreen({ show("add") }, { show("scan") }) }
                         else if (showing?.sessions != null)
                             key(showing.sessions) {
                                 ArchivePane(
@@ -432,7 +474,7 @@ internal fun ShellScreen(shell: Shell) {
                                 )
                             fun find(id: String) = all.find { it.entry.id == id }
                             HomePane(
-                                frame,
+                                homeFrame,
                                 sources,
                                 filter,
                                 homeView,
@@ -541,7 +583,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val listOutside = wide && (place == Place.SESSIONS || inSettings)
                     val beside = wide && !listOutside && pages.isNotEmpty()
-                    val stack =
+                    val stack: List<String> =
                         Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
                             listOfNotNull(
                                 "home",
@@ -557,6 +599,17 @@ internal fun ShellScreen(shell: Shell) {
                                 pages.mapIndexed { index, it ->
                                     if (inSettings && index > 0) "$IN_SETTINGS$it" else "page/$it"
                                 }
+                    val latestStack = rememberUpdatedState(stack)
+                    val lastStack = remember { arrayOf(stack) }
+                    val lastPop = remember { arrayOf(false) }
+                    if (lastStack[0] != stack) {
+                        lastPop[0] = pops(lastStack[0], stack)
+                        lastStack[0] = stack
+                    }
+                    val latestPop = rememberUpdatedState(lastPop[0])
+                    val entries = remember { mutableStateMapOf<String, DisplayedEntry>() }
+                    val blockingRoutes = remember { mutableSetOf<String>() }
+                    val lastTop = remember { arrayOf(stack.last()) }
                     val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
                     fun placed(route: String) =
                         !wide &&
@@ -676,7 +729,7 @@ internal fun ShellScreen(shell: Shell) {
                                     if (wide) PlaceRail(frame)
                                     if (listOutside)
                                         Box(Modifier.width(half).padding(end = paneGap)) {
-                                            if (inSettings) settingsList() else home()
+                                            if (inSettings) settingsList() else home(frame)
                                         }
                                     NavDisplay(
                                         backStack = stack,
@@ -695,6 +748,43 @@ internal fun ShellScreen(shell: Shell) {
                                         },
                                     ) { route ->
                                         NavEntry(route, route) {
+                                            val base = latestFrame.value
+                                            val routeFrame =
+                                                Frame(
+                                                    placeOfRoute(route, base.place),
+                                                    base.listWidth,
+                                                    base.sheet,
+                                                    base.attention,
+                                                    base.go,
+                                                )
+                                            val currentStack = latestStack.value
+                                            val targetRoute = currentStack.last()
+                                            val report =
+                                                DisplayedEntry(
+                                                    target = route == targetRoute,
+                                                    blocking =
+                                                        latestPop.value &&
+                                                            route !in currentStack &&
+                                                            !slides(route, targetRoute),
+                                                )
+                                            if (report.blocking) blockingRoutes.add(route)
+                                            else blockingRoutes.remove(route)
+                                            if (entries[route] != report) entries[route] = report
+                                            val lifecycleOwner = LocalLifecycleOwner.current
+                                            DisposableEffect(route) {
+                                                val observer = LifecycleEventObserver { _, event ->
+                                                    if (event == Lifecycle.Event.ON_DESTROY)
+                                                        blockingRoutes.remove(route)
+                                                }
+                                                lifecycleOwner.lifecycle.addObserver(observer)
+                                                onDispose {
+                                                    lifecycleOwner.lifecycle.removeObserver(
+                                                        observer
+                                                    )
+                                                    blockingRoutes.remove(route)
+                                                    entries.remove(route)
+                                                }
+                                            }
                                             Box(
                                                 Modifier.fillMaxSize()
                                                     .background(
@@ -731,7 +821,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     route == "home" ||
                                                         route.startsWith("archive/") ->
                                                         if (wide) HomeHint(all.isEmpty())
-                                                        else home()
+                                                        else home(routeFrame)
                                                     route.startsWith("page/") ->
                                                         pageOf(route.removePrefix("page/"))
                                                     route.startsWith(IN_SETTINGS) ->
@@ -750,13 +840,17 @@ internal fun ShellScreen(shell: Shell) {
                                                                 }
                                                             }
                                                         if (side == null)
-                                                            UsageScreen(frame, usage, sources)
+                                                            UsageScreen(
+                                                                routeFrame,
+                                                                usage,
+                                                                sources,
+                                                            )
                                                         else
                                                             Panes(
-                                                                frame.listWidth,
+                                                                routeFrame.listWidth,
                                                                 {
                                                                     UsageScreen(
-                                                                        frame,
+                                                                        routeFrame,
                                                                         usage,
                                                                         sources,
                                                                     )
@@ -766,11 +860,11 @@ internal fun ShellScreen(shell: Shell) {
                                                     }
                                                     route == "${Place.AUTOMATIONS}" ->
                                                         Panes(
-                                                            frame.listWidth,
+                                                            routeFrame.listWidth,
                                                             {
-                                                                TabPage(frame) {
+                                                                TabPage(routeFrame) {
                                                                     Quiet(
-                                                                        frame.place.icon,
+                                                                        routeFrame.place.icon,
                                                                         "Coming soon",
                                                                         Modifier.fillMaxHeight(),
                                                                     )
@@ -780,9 +874,9 @@ internal fun ShellScreen(shell: Shell) {
                                                         )
                                                     route == "${Place.BOTS}" ->
                                                         Panes(
-                                                            frame.listWidth,
+                                                            routeFrame.listWidth,
                                                             {
-                                                                TabPage(frame) {
+                                                                TabPage(routeFrame) {
                                                                     Quiet(
                                                                         LineIcons.bot,
                                                                         "Coming soon",
@@ -795,7 +889,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     route == "${Place.FORGE}" ->
                                                         key(subjected?.sessions) {
                                                             ForgeScreen(
-                                                                frame,
+                                                                routeFrame,
                                                                 all,
                                                                 subjected,
                                                                 forgeOverview,
@@ -892,19 +986,70 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                     }
                                 }
-                                val top = stack.last()
-                                if (placed(top))
-                                    PlaceBar(
-                                        frame,
-                                        Modifier.align(Alignment.BottomCenter)
-                                            .then(
-                                                if (top in cutRoots) Modifier.opens(sheet)
-                                                else Modifier
-                                            )
-                                            .onSizeChanged {
-                                                barHeight = with(density) { it.height.toDp() }
-                                            },
-                                    )
+                                SubcomposeLayout(Modifier.matchParentSize()) { constraints ->
+                                    val targetNow = latestStack.value.last()
+                                    val blocker =
+                                        entries.entries.lastOrNull { it.value.blocking }?.key
+                                    val blockedTarget =
+                                        blocker != null && blocker != targetNow && placed(targetNow)
+                                    val top =
+                                        if (blockedTarget) targetNow
+                                        else displayedRoute(targetNow, entries, lastTop[0])
+                                    lastTop[0] = top
+                                    val hiddenUntil =
+                                        if (blockedTarget && !placed(blocker)) blocker else null
+                                    val bars =
+                                        if (placed(top)) {
+                                            subcompose("bar") {
+                                                val base = latestFrame.value
+                                                PlaceBar(
+                                                    Frame(
+                                                        placeOfRoute(top, base.place),
+                                                        base.listWidth,
+                                                        base.sheet,
+                                                        base.attention,
+                                                        base.go,
+                                                    ),
+                                                    Modifier.then(
+                                                            if (hiddenUntil != null)
+                                                                Modifier.drawWithContent {
+                                                                    if (
+                                                                        hiddenUntil !in
+                                                                            blockingRoutes
+                                                                    )
+                                                                        drawContent()
+                                                                }
+                                                            else Modifier
+                                                        )
+                                                        .then(
+                                                            if (top in cutRoots)
+                                                                Modifier.opens(sheet)
+                                                            else Modifier
+                                                        )
+                                                        .onSizeChanged {
+                                                            barHeight =
+                                                                with(density) {
+                                                                    it.height.toDp()
+                                                                }
+                                                        },
+                                                )
+                                            }
+                                        } else emptyList()
+                                    layout(constraints.maxWidth, constraints.maxHeight) {
+                                        val width = constraints.maxWidth
+                                        val height = constraints.maxHeight
+                                        for (measurable in bars) {
+                                            val bar =
+                                                measurable.measure(
+                                                    Constraints(
+                                                        maxWidth = width,
+                                                        maxHeight = height,
+                                                    )
+                                                )
+                                            bar.place((width - bar.width) / 2, height - bar.height)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
