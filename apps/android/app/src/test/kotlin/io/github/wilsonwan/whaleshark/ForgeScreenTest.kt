@@ -2,6 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -498,6 +501,38 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         compose.onNodeWithText("Rerun request accepted.").assertExists()
         assertEquals(JsonPrimitive(true), fake.params("forge.rerunRun").single()["failedOnly"])
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theChecksLineSaysWhetherItIsOpen() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Collapse))
+        tap("status-checks")
+        flush()
+        tag("status-checks").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun openChecksAndThreadsStayOpenAfterARefresh() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("status-checks")
+        flush()
+        awaitTag("check-0")
+        op("forge-refresh")
+        flush()
+        loaded("forge-title")
+        tag("check-0").assertExists()
     }
 
     @Test
