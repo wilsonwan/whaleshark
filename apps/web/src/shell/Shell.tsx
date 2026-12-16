@@ -16,6 +16,7 @@ import {
   FolderPlus,
   Menu as MenuIcon,
   CircleHelp,
+  Compass,
   Download,
   ExternalLink,
   RotateCw,
@@ -69,6 +70,8 @@ import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
 import { comingSoon } from "./coming-soon";
+import { GettingStarted } from "../start/GettingStarted";
+import { openGettingStarted } from "../start/progress";
 import { ComingSoon } from "./ComingSoon";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
@@ -264,6 +267,9 @@ function HelpMenu() {
       >
         Check for updates
       </MenuItem>
+      <MenuItem icon={<Compass />} onClick={openGettingStarted}>
+        Getting started
+      </MenuItem>
       <MenuItem
         icon={<RotateCw />}
         onClick={() => {
@@ -397,6 +403,8 @@ function viewTitle(view: View) {
       return "Automations";
     case "usage":
       return "Usage";
+    case "start":
+      return "Getting started";
     case "coming-soon":
       return comingSoon[view.feature].name;
     case "new":
@@ -532,6 +540,8 @@ export function Shell({
               <SourceProvider source={directory ?? scope}>
                 <UsageWorkspace />
               </SourceProvider>
+            ) : view.kind === "start" ? (
+              <GettingStarted />
             ) : view.kind === "coming-soon" ? (
               <ComingSoon feature={view.feature} />
             ) : view.kind === "forge" && forge ? (

@@ -1,4 +1,5 @@
 import { Browser, BrowserLabel } from "../browser/Browser";
+import { ChangesView } from "../changes/ChangesView";
 import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -41,6 +42,16 @@ const toolsTabs: readonly ToolsTabEntry[] = [
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
           Open a session to see its Git status
         </div>
+      ),
+  },
+  {
+    value: "changes",
+    label: "Changes",
+    panel: (session, branch) =>
+      session ? (
+        <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+      ) : (
+        <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
       ),
   },
   {

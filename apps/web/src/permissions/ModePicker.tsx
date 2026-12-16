@@ -1,7 +1,7 @@
 import { sessionDraft } from "../composer/drafts";
 import { knownAgent, useAgentList, useKnownAgent } from "../new-session/agents";
 import { families, type Families } from "../sessions/subagents";
-import { actionState, useConnection, useSource, useSourceState } from "../sessions/data";
+import { actionState, useSource, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import type { SelectItem } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
@@ -34,9 +34,11 @@ function ceiling(tree: Families, id: string) {
   return maximum;
 }
 
+export const modeNotChanged =
+  "The permission mode did not change: the session changed while it was chosen. Choose it again.";
+
 export function useSessionMode(session: Session) {
   const source = useSource();
-  const connection = useConnection();
   const { reload } = useAgentList(source);
   const { busy: switching, run } = useSelectAction();
   const offered = useKnownAgent(source, session.agent)?.modes ?? null;
@@ -51,15 +53,18 @@ export function useSessionMode(session: Session) {
   };
   const choose = (next: string) => {
     if (next === mode || !isPermissionMode(next) || switching) return;
-    const tree = families(actionState(source, connection)?.sessions);
+    const draft = sessionDraft(source, session.id);
+    const tree = families(actionState(source, source.getConnection())?.sessions);
     if (
       tree.directory.get(session.id)?.agent !== session.agent ||
       tree.directory.get(session.id)?.mode !== mode ||
       !knownAgent(source, session.agent)?.modes?.some((item) => item.mode === next) ||
       permissionModes.indexOf(next) > ceiling(tree, session.id)
-    )
+    ) {
+      draft.update({ failure: modeNotChanged });
+      reload();
       return;
-    const draft = sessionDraft(source, session.id);
+    }
     void run(() => source.setMode(session.id, next)).then((outcome) => {
       if (outcome.ok) return;
       draft.update({ failure: outcome.failure.message });
