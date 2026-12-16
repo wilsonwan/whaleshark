@@ -262,7 +262,7 @@ test("changed files restart once, count skipped records and hold only the select
   expect(content()).toContain("Unreadable files: 6");
   expect(content()).toContain("GitHub lists only the first 3,000 changed files.");
   expect(marks()).toHaveLength(3);
-  expect(content()).toContain("renamed +2 −1");
+  expect(content()).toMatch(/renamed\s*\+2\s*−1/);
   expect(diff).not.toHaveBeenCalled();
   await click(button("new[U+202E]"));
   expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
@@ -926,4 +926,14 @@ test("a run shows its short commit, relative times with the exact ones on hover 
   ).toMatch(/\d{4}/);
   const summaries = [...region().querySelectorAll("summary")].map((s) => s.textContent);
   expect(summaries.some((text) => /· (\d+m \d{2}s|\d+s)$/.test(text ?? ""))).toBe(true);
+});
+test("the Activity count covers its comments, reviews and review threads, and diff line numbers are plain numbers", async () => {
+  const { forge } = setup();
+  const { pullRequest: p } = value(await forge.pullRequest({ number: 101 }));
+  await open("101");
+  const tab = within(region()).getByRole("tab", { name: /Activity/ });
+  expect(tab.textContent).toBe("Activity" + (p.comments + p.reviews.length + p.threads.length));
+  await click(within(region()).getByRole("tab", { name: /Files/ }));
+  await click(button("README.md"));
+  expect(button("Select new line 1").textContent).toBe("1");
 });

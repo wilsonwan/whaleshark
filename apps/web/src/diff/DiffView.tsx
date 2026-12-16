@@ -1,5 +1,4 @@
 import { forgeFilePathSchema } from "@whaleshark/protocol";
-import { Button } from "../ui/Button";
 import { plainText } from "../git/paths";
 import {
   Fragment,
@@ -44,12 +43,21 @@ type SelectLine = (
   extend: boolean,
 ) => void;
 
-function lineButton(select: SelectLine, hunk: number, side: LineSelection["side"], line?: number) {
-  if (line === undefined || !Number.isInteger(line) || line < 1 || line > 2147483647) return null;
+function lineButton(
+  select: SelectLine,
+  hunk: number,
+  side: LineSelection["side"],
+  gutter: string,
+  line?: number,
+) {
+  const cell = cx("box-content pr-2 pl-1 text-right", gutter);
+  if (line === undefined || !Number.isInteger(line) || line < 1 || line > 2147483647)
+    return <span aria-hidden className={cell} />;
   return (
-    <Button
+    <button
+      type="button"
       aria-label={`Select ${side} line ${line}`}
-      className="px-1 py-0"
+      className={cx(cell, "cursor-pointer text-subtle hover:bg-hover hover:text-primary")}
       onClick={(event) => {
         if (event.detail <= 1) select(hunk, side, line, event.shiftKey);
       }}
@@ -60,8 +68,8 @@ function lineButton(select: SelectLine, hunk: number, side: LineSelection["side"
           select(hunk, side, line, event.shiftKey);
       }}
     >
-      {side} {line}
-    </Button>
+      {line}
+    </button>
   );
 }
 
@@ -268,8 +276,8 @@ const DiffBlock = memo(function DiffBlock({
               >
                 {select ? (
                   <>
-                    {lineButton(select, block.hunkIndex, "old", row.oldLine)}
-                    {lineButton(select, block.hunkIndex, "new", row.newLine)}
+                    {lineButton(select, block.hunkIndex, "old", gutter, row.oldLine)}
+                    {lineButton(select, block.hunkIndex, "new", gutter, row.newLine)}
                   </>
                 ) : (
                   <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>

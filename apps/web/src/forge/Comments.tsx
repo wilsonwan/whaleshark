@@ -10,7 +10,8 @@ import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { date } from "./Rows";
+import { Ago } from "./Rows";
+import { cx } from "../ui/classes";
 import { useRead } from "./reads";
 
 function useExpansion(revision: number) {
@@ -32,14 +33,38 @@ const Expansion = createContext<ReturnType<typeof useExpansion> | null>(null);
 export function Conversation({ children, revision }: { children: ReactNode; revision: number }) {
   return <Expansion.Provider value={useExpansion(revision)}>{children}</Expansion.Provider>;
 }
-export function Comment({ item }: { item: ForgeComment }) {
+export function Avatar({ login }: { login: string }) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-meta font-medium text-muted uppercase"
+    >
+      {Array.from(login)[0]}
+    </span>
+  );
+}
+/** One comment. `bare` leaves out the card, for comments inside a review thread's card. */
+export function Comment({ item, bare = false }: { item: ForgeComment; bare?: boolean }) {
   const { whole, setWhole, selected, setSelected, expand } = useContext(Expansion)!;
   const comment = whole?.id === item.id ? whole : item;
+  const login = comment.author?.login ?? "ghost";
   return (
-    <article key={item.id} className=" py-3">
-      <p className="text-small text-muted">
-        <Revealed controls text={comment.author?.login ?? "ghost"} /> · {date(comment.createdAt)}
-        {comment.fromApp === true && " · Sent from Whaleshark"}
+    <article
+      key={item.id}
+      className={cx(
+        "flex flex-col gap-2 px-3 py-2.5",
+        !bare && "rounded-lg border border-line bg-surface",
+      )}
+    >
+      <p className="flex items-center gap-2 text-small">
+        <Avatar login={login} />
+        <span className="font-medium">
+          <Revealed controls text={login} />
+        </span>
+        <span className="text-muted">
+          <Ago time={comment.createdAt} />
+          {comment.fromApp === true && " · Sent from Whaleshark"}
+        </span>
       </p>
       <Markdown text={comment.body} reveal />
       {comment.cut &&
@@ -92,7 +117,7 @@ export function Comments({
     );
   }
   return (
-    <section aria-label="Comments">
+    <section aria-label="Comments" className="flex flex-col gap-3">
       {page.items.map((item) => (
         <Comment key={item.id} item={item} />
       ))}
