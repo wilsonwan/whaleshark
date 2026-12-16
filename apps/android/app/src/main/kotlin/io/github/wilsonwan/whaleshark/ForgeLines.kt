@@ -57,7 +57,8 @@ internal fun checkState(state: String): ForgeState =
         "passed" -> ForgeState(LineIcons.circleCheck, "Passed", ColorTokens.statusDone)
         "failed" -> ForgeState(LineIcons.circleX, "Failed", ColorTokens.statusError)
         "pending" -> ForgeState(LineIcons.clock, "Pending", null)
-        else -> ForgeState(LineIcons.circle, "Skipped", null)
+        "skipped" -> ForgeState(LineIcons.circle, "Skipped", null)
+        else -> ForgeState(LineIcons.circle, "Unknown", null)
     }
 
 internal fun ChangeKind.forgeState(): ForgeState =

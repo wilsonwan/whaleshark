@@ -81,9 +81,9 @@ private fun Fields.watchSummary() =
 
 private fun Fields.optionalReason() = nullable("reason") { _, _ -> match("reason", word) }
 
-private fun Fields.pullState() = one("state", "open", "draft", "merged", "closed")
+private fun Fields.pullState() = word("state", "open", "draft", "merged", "closed")
 
-private fun Fields.checkState(key: String) = one(key, "none", "pending", "passed", "failed")
+private fun Fields.checkState(key: String) = word(key, "none", "pending", "passed", "failed")
 
 internal fun readSessionPull(f: Fields) =
     with(f) {
@@ -127,7 +127,7 @@ private fun Fields.linkedChecks(): LinkedChecks {
                 presentIf("job", "run" in json)
                 LinkedCheck(
                     bounded("name", 200),
-                    one("state", "passed", "failed", "pending", "skipped"),
+                    word("state", "passed", "failed", "pending", "skipped"),
                     url(),
                     optional("run") { _, _ -> identifier("run", 40) },
                     optional("job") { _, _ -> identifier("job", 40) },

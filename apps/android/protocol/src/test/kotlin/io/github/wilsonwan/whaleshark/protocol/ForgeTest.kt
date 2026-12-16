@@ -489,8 +489,10 @@ class ForgeTest {
             JsonPrimitive(MAX_SAFE_INTEGER),
             JsonPrimitive(0),
         )
-        boundary(Forge.run, "run.jobs.steps.result", JsonNull, JsonPrimitive("error"))
-        boundary(Forge.run, "run.jobs.status", JsonPrimitive("completed"), JsonPrimitive("done"))
+        boundary(Forge.run, "run.jobs.steps.result", JsonNull)
+        boundary(Forge.run, "run.jobs.status", JsonPrimitive("completed"))
+        val unknown = Fields(JsonObject(mapOf("status" to JsonPrimitive("done"))), "run")
+        assertEquals(UNKNOWN_WORD, unknown.word("status", "queued", "completed"))
         boundary(Forge.changedFiles, "unreadable", JsonPrimitive(98), JsonPrimitive(99))
         length(Forge.changedFiles, "items.path", 1024)
         length(Forge.fileDiff, "diff.hunks.lines.text", 9999)
@@ -649,9 +651,7 @@ class ForgeTest {
             Triple("timed-out", 5L, null),
             Triple(timed.result, timed.startedAt, timed.completedAt),
         )
-        assertThrows(JsonReadException::class.java) {
-            read(bare.with("result", JsonPrimitive("exploded")))
-        }
+        assertEquals(UNKNOWN_WORD, read(bare.with("result", JsonPrimitive("exploded"))).result)
     }
 
     @Test

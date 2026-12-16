@@ -114,7 +114,7 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                 c.presentIf("job", "run" in c.json)
                 ForgeCheck(
                     c.bounded("name", 200),
-                    c.one("state", "passed", "failed", "pending", "skipped"),
+                    c.word("state", "passed", "failed", "pending", "skipped"),
                     c.address(),
                     c.optional("run") { _, _ -> c.identifier("run", 40) },
                     c.optional("job") { _, _ -> c.identifier("job", 40) },
@@ -136,7 +136,7 @@ internal fun readPullRequestResult(f: Fields): PullResult {
             p.list("reviews", max = 50) {
                 ForgeReview(
                     it.author(),
-                    it.one("state", "approved", "changes-requested", "commented", "dismissed"),
+                    it.word("state", "approved", "changes-requested", "commented", "dismissed"),
                     it.count("submittedAt"),
                 )
             },
@@ -282,9 +282,9 @@ data class RunResult(val repository: ForgeRepository, val run: RunDetail)
 private fun Fields.task() =
     ForgeTask(
         bounded("name", 200),
-        one("status", "queued", "waiting", "running", "completed"),
+        word("status", "queued", "waiting", "running", "completed"),
         orNull("result") { _, _ ->
-            one(
+            word(
                 "result",
                 "passed",
                 "failed",
