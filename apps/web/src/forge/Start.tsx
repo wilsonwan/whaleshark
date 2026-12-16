@@ -42,7 +42,21 @@ export const pullWork = {
   },
 };
 export type Work = keyof typeof issueWork | keyof typeof pullWork;
-type Pull = { headCommit: string; head: string };
+type Pull = { number: number; headCommit: string; head: string; base: string; fromFork?: boolean };
+function forkLine(pull: Pull) {
+  return (
+    (pull.fromFork
+      ? "This pull request comes from a fork"
+      : "The server did not say whether this pull request comes from a fork") +
+    ", so the worktree starts from " +
+    pull.base +
+    ". Fetch its commit " +
+    pull.headCommit +
+    " with `git fetch origin pull/" +
+    pull.number +
+    "/head` before you change anything."
+  );
+}
 const maxPrompt = 16_384;
 
 export function useProposal(verify?: Verify, pull?: Pull) {
@@ -102,7 +116,10 @@ export function useProposal(verify?: Verify, pull?: Pull) {
         }),
       ({ text: proposal }) => {
         const quote = Array.from(proposal);
-        const intent = Array.from((works[work]?.prompt ?? "") + "\n\n");
+        const inRepository = !pull || pull.fromFork === false;
+        const intent = Array.from(
+          (works[work]?.prompt ?? "") + "\n\n" + (inRepository ? "" : forkLine(pull) + "\n\n"),
+        );
         const text = (quote.length + intent.length <= maxPrompt ? [...intent, ...quote] : quote)
           .slice(0, maxPrompt)
           .join("");
@@ -119,7 +136,13 @@ export function useProposal(verify?: Verify, pull?: Pull) {
               machine: machineOf(target.getConnection()),
               project,
               checked: true,
-              base: pull ? { kind: "remote", remote: "origin", branch: pull.head } : null,
+              base: pull
+                ? {
+                    kind: "remote",
+                    remote: "origin",
+                    branch: inRepository ? pull.head : pull.base,
+                  }
+                : null,
             },
           });
           draft.update({

@@ -146,6 +146,7 @@ export function createMockForgeSource(
       mergeable:
         state === "draft" ? "draft" : (changes.get(n)?.mergeable ?? mergeability[i] ?? "clean"),
       sessions: n === 100 && linked ? [linked] : [],
+      fromFork: false,
     };
   }
   function run(n: number): ForgeRunSummary {

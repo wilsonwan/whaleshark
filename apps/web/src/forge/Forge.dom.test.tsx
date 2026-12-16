@@ -761,6 +761,33 @@ test("Work on this fills the new session with the chosen request and a worktree 
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
+test.each([
+  [true, "This pull request comes from a fork"],
+  [undefined, "The server did not say whether this pull request comes from a fork"],
+])(
+  "Work on this for a pull request whose branch may be in a fork (%s) starts from its base",
+  async (fromFork, line) => {
+    const { forge } = setup();
+    const pull = forge.pullRequest.bind(forge);
+    vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+      const result = await pull(params);
+      if (!result.ok) return result;
+      return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, fromFork } });
+    });
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    expect(getMemory().choice).toMatchObject({
+      base: { kind: "remote", remote: "origin", branch: "main" },
+    });
+    expect(newSessionView()?.querySelector("textarea")?.value).toContain(
+      line +
+        ", so the worktree starts from main. Fetch its commit " +
+        "a".repeat(40) +
+        " with `git fetch origin pull/101/head` before you change anything.",
+    );
+  },
+);
 test("the composer draft itself stops at 16,384 code points", async () => {
   const { forge } = await opened();
   const text = "😀".repeat(16384);
