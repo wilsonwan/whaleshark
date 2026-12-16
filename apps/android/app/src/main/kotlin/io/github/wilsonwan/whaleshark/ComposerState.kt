@@ -99,6 +99,9 @@ internal class ComposerState(
 
     var request by mutableStateOf<PendingRequest?>(null)
 
+    /** The voice conversation running in this session's message box, or null. */
+    var conversation by mutableStateOf<VoiceConversation?>(null)
+
     override val shown
         get() = machine.composer === this && machine.selected.value == id
 

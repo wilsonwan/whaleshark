@@ -10,8 +10,17 @@ internal fun Fields.one(key: String, vararg allowed: String) =
         if (it !in allowed) invalid(at(key), "unknown value")
     }
 
+/** A word a newer server may add to; one this version does not know reads as this. */
+const val UNKNOWN_WORD = "unknown"
+
+internal fun Fields.word(key: String, vararg known: String) =
+    string(key).let { if (it in known) it else UNKNOWN_WORD }
+
+private val forgeResults =
+    setOf("passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral")
+
 internal fun Fields.forgeResult(key: String) =
-    one(key, "passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral")
+    string(key).let { if (it in forgeResults) it else UNKNOWN_WORD }
 
 internal fun Fields.match(key: String, pattern: Regex) =
     string(key).also {
@@ -113,7 +122,7 @@ internal fun readForgeMilestone(f: Fields) =
     ForgeMilestone(
         number = f.itemNumber(),
         title = f.bounded("title", 255),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         dueOn = f.orNull("dueOn") { _, _ -> f.count("dueOn") },
     )
 
@@ -181,7 +190,7 @@ internal fun readForgeRelated(f: Fields) =
     ForgeRelated(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
     )
 
 data class ForgeIssue(
@@ -210,7 +219,7 @@ internal fun readForgeIssue(f: Fields) =
     ForgeIssue(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -223,7 +232,7 @@ internal fun readForgeIssue(f: Fields) =
         updatedAt = f.count("updatedAt"),
         stateReason =
             f.orNull("stateReason") { _, _ ->
-                f.one("stateReason", "completed", "not-planned", "duplicate", "reopened")
+                f.word("stateReason", "completed", "not-planned", "duplicate", "reopened")
             },
         subIssues = f.orNull("subIssues") { _, _ -> readForgeProgress(f.fields("subIssues")) },
         startedSessions = f.startedSessions(),
@@ -274,7 +283,7 @@ internal fun readForgeDetail(f: Fields) =
     ForgeDetail(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -287,7 +296,7 @@ internal fun readForgeDetail(f: Fields) =
         updatedAt = f.count("updatedAt"),
         stateReason =
             f.orNull("stateReason") { _, _ ->
-                f.one("stateReason", "completed", "not-planned", "duplicate", "reopened")
+                f.word("stateReason", "completed", "not-planned", "duplicate", "reopened")
             },
         subIssues = f.orNull("subIssues") { _, _ -> readForgeProgress(f.fields("subIssues")) },
         body = f.bounded("body", 65536),
@@ -334,7 +343,7 @@ data class ForgeChecks(
 
 internal fun readForgeChecks(f: Fields) =
     ForgeChecks(
-        summary = f.one("summary", "none", "pending", "passed", "failed"),
+        summary = f.word("summary", "none", "pending", "passed", "failed"),
         counts = readForgeCounts(f.fields("counts")),
     )
 
@@ -373,7 +382,7 @@ internal fun readForgePull(f: Fields) =
     ForgePull(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "draft", "merged", "closed"),
+        state = f.word("state", "open", "draft", "merged", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -390,10 +399,10 @@ internal fun readForgePull(f: Fields) =
         checks = readForgeChecks(f.fields("checks")),
         review =
             f.orNull("review") { _, _ ->
-                f.one("review", "approved", "changes-requested", "required")
+                f.word("review", "approved", "changes-requested", "required")
             },
         mergeable =
-            f.one(
+            f.word(
                 "mergeable",
                 "clean",
                 "behind",
@@ -459,7 +468,7 @@ internal fun readForgeRun(f: Fields) =
             },
         pullRequestsMore = f.boolean("pullRequestsMore"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
-        status = f.one("status", "queued", "waiting", "running", "completed"),
+        status = f.word("status", "queued", "waiting", "running", "completed"),
         result = f.orNull("result") { _, _ -> f.forgeResult("result") },
         startedAt = f.orNull("startedAt") { _, _ -> f.count("startedAt") },
         createdAt = f.count("createdAt"),

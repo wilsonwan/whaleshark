@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -134,7 +135,14 @@ class DirectoryStore(private val scope: CoroutineScope) {
             publish()
         }
         connection.addEventListener { event ->
-            if (event is KnownEvent.DirectoryChanged) receive(connection, event.change)
+            when {
+                event is KnownEvent.DirectoryChanged -> receive(connection, event.change)
+                event is KnownEvent.LeftOut && event.name == "directory.changed" ->
+                    synchronized(lock) {
+                            if (this.connection === connection) resubscribe(null) else null
+                        }
+                        ?.invoke()
+            }
         }
     }
 
@@ -300,7 +308,29 @@ class DirectoryStore(private val scope: CoroutineScope) {
             scope.launch {
                 try {
                     run(started, cursor)
-                } catch (_: CallException) {}
+                } catch (e: CallException) {
+                    if (e.failure is CallFailure.Unreadable) askAgain(started.connection)
+                }
+            }
+        }
+    }
+
+    private suspend fun askAgain(source: ClientConnection) {
+        var pause = FIRST_RETRY_MS
+        while (true) {
+            delay(pause)
+            pause = minOf(pause * 2, LAST_RETRY_MS)
+            val started =
+                synchronized(lock) {
+                    if (connection !== source) return
+                    invalidate()
+                    start()
+                }
+            try {
+                run(started, null)
+                return
+            } catch (e: CallException) {
+                if (e.failure !is CallFailure.Unreadable) return
             }
         }
     }
@@ -432,3 +462,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         return null
     }
 }
+
+/** The first pause before a directory reply that could not be read is asked for again. */
+private const val FIRST_RETRY_MS = 2_000L
+private const val LAST_RETRY_MS = 60_000L

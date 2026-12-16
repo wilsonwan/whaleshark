@@ -10,10 +10,17 @@ import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.dictation.PcmMicrophone
 import io.github.wilsonwan.whaleshark.dictation.PcmSource
 
-internal class AndroidMicrophone(context: Context) :
-    Microphone by PcmMicrophone({ rate -> openRecorder(context, rate) })
+internal class AndroidMicrophone(context: Context, echoCancelled: Boolean = false) :
+    Microphone by PcmMicrophone({ rate ->
+        openRecorder(
+            context,
+            rate,
+            if (echoCancelled) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        )
+    })
 
-private fun openRecorder(context: Context, rate: Int): PcmSource {
+private fun openRecorder(context: Context, rate: Int, source: Int): PcmSource {
     if (
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
@@ -25,7 +32,7 @@ private fun openRecorder(context: Context, rate: Int): PcmSource {
     check(minimum > 0)
     val record =
         AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioSource(source)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(encoding)

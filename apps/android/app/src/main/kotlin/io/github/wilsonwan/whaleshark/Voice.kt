@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -77,7 +78,34 @@ internal class VoiceSettings(
 
     private fun store() = context?.getSharedPreferences("voice", Context.MODE_PRIVATE)
 
+    /** How long a pause ends what is said in a voice conversation, in milliseconds. */
+    var pauseMs by mutableIntStateOf(DEFAULT_PAUSE_MS)
+        private set
+
+    /** Whether a voice conversation reads only the first part of an answer. */
+    var firstPart by mutableStateOf(false)
+        private set
+
+    fun choosePause(ms: Int) {
+        if (ms !in CONVERSATION_PAUSES) return
+        changed = true
+        pauseMs = ms
+        scope?.launch(Dispatchers.IO) { store()?.edit { putInt(PAUSE, ms) } }
+    }
+
+    fun chooseFirstPart(only: Boolean) {
+        changed = true
+        firstPart = only
+        scope?.launch(Dispatchers.IO) { store()?.edit { putBoolean(FIRST_PART, only) } }
+    }
+
     suspend fun load() {
+        val conversation =
+            withContext(Dispatchers.IO) {
+                store()?.let {
+                    it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
+                }
+            }
         val stored =
             withContext(Dispatchers.IO) {
                 store()?.all?.mapNotNull { (key, value) ->
@@ -86,6 +114,10 @@ internal class VoiceSettings(
                 }
             } ?: return
         if (changed) return
+        conversation?.let { (pause, first) ->
+            pauseMs = pause.takeIf { it in CONVERSATION_PAUSES } ?: DEFAULT_PAUSE_MS
+            firstPart = first
+        }
         engines =
             stored
                 .mapNotNull { (id, engine) -> engine?.let { id to it } }
@@ -103,8 +135,13 @@ internal class VoiceSettings(
 
     private companion object {
         const val ENGINE = "engine."
+        const val PAUSE = "conversation.pause"
+        const val FIRST_PART = "conversation.first"
     }
 }
+
+internal val CONVERSATION_PAUSES = listOf(600, 900, 1200, 1800)
+internal const val DEFAULT_PAUSE_MS = 900
 
 internal val LocalVoice = staticCompositionLocalOf { VoiceSettings() }
 
@@ -121,7 +158,34 @@ internal fun DictationPage(machines: List<Machine>, back: (() -> Unit)?) {
                 return@Column
             }
             for (machine in able) key(machine.entry.id) { MachineDictation(machine, voice) }
+            if (VOICE_CONVERSATION_OFFERED) ConversationSection(voice)
         }
+    }
+}
+
+@Composable
+private fun ConversationSection(voice: VoiceSettings) {
+    Group(
+        "Voice conversation",
+        "A conversation listens in a session, sends what you say when you pause, and reads the answer with this phone's voice. Code blocks and tables are never read.",
+    )
+    Caption("Pause that ends a message", Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+    Column(Modifier.selectableGroup()) {
+        for (ms in CONVERSATION_PAUSES) Option(
+            "%.1f seconds".format(java.util.Locale.ROOT, ms / 1000f),
+            "conversation-pause-$ms",
+            voice.pauseMs == ms,
+        ) {
+            voice.choosePause(ms)
+        }
+    }
+    SwitchRow(
+        "Read only the first part",
+        "conversation-first-part",
+        voice.firstPart,
+        "The rest of a long answer stays on screen.",
+    ) {
+        voice.chooseFirstPart(it)
     }
 }
 

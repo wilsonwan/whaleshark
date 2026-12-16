@@ -20,7 +20,6 @@ import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 
 internal fun JsonObject.objects(name: String) =
@@ -793,7 +792,7 @@ class SessionExamplesTest {
     }
 
     @Test
-    fun badResultsAndEventsEndOnlyTheirOwnConnection() = runTest {
+    fun badResultsFailOnlyTheirCallAndBadEventsAreLeftOut() = runTest {
         val other = FakeServer().apply { accept() }
         for (method in
             listOf(
@@ -863,9 +862,9 @@ class SessionExamplesTest {
                 }
             server.send("""{"type":"reply","id":0,"result":{}}""")
             assertTrue(
-                (call.await().exceptionOrNull() as CallException).failure is CallFailure.Ended
+                (call.await().exceptionOrNull() as CallException).failure is CallFailure.Unreadable
             )
-            assertEquals("protocol_error", server.lastSent.str("reason"))
+            assertTrue(server.connection.state.value is ConnectionState.Open)
         }
         val data = ExportedExamples.table("events").objects("timeline.changed").first()
         for (bad in
@@ -874,10 +873,7 @@ class SessionExamplesTest {
                 data.with("seq", data.getValue("previous")),
                 data.with("seq", JsonPrimitive(0)),
             )) {
-            val server = FakeServer().apply { accept() }
-            server.connection.addEventMessageListener { fail() }
-            server.receive(encodeMessage(Event("timeline.changed", bad)))
-            assertEquals("protocol_error", server.lastSent.str("reason"))
+            assertEventLeftOut("timeline.changed", bad)
         }
         assertTrue(other.connection.state.value is ConnectionState.Open)
     }

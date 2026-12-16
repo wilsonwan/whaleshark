@@ -488,6 +488,12 @@ private fun LevelSlider(
             SliderState(index.coerceAtLeast(0).toFloat(), last - 1, 0f..last.toFloat())
         }
     var moved by remember(levels, index) { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (enabled) {
+            state.value = index.coerceAtLeast(0).toFloat()
+            moved = false
+        }
+    }
     val at = state.value.roundToInt().coerceIn(0, last)
     Slider(
         state = state,

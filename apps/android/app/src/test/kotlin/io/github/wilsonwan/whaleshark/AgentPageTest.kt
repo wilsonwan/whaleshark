@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
@@ -121,6 +122,25 @@ class ModelPreferencesTest {
 }
 
 class AgentPageTest : ShellFixture() {
+    @Test
+    fun theAgentPageAndItsTypedModelStayWhileTheAgentsAreReadAgain() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        tag("add-model-id").performTextInput("mine/two")
+        val held = fake.hold("agents.list")
+        val sessions = shell.machines.value!!.single().sessions!!
+        compose.runOnIdle {
+            sessions.agents.refresh(checkNotNull(sessions.connection), fresh = true)
+        }
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+        held.complete(Unit)
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertTextContains("mine/two")
+    }
+
     private suspend fun TestScope.connected(settings: JsonObject): FakeMachine {
         val fake =
             FakeMachine(
@@ -159,7 +179,12 @@ class AgentPageTest : ShellFixture() {
         settle()
         assertEquals("""{"fake":{"off":true}}""", fake.preferences().toString())
         tag("agent-on").assertIsOff()
-        tag("agent-show-b").performScrollTo().onChildren().onFirst().performClick()
+        tag("agent-show-b")
+            .performScrollTo()
+            .assert(hasContentDescription("in the picker", substring = true))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState))
+            .assert(hasClickAction())
+            .performClick()
         settle()
         assertEquals("""{"fake":{"off":true,"hidden":["b"]}}""", fake.preferences().toString())
         compose.onNodeWithText("3 models, 2 shown, 0 favourites").assertExists()

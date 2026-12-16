@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
@@ -15,8 +16,9 @@ internal class ServerSettings(private val machine: MachineSessions) {
     /** The MCP servers being turned on or off. */
     val switching = mutableStateSetOf<String>()
 
-    var saving by mutableStateOf(false)
-        private set
+    private var saves by mutableIntStateOf(0)
+    val saving: Boolean
+        get() = saves > 0
 
     var failure by mutableStateOf<String?>(null)
 
@@ -37,12 +39,12 @@ internal class ServerSettings(private val machine: MachineSessions) {
             return
         }
         failure = null
-        saving = true
+        saves++
         machine.scope.launch {
             try {
                 report(machine.actions.write(connection) { changeSettings(change) })
             } finally {
-                saving = false
+                saves--
             }
         }
     }

@@ -62,8 +62,11 @@ internal fun AgentsScreen(
     }
     val result = connection?.let { agents?.current(it) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
-    val page = (result as? SessionResult.Success)?.value?.find { it.id == opened }
-    if (page != null && sessions != null) {
+    val listed = (result as? SessionResult.Success)?.value
+    val lastListed = remember(connection) { LastList() }
+    if (listed != null) lastListed.agents = listed
+    val page = (listed ?: lastListed.agents.takeIf { result == null })?.find { it.id == opened }
+    if (page != null && sessions != null && connection != null) {
         AgentPage(sessions, page, connection) { opened = null }
         return
     }
@@ -101,7 +104,7 @@ internal fun AgentsScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     if (failure != null) item { MessageLine(failure) }
-                    items(result.value) { agent ->
+                    items(result.value, key = { it.id }) { agent ->
                         AgentRow(
                             agent,
                             connection,
@@ -191,4 +194,9 @@ private fun AgentFacts(
             }
         }
     }
+}
+
+/** The agents last read, kept so that an open agent page stays while the list is read again. */
+private class LastList {
+    var agents: List<Agent>? = null
 }

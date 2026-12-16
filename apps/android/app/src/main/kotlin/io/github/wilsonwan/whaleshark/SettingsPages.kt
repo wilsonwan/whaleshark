@@ -435,6 +435,7 @@ internal fun WorktreesPage(
             }
         if (naming == BranchNaming.PREFIX || naming == null && settings.branchPrefix != null)
             TextSetting(
+                sessions.machineId,
                 "Branch name prefix",
                 "branch-prefix",
                 settings.branchPrefix.orEmpty(),
@@ -445,6 +446,7 @@ internal fun WorktreesPage(
             }
         if (naming == BranchNaming.CUSTOM)
             TextSetting(
+                sessions.machineId,
                 "Branch name instructions",
                 "branch-instructions",
                 settings.branchInstructions.orEmpty(),
@@ -526,8 +528,10 @@ internal fun WorktreesPage(
     }
 }
 
+/** [owner] names whose setting it is, so that unsaved text never moves to another's. */
 @Composable
-private fun TextSetting(
+internal fun TextSetting(
+    owner: String,
     title: String,
     tag: String,
     saved: String,
@@ -536,7 +540,7 @@ private fun TextSetting(
     lines: Int = 1,
     save: (String) -> Unit,
 ) {
-    var typed by rememberSaveable(saved) { mutableStateOf(saved) }
+    var typed by rememberSaveable(owner, saved) { mutableStateOf(saved) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         Arrangement.spacedBy(8.dp),

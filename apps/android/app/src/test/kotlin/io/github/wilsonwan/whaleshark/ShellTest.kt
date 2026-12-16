@@ -115,6 +115,7 @@ class ScriptedApp : WhalesharkApp() {
     val received = CompletableDeferred<String?>()
     lateinit var engine: Machines
     var unreachable: UnreachableKind? = null
+    var reached = 0
 
     override fun createMachines(prompts: PromptQueue): Machines {
         val sealer =
@@ -161,7 +162,7 @@ class ScriptedApp : WhalesharkApp() {
                     it == UnreachableKind.Dns
                 }
 
-                override suspend fun reach(address: Address) = unreachable
+                override suspend fun reach(address: Address) = unreachable.also { reached++ }
             }
         engine = Machines(this, prompts, sealer, client, probe)
         return engine

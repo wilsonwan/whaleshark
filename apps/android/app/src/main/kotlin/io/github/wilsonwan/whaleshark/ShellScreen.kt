@@ -229,11 +229,11 @@ internal fun ShellScreen(shell: Shell) {
             else -> archived?.sessions?.archives?.close()
         }
     }
-    val reopened = (activity?.application as? WhalesharkApp)?.start?.reopened ?: 0
-    var seenReopened by rememberSaveable { mutableIntStateOf(reopened) }
-    LaunchedEffect(reopened) {
-        if (reopened != seenReopened) {
-            seenReopened = reopened
+    val start = (activity?.application as? WhalesharkApp)?.start
+    val backToSessions = start?.backToSessions == true
+    LaunchedEffect(backToSessions) {
+        if (backToSessions) {
+            start.wentBackToSessions()
             go(Place.SESSIONS)
         }
     }

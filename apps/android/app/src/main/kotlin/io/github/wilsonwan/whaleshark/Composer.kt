@@ -92,6 +92,7 @@ internal fun Composer(
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
         SuggestionList(controls.input)
+        controls.conversation?.let { ConversationBar(it) }
         MessageBox(
             controls,
             when (action) {
@@ -159,6 +160,15 @@ internal fun Composer(
                     ContextControl(controls, connection, agent, session)
             },
         ) {
+            if (
+                VOICE_CONVERSATION_OFFERED &&
+                    unwritten &&
+                    connection != null &&
+                    controls.conversation == null &&
+                    "dictation" in connection.features &&
+                    session.archivedAt == null
+            )
+                TalkButton(controls, connection)
             val sendable = action != null && !(session.running && unwritten)
             if (session.running) StopButton(connection != null && !stopping, sendable, stop)
             if (action != null && sendable) {

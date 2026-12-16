@@ -318,12 +318,16 @@ private fun readProjectTrust(value: JsonElement, path: String): ProjectTrust {
 
 private fun readEntities(value: JsonElement, path: String): List<Entity> =
     readArray(value, path).mapIndexedNotNull { index, element ->
-        val entity = Fields(readObject(element, "$path[$index]"), "$path[$index]")
-        val kind = entity.string("kind")
-        val id = entity.text("id", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
-        val seq = entity.count("seq")
-        val data = entity.fields("data")
-        entityDataReaders[kind]?.let { read -> Entity(id, seq, read(data)) }
+        try {
+            val entity = Fields(readObject(element, "$path[$index]"), "$path[$index]")
+            val kind = entity.string("kind")
+            val id = entity.text("id", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            val seq = entity.count("seq")
+            val data = entity.fields("data")
+            entityDataReaders[kind]?.let { read -> Entity(id, seq, read(data)) }
+        } catch (_: JsonReadException) {
+            null
+        }
     }
 
 internal fun readDirectorySubscribeResult(result: Fields) =

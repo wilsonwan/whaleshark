@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 const val MAX_WAITING_CALLS = 256
 
@@ -45,6 +46,9 @@ sealed interface CallFailure {
 
     /** [MAX_WAITING_CALLS] calls were already waiting. Nothing was sent. */
     data object TooManyWaiting : CallFailure
+
+    /** The reply came but this version cannot read it. The connection stays open. */
+    data class Unreadable(val method: String, val problem: String) : CallFailure
 }
 
 class CallException(val failure: CallFailure, val sent: Boolean = true) :
@@ -60,7 +64,16 @@ sealed interface KnownEvent {
     data class TimelineChanged(val change: TimelineChange) : KnownEvent
 
     data class DirectoryChanged(val change: DirectoryChange) : KnownEvent
+
+    /** A known event named [name] could not be read at [path] and was left out. */
+    data class LeftOut(val name: String, val path: String) : KnownEvent
 }
+
+/**
+ * The name of the event that message listeners receive in place of a known event that could not be
+ * read. Its data holds the event's `name` and the `path` of the field that failed, never content.
+ */
+const val LEFT_OUT_EVENT = "client.leftOut"
 
 internal typealias OutsideLock = () -> Unit
 
@@ -190,9 +203,7 @@ class ClientConnection(
         try {
             read(Fields(result, "result"))
         } catch (e: JsonReadException) {
-            throw CallException(
-                CallFailure.Ended(protocolError("a $method result is invalid: ${e.message}"))
-            )
+            throw CallException(CallFailure.Unreadable(method, e.message.orEmpty()))
         }
 
     fun receive(bytes: ByteArray) {
@@ -284,21 +295,25 @@ class ClientConnection(
             is Hello -> protocolErrorLocked("the server sent a second hello")
             is Request -> null
             is Reply -> {
-                val pending = waiting[message.id] ?: return null
-                if (message is Reply.Success) {
-                    try {
-                        SessionMethods.readers[pending.method]?.result(message.result)
-                    } catch (e: JsonReadException) {
-                        return protocolErrorLocked(
-                            "a ${pending.method} result is invalid: ${e.message}"
-                        )
-                    }
-                }
-                waiting.remove(message.id)
+                val pending = waiting.remove(message.id) ?: return null
                 val continuation = pending.continuation
                 when (message) {
-                    is Reply.Success -> { ->
-                        continuation.resume(message.result)
+                    is Reply.Success -> {
+                        val unreadable =
+                            try {
+                                SessionMethods.readers[pending.method]?.result(message.result)
+                                null
+                            } catch (e: JsonReadException) {
+                                CallFailure.Unreadable(pending.method, e.message.orEmpty())
+                            }
+                        if (unreadable != null)
+                            { ->
+                                continuation.resumeWithException(CallException(unreadable))
+                            }
+                        else
+                            { ->
+                                continuation.resume(message.result)
+                            }
                     }
                     is Reply.Failure -> { ->
                         continuation.resumeWithException(
@@ -317,9 +332,7 @@ class ClientConnection(
                         try {
                             read(Fields(message.data, "data"))
                         } catch (e: JsonReadException) {
-                            return protocolErrorLocked(
-                                "a ${message.name} event is invalid: ${e.message}"
-                            )
+                            return leftOut(message.name, e.path)
                         }
                     }
                 val listeners = listeners.toList()
@@ -330,6 +343,20 @@ class ClientConnection(
                 }
             }
             is Bye -> null
+        }
+    }
+
+    private fun leftOut(name: String, path: String): OutsideLock {
+        val listeners = listeners.toList()
+        val messageListeners = eventMessageListeners.toList()
+        val marker =
+            Event(
+                LEFT_OUT_EVENT,
+                JsonObject(mapOf("name" to JsonPrimitive(name), "path" to JsonPrimitive(path))),
+            )
+        return {
+            listeners.forEach { it(KnownEvent.LeftOut(name, path)) }
+            messageListeners.forEach { it(marker) }
         }
     }
 

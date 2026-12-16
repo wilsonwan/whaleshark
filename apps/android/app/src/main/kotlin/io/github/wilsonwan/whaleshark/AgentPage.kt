@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,8 +51,13 @@ internal fun AgentPage(
     val read = lists.current(connection, agent.id)
     val stars = sessions.stars.on(connection)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    val lastRead = remember(connection, agent.id) { LastModels() }
+    val listed = (read as? SessionResult.Success)?.value
+    if (listed != null) lastRead.models = listed
     val models =
-        (read as? SessionResult.Success)?.value?.let { withAdded(it, preference.takeIf { kept }) }
+        (listed ?: lastRead.models.takeIf { read == null })?.let {
+            withAdded(it, preference.takeIf { kept })
+        }
     Page(agent.displayName.marked(), back, Modifier.testTag("agent-page")) {
         LazyColumn(Modifier.weight(1f).testTag("agent-page-list")) {
             item {
@@ -278,12 +284,13 @@ private fun ModelSettingRow(
         if (starred != null) StarToggle(starred, name, star)
         if (kept)
             Box(
-                Modifier.size(touchTarget).testTag("agent-show-${model.id}").semantics {
-                    contentDescription = "Show $name in the picker"
-                },
+                Modifier.size(touchTarget)
+                    .testTag("agent-show-${model.id}")
+                    .toggleable(shown, role = Role.Checkbox, onValueChange = show)
+                    .semantics { contentDescription = "Show $name in the picker" },
                 contentAlignment = Alignment.Center,
             ) {
-                Checkbox(shown, onCheckedChange = show)
+                Checkbox(shown, onCheckedChange = null)
             }
     }
 }
@@ -443,4 +450,9 @@ private fun AddModelSheet(
             }
         }
     }
+}
+
+/** The models last read, kept so that an open sheet stays while they are read again. */
+private class LastModels {
+    var models: List<AgentModel>? = null
 }

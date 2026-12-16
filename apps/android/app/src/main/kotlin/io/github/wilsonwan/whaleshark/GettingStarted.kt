@@ -60,12 +60,18 @@ internal class StartSetting(
     /** True once the page showed in this process, so that a first project does not end it. */
     var showing by mutableStateOf(false)
 
-    /** Counts the times Getting started was opened again in this process. */
-    var reopened by mutableIntStateOf(0)
+    /**
+     * True from a reopen until the shell has gone back to Sessions; never restored with the page.
+     */
+    var backToSessions by mutableStateOf(false)
         private set
 
+    fun wentBackToSessions() {
+        backToSessions = false
+    }
+
     fun reopen() {
-        reopened++
+        backToSessions = true
         showing = true
         finished = false
         save(false)

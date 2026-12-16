@@ -6,6 +6,7 @@ import androidx.compose.ui.test.*
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -138,6 +139,19 @@ class UpdatesTest {
         assertEquals(2, asked)
         updates.check()
         assertEquals(3, asked)
+    }
+
+    @Test
+    fun aCheckCutShortLeavesCheckNowUsable() = runTest {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val updates = Updates(app, backgroundScope, "1.0.0", { gate.await().let { "1.1.0" } })
+        val page = launch(kotlinx.coroutines.Dispatchers.Default) { updates.check() }
+        val deadline = System.currentTimeMillis() + 5000
+        while (!updates.state.checking && System.currentTimeMillis() < deadline) Thread.sleep(5)
+        page.cancel()
+        gate.countDown()
+        page.join()
+        assertFalse(updates.state.checking)
     }
 
     @Test

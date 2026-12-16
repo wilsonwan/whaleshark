@@ -88,8 +88,8 @@ private fun readEntry(f: Fields): GitEntry {
     val submodule = f.boolean("submodule")
     return when (kind) {
         GitEntryKind.CHANGED -> {
-            val staged = f.orNull("staged") { _, _ -> f.one("staged", *stagedChanges) }
-            val unstaged = f.orNull("unstaged") { _, _ -> f.one("unstaged", *unstagedChanges) }
+            val staged = f.orNull("staged") { _, _ -> f.word("staged", *stagedChanges) }
+            val unstaged = f.orNull("unstaged") { _, _ -> f.word("unstaged", *unstagedChanges) }
             f.presentIf("oldPath", staged == "renamed" || staged == "copied")
             GitEntry(
                 kind,
@@ -102,7 +102,7 @@ private fun readEntry(f: Fields): GitEntry {
         }
         GitEntryKind.UNTRACKED -> GitEntry(kind, path, submodule)
         GitEntryKind.CONFLICTED ->
-            GitEntry(kind, path, submodule, conflict = f.one("conflict", *conflicts))
+            GitEntry(kind, path, submodule, conflict = f.word("conflict", *conflicts))
     }
 }
 
@@ -122,7 +122,7 @@ private fun readRepository(f: Fields): GitRepository {
             GitUpstream(u.bounded("name", Limits.MAX_PATH_LENGTH), gone, ahead, behind)
         },
         f.orNull("operation") { _, _ ->
-            f.one("operation", "merge", "rebase", "cherry-pick", "revert", "bisect")
+            f.word("operation", "merge", "rebase", "cherry-pick", "revert", "bisect")
         },
         f.list("entries", max = MAX_STATUS_ENTRIES, read = ::readEntry),
         GitCounts(
