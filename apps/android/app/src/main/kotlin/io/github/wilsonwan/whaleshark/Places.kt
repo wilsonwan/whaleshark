@@ -130,10 +130,23 @@ private fun PlaceItem(place: Place, frame: Frame, labelSize: TextUnit, modifier:
     }
 }
 
+/**
+ * The tabs along the lower edge of a narrow window. It keeps clear of the system bars below it; the
+ * page above it does not.
+ */
 @Composable
-private fun PlaceBar(frame: Frame) {
+internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
     BoxWithConstraints(
-        Modifier.fillMaxWidth().testTag("places").padding(start = 4.dp, top = 4.dp, end = 4.dp)
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceBright)
+            .windowInsetsPadding(
+                WindowInsets.systemBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Bottom)
+            )
+            .testTag("places")
+            .padding(start = 4.dp, top = 4.dp, end = 4.dp)
     ) {
         val places = LocalReading.current.places
         val labelSize = placeLabelSize(maxWidth / places.size - placeLabelGap)
@@ -182,14 +195,13 @@ internal fun MenuButton(frame: Frame) {
     }
 }
 
-/** The first page of a tab, with the way to the side sheet and to the other tabs. */
+/** The first page of a tab, with the way to the side sheet. */
 @Composable
 internal fun TabPage(
     frame: Frame,
     actions: List<HeaderAction> = emptyList(),
     title: String = frame.place.label,
     search: HeaderSearch? = null,
-    places: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().opens(frame.sheet)) {
@@ -199,11 +211,7 @@ internal fun TabPage(
             search = search,
             leading = if (frame.wide) null else ({ MenuButton(frame) }),
         )
-        Panel {
-            Column(Modifier.weight(1f), content = content)
-            if (places && !frame.wide && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
-                PlaceBar(frame)
-        }
+        Panel(content = content)
     }
 }
 

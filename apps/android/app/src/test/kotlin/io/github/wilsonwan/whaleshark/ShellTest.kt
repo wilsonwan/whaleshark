@@ -772,7 +772,7 @@ class ShellTest : ShellFixture() {
     fun placesKeepTheOpenSession() = runTest {
         openList()
         tap("session-s1")
-        tag("places").assertDoesNotExist()
+        tag("places").assertIsDisplayed()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")
         compose.activityRule.scenario.recreate()
         awaitTag("conversation")

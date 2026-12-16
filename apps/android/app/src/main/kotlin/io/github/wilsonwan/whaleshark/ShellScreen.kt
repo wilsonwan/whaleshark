@@ -18,6 +18,8 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -66,6 +68,21 @@ internal fun slides(from: Any, to: Any): Boolean {
 }
 
 private val still = EnterTransition.None togetherWith ExitTransition.None
+
+/**
+ * Whether the page at [route] sits above the tab bar on a narrow window. Settings and every page in
+ * it cover the bar, and so does a session when [fullScreenSessions].
+ */
+internal fun showsPlaces(route: String, fullScreenSessions: Boolean): Boolean =
+    when {
+        route == SETTINGS || route.startsWith(IN_SETTINGS) || route == NOTIFICATION_SETUP -> false
+        route == STARTING || route.startsWith("session/") -> !fullScreenSessions
+        else -> true
+    }
+
+private const val SETTINGS = "page/settings"
+private const val IN_SETTINGS = "settings/"
+private const val NOTIFICATION_SETUP = "notification-setup"
 
 @Composable
 internal fun ShellScreen(shell: Shell) {
@@ -224,7 +241,7 @@ internal fun ShellScreen(shell: Shell) {
                 opening == null &&
                 watch.connectedOnce &&
                 watch.setup?.shown == false
-        if (ready) SideEffect { over = "notification-setup" }
+        if (ready) SideEffect { over = NOTIFICATION_SETUP }
     }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
@@ -332,13 +349,26 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
                     val half = this.maxWidth / 2 - railWidth()
+                    fun tab(next: Place) {
+                        if (!wide)
+                            when (next) {
+                                Place.SESSIONS -> {
+                                    session = null
+                                    over = null
+                                    archived?.sessions?.archives?.close()
+                                }
+                                Place.FORGE -> about?.sessions?.forge?.close()
+                                else -> Unit
+                            }
+                        go(next)
+                    }
                     val frame =
                         Frame(
                             place,
                             half.takeIf { wide },
                             sheet,
                             sources.any { it.trouble != null },
-                            ::go,
+                            ::tab,
                         )
                     fun fix(id: String, trouble: Trouble) {
                         if (trouble.connects)
@@ -522,7 +552,18 @@ internal fun ShellScreen(shell: Shell) {
                                 over,
                             ) +
                             listOfNotNull("$place".takeIf { place != Place.SESSIONS }) +
-                            if (beside) emptyList() else pages.map { "page/$it" }
+                            if (beside) emptyList()
+                            else
+                                pages.mapIndexed { index, it ->
+                                    if (inSettings && index > 0) "$IN_SETTINGS$it" else "page/$it"
+                                }
+                    val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
+                    fun placed(route: String) =
+                        !wide &&
+                            showsPlaces(route, fullScreenSessions) &&
+                            !(composing && (route == "home" || route.startsWith("archive/")))
+                    var barHeight by remember { mutableStateOf(0.dp) }
+                    val density = LocalDensity.current
                     fun move(from: Scene<String>, to: Scene<String>, forward: Boolean) =
                         if (
                             wide ||
@@ -630,194 +671,240 @@ internal fun ShellScreen(shell: Shell) {
                                     }
                                 }
                             }
-                            Row(Modifier.weight(1f)) {
-                                if (wide) PlaceRail(frame)
-                                if (listOutside)
-                                    Box(Modifier.width(half).padding(end = paneGap)) {
-                                        if (inSettings) settingsList() else home()
-                                    }
-                                NavDisplay(
-                                    backStack = stack,
-                                    onBack = back,
-                                    modifier =
-                                        Modifier.weight(1f)
-                                            .padding(start = if (listOutside) paneGap else 0.dp),
-                                    transitionSpec = { move(initialState, targetState, true) },
-                                    popTransitionSpec = { move(initialState, targetState, false) },
-                                    predictivePopTransitionSpec = {
-                                        move(initialState, targetState, false)
-                                    },
-                                ) { route ->
-                                    NavEntry(route, route) {
-                                        Box(
-                                            Modifier.fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.surfaceDim)
-                                        ) {
-                                            val current = machine
-                                            val subjected = about
-                                            val conversation =
-                                                if (route.startsWith("session/"))
-                                                    remember(route) { opened }
-                                                else opened
-                                            if (
-                                                route.startsWith("session/") && conversation != null
-                                            )
-                                                DisposableEffect(route) {
-                                                    sessionPages += conversation
-                                                    onDispose { sessionPages -= conversation }
-                                                }
-                                            val side: (@Composable () -> Unit)? =
-                                                if (beside) ({ pageOf(pages.last()) }) else null
-                                            when {
-                                                route == "home" || route.startsWith("archive/") ->
-                                                    if (wide) HomeHint(all.isEmpty()) else home()
-                                                route.startsWith("page/") ->
-                                                    pageOf(route.removePrefix("page/"))
-                                                route == "${Place.USAGE}" -> {
-                                                    val sources =
-                                                        remember(all) {
-                                                            all.mapNotNull { m ->
-                                                                m.sessions?.let {
-                                                                    UsageSource(
-                                                                        m.entry.id,
-                                                                        m.name,
-                                                                        it,
+                            Box(Modifier.weight(1f)) {
+                                Row(Modifier.fillMaxSize()) {
+                                    if (wide) PlaceRail(frame)
+                                    if (listOutside)
+                                        Box(Modifier.width(half).padding(end = paneGap)) {
+                                            if (inSettings) settingsList() else home()
+                                        }
+                                    NavDisplay(
+                                        backStack = stack,
+                                        onBack = back,
+                                        modifier =
+                                            Modifier.weight(1f)
+                                                .padding(
+                                                    start = if (listOutside) paneGap else 0.dp
+                                                ),
+                                        transitionSpec = { move(initialState, targetState, true) },
+                                        popTransitionSpec = {
+                                            move(initialState, targetState, false)
+                                        },
+                                        predictivePopTransitionSpec = {
+                                            move(initialState, targetState, false)
+                                        },
+                                    ) { route ->
+                                        NavEntry(route, route) {
+                                            Box(
+                                                Modifier.fillMaxSize()
+                                                    .background(
+                                                        MaterialTheme.colorScheme.surfaceDim
+                                                    )
+                                                    .then(
+                                                        if (placed(route))
+                                                            Modifier.padding(bottom = barHeight)
+                                                                .consumeWindowInsets(
+                                                                    PaddingValues(
+                                                                        bottom = barHeight
                                                                     )
+                                                                )
+                                                        else Modifier
+                                                    )
+                                            ) {
+                                                val current = machine
+                                                val subjected = about
+                                                val conversation =
+                                                    if (route.startsWith("session/"))
+                                                        remember(route) { opened }
+                                                    else opened
+                                                if (
+                                                    route.startsWith("session/") &&
+                                                        conversation != null
+                                                )
+                                                    DisposableEffect(route) {
+                                                        sessionPages += conversation
+                                                        onDispose { sessionPages -= conversation }
+                                                    }
+                                                val side: (@Composable () -> Unit)? =
+                                                    if (beside) ({ pageOf(pages.last()) }) else null
+                                                when {
+                                                    route == "home" ||
+                                                        route.startsWith("archive/") ->
+                                                        if (wide) HomeHint(all.isEmpty())
+                                                        else home()
+                                                    route.startsWith("page/") ->
+                                                        pageOf(route.removePrefix("page/"))
+                                                    route.startsWith(IN_SETTINGS) ->
+                                                        pageOf(route.removePrefix(IN_SETTINGS))
+                                                    route == "${Place.USAGE}" -> {
+                                                        val sources =
+                                                            remember(all) {
+                                                                all.mapNotNull { m ->
+                                                                    m.sessions?.let {
+                                                                        UsageSource(
+                                                                            m.entry.id,
+                                                                            m.name,
+                                                                            it,
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
-                                                        }
-                                                    if (side == null)
-                                                        UsageScreen(frame, usage, sources)
-                                                    else
+                                                        if (side == null)
+                                                            UsageScreen(frame, usage, sources)
+                                                        else
+                                                            Panes(
+                                                                frame.listWidth,
+                                                                {
+                                                                    UsageScreen(
+                                                                        frame,
+                                                                        usage,
+                                                                        sources,
+                                                                    )
+                                                                },
+                                                                side,
+                                                            )
+                                                    }
+                                                    route == "${Place.AUTOMATIONS}" ->
                                                         Panes(
                                                             frame.listWidth,
-                                                            { UsageScreen(frame, usage, sources) },
+                                                            {
+                                                                TabPage(frame) {
+                                                                    Quiet(
+                                                                        frame.place.icon,
+                                                                        "Coming soon",
+                                                                        Modifier.fillMaxHeight(),
+                                                                    )
+                                                                }
+                                                            },
                                                             side,
                                                         )
-                                                }
-                                                route == "${Place.AUTOMATIONS}" ->
-                                                    Panes(
-                                                        frame.listWidth,
-                                                        {
-                                                            TabPage(frame) {
-                                                                Quiet(
-                                                                    frame.place.icon,
-                                                                    "Coming soon",
-                                                                    Modifier.fillMaxHeight(),
-                                                                )
-                                                            }
-                                                        },
-                                                        side,
-                                                    )
-                                                route == "${Place.BOTS}" ->
-                                                    Panes(
-                                                        frame.listWidth,
-                                                        {
-                                                            TabPage(frame) {
-                                                                Quiet(
-                                                                    LineIcons.bot,
-                                                                    "Coming soon",
-                                                                    Modifier.fillMaxHeight(),
-                                                                )
-                                                            }
-                                                        },
-                                                        side,
-                                                    )
-                                                route == "${Place.FORGE}" ->
-                                                    key(subjected?.sessions) {
-                                                        ForgeScreen(
-                                                            frame,
-                                                            all,
-                                                            subjected,
-                                                            forgeOverview,
+                                                    route == "${Place.BOTS}" ->
+                                                        Panes(
+                                                            frame.listWidth,
                                                             {
-                                                                if (
-                                                                    it.entry.id !=
-                                                                        subjected?.entry?.id
-                                                                ) {
-                                                                    subjected
-                                                                        ?.sessions
-                                                                        ?.forge
-                                                                        ?.close()
-                                                                    subject = it.entry.id
-                                                                }
-                                                            },
-                                                            back,
-                                                            {
-                                                                place == Place.FORGE &&
-                                                                    subjected != null &&
-                                                                    shell.machines.value
-                                                                        .orEmpty()
-                                                                        .any {
-                                                                            it.sessions ===
-                                                                                subjected.sessions
-                                                                        } &&
-                                                                    about?.entry?.id ==
-                                                                        subjected.entry.id
-                                                            },
-                                                            { subjected?.let { compose(it) } },
-                                                            { id ->
-                                                                subjected?.let {
-                                                                    openSession(it, id)
+                                                                TabPage(frame) {
+                                                                    Quiet(
+                                                                        LineIcons.bot,
+                                                                        "Coming soon",
+                                                                        Modifier.fillMaxHeight(),
+                                                                    )
                                                                 }
                                                             },
                                                             side,
+                                                        )
+                                                    route == "${Place.FORGE}" ->
+                                                        key(subjected?.sessions) {
+                                                            ForgeScreen(
+                                                                frame,
+                                                                all,
+                                                                subjected,
+                                                                forgeOverview,
+                                                                {
+                                                                    if (
+                                                                        it.entry.id !=
+                                                                            subjected?.entry?.id
+                                                                    ) {
+                                                                        subjected
+                                                                            ?.sessions
+                                                                            ?.forge
+                                                                            ?.close()
+                                                                        subject = it.entry.id
+                                                                    }
+                                                                },
+                                                                back,
+                                                                {
+                                                                    place == Place.FORGE &&
+                                                                        subjected != null &&
+                                                                        shell.machines.value
+                                                                            .orEmpty()
+                                                                            .any {
+                                                                                it.sessions ===
+                                                                                    subjected
+                                                                                        .sessions
+                                                                            } &&
+                                                                        about?.entry?.id ==
+                                                                            subjected.entry.id
+                                                                },
+                                                                { subjected?.let { compose(it) } },
+                                                                { id ->
+                                                                    subjected?.let {
+                                                                        openSession(it, id)
+                                                                    }
+                                                                },
+                                                                side,
+                                                            )
+                                                        }
+                                                    route == NOTIFICATION_SETUP -> {
+                                                        if (watch?.setup?.shown == false)
+                                                            SideEffect {
+                                                                watch.updateSetup {
+                                                                    copy(shown = true)
+                                                                }
+                                                            }
+                                                        NotificationScreen(
+                                                            checkNotNull(activity),
+                                                            true,
+                                                            null,
+                                                            back,
                                                         )
                                                     }
-                                                route == "notification-setup" -> {
-                                                    if (watch?.setup?.shown == false)
-                                                        SideEffect {
-                                                            watch.updateSetup { copy(shown = true) }
-                                                        }
-                                                    NotificationScreen(
-                                                        checkNotNull(activity),
-                                                        true,
-                                                        null,
-                                                        back,
-                                                    )
-                                                }
-                                                current?.sessions == null ->
-                                                    if (current != null && conversation != null)
-                                                        ConversationPane(
-                                                            current,
-                                                            conversation,
-                                                            back.takeIf { !wide },
-                                                        ) {
-                                                            over = "files"
-                                                        }
-                                                else ->
-                                                    key(current.sessions) {
-                                                        when {
-                                                            route == STARTING ->
-                                                                StartingPane(
-                                                                    current,
-                                                                    current.sessions,
-                                                                    back,
-                                                                )
-                                                            route == "files" ->
-                                                                if (opened != null)
-                                                                    FilesRoute(
+                                                    current?.sessions == null ->
+                                                        if (current != null && conversation != null)
+                                                            ConversationPane(
+                                                                current,
+                                                                conversation,
+                                                                back.takeIf { !wide },
+                                                            ) {
+                                                                over = "files"
+                                                            }
+                                                    else ->
+                                                        key(current.sessions) {
+                                                            when {
+                                                                route == STARTING ->
+                                                                    StartingPane(
                                                                         current,
                                                                         current.sessions,
-                                                                        opened,
-                                                                        over == route &&
-                                                                            place == Place.SESSIONS,
                                                                         back,
                                                                     )
-                                                            conversation != null ->
-                                                                ConversationPane(
-                                                                    current,
-                                                                    conversation,
-                                                                    back.takeIf { !wide },
-                                                                ) {
-                                                                    over = "files"
-                                                                }
+                                                                route == "files" ->
+                                                                    if (opened != null)
+                                                                        FilesRoute(
+                                                                            current,
+                                                                            current.sessions,
+                                                                            opened,
+                                                                            over == route &&
+                                                                                place ==
+                                                                                    Place.SESSIONS,
+                                                                            back,
+                                                                        )
+                                                                conversation != null ->
+                                                                    ConversationPane(
+                                                                        current,
+                                                                        conversation,
+                                                                        back.takeIf { !wide },
+                                                                    ) {
+                                                                        over = "files"
+                                                                    }
+                                                            }
                                                         }
-                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
+                                val top = stack.last()
+                                if (placed(top))
+                                    PlaceBar(
+                                        frame,
+                                        Modifier.align(Alignment.BottomCenter)
+                                            .then(
+                                                if (top in cutRoots) Modifier.opens(sheet)
+                                                else Modifier
+                                            )
+                                            .onSizeChanged {
+                                                barHeight = with(density) { it.height.toDp() }
+                                            },
+                                    )
                             }
                         }
                     }

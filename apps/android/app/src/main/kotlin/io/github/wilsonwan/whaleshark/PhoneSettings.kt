@@ -38,15 +38,28 @@ internal class PhoneSettings(
 
     private var fetchChosen = false
 
+    /** Whether an open session covers the tab bar on a phone, instead of sitting above it. */
+    var fullScreenSessions by mutableStateOf(false)
+        private set
+
+    private var fullScreenChosen = false
+
     private fun store(): SharedPreferences? =
         context?.getSharedPreferences("phone", Context.MODE_PRIVATE)
 
     suspend fun load() {
-        val (fetch, theme) =
+        val (fetch, theme, fullScreen) =
             withContext(Dispatchers.IO) {
-                store()?.let { it.getBoolean(FETCH, true) to it.getString(THEME, null) }
+                store()?.let {
+                    Triple(
+                        it.getBoolean(FETCH, true),
+                        it.getString(THEME, null),
+                        it.getBoolean(FULL_SCREEN_SESSIONS, false),
+                    )
+                }
             } ?: return
         if (!fetchChosen) fetchBeforeWorktree = fetch
+        if (!fullScreenChosen) fullScreenSessions = fullScreen
         if (!themeChosen) Theme.entries.find { it.name == theme }?.let { this.theme = it }
     }
 
@@ -64,8 +77,17 @@ internal class PhoneSettings(
         scope?.launch(Dispatchers.IO) { store()?.edit { putBoolean(FETCH, fetch) } }
     }
 
+    fun fullScreenSessions(fullScreen: Boolean) {
+        fullScreenChosen = true
+        fullScreenSessions = fullScreen
+        scope?.launch(Dispatchers.IO) {
+            store()?.edit { putBoolean(FULL_SCREEN_SESSIONS, fullScreen) }
+        }
+    }
+
     private companion object {
         const val FETCH = "fetch-before-worktree"
+        const val FULL_SCREEN_SESSIONS = "full-screen-sessions"
         const val THEME = "theme"
     }
 }
