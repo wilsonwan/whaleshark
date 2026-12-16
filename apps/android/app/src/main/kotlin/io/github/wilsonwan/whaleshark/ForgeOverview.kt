@@ -53,6 +53,13 @@ internal class ForgeRead(
     val capped: Boolean = false,
 )
 
+/** A sheet that opens over the Forge list. */
+internal enum class ForgeSheet {
+    CHOOSE,
+    CREATE,
+    FILTER,
+}
+
 /** A row of the list for all projects, with where it comes from and the group it sits in. */
 internal class ForgeEntry(val source: ForgeSource, val row: ForgeRow, val group: String)
 
@@ -80,6 +87,9 @@ internal class ForgeOverview(
 
     var tab by mutableStateOf(prefs?.getString("tab", null).toTab())
         private set
+
+    /** The sheet open over the list, kept while the screen turns, folds or unfolds. */
+    var sheet by mutableStateOf<ForgeSheet?>(null)
 
     /** The item last shown beside or instead of the list; its row takes focus when it closes. */
     var lastOpened by mutableStateOf<ForgeOpened?>(null)

@@ -536,6 +536,17 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theFilterSheetStaysOpenWhenTheScreenTurns() = runTest {
+        browser()
+        tap("forge-filters")
+        awaitTag("filter-fields")
+        RuntimeEnvironment.setQualifiers("w1000dp-h599dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("filter-fields")
+    }
+
+    @Test
     @Config(qualifiers = "w420dp-h1000dp")
     fun lazyDiffAndUnsentPullProposal() = runTest {
         val fake = browser()
