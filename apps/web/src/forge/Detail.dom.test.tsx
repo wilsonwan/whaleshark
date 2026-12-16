@@ -913,3 +913,17 @@ test("sub-issues are rows with their state, and Add sub-issue sits on the headin
   const rows = within(subIssues).getAllByRole("button", { name: /^#\d+ .*, (open|closed)$/ });
   expect(rows.map((row) => row.textContent!.split(" ")[0])).toEqual(["#2", "#7"]);
 });
+test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
+  setup();
+  await open("1001", "runs");
+  const line = within(region()).getByText(/^Attempt /).parentElement!;
+  expect(line.querySelector("code")?.textContent).toHaveLength(7);
+  expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
+  expect(
+    within(line)
+      .getByText(/^Updated /)
+      .getAttribute("title"),
+  ).toMatch(/\d{4}/);
+  const summaries = [...region().querySelectorAll("summary")].map((s) => s.textContent);
+  expect(summaries.some((text) => /· (\d+m \d{2}s|\d+s)$/.test(text ?? ""))).toBe(true);
+});

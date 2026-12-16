@@ -19,6 +19,7 @@ import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
 import { displayTitle } from "../sessions/title";
 import { Revealed } from "../ui/Revealed";
+import { agoText } from "../sessions/time";
 import type { Row } from "./navigation";
 
 export function rowName(row: Row) {
@@ -133,6 +134,21 @@ function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
   );
 }
 export const date = (time: number) => new Date(time).toLocaleString("en-GB");
+/** How long something ran, as "4m 05s" or "12s"; null unless both ends are known and in order. */
+export function elapsed(startedAt?: number | null, completedAt?: number | null) {
+  if (!startedAt || !completedAt || completedAt < startedAt) return null;
+  const seconds = Math.round((completedAt - startedAt) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
+}
+export function Ago({ time, prefix }: { time: number; prefix?: string }) {
+  return (
+    <span title={date(time)}>
+      {prefix && prefix + " "}
+      {agoText(time, Date.now())}
+    </span>
+  );
+}
 export function SessionsOn({ row, target }: { row: Row; target?: WatchTarget }) {
   const ids = [
     ...new Set([

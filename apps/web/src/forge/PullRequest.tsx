@@ -1,8 +1,6 @@
-import { Copy } from "lucide-react";
 import { useContext, type ReactNode } from "react";
-import { IconButton } from "../ui/IconButton";
 import { DetailSection, ItemColumns, ItemEdits, ItemTabs } from "./ItemFrame";
-import { ClosingDetails, PeopleDetails } from "./ItemDetails";
+import { ClosingDetails, CommitHash, PeopleDetails } from "./ItemDetails";
 import { StatusCard } from "./StatusCard";
 import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
@@ -80,19 +78,7 @@ export function PullRequest({
                   <PeopleDetails row={p} />
                   <ClosingDetails row={p} />
                   <DetailSection title="Head commit">
-                    <span className="flex items-center gap-1.5">
-                      <code aria-hidden className="font-code text-code" title={p.headCommit}>
-                        {p.headCommit.slice(0, 7)}
-                      </code>
-                      <span className="sr-only">
-                        <Revealed controls text={p.headCommit} />
-                      </span>
-                      <IconButton
-                        label="Copy commit"
-                        icon={<Copy />}
-                        onClick={() => void navigator.clipboard?.writeText(p.headCommit)}
-                      />
-                    </span>
+                    <CommitHash id={p.headCommit} />
                   </DetailSection>
                   {linked}
                 </>

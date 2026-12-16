@@ -19,17 +19,10 @@ import { Revealed } from "../ui/Revealed";
 import { ItemEdits } from "./ItemFrame";
 import { listFor } from "./navigation";
 import { useForge } from "./reads";
-import { date, resultTone } from "./Rows";
+import { date, elapsed, resultTone } from "./Rows";
 
 const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
-
-function duration(check: Check) {
-  if (!check.startedAt || !check.completedAt || check.completedAt < check.startedAt) return null;
-  const seconds = Math.round((check.completedAt - check.startedAt) / 1000);
-  const minutes = Math.floor(seconds / 60);
-  return minutes ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
-}
 
 const checkIcons = {
   passed: CircleCheck,
@@ -77,7 +70,7 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
   const { rerunFailed, disabled } = useContext(ItemEdits);
   const Icon = checkIcons[check.state];
   const href = githubAddress(check.url);
-  const took = duration(check);
+  const took = elapsed(check.startedAt, check.completedAt);
   return (
     <li className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2 text-small">

@@ -3,19 +3,27 @@ import { githubAddress } from "../git/publish";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { date, resultTone } from "./Rows";
+import { Ago, elapsed, resultTone } from "./Rows";
+import { CommitHash } from "./ItemDetails";
 import { Log } from "./Log";
 
-function task(value: ForgeJob | ForgeJob["steps"][number]) {
-  return [
-    value.name,
-    value.status,
-    value.result,
-    value.startedAt !== null && "Started " + date(value.startedAt),
-    value.completedAt !== null && "Finished " + date(value.completedAt),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function Task({ value }: { value: ForgeJob | ForgeJob["steps"][number] }) {
+  const took = elapsed(value.startedAt, value.completedAt);
+  return (
+    <>
+      <Revealed controls text={value.name} />
+      <span className="font-normal text-muted">
+        {" · " + (value.result ?? value.status)}
+        {took && " · " + took}
+        {value.startedAt !== null && !took && (
+          <>
+            {" · "}
+            <Ago prefix="started" time={value.startedAt} />
+          </>
+        )}
+      </span>
+    </>
+  );
 }
 export function Run({
   run,
@@ -32,10 +40,18 @@ export function Run({
   const selected = jobs.find((j) => j.id === job);
   return (
     <>
-      <p className="text-small text-muted">
-        Attempt {run.attempt} · <Revealed controls text={run.headCommit} />{" "}
-        {run.startedAt !== null && " · Started " + date(run.startedAt)} · Updated{" "}
-        {date(run.updatedAt)}
+      <p className="flex flex-wrap items-center gap-x-1.5 text-small text-muted">
+        <span>Attempt {run.attempt}</span>
+        <span aria-hidden>·</span>
+        <CommitHash id={run.headCommit} />
+        {run.startedAt !== null && (
+          <>
+            <span aria-hidden>·</span>
+            <Ago prefix="Started" time={run.startedAt} />
+          </>
+        )}
+        <span aria-hidden>·</span>
+        <Ago prefix="Updated" time={run.updatedAt} />
       </p>
 
       {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
@@ -51,7 +67,7 @@ export function Run({
                     resultTone(j.result)
                   }
                 >
-                  <Revealed controls text={task(j)} />
+                  <Task value={j} />
                 </summary>
                 <div className="mt-2 flex flex-col gap-1.5 pl-4">
                   <div className="flex flex-wrap gap-2">
@@ -75,7 +91,7 @@ export function Run({
                   </div>
                   {j.steps.map((step) => (
                     <p key={step.number} className={"text-small " + resultTone(step.result)}>
-                      {step.number}. <Revealed controls text={task(step)} />
+                      {step.number}. <Task value={step} />
                     </p>
                   ))}
                   {j.stepsMore > 0 && <p>{j.stepsMore} more steps omitted.</p>}
