@@ -3,24 +3,16 @@ import {
   CircleHelp,
   Compass,
   Download,
+  FolderOpen,
   Keyboard,
   MessageSquareWarning,
   RotateCw,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 import { commands } from "../commands/registry";
 import { shortcutGroups } from "../commands/groups";
 import { useDesktop } from "../connection/ServerSetup";
-import type { Desktop } from "../desktop/desktop";
-import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import {
-  SourceProvider,
-  useConnection,
-  useSource,
-  useSourceState,
-  type ConnectionStatus,
-} from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { openGettingStarted } from "../start/progress";
 import { Badge } from "../ui/Badge";
@@ -33,7 +25,8 @@ import { Switch } from "../ui/Switch";
 import { canCheck, check, useUpdate } from "../update/current";
 import { closeHelp, openHelp, useHelpDialog } from "./dialogs";
 import { markNotesRead, useNotesUnread } from "./notes";
-import { detailsText, issueLink, repository, reportText, type ReportFacts } from "./report";
+import { detailsText, issueLink, repository, reportText } from "./report";
+import { systemName, useFacts, versionLine } from "./facts";
 
 const documentation = repository + "#readme";
 const releases = repository + "/releases";
@@ -42,26 +35,9 @@ function openPage(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-function systemName(desktop: Desktop) {
-  if (desktop.platform === "windows") return "Windows";
-  if (desktop.platform === "linux") return "Linux";
-  return "Browser";
-}
-
-function versionLine(desktop: Desktop) {
-  return "Whaleshark " + (desktop.app?.version ?? "browser build");
-}
-
-function serverLine(status: ConnectionStatus, place: number) {
-  const name = `connection ${place}`;
-  if (status.source === "sample") return `${name}: sample data`;
-  return status.live && status.state.state === "connected"
-    ? `${name}: server ${status.state.server.version || "version unknown"}`
-    : `${name}: Not connected`;
-}
-
 export function HelpMenu() {
   const desktop = useDesktop();
+  const { logs } = desktop;
   const state = useUpdate();
   const version = desktop.app?.version;
   const unread = useNotesUnread(version);
@@ -95,6 +71,18 @@ export function HelpMenu() {
         <MenuItem icon={<MessageSquareWarning />} onClick={() => openHelp("report")}>
           Report a problem…
         </MenuItem>
+        {logs && (
+          <MenuItem
+            icon={<FolderOpen />}
+            onClick={() =>
+              void logs.open().then((failure) => {
+                if (failure) openSettings("about", "Open logs folder");
+              })
+            }
+          >
+            Open logs folder
+          </MenuItem>
+        )}
         <MenuSeparator />
         <MenuItem
           icon={<Download />}
@@ -213,64 +201,6 @@ function WhatsNew() {
       </p>
     </Dialog>
   );
-}
-
-function AgentFacts({
-  place,
-  found,
-}: {
-  place: number;
-  found: (place: number, lines: string[]) => void;
-}) {
-  const source = useSource();
-  useListAgentsWhenShown(source, "report");
-  const { list } = useAgentList(source);
-  const agents = list.status === "listed" ? list.agents : null;
-  useEffect(() => {
-    if (agents)
-      found(
-        place,
-        agents.map((agent) => `${agent.name} ${agent.version ?? "(version unknown)"}`),
-      );
-  }, [agents, found, place]);
-  return null;
-}
-
-function useFacts(): [ReportFacts, ReactNode] {
-  const desktop = useDesktop();
-  const root = useSource();
-  const own = useConnection();
-  const machines = useSourceState()?.machines;
-  const statuses = machines?.length ? machines.map((machine) => machine.connection) : [own];
-  const [agents, setAgents] = useState<ReadonlyMap<number, string[]>>(new Map());
-  const found = useCallback(
-    (place: number, lines: string[]) =>
-      setAgents((known) =>
-        JSON.stringify(known.get(place)) === JSON.stringify(lines)
-          ? known
-          : new Map(known).set(place, lines),
-      ),
-    [],
-  );
-  const listers =
-    machines?.length && root.forMachine ? (
-      machines.map((machine, index) => (
-        <SourceProvider key={machine.id} source={root.forMachine!(machine.id)}>
-          <AgentFacts place={index + 1} found={found} />
-        </SourceProvider>
-      ))
-    ) : (
-      <AgentFacts place={1} found={found} />
-    );
-  const facts: ReportFacts = {
-    app: desktop.app?.version ?? "browser build",
-    system: systemName(desktop) + (desktop.platform ? "" : ` (${navigator.userAgent})`),
-    connections: statuses.map((status, index) => serverLine(status, index + 1)),
-    agents: [...agents]
-      .sort(([a], [b]) => a - b)
-      .flatMap(([place, lines]) => lines.map((line) => `connection ${place}: ${line}`)),
-  };
-  return [facts, listers];
 }
 
 function ReportProblem() {

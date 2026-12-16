@@ -1,9 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
+import { closeHelp } from "./dialogs";
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  act(() => closeHelp());
+});
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
@@ -57,4 +61,28 @@ test("a report opens a filled-in new issue only when Open on GitHub is chosen", 
   expect(url.origin + url.pathname).toBe("https://github.com/wilsonwan/whaleshark/issues/new");
   expect(url.searchParams.get("title")).toBe("The list froze");
   expect(url.searchParams.get("body")).toContain(details);
+});
+
+test("the help menu opens the logs folder only where the app has one, and shows About when it fails", async () => {
+  const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
+  const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
+  expect(open).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog", { name: "About" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
+  const about = await screen.findByRole("dialog", { name: "About" });
+  await waitFor(() =>
+    expect(
+      about.querySelector('[data-setting-name="Open logs folder"]')?.hasAttribute("data-found"),
+    ).toBe(true),
+  );
+});
+
+test("in a plain browser the help menu has no logs folder", async () => {
+  const { user } = renderApp();
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await screen.findByRole("menuitem", { name: "Getting started" });
+  expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
 });

@@ -1,6 +1,7 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
+import { currentView, getHistory } from "../history/history";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 
@@ -44,10 +45,13 @@ test("About opens the logs folder and says why it could not", async () => {
   });
   act(() => openSettings("about"));
   const dialog = within(await screen.findByRole("dialog", { name: "About" }));
-  await user.click(dialog.getByRole("button", { name: "Open" }));
+  const row = within(
+    dialog.getByText("Open logs folder").closest("[data-setting-name]") as HTMLElement,
+  );
+  await user.click(row.getByRole("button", { name: "Open" }));
   expect(open).toHaveBeenCalledOnce();
   expect(dialog.queryByRole("alert")).toBeNull();
-  await user.click(dialog.getByRole("button", { name: "Open" }));
+  await user.click(row.getByRole("button", { name: "Open" }));
   expect((await dialog.findByRole("alert")).textContent).toBe("No such folder");
 });
 
@@ -61,7 +65,17 @@ test("About copies the app, system and connection details", async () => {
   await user.click(dialog.getByRole("button", { name: "Copy" }));
   expect(await dialog.findByText("Copied")).toBeTruthy();
   const text = await navigator.clipboard.readText();
-  expect(text.split("\n").slice(0, 1)).toEqual(["Whaleshark 1.2.3"]);
+  expect(text.split("\n").slice(0, 1)).toEqual(["App: 1.2.3"]);
   expect(text).toContain("System: ");
-  expect(text).toContain("Connections:\n- ");
+  expect(text).toContain("Connections: 1\n- connection 1: sample data");
+});
+
+test("About opens Getting started", async () => {
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  act(() => openSettings("about"));
+  const dialog = await screen.findByRole("dialog", { name: "About" });
+  const row = within(dialog).getByText("Getting started").closest("[data-setting-name]")!;
+  await user.click(within(row as HTMLElement).getByRole("button", { name: "Open" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "About" })).toBeNull());
+  expect(currentView(getHistory())).toMatchObject({ kind: "start" });
 });

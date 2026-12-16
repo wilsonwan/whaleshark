@@ -45,8 +45,9 @@ const small: NewSessionAgent = {
 function app(
   set: NewSessionAgent | null | undefined,
   agents = [agent("claudecode", "Claude Code"), agent("codex", "Codex")],
+  agentPreferences = sampleSettings.agentPreferences,
 ) {
-  const settings = { ...sampleSettings, newSessionAgent: set };
+  const settings = { ...sampleSettings, newSessionAgent: set, agentPreferences };
   const source = createMockSource(
     { projects: [project("p1", "alpha")], sessions: [], settings },
     { agents, models },
@@ -182,4 +183,13 @@ test("a new schedule starts from what is set, and a pick replaces it", async () 
   await user.click(await popup().findByRole("button", { name: /^Large/ }));
   await user.keyboard("{Escape}");
   expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
+});
+
+test("the automation editor leaves out an agent turned off on its connection", async () => {
+  const { user } = app(null, undefined, { codex: { off: true } });
+  act(() => showView({ kind: "schedules", machine: "local" }));
+  await user.click(await screen.findByRole("button", { name: "New automation" }));
+  await user.click(await picker(/^Agent and model, Claude Code/));
+  expect(popup().getByRole("button", { name: "Claude Code" })).toBeTruthy();
+  expect(popup().queryByRole("button", { name: "Codex" })).toBeNull();
 });

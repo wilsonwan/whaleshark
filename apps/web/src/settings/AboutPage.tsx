@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
-import { useMachineName } from "../machines/name";
-import { useConnection } from "../sessions/data";
+import { useFacts } from "../help/facts";
+import { detailsText } from "../help/report";
+import { closeSettings } from "../shell/overlays";
+import { openGettingStarted } from "../start/progress";
 import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
 import { appVersionLabel } from "./app-version";
-import { bugDetails } from "./bug-details";
-import { useScope } from "./scope";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 export function AboutPage() {
@@ -33,20 +33,13 @@ export function AboutPage() {
 }
 
 function HelpGroup() {
-  const { app, logs } = useDesktop();
-  const { machines } = useScope();
-  const connection = useConnection();
-  const name = useMachineName();
+  const { logs } = useDesktop();
+  const [facts, listers] = useFacts();
   const [logsFailure, setLogsFailure] = useState<string | null>(null);
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
-  const connections =
-    machines.length > 0
-      ? machines.map((machine) => ({ name: machine.name, connection: machine.connection }))
-      : [{ name: name ?? "This connection", connection }];
   async function copy() {
-    const text = bugDetails(app, navigator.userAgent, connections);
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(detailsText(facts));
       setCopied("copied");
     } catch {
       setCopied("failed");
@@ -54,6 +47,21 @@ function HelpGroup() {
   }
   return (
     <SettingsGroup title="Help">
+      {listers}
+      <SettingsRow
+        name="Getting started"
+        description="The first steps: a connection, its agents and a first project."
+        control={() => (
+          <Button
+            onClick={() => {
+              closeSettings();
+              openGettingStarted();
+            }}
+          >
+            Open
+          </Button>
+        )}
+      />
       {logs && (
         <SettingsRow
           name="Open logs folder"
@@ -73,7 +81,7 @@ function HelpGroup() {
       )}
       <SettingsRow
         name="Copy details for a bug report"
-        description="The app's version, the system and each connection's server version."
+        description="The app's version, the system, and each connection's server and agent versions. Connections are named by number."
         failure={copied === "failed" ? "The details could not be copied." : null}
         control={() => (
           <span className="flex items-center gap-2">
