@@ -531,7 +531,11 @@ class NewSessionTest {
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.start").isEmpty())
         fake.change(projectEntry("p", "🦈".repeat(101)))
-        assertNull(machine.connection)
+        testScheduler.runCurrent()
+        assertNotNull(machine.connection)
+        val kept =
+            machine.link.directory.snapshot.value.entities.getValue(EntityKey("project", "p"))
+        assertEquals("Demo", (kept.data as EntityData.Project).name)
     }
 
     @Test
