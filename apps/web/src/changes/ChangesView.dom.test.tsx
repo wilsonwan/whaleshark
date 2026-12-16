@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import type { FileChange } from "../diff/model";
 import { createMockGitSource } from "../git/mock-source";
@@ -106,4 +106,41 @@ test("Side by side shows each edit in two columns", async () => {
   expect(pairs.length).toBe(2);
   expect(pairs[0]!.children[0]!.getAttribute("data-line")).toBeNull();
   expect(pairs[0]!.children[1]!.textContent).toContain("one");
+});
+
+test("Show in Changes from an edit card opens This session at that file", async () => {
+  const { user } = start();
+  await openSession("s1");
+  const show = await screen.findAllByRole("button", { name: "Show src/first.ts in Changes" });
+  await user.click(show[0]!);
+  const panel = screen.getByRole("tabpanel");
+  const section = await within(panel).findByRole("region", { name: "src/first.ts" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(section).getAllByRole("button")[0]),
+  );
+  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
+    "This session",
+  );
+});
+
+test("Show in Changes from Git's list opens Not committed at that file", async () => {
+  const { user } = start();
+  await openSession("s1");
+  await act(async () => {
+    showToolsTab("git");
+    await Promise.resolve();
+  });
+  const [show] = (await screen.findAllByRole("button", { name: /^Show .+ in Changes$/ })).filter(
+    (button) => button.closest("[data-list]"),
+  );
+  const path = show!.getAttribute("aria-label")!.slice(5, -11);
+  await user.click(show!);
+  const panel = screen.getByRole("tabpanel");
+  const section = await within(panel).findByRole("region", { name: new RegExp("^" + path) });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(section).getAllByRole("button")[0]),
+  );
+  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
+    "Not committed",
+  );
 });

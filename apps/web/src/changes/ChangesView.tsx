@@ -24,6 +24,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/Select";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
+import { revealed, useReveal, type Reveal } from "./reveal";
 
 interface Shown {
   key: string;
@@ -71,6 +72,7 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
   return (
     <section
       id={sectionId(file.key)}
+      data-path={file.path}
       aria-label={plainText(file.path) + (file.note ? ", " + file.note : "")}
       className="min-w-0"
     >
@@ -454,7 +456,40 @@ function Uncommitted({
 const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
-  const [range, setRange] = useState<ChangeRange>("session");
+  const reveal = useReveal();
+  const [range, setRange] = useState<ChangeRange>(reveal?.range ?? "session");
+  const [shownReveal, setShownReveal] = useState<Reveal | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  if (reveal && reveal !== shownReveal) {
+    setShownReveal(reveal);
+    setRange(reveal.range);
+  }
+  useEffect(() => {
+    if (!reveal) return;
+    const find = () =>
+      [...(body.current?.querySelectorAll<HTMLElement>("section[data-path]") ?? [])].find(
+        (section) => section.dataset.path === reveal.path,
+      );
+    const show = () => {
+      const section = find();
+      if (!section) return false;
+      setClosed((now) => {
+        const next = new Set(now);
+        next.delete(decodeURIComponent(section.id.slice("changes-".length)));
+        return next;
+      });
+      section.scrollIntoView?.({ block: "start" });
+      section.querySelector("button")?.focus({ preventScroll: true });
+      revealed(reveal);
+      return true;
+    };
+    if (show()) return;
+    const watcher = new MutationObserver(() => {
+      if (show()) watcher.disconnect();
+    });
+    if (body.current) watcher.observe(body.current, { childList: true, subtree: true });
+    return () => watcher.disconnect();
+  }, [reveal]);
   const [wrap, setWrap] = useState(false);
   const [split, setSplit] = useState(false);
   const [list, setList] = useState(true);
@@ -477,7 +512,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       }),
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={body} className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 py-1.5">
         <div className="w-48 min-w-0">
           <Select

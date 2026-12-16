@@ -130,7 +130,9 @@ function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHe
 const articles = (region: HTMLElement) => within(region).queryAllByRole("article");
 const itemName = (item: HTMLElement) =>
   item.getAttribute("aria-label") ??
-  item.querySelector("button[aria-label]")?.getAttribute("aria-label") ??
+  item
+    .querySelector('button[aria-label]:not([aria-label$=" in Changes"])')
+    ?.getAttribute("aria-label") ??
   item.querySelector(".sr-only")?.textContent ??
   item.querySelector("button")!.textContent;
 const toolLine = (region: HTMLElement, name: string) =>
