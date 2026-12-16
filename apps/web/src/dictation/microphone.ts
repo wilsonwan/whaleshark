@@ -4,12 +4,16 @@ import { default as workletUrl } from "./recorder.worklet.ts?worker&url";
 export interface Microphone {
   inputs(): Promise<{ value: string; label: string }[]>;
   watchInputs(refresh: () => void): () => void;
-  /** Resolves to a stop function that delivers any final short chunk before it resolves. */
+  /**
+    Resolves to a stop function that delivers any final short chunk before it resolves. With
+    `cancelEcho`, the browser engine removes the app's own sound and steady noise.
+  */
   start(
     device: string,
     chunk: (pcm: Int16Array) => void,
     unplugged: () => void,
     signal: AbortSignal,
+    cancelEcho?: boolean,
   ): Promise<() => Promise<void>>;
 }
 
@@ -52,13 +56,13 @@ export const browserMicrophone: Microphone = {
     navigator.mediaDevices?.addEventListener("devicechange", refresh);
     return () => navigator.mediaDevices?.removeEventListener("devicechange", refresh);
   },
-  async start(device, chunk, unplugged, signal) {
+  async start(device, chunk, unplugged, signal, cancelEcho = false) {
     if (!navigator.mediaDevices) throw new DOMException("Unavailable", "NotFoundError");
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
+        echoCancellation: cancelEcho,
+        noiseSuppression: cancelEcho,
         autoGainControl: false,
         ...(device && { deviceId: { ideal: device } }),
       },

@@ -27,6 +27,7 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "notifications", name: "Question", terms: "alert" },
   { page: "notifications", name: "Finished", terms: "alert done" },
   { page: "notifications", name: "Failed", terms: "alert error" },
+  { page: "notifications", name: "Automation failed", terms: "alert error run" },
   { page: "notifications", name: "Count sessions that need you on the app's icon", terms: "badge" },
   { page: "notifications", name: "Test notification" },
   { page: "projects", name: "Default project trust", terms: "trust" },

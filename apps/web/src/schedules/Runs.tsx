@@ -2,7 +2,8 @@ import type { ScheduleRun } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { SessionLink } from "./Links";
+import { useSessionReference, useSource } from "../sessions/data";
+import { SessionLink, whole } from "./Links";
 import { mergeRuns, type Row, type Schedules } from "./source";
 
 export const outcomes = {
@@ -17,6 +18,23 @@ export const outcomes = {
 };
 export const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const sessionEndings = {
+  working: "Running",
+  "needs-you": "Needs you",
+  done: "Done",
+  error: "Error",
+  stopped: "Stopped",
+} as const;
+
+function RunOutcome({ run }: { run: ScheduleRun }) {
+  const scope = useSource();
+  const key = run.outcome === "started" && run.session ? whole(scope, run.session) : null;
+  const { state } = useSessionReference(key);
+  const session = key ? state?.sessions.find((candidate) => candidate.id === key) : undefined;
+  const ending = session && session.state !== "idle" ? sessionEndings[session.state] : null;
+  return <>{ending ?? outcomes[run.outcome]}</>;
+}
 
 export function Runs({ store, row, manual }: { store: Schedules; row: Row; manual?: ScheduleRun }) {
   const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
@@ -63,7 +81,7 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
           }
         >
           <p>
-            {when(run.startedAt)} · {run.manual ? "Manual" : "Scheduled"} · {outcomes[run.outcome]}
+            {when(run.startedAt)} · {run.manual ? "Manual" : "Scheduled"} · <RunOutcome run={run} />
           </p>
           {run.reason && (
             <p>

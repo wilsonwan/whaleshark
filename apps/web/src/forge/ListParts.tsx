@@ -1,6 +1,10 @@
+import { ListFilter, Search, RefreshCw } from "lucide-react";
+import { createContext, useContext, type ReactNode } from "react";
+import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/SearchSelect";
+import { Tabs } from "../ui/Tabs";
 import { rememberShow, showLabels, showOf, showsFor, withShow } from "./show";
-import type { Fields, Tab } from "./navigation";
+import { tabs, type Fields, type Tab } from "./navigation";
 
 const nouns = { pullRequests: "pull requests", issues: "issues", runs: "runs" };
 
@@ -79,4 +83,58 @@ export function searchText(value: string) {
   return Array.from(value.replace(/[\r\n\u0085\u2028\u2029]/gu, ""))
     .slice(0, 256)
     .join("");
+}
+
+/** The project choice, shown in the list's bar. */
+export const ForgePicker = createContext<ReactNode>(null);
+
+export function ListBar({
+  tab,
+  onTab,
+  search,
+  filter,
+  refresh,
+}: {
+  tab: Tab;
+  onTab: (tab: Tab) => void;
+  search?: ReactNode;
+  filter: { open: boolean; toggle: () => void };
+  refresh: { run: () => void; disabled: boolean };
+}) {
+  const picker = useContext(ForgePicker);
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+      <Tabs
+        aria-label="Forge lists"
+        value={tab}
+        tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
+        onValueChange={onTab}
+      />
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+        {search && (
+          <div className="relative w-56">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-subtle"
+            />
+            {search}
+          </div>
+        )}
+        {picker}
+        <IconButton
+          label="Filters"
+          aria-expanded={filter.open}
+          icon={<ListFilter />}
+          onClick={filter.toggle}
+        />
+        <IconButton
+          label="Refresh"
+          shortcut="F5"
+          icon={<RefreshCw />}
+          disabled={refresh.disabled}
+          onClick={refresh.run}
+        />
+      </div>
+    </div>
+  );
 }

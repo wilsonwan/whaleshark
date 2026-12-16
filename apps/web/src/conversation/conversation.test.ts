@@ -1,0 +1,331 @@
+import { describe, expect, test } from "vite-plus/test";
+import type { SpokenUnit } from "../read-aloud/speech";
+import type { Answer } from "../requests/model";
+import { approvalRequest, trustRequest } from "../test/requests";
+import { chunks, hush, joined, voice } from "../test/sound";
+import {
+  clickNote,
+  createConversation,
+  longWorkMs,
+  onScreenLine,
+  startedLine,
+  type Said,
+} from "./conversation";
+
+async function settle() {
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+}
+
+function setup({ running = false, heard = ["Run the tests"] } = {}) {
+  const log: string[] = [];
+  let feed: ((pcm: Int16Array) => void) | undefined;
+  let opened = 0;
+  let closed = 0;
+  const texts = [...heard];
+  const transcribed: number[] = [];
+  const said: { text: string; item?: string; finish: (said: Said) => void }[] = [];
+  const timers: { ms: number; run: () => void; cleared: boolean }[] = [];
+  const answers: { request: string; answer: Answer }[] = [];
+  const conversation = createConversation({
+    running,
+    settings: () => ({ pauseMs: 800, read: "full" }),
+    ears: {
+      open: async (chunk) => {
+        opened++;
+        feed = chunk;
+        return () => {
+          closed++;
+          feed = undefined;
+        };
+      },
+    },
+    transcriber: {
+      begin() {
+        let samples = 0;
+        return {
+          audio: (pcm) => void (samples += pcm.length),
+          finish: async () => {
+            transcribed.push(samples);
+            return texts.shift() ?? "";
+          },
+          cancel: () => log.push("cancelled"),
+        };
+      },
+    },
+    mouth: {
+      say: (units: readonly SpokenUnit[], item?: string) =>
+        new Promise<Said>((finish) => {
+          said.push({ text: units.map((unit) => unit.text).join(" "), item, finish });
+        }),
+      stop: () => {
+        log.push("stop");
+        said.at(-1)?.finish("stopped");
+      },
+      pause: () => log.push("pause"),
+      resume: () => log.push("resume"),
+    },
+    session: {
+      send: async (text) => {
+        log.push(`send ${text}`);
+        return null;
+      },
+      answer: async (request, answer) => {
+        answers.push({ request, answer });
+        return null;
+      },
+    },
+    timer: {
+      after(ms, run) {
+        const entry = { ms, run, cleared: false };
+        timers.push(entry);
+        return () => void (entry.cleared = true);
+      },
+    },
+  });
+  async function speak(sound: Int16Array) {
+    for (const chunk of chunks(sound)) feed?.(chunk);
+    await settle();
+  }
+  const saying = (ms = 1200) => joined(hush(600), voice(ms), hush(1200));
+  return {
+    conversation,
+    log,
+    said,
+    timers,
+    answers,
+    transcribed,
+    speak,
+    saying,
+    ears: () => ({ opened, closed, open: !!feed }),
+    phase: () => conversation.state().phase,
+  };
+}
+
+describe("a voice conversation", () => {
+  test("listens, sends what is said after a pause, and reads the answer", async () => {
+    const t = setup();
+    await settle();
+    expect(t.phase()).toBe("listening");
+    expect(t.ears().open).toBe(true);
+    await t.speak(t.saying());
+    expect(t.log).toEqual(["send Run the tests"]);
+    expect(t.transcribed[0]).toBeGreaterThanOrEqual(1200 * 16);
+    expect(t.phase()).toBe("working");
+    t.conversation.turnEnded({
+      answer: { text: "All **green**.\n\n```\nok\n```", item: "a1" },
+      outcome: "done",
+    });
+    expect(t.phase()).toBe("speaking");
+    expect(t.said[0]).toMatchObject({ text: "All green.", item: "a1" });
+    t.said[0]!.finish("done");
+    await settle();
+    expect(t.phase()).toBe("listening");
+  });
+
+  test("a quiet room sends nothing", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(hush(6000));
+    expect(t.log).toEqual([]);
+    expect(t.phase()).toBe("listening");
+  });
+
+  test("long work is announced once, and a short turn is not", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    expect(t.timers.map((timer) => timer.ms)).toEqual([longWorkMs]);
+    t.timers[0]!.run();
+    expect(t.said.map((entry) => entry.text)).toEqual([startedLine]);
+    t.said[0]!.finish("done");
+    await settle();
+    expect(t.phase()).toBe("working");
+    t.conversation.turnEnded({ answer: { text: "Done.", item: "a1" }, outcome: "done" });
+    expect(t.said.map((entry) => entry.text)).toEqual([startedLine, "Done."]);
+
+    const quick = setup();
+    await settle();
+    await quick.speak(quick.saying());
+    quick.conversation.turnEnded({ answer: { text: "Done.", item: "a1" }, outcome: "done" });
+    expect(quick.timers[0]!.cleared).toBe(true);
+  });
+
+  test("what is said during a turn goes to the turn", async () => {
+    const t = setup({ running: true, heard: ["Also check the docs"] });
+    await settle();
+    expect(t.phase()).toBe("working");
+    await t.speak(t.saying());
+    expect(t.log).toEqual(["send Also check the docs"]);
+    expect(t.phase()).toBe("working");
+  });
+
+  test("speaking over the answer stops it and is the next message", async () => {
+    const t = setup({ heard: ["First", "Wait, use the other branch"] });
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "A long answer.", item: "a1" }, outcome: "done" });
+    expect(t.phase()).toBe("speaking");
+    await t.speak(t.saying(1500));
+    expect(t.log).toEqual(["send First", "stop", "send Wait, use the other branch"]);
+  });
+
+  test("a short or faint sound while speaking does not stop the answer", async () => {
+    const t = setup({ heard: ["First"] });
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "An answer.", item: "a1" }, outcome: "done" });
+    await t.speak(joined(hush(300), voice(250), hush(1000)));
+    await t.speak(joined(hush(300), voice(1500, 900), hush(1000)));
+    expect(t.log).toEqual(["send First"]);
+    expect(t.phase()).toBe("speaking");
+  });
+
+  test("a request is read, and a clear yes answers only that request", async () => {
+    const t = setup({ running: true, heard: ["maybe", "yes"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "git status" } }),
+    );
+    expect(t.said[0]!.text).toBe("It asks to run git status. Allow it? Say yes or no.");
+    t.said[0]!.finish("done");
+    await settle();
+    expect(t.phase()).toBe("listening");
+    await t.speak(t.saying());
+    expect(t.said[1]!.text).toBe("Say yes or no.");
+    t.said[1]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
+    expect(t.log).toEqual([]);
+  });
+
+  test("after two unclear answers the request is left to the screen, with the microphone closed", async () => {
+    const t = setup({ running: true, heard: ["hmm", "what", "yes"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    t.said[1]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    expect(t.said[2]!.text).toBe(onScreenLine);
+    expect(t.ears().open).toBe(false);
+    expect(t.conversation.state().note).toBe(clickNote);
+    t.said[2]!.finish("done");
+    await settle();
+    expect(t.phase()).toBe("working");
+    t.conversation.requestClosed("r1");
+    await settle();
+    expect(t.ears().open).toBe(true);
+    expect(t.conversation.state().note).toBeNull();
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([]);
+    expect(t.log).toEqual(["send yes"]);
+  });
+
+  test("a risky request needs a click, and the microphone is closed until it is answered", async () => {
+    const t = setup({ running: true });
+    await settle();
+    t.conversation.requestOpened(approvalRequest("r1"));
+    expect(t.said[0]!.text).toBe("It asks to run a command. Answer on screen.");
+    expect(t.ears().open).toBe(false);
+    expect(t.conversation.state().note).toBe(clickNote);
+    t.said[0]!.finish("done");
+    await settle();
+    expect(t.phase()).toBe("working");
+    t.conversation.requestClosed("r1");
+    await settle();
+    expect(t.ears().open).toBe(true);
+
+    const trust = setup({ running: true });
+    await settle();
+    trust.conversation.requestOpened(trustRequest("t1"));
+    expect(trust.said[0]!.text).toBe("It asks to trust this folder. Answer on screen.");
+    expect(trust.ears().open).toBe(false);
+  });
+
+  test("a yes for a request that closed is not taken as an answer", async () => {
+    const t = setup({ running: true, heard: ["yes"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.said[0]!.finish("done");
+    await settle();
+    t.conversation.requestClosed("r1");
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([]);
+  });
+
+  test("mute closes the microphone and drops what was being said", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(joined(hush(600), voice(800)));
+    t.conversation.mute();
+    expect(t.ears()).toMatchObject({ open: false, closed: 1 });
+    expect(t.log).toEqual(["cancelled"]);
+    t.conversation.unmute();
+    await settle();
+    expect(t.ears()).toMatchObject({ open: true, opened: 2 });
+  });
+
+  test("pause holds the answer until it resumes", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.pause();
+    expect(t.ears().open).toBe(false);
+    t.conversation.turnEnded({ answer: { text: "Held.", item: "a1" }, outcome: "done" });
+    expect(t.said).toEqual([]);
+    t.conversation.resume();
+    await settle();
+    expect(t.said[0]!.text).toBe("Held.");
+    expect(t.ears().open).toBe(true);
+    expect(t.log).toEqual(["send Run the tests", "pause", "resume"]);
+  });
+
+  test("end stops everything", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "Answer.", item: "a1" }, outcome: "done" });
+    t.conversation.end();
+    expect(t.conversation.state()).toMatchObject({ ended: true, level: 0 });
+    expect(t.ears().open).toBe(false);
+    expect(t.log).toContain("stop");
+  });
+
+  test("a turn that stops or fails says so", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: null, outcome: "failed" });
+    expect(t.said[0]!.text).toBe("The turn failed. The reason is on screen.");
+  });
+
+  test("a microphone that cannot open ends the conversation with the reason", async () => {
+    const conversation = createConversation({
+      running: false,
+      settings: () => ({ pauseMs: 800, read: "full" }),
+      ears: { open: () => Promise.reject(new Error("No microphone found.")) },
+      transcriber: { begin: () => ({ audio() {}, finish: async () => "", cancel() {} }) },
+      mouth: { say: async () => "done", stop() {}, pause() {}, resume() {} },
+      session: { send: async () => null, answer: async () => null },
+      timer: { after: () => () => {} },
+    });
+    await settle();
+    expect(conversation.state()).toMatchObject({ ended: true, note: "No microphone found." });
+  });
+
+  test("an answer with nothing to read goes straight back to listening", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "```\nok\n```", item: "a1" }, outcome: "done" });
+    expect(t.said).toEqual([]);
+    expect(t.phase()).toBe("listening");
+  });
+});

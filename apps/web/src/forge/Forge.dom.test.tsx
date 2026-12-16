@@ -633,7 +633,7 @@ test("row titles, summaries, linked sessions and workflows reveal hidden charact
   const pulls = await forge.pullRequests({}),
     runs = await forge.runs({});
   if (!pulls.ok || !runs.ok) throw Error();
-  Object.assign(pulls.value.items[0]!, { title: odd, head: odd });
+  Object.assign(pulls.value.items[0]!, { title: odd });
   runs.value.items[0]!.workflow = odd;
   vi.spyOn(forge, "pullRequests").mockResolvedValueOnce(pulls);
   vi.spyOn(forge, "runs").mockResolvedValueOnce(runs);
@@ -641,7 +641,7 @@ test("row titles, summaries, linked sessions and workflows reveal hidden charact
   await command("pullRequests");
   expect(row(100).querySelector(marks)).toBeTruthy();
   expect(button(/Linked to a session/).querySelector(marks)).toBeTruthy();
-  expect(row(100).parentElement?.querySelectorAll(marks)).toHaveLength(3);
+  expect(row(100).parentElement?.querySelectorAll(marks)).toHaveLength(2);
   expect(region().querySelector("strong")).toBeNull();
   await command("runs");
   expect(row(1001).parentElement?.querySelector(marks)).toBeTruthy();

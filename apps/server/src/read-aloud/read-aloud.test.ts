@@ -1,14 +1,11 @@
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { maxReadings, maxReadingsPerConnection, type ReadAloudState } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import type { DownloadSource } from "../dictation/download-source.ts";
-import { modelFileUrl, type ModelFile } from "../dictation/models.ts";
-import type { ReadAloudFiles } from "./files.ts";
 import type { FakeVoiceScript } from "./fake-voice.ts";
 import { ReadAloud } from "./read-aloud.ts";
+import { testVoiceFiles as files, testVoiceSource as source } from "./test-voice.ts";
 
 const folders: string[] = [];
 const opened: ReadAloud[] = [];
@@ -16,48 +13,6 @@ afterEach(() => {
   for (const readAloud of opened.splice(0)) readAloud.close();
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
-
-const contents = new Map<string, Buffer>();
-function file(name: string, text: string): ModelFile {
-  const content = Buffer.from(text);
-  const entry = {
-    repository: "test/voice",
-    revision: "a".repeat(40),
-    file: name,
-    bytes: content.length,
-    sha256: createHash("sha256").update(content).digest("hex"),
-  };
-  contents.set(modelFileUrl(entry), content);
-  return entry;
-}
-
-const files: ReadAloudFiles = {
-  id: "test-voice",
-  name: "Test voice",
-  licence: "MIT",
-  language: "Test English",
-  model: file("model.onnx", "model"),
-  tokenizer: file("tokenizer.json", "{}"),
-  lexicons: [file("lexicon.json", "{}")],
-  voices: [
-    { id: "one", name: "One", file: file("one.bin", "one") },
-    { id: "two", name: "Two", file: file("two.bin", "two") },
-  ],
-};
-
-const source: DownloadSource = {
-  get(url) {
-    const content = contents.get(url.toString());
-    return Promise.resolve({
-      status: content ? 200 : 404,
-      location: undefined,
-      contentRange: undefined,
-      body: (async function* () {
-        if (content) yield new Uint8Array(content);
-      })(),
-    });
-  },
-};
 
 const owner = {};
 const other = {};

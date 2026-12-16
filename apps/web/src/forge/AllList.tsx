@@ -6,23 +6,22 @@ import type { Failure } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
-import { Tabs } from "../ui/Tabs";
 import { filterFor } from "./Filters";
-import { Empty, readingText, searchText, ShowSelect } from "./ListParts";
-import { ListRowContent, listRowName, RowSessions } from "./ListRow";
+import { Empty, ListBar, readingText, searchText, ShowSelect } from "./ListParts";
+import { RowList } from "./ListRow";
+import { forgetLogins, groupRows, isAsked, usePeople } from "./groups";
 import {
   listView,
   registerActions,
   repositoryKey,
   rowId,
-  tabs,
   type Fields,
   type ForgeView,
   type Row,
   type Tab,
 } from "./navigation";
 import { outsideGitHub, Problem } from "./Problem";
-import { defaultFields } from "./show";
+import { defaultFields, showOf } from "./show";
 import { forgetForgeAnswers, readProjectPage, type Page } from "./all-reads";
 
 type Result =
@@ -34,6 +33,7 @@ const filters: Partial<Record<Tab, Fields>> = {};
 
 export function forgetAllProjectsAnswers() {
   forgetForgeAnswers();
+  forgetLogins();
   for (const tab of Object.keys(filters) as Tab[]) delete filters[tab];
 }
 
@@ -51,10 +51,13 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [results, setResults] = useState<Record<string, Result>>({});
+  const [filtering, setFiltering] = useState(false);
   const serial = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const search = useRef<HTMLInputElement>(null);
   const valid = filterFor(tab, fields);
+  const show = tab === "runs" ? undefined : showOf(fields);
+  const people = usePeople(source, projects, tab === "pullRequests" && show === "everything");
 
   function load(values: Fields, refresh = false, more?: Record<string, Result>) {
     clearTimeout(timer.current);
@@ -160,36 +163,34 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
 
   return (
     <>
-      <Tabs
-        aria-label="Forge lists"
-        value={tab}
-        tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
-        onValueChange={(next) => showView({ ...view, tab: next })}
+      <ListBar
+        tab={tab}
+        onTab={(next) => showView({ ...view, tab: next })}
+        search={
+          tab !== "runs" && (
+            <Input
+              ref={search}
+              className="pl-7"
+              aria-label="Search"
+              placeholder="Search"
+              value={fields.query ?? ""}
+              onChange={(e) =>
+                change({ ...fields, query: searchText(e.currentTarget.value) }, true)
+              }
+            />
+          )
+        }
+        filter={{ open: filtering, toggle: () => setFiltering(!filtering) }}
+        refresh={{ run: refresh, disabled: !valid }}
       />
-      <div className="flex flex-wrap items-center gap-2">
-        {tab !== "runs" && (
-          <Input
-            ref={search}
-            className="max-w-80"
-            aria-label="Search"
-            placeholder="Search"
-            value={fields.query ?? ""}
-            onChange={(e) =>
-              change(
-                {
-                  ...fields,
-                  query: searchText(e.currentTarget.value),
-                },
-                true,
-              )
-            }
-          />
-        )}
-        <ShowSelect tab={tab} fields={fields} change={change} />
-        <Button disabled={!valid} onClick={refresh}>
-          Refresh
-        </Button>
-      </div>
+      {filtering && tab !== "runs" && (
+        <div className="grid w-full grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2 text-small">
+          <div className="flex min-w-0 flex-col gap-1">
+            Show
+            <ShowSelect tab={tab} fields={fields} change={change} />
+          </div>
+        </div>
+      )}
       {[...accounts].map(([machine, failure]) => (
         <Problem
           key={machine}
@@ -204,25 +205,23 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           <Revealed controls text={failure.message} />
         </p>
       ))}
-      <ul data-focus="" tabIndex={-1} aria-label={tabs[tab] + " (" + rows.length + ")"}>
-        {rows.map(({ row, project, repository }) => (
-          <li
-            key={project.id + "/" + rowId(row)}
-            className="flex items-start gap-1 rounded-lg px-2 py-1.5 hover:bg-hover"
-          >
-            <button
-              type="button"
-              data-row={rowId(row)}
-              aria-label={listRowName(row, project.name)}
-              className="block min-w-0 flex-1 text-left"
-              onClick={() => showView({ ...listView(project, tab), item: rowId(row), repository })}
-            >
-              <ListRowContent row={row} project={project.name} />
-            </button>
-            {"sessions" in row && <RowSessions ids={row.sessions} />}
-          </li>
-        ))}
-      </ul>
+      <RowList
+        tab={tab}
+        count={rows.length}
+        groups={groupRows(
+          rows.map(({ row, project, repository }) => ({
+            key: project.id + "/" + rowId(row),
+            id: rowId(row),
+            row,
+            project,
+            asked: show === "needs-review" || isAsked(people, project.id, row),
+            open: () => showView({ ...listView(project, tab), item: rowId(row), repository }),
+          })),
+          tab,
+          show,
+          people,
+        )}
+      />
       {reading > 0 && rows.length === 0 && <p role="status">{readingText(tab)}</p>}
       {settled && rows.length === 0 && !accounts.size && seen.size > 0 && (
         <Empty tab={tab} fields={fields} change={change} />

@@ -22,7 +22,8 @@ import { codexAdapter, type CodexProgram } from "./codex.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
-import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
+import { fakeDictation, placeTestModels, testDictation } from "./dictation/test-dictation.ts";
+import { testReadAloud } from "./read-aloud/test-voice.ts";
 import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
@@ -1087,6 +1088,24 @@ export const testSetups: Record<string, ServerSetup> = {
         dictation: testDictation({ name: "stream" }),
         tools: firstTools(),
       }),
+    hostName: systemHostName,
+  },
+  voice: {
+    migrations,
+    handlers: (parts) => {
+      placeTestModels(parts.dataDir);
+      return createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: testDictation({ name: "echo" }),
+        readAloud: testReadAloud(),
+        tools: testTools(),
+      });
+    },
     hostName: systemHostName,
   },
   ...Object.fromEntries(
