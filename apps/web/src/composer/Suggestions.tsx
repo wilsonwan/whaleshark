@@ -70,7 +70,7 @@ function Row({ item }: { item: AgentCommand | string }) {
         </span>
       )}
       {item.description && (
-        <div className="text-small">
+        <div title={item.description} className="line-clamp-2 text-small font-normal text-muted">
           <Revealed text={item.description} />
         </div>
       )}

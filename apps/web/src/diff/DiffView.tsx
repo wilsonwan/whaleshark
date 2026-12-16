@@ -21,7 +21,7 @@ import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { languageForPath } from "./language";
-import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
+import { diffLength, hunkHeader, placed, type DiffLineKind, type Hunk } from "./model";
 import { count } from "../ui/count";
 
 /** The lines an open diff shows at first. */
@@ -71,8 +71,11 @@ interface Row {
   newLine?: number;
   kind: DiffLineKind;
   text: string;
-  /** The new line number for context and added lines, the old one for removed lines. */
-  number: number;
+  /**
+   * The new line number for context and added lines, the old one for removed lines. Absent when
+   * the hunk's place in the file is not known.
+   */
+  number?: number;
 }
 
 interface Block {
@@ -92,9 +95,15 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     if (shown >= limit) break;
     let old = hunk.oldStart;
     let next = hunk.newStart;
+    const known = placed(hunk);
     const rows: Row[] = [];
     for (const line of hunk.lines) {
       if (shown >= limit) break;
+      if (!known) {
+        rows.push({ ...line });
+        shown++;
+        continue;
+      }
       const oldLine = line.kind === "added" ? undefined : old++;
       const newLine = line.kind === "removed" ? undefined : next++;
       const number = newLine ?? oldLine!;
@@ -106,7 +115,7 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
       blocks.push({
         hunkIndex,
         key: `${hunkIndex}:${start}`,
-        header: start === 0 ? hunkHeader(hunk) : null,
+        header: start === 0 && known ? hunkHeader(hunk) : null,
         rows: rows.slice(start, start + blockSize),
       });
     }
@@ -229,9 +238,11 @@ const DiffBlock = memo(function DiffBlock({
   gutter,
   select,
   annotations,
+  wrap,
 }: {
   annotations?: Annotations;
   select?: SelectLine;
+  wrap: boolean;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -272,7 +283,12 @@ const DiffBlock = memo(function DiffBlock({
               {row.kind === "context" ? null : (
                 <span className="sr-only select-none">{row.kind} </span>
               )}
-              <span className="pr-3 whitespace-pre">
+              <span
+                className={cx(
+                  "pr-3",
+                  wrap ? "min-w-0 break-all whitespace-pre-wrap" : "whitespace-pre",
+                )}
+              >
                 {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
               </span>
             </div>
@@ -293,8 +309,11 @@ export const DiffView = memo(function DiffView({
   full = false,
   onSelectLine,
   annotations,
+  wrap = false,
 }: {
   annotations?: Annotations;
+  /** Wraps long lines instead of scrolling sideways. */
+  wrap?: boolean;
   onSelectLine?: (selection: LineSelection) => void;
   /** The file's path, which gives its language. */
   path: string;
@@ -347,7 +366,7 @@ export const DiffView = memo(function DiffView({
         tabIndex={0}
         className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
       >
-        <div className="w-max min-w-full">
+        <div className={wrap ? "w-full" : "w-max min-w-full"}>
           {blocks.map((block) => (
             <DiffBlock
               key={block.key}
@@ -356,6 +375,7 @@ export const DiffView = memo(function DiffView({
               gutter={gutter}
               select={selectable ? select : undefined}
               annotations={annotations}
+              wrap={wrap}
             />
           ))}
         </div>

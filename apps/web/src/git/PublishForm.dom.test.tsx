@@ -1,3 +1,4 @@
+import { openedGit } from "./holder";
 import { App } from "../App";
 import { DictationProvider } from "../dictation/source";
 import { createMockDictationSource } from "../dictation/mock-source";
@@ -5,7 +6,15 @@ import { deferred } from "../test/agents";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { appFailures, failed } from "../sessions/project-actions";
-import { head, openSession, repositoryOf, startOpen } from "../test/git";
+import {
+  head,
+  openSession,
+  repositoryOf,
+  showGitTab,
+  showPullRequestTab,
+  startOpen,
+  startPullRequest,
+} from "../test/git";
 import { resetCommitDrafts } from "./drafts";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
@@ -24,7 +33,7 @@ const send = (element: HTMLElement, props = {}) =>
   fireEvent.keyDown(element, { key: "Enter", ctrlKey: true, ...props });
 const untracked = [{ path: "new", worktree: "x" }];
 async function open(change: MockRepositoryInit = {}, options: Partial<MockGitOptions> = {}) {
-  const app = await startOpen({
+  const app = await startPullRequest({
     repositories: { s1: repositoryOf(change), s2: repositoryOf() },
     options,
   });
@@ -105,7 +114,7 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
       },
     },
   ]);
-  expect(calls(git, "status")).toHaveLength(2);
+  expect(calls(git, "status")).toHaveLength(3);
   expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
   const region = screen.getByRole("region", { name: "Pull request" });
   expect(document.activeElement).toBe(region);
@@ -148,14 +157,17 @@ test("field limits count trimmed code points, unchanged body and UTF-8 branch by
 test("Cancel returns focus and retains fields separately from the commit box", async () => {
   await startOpen();
   const commit = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Commit message" });
-  fireEvent.change(commit(), { target: { value: "Other work" } });
+  fireEvent.change(await waitFor(commit), { target: { value: "Other work" } });
+  await showPullRequestTab();
   const button = () => screen.getByRole("button", { name: "Publish" });
-  fireEvent.click(button());
+  fireEvent.click(await waitFor(button));
   expect(field("Commit message").value).toBe("");
   fill();
   fireEvent.click(form().getByRole("button", { name: "Cancel" }));
   expect(document.activeElement).toBe(button());
+  await showGitTab();
   expect(commit().value).toBe("Other work");
+  await showPullRequestTab();
   fireEvent.click(button());
   expect(field("Commit message").value).toBe(" Save\nfiles ");
 });
@@ -203,7 +215,7 @@ test("a failed push after commit keeps the form, rereads status and shows a reco
   expect(field("Title").value).toBe(" My title ");
   expect(form().queryByRole("textbox", { name: "Commit message" })).toBeNull();
   expect(form().getByText(/^Pushes 2 commits on main/)).toBeTruthy();
-  expect(calls(git, "status")).toHaveLength(2);
+  expect(calls(git, "status")).toHaveLength(3);
   const link = sampleLink(12, head);
   git.edit("s1", (repo) => {
     repo.pullRequest = link;
@@ -229,15 +241,15 @@ test("a lost reply waits for reconnect, a timeout reads immediately and neither 
   await act(async () => git.setConnected(false));
   expect(form().getByText(appFailures.connection_lost)).toBeTruthy();
   expect(disabled()).toBe(true);
-  expect(calls(git, "status")).toHaveLength(1);
-  await act(async () => git.setConnected(true));
   expect(calls(git, "status")).toHaveLength(2);
+  await act(async () => git.setConnected(true));
+  expect(calls(git, "status")).toHaveLength(3);
   expect(calls(git, "getPullRequest")).toHaveLength(2);
   expect(calls(git, "publish")).toHaveLength(1);
   vi.spyOn(git, "publish").mockResolvedValueOnce(failed(appFailures.timeout));
   await act(async () => fireEvent.click(publish()));
   expect(form().getByText(appFailures.timeout)).toBeTruthy();
-  expect(calls(git, "status")).toHaveLength(3);
+  expect(calls(git, "status")).toHaveLength(4);
   expect(calls(git, "getPullRequest")).toHaveLength(3);
   expect(git.publish).toHaveBeenCalledOnce();
 });
@@ -292,7 +304,7 @@ test("the same session id on two machines keeps separate drafts and failure outc
 test("connection, account, remote and write changes gate a filled form", async () => {
   const { git } = await open({}, { hold: ["fetch"] });
   fill();
-  fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+  act(() => void openedGit()!.store.fetch());
   expect(disabled()).toBe(true);
   send(field("Base"));
   expect(calls(git, "publish")).toEqual([]);
@@ -416,7 +428,7 @@ test.each([
 test("a pending fetch still blocks Publish on returning to the session", async () => {
   const { git } = await open({}, { hold: ["fetch", "publish"] });
   fill();
-  fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+  act(() => void openedGit()!.store.fetch());
   expect(disabled()).toBe(true);
   await openSession("s2");
   await openSession("s1");
@@ -469,8 +481,7 @@ test("publish failures retain line breaks and tabs while exposing hidden control
 const writing = "Writing a title and description…";
 const again = () => form().getByRole("button", { name: "Write again" });
 const release = (git: MockGitSource, index = 0) => act(async () => git.pending()[index]!.release());
-const refresh = () =>
-  act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
+const refresh = () => act(async () => openedGit()!.store.refresh());
 const arrival = "Suggestion ready. Compared with develop.";
 const replacement = {
   title: "Another title",
@@ -705,7 +716,9 @@ for (const outcome of ["success", "failure"]) {
     "includeChanges",
     "cancel",
   ])("ignore a late " + outcome + " after changing %s and returning", async (reason) => {
-    const { git, rerender, sessions, files } = await startOpen({ options: { hold: ["generate"] } });
+    const { git, rerender, sessions, files } = await startPullRequest({
+      options: { hold: ["generate"] },
+    });
     const old = deferred<Awaited<ReturnType<typeof git.generate>>>();
     const generate = vi.spyOn(git, "generate").mockReturnValueOnce(old.promise);
     const show = () => fireEvent.click(screen.getByRole("button", { name: "Publish" }));

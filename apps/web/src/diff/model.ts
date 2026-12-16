@@ -51,6 +51,14 @@ export function hunkHeader(hunk: Hunk): string {
   return `@@ -${hunk.oldStart},${old} +${hunk.newStart},${next} @@`;
 }
 
+/**
+ * Whether the hunk's place in the file is known. One that starts at 0 on both sides is not: an
+ * agent asking to replace text gives the text and not where it is.
+ */
+export function placed(hunk: Hunk): boolean {
+  return hunk.lines.length === 0 || hunk.oldStart !== 0 || hunk.newStart !== 0;
+}
+
 /** The number of lines in all hunks. */
 export const diffLength = (hunks: readonly Hunk[]) =>
   hunks.reduce((total, hunk) => total + hunk.lines.length, 0);

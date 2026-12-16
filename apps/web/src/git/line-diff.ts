@@ -9,7 +9,8 @@ export function linesOf(text: string): string[] {
   return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
 }
 
-function lineChanges(before: readonly string[], after: readonly string[]): DiffLine[] {
+/** The lines of `before` and `after`, as context, removed and added lines in order. */
+export function lineChanges(before: readonly string[], after: readonly string[]): DiffLine[] {
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
   let endBefore = before.length;

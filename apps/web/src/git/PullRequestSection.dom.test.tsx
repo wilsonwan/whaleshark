@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
 import { deferred } from "../test/agents";
-import { head, repositoryOf, startOpen } from "../test/git";
+import { head, repositoryOf, startPullRequest } from "../test/git";
 import { session } from "../test/sessions";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
@@ -21,7 +21,7 @@ const linked = (fields: Partial<LinkedPullRequest> = {}) => ({
   ...fields,
 });
 const start = (repo: MockRepositoryInit = {}, options: Partial<MockGitOptions> = {}) =>
-  startOpen({ repositories: { s1: repositoryOf(repo) }, options });
+  startPullRequest({ repositories: { s1: repositoryOf(repo) }, options });
 const calls = (git: MockGitSource, action: string) => git.calls.filter((c) => c.action === action);
 const focus = () => {
   window.dispatchEvent(new Event("focus"));

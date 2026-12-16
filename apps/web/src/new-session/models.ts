@@ -33,7 +33,7 @@ function listModels(source: SessionSource, agent: string) {
   const store = storeOf(source);
   const listing = (store.latest.get(agent) ?? 0) + 1;
   store.latest.set(agent, listing);
-  set(store, agent, loading);
+  if (store.lists.get(agent)?.status !== "listed") set(store, agent, loading);
   void source.listModels(agent).then((outcome) => {
     if (listing !== store.latest.get(agent)) return;
     set(
@@ -74,8 +74,9 @@ export function useModelList(
     () => store.lists.get(agent) ?? loading,
   );
   const reload = useCallback(() => listModels(source, agent), [source, agent]);
+  const away = connection.source === "server" && connected === null;
   useEffect(() => {
-    if (offered) listModels(source, agent);
-  }, [source, agent, offered, connected]);
+    if (offered && !away) listModels(source, agent);
+  }, [source, agent, offered, connected, away]);
   return { list, reload };
 }

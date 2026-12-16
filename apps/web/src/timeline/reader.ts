@@ -1,5 +1,6 @@
 import type { TimelineItem, ToolCall, UserMessage } from "./model";
 import type { EditCall } from "./EditCards";
+import type { ModelList } from "../new-session/models";
 
 export const modes = ["Minimal", "Balanced", "Full"] as const;
 export type Mode = (typeof modes)[number];
@@ -9,16 +10,44 @@ export type ReaderRow =
   | { kind: "files"; calls: FileCall[]; tight: boolean }
   | { kind: "changes"; edits: EditCall[] };
 
-function divider(before: UserMessage["turn"], after: UserMessage["turn"]) {
+/** What a model and a thinking level are called, when the agent's list of models is known. */
+export interface TurnNames {
+  model(id: string): string | undefined;
+  level(model: string | null, level: string | null): string | undefined;
+}
+
+const noNames: TurnNames = { model: () => undefined, level: () => undefined };
+
+/** The names in a listed set of models. A level not chosen is the model's default level. */
+export function turnNames(list: ModelList): TurnNames {
+  const find = (id: string | null) =>
+    list.status === "listed" ? list.models.find((model) => model.id === id) : undefined;
+  return {
+    model: (id) => find(id)?.name,
+    level(id, level) {
+      const model = find(id);
+      const chosen = level ?? model?.defaultLevel;
+      return model?.levels.find((entry) => entry.id === chosen)?.name;
+    },
+  };
+}
+
+function divider(before: UserMessage["turn"], after: UserMessage["turn"], names: TurnNames) {
   if (!before || !after || (before.model === after.model && before.effort === after.effort)) return;
   const effort = after.effort;
   return [
-    after.model ?? "Default model",
-    effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default effort",
+    after.model === null ? "Default model" : (names.model(after.model) ?? after.model),
+    names.level(after.model, effort) ??
+      (effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default effort"),
   ].join(" · ");
 }
 
-export function readerRows(items: readonly TimelineItem[], mode: Mode, active: boolean) {
+export function readerRows(
+  items: readonly TimelineItem[],
+  mode: Mode,
+  active: boolean,
+  names: TurnNames = noNames,
+) {
   const rows: ReaderRow[] = [];
   let previous: UserMessage["turn"];
   let lastModel: string | null = null;
@@ -45,7 +74,7 @@ export function readerRows(items: readonly TimelineItem[], mode: Mode, active: b
     if (item.kind === "user" || item.kind === "agent-switch") {
       finish();
       if (item.kind === "user") {
-        label = divider(previous, item.turn);
+        label = divider(previous, item.turn, names);
         previous = item.turn;
       } else {
         previous = undefined;

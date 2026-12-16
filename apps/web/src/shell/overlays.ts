@@ -24,11 +24,14 @@ export type SettingsPage =
   | "mcp"
   | "agents";
 
-export type AddProjectFrom = "projects" | "elsewhere";
+/** Where the Add project dialog was opened from. After Getting started, it returns there. */
+export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
+  /** The tab the Add project dialog opens on. */
+  addTab?: "existing" | "clone";
   addOpening?: number;
   revealSource?: SessionSource;
   cloneReview?: { source: SessionSource; input: CloneInput };
@@ -167,13 +170,23 @@ export function closeSettings() {
   Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
   shows that page again when it closes.
 */
-export function openAddProject(from: AddProjectFrom = "elsewhere", machine?: string) {
+export function openAddProject(
+  from: AddProjectFrom = "elsewhere",
+  machine?: string,
+  tab?: "existing" | "clone",
+) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, addProject: from, addMachine: machine, addOpening: ++opening });
+  publish({
+    ...closed,
+    addProject: from,
+    addMachine: machine,
+    ...(tab && { addTab: tab }),
+    addOpening: ++opening,
+  });
 }
 
 export function closeAddProject() {
@@ -188,6 +201,7 @@ export function closeAddProject() {
 /** Closes the Add project dialog after it added a project, and shows the project's row. */
 export function showAddedProject(id: string, source: SessionSource) {
   if (current.addProject === null) return;
+  if (current.addProject === "start") return publish(closed);
   publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
