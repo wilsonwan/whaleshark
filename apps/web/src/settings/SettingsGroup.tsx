@@ -87,7 +87,7 @@ export function SettingsRow({
             {name}
           </span>
           {description ? (
-            <span className="min-w-0 truncate text-small text-muted">{description}</span>
+            <span className="min-w-0 text-small text-muted">{description}</span>
           ) : null}
           {lines?.map((line) => (
             <span key={line} className="text-small text-muted wrap-anywhere">
