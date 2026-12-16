@@ -2,6 +2,7 @@ import type { SessionSource } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { failed, type Outcome } from "../sessions/project-actions";
 import type { filterFor } from "./Filters";
+import { repositoryKey } from "./navigation";
 import type { Reply } from "./source";
 
 export type Page = Reply<"issues" | "runs" | "pullRequests">;
@@ -91,4 +92,12 @@ export function readProjectPage(
     if (entry?.outcome === outcome) entry.at = Date.now();
   });
   return outcome;
+}
+
+/** The sum of the pages' totals, counting a repository that several projects reach once. Null when no page was read. */
+export function distinctTotal(outcomes: readonly Outcome<Page>[]): number | null {
+  const totals = new Map<string, number>();
+  for (const outcome of outcomes)
+    if (outcome.ok) totals.set(repositoryKey(outcome.value.repository), outcome.value.total);
+  return totals.size ? [...totals.values()].reduce((a, b) => a + b, 0) : null;
 }

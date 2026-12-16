@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
-import { readProjectPage } from "./all-reads";
+import { distinctTotal, readProjectPage } from "./all-reads";
 import { waitingForMe } from "./groups";
-import { eligible, repositoryKey } from "./navigation";
+import { eligible } from "./navigation";
 
 /** How often the sidebar asks again while the window is in front. */
 export const reviewCountEveryMs = 10 * 60_000;
@@ -34,10 +34,7 @@ export function useReviewCount() {
         listed.map((p) => readProjectPage(source, p, waitingForMe, { wanted: () => !stopped })),
       );
       if (stopped) return;
-      const totals = new Map<string, number>();
-      for (const outcome of outcomes)
-        if (outcome.ok) totals.set(repositoryKey(outcome.value.repository), outcome.value.total);
-      setCount(totals.size ? [...totals.values()].reduce((a, b) => a + b, 0) : null);
+      setCount(distinctTotal(outcomes));
       timer = setTimeout(() => void read(), reviewCountEveryMs);
     }
     function shown() {

@@ -20,7 +20,7 @@ import {
 import { useForge, useRead } from "./reads";
 import { Empty, ListBar, readingText, searchText } from "./ListParts";
 import { RowList } from "./ListRow";
-import { groupRows, isAsked, usePeople } from "./groups";
+import { groupRows, isAsked, narrowed, usePeople } from "./groups";
 import { useSource } from "../sessions/data";
 import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
@@ -225,6 +225,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             show,
             people,
             page?.total,
+            narrowed(valid),
           )}
         />
       )}

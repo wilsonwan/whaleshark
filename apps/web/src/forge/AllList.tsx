@@ -9,7 +9,7 @@ import { Revealed } from "../ui/Revealed";
 import { filterFor } from "./Filters";
 import { Empty, ListBar, readingText, searchText, ShowSelect } from "./ListParts";
 import { RowList } from "./ListRow";
-import { forgetLogins, groupRows, isAsked, usePeople } from "./groups";
+import { forgetLogins, groupRows, isAsked, narrowed, usePeople } from "./groups";
 import {
   listView,
   registerActions,
@@ -235,6 +235,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           show,
           people,
           settled ? total : undefined,
+          narrowed(valid),
         )}
       />
       {reading > 0 && rows.length === 0 && <p role="status">{readingText(tab)}</p>}

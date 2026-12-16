@@ -293,3 +293,20 @@ test("the default All projects gives way when only one project is on GitHub", as
   expect(currentView(getHistory())).toMatchObject({ project: "alpha" });
   expect(currentView(getHistory())).not.toHaveProperty("all");
 });
+
+test("a repository reached by two projects counts once, and a search drops the waiting total", async () => {
+  showEverythingInForge();
+  setup(["alpha", "beta", "alpha-again"], { "alpha-again": createMockForgeSource("alpha") });
+  await act(async () => showView(allView));
+  await settle();
+  await settle();
+  const headings = () => [...region().querySelectorAll("h3")].map((h) => h.textContent);
+  expect(headings()[0]).toBe("Needs your review 72");
+  expect(screen.getByRole("button", { name: /^Forge/ }).textContent).toBe("Forge72");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.change(within(region()).getByLabelText("Search"), { target: { value: "sidebar 102" } });
+  await act(async () => vi.advanceTimersByTime(400));
+  vi.useRealTimers();
+  await settle();
+  expect(headings().every((h) => !h?.includes("72"))).toBe(true);
+});
