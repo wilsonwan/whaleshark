@@ -226,8 +226,8 @@
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-  width: min(1140px, 100vw - 48px);
-  height: min(860px, 100dvh - 48px);
+  width: min(1440px, 100vw - 96px);
+  height: min(1000px, 100dvh - 64px);
 }
 
 [data-drag-region] {

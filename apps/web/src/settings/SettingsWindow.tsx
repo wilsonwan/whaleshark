@@ -88,6 +88,7 @@ export const settingsCategories: readonly Category[] = [
   },
 ];
 
+const pageColumn = "mx-auto w-full max-w-[920px]";
 const pages = settingsCategories.flatMap((category) => category.pages);
 
 export function SettingsWindow() {
@@ -126,9 +127,13 @@ export function SettingsWindow() {
     >
       <SettingsSidebar page={page.id} find={(item) => openSettings(item.page, item.name)} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-3  pr-2.5 pl-5.5">
-          <DialogTitle className="min-w-0 flex-1 truncate text-title">{page.title}</DialogTitle>
-          <DialogCloseButton />
+        <div className="relative flex h-11 shrink-0 items-center px-5.5">
+          <div className={pageColumn}>
+            <DialogTitle className="truncate pr-8 text-title">{page.title}</DialogTitle>
+          </div>
+          <div className="absolute right-2.5">
+            <DialogCloseButton />
+          </div>
         </div>
         <div
           ref={content}
@@ -138,10 +143,12 @@ export function SettingsWindow() {
             if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
           }}
         >
-          {setting?.because ? (
-            <p className="py-1.5 text-small text-muted">{setting.because}</p>
-          ) : null}
-          {page.render()}
+          <div className={pageColumn}>
+            {setting?.because ? (
+              <p className="py-1.5 text-small text-muted">{setting.because}</p>
+            ) : null}
+            {page.render()}
+          </div>
         </div>
       </div>
     </DialogFrame>
