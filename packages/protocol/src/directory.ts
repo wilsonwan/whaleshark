@@ -132,6 +132,50 @@ export const maxFavoritesBytes = 8 * 1024;
 
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
+/** The most models one agent's preferences name in each list. */
+export const maxPreferredModels = 100;
+/** The most models people add by hand to one agent. */
+export const maxAddedModels = 20;
+/** The most the `agentPreferences` setting takes, encoded, so that settings stay within one frame. */
+export const maxAgentPreferencesBytes = 16 * 1024;
+
+export const addedModelSchema = z.strictObject({
+  id: modelIdSchema,
+  /** Absent shows the id. */
+  name: boundedText(maxModelNameLength).optional(),
+});
+export type AddedModel = z.output<typeof addedModelSchema>;
+
+/** How people set up one agent on a connection. Every field is optional; absent is the default. */
+export const agentPreferenceSchema = z.strictObject({
+  /** A turned-off agent is left out of every picker, and no session or automation starts with it. */
+  off: z.boolean().optional(),
+  /** Models left out of pickers, except where a session already uses one. */
+  hidden: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models in the order people put them; models it does not name follow in the agent's order. */
+  order: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models people added by id, listed with the agent's own. */
+  added: z
+    .array(addedModelSchema)
+    .max(maxAddedModels)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
+      "expected unique ids",
+    )
+    .optional(),
+  /** The model picked when someone switches to the agent. Absent or null for the agent's own. */
+  startWith: modelIdSchema.nullable().optional(),
+});
+export type AgentPreference = z.output<typeof agentPreferenceSchema>;
+
+export const agentPreferencesSchema = z
+  .record(agentIdSchema, agentPreferenceSchema)
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= maxAgentPreferencesBytes,
+    `expected at most ${maxAgentPreferencesBytes} bytes`,
+  );
+export type AgentPreferences = z.output<typeof agentPreferencesSchema>;
+
 export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
 export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
 
@@ -395,6 +439,8 @@ export const entityKinds = {
       allowPortForwardStreams: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
+      /** Absent from older servers. */
+      agentPreferences: agentPreferencesSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

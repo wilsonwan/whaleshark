@@ -3,6 +3,7 @@ import {
   describeIssue,
   errorCode,
   maxModels,
+  type AddedModel,
   type AgentModel,
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
@@ -16,6 +17,9 @@ export const modelsCacheMs = 10 * 60_000;
 /** How many dropped models of one listing are logged one by one. */
 export const loggedModelDrops = 10;
 
+export const turnedOffText =
+  "This agent is turned off on this connection. Turn it on in Settings, Agents.";
+
 export const listingFailedText =
   "Whaleshark could not list the agent's models. Try again in a moment.";
 
@@ -26,6 +30,8 @@ export interface AgentModelsOptions {
   environment: () => Promise<AgentEnvironment>;
   clock: SessionClock;
   log: (line: string) => void;
+  /** The models a person added to an agent by id on this connection. */
+  added?: (agent: string) => readonly AddedModel[];
 }
 
 interface Held {
@@ -46,7 +52,8 @@ export class AgentModels {
   }
 
   /**
-   * The agent's models, in its order, once its check found it ready. It fails with `unsupported`
+   * The agent's models, in its order, once its check found it ready, then the models added to it
+   * by id that it does not list, marked `added`. It fails with `unsupported`
    * for an agent that offers no choice of model, `agent_unavailable` for one that is not ready or
    * whose listing failed, and `timed_out` for a listing that passed 30 seconds.
    */
@@ -59,7 +66,7 @@ export class AgentModels {
     }
     const check = await this.#options.check(adapter);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-    return this.#listing(adapter);
+    return withAdded(await this.#listing(adapter), this.#options.added?.(adapter.id) ?? []);
   }
 
   /**
@@ -183,4 +190,39 @@ export class AgentModels {
     }
     return kept;
   }
+}
+
+/**
+ * Appends the added models the listing lacks, up to `maxModels` in all. An added model takes the
+ * provider of the listed models whose ids share its prefix before a slash, when they agree on one.
+ */
+export function withAdded(listed: AgentModel[], added: readonly AddedModel[]): AgentModel[] {
+  const models = [...listed];
+  for (const model of added) {
+    if (models.length >= maxModels) break;
+    if (models.some((known) => known.id === model.id)) continue;
+    const provider = sharedProvider(listed, model.id);
+    models.push({
+      id: model.id,
+      name: model.name ?? model.id,
+      description: null,
+      ...(provider !== undefined && { provider }),
+      default: false,
+      added: true,
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+  }
+  return models;
+}
+
+function sharedProvider(listed: AgentModel[], id: string): string | undefined {
+  const slash = id.indexOf("/");
+  if (slash <= 0) return undefined;
+  const prefix = id.slice(0, slash + 1);
+  const providers = new Set(
+    listed.filter((model) => model.id.startsWith(prefix)).map((model) => model.provider),
+  );
+  const [only] = providers;
+  return providers.size === 1 ? only : undefined;
 }

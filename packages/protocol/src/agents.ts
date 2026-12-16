@@ -129,6 +129,8 @@ export const agentModelSchema = z
     fast: z.boolean().optional(),
     /** Whether it takes recordings, attachments of the kind `audio`. Absent means it does not. */
     audio: z.boolean().optional(),
+    /** Whether a person added it by id on this connection rather than the agent listing it. */
+    added: z.boolean().optional(),
     thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
     defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
   })
