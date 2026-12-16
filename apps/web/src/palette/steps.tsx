@@ -10,18 +10,21 @@ import { newSessionKey, selectTarget } from "../new-session/memory";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import type { SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
+import { actOnOpenSession } from "../sessions/open-actions";
+import { snoozeChoices } from "../sessions/RowMenu";
 import { closePalette, openSettings } from "../shell/overlays";
 import type { SettingsItem } from "../settings/search";
 import { getAppearance, setAppearance, type Appearance } from "../theme/appearance";
 import type { AutomationName } from "./automations";
 
-export type Step = "new-session" | "appearance" | "automation" | "connection";
+export type Step = "new-session" | "appearance" | "automation" | "connection" | "snooze";
 
 export const stepTitles: Record<Step, string> = {
   "new-session": "New session in…",
   appearance: "Colour mode…",
   automation: "Open automation…",
   connection: "Go to connection…",
+  snooze: "Snooze this session…",
 };
 
 const stepWords: Record<Step, readonly string[]> = {
@@ -29,6 +32,7 @@ const stepWords: Record<Step, readonly string[]> = {
   appearance: ["theme", "color", "dark", "light", "system", "appearance"],
   automation: ["schedule", "find", "show"],
   connection: ["machine", "computer", "server", "switch", "filter"],
+  snooze: ["session", "later", "remind", "hide"],
 };
 
 export interface Choice {
@@ -132,6 +136,19 @@ const modes: { mode: Appearance["mode"]; title: string; Icon: typeof Sun }[] = [
   { mode: "light", title: "Light", Icon: Sun },
   { mode: "dark", title: "Dark", Icon: Moon },
 ];
+
+export function snoozeChoiceList(): Choice[] {
+  const now = Date.now();
+  return snoozeChoices.map((choice) => ({
+    key: "snooze:" + choice.label,
+    title: choice.label,
+    icon: <Clock aria-hidden className={iconClass} strokeWidth={1.75} />,
+    run: () => {
+      closePalette();
+      actOnOpenSession("snooze", choice.until(now));
+    },
+  }));
+}
 
 export function appearanceChoices(): Choice[] {
   const current = getAppearance().mode;

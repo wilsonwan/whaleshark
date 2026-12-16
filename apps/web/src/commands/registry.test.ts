@@ -35,6 +35,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Continue in…", undefined],
   ["Show changes", undefined],
   ["Show subagents", undefined],
+  ["Archive this session", undefined],
   ["Stop the agent", undefined],
   ["Switch agent…", undefined],
   ["Compact the conversation", undefined],

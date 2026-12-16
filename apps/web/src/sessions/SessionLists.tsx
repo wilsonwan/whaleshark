@@ -39,6 +39,7 @@ import { applicable, countSessions, rowsBetween, type SelectionAction } from "./
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
+import { provideOpenSessionActions } from "./open-actions";
 
 const minute = 60_000;
 
@@ -376,6 +377,19 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const rowHandlers = useRef<RowHandlers | null>(null);
   const handlers = useMemo(() => forwarding(rowHandlers), []);
+  useEffect(
+    () =>
+      provideOpenSessionActions({
+        act: (id, action, until) => {
+          const session = latest.current.sessions.get(id);
+          if (!session) return;
+          const section = sectionOf(session, latest.current.now);
+          if (action === "archive") handlers.archive(session, section);
+          else if (until !== undefined) handlers.snooze(session, section, until);
+        },
+      }),
+    [handlers],
+  );
 
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {

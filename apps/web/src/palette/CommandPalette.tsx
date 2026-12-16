@@ -41,11 +41,13 @@ import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
 import { limitGroups, sessionGroup } from "./groups";
+import { canActOnOpenSession } from "../sessions/open-actions";
 import { findSettings } from "../settings/search";
 import { commandIcon } from "./icons";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
   appearanceChoices,
+  snoozeChoiceList,
   automationChoice,
   connectionChoices,
   projectChoice,
@@ -309,6 +311,7 @@ export function CommandPalette() {
     stepCommand("appearance", true),
     stepCommand("automation", automations.any),
     stepCommand("connection", filters.length > 0),
+    stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
   const known = commands.filter((command) => {
     if (palette && command.id === "session.moveToWorktree") return command.available();
@@ -338,13 +341,15 @@ export function CommandPalette() {
                   choices: automations.names.map((name) => automationChoice(state, name)),
                 },
               ]
-            : [{ value: "Connections", choices: connectionChoices(state, machines) }];
+            : step === "snooze"
+              ? [{ value: "Snooze", choices: snoozeChoiceList() }]
+              : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
     }
   } else if (!text && !commandsOnly) {
-    const here = current ? sessionGroup(known) : { commands: [], first: true };
+    const here = current ? sessionGroup(every) : { commands: [], first: true };
     const sessionGroupItems: PaletteGroup = {
       value: "This session",
       items: here.commands.map((command) => ({ kind: "command", command })),

@@ -17,6 +17,7 @@ import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 import { families, runningBelow } from "../sessions/subagents";
 import { stopAgent } from "../composer/StopDialog";
+import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
@@ -315,6 +316,13 @@ export const commands: readonly Command[] = [
     words: ["session", "agents", "tasks"],
     available: () => openedSession() !== null,
     run: () => showToolsTab("subagents"),
+  },
+  {
+    id: "session.archive",
+    title: "Archive this session",
+    words: ["session", "hide", "done", "remove"],
+    available: () => canActOnOpenSession("archive"),
+    run: () => actOnOpenSession("archive"),
   },
   {
     id: "session.stop",

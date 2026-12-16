@@ -1,4 +1,5 @@
 import {
+  Archive,
   ArrowLeftRight,
   ChevronRight,
   Bot,
@@ -45,6 +46,8 @@ const steps: Record<string, LucideIcon> = {
   "palette.appearance": SunMoon,
   "palette.automation": Clock,
   "palette.connection": Monitor,
+  "palette.snooze": Clock,
+  "session.archive": Archive,
 };
 
 function iconFor(id: string): LucideIcon {

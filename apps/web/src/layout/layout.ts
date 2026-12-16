@@ -249,6 +249,10 @@ export function toggleSidebar() {
   updateLayout((state, window) => withSidebar(state, !state.sidebar, window));
 }
 
+export function showSidebar() {
+  updateLayout((state, window) => (state.sidebar ? state : withSidebar(state, true, window)));
+}
+
 export function toggleTools() {
   updateLayout((state, window) => withTools(state, !state.tools, window));
 }
