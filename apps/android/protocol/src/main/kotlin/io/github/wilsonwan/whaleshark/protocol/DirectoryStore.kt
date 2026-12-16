@@ -304,29 +304,34 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private fun resubscribe(cursor: Cursor?): OutsideLock {
         invalidate()
         val started = start()
-        return { scope.launch { runAgainWhileUnreadable(started, cursor) } }
+        return {
+            scope.launch {
+                try {
+                    run(started, cursor)
+                } catch (e: CallException) {
+                    if (e.failure is CallFailure.Unreadable) askAgain(started.connection)
+                }
+            }
+        }
     }
 
-    private suspend fun runAgainWhileUnreadable(first: Started, cursor: Cursor?) {
-        var started = first
-        var from = cursor
+    private suspend fun askAgain(source: ClientConnection) {
         var pause = FIRST_RETRY_MS
         while (true) {
+            delay(pause)
+            pause = minOf(pause * 2, LAST_RETRY_MS)
+            val started =
+                synchronized(lock) {
+                    if (connection !== source) return
+                    invalidate()
+                    start()
+                }
             try {
-                run(started, from)
+                run(started, null)
                 return
             } catch (e: CallException) {
                 if (e.failure !is CallFailure.Unreadable) return
             }
-            delay(pause)
-            pause = minOf(pause * 2, LAST_RETRY_MS)
-            from = null
-            started =
-                synchronized(lock) {
-                    if (connection !== first.connection) return
-                    invalidate()
-                    start()
-                }
         }
     }
 
