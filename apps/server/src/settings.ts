@@ -53,6 +53,7 @@ export const defaultSettings: SettingsValues = {
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
   agentPreferences: {},
+  promptSuggestions: true,
 };
 
 interface ValueSchema<T> {
@@ -79,6 +80,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
   agentPreferences: agentPreferencesSchema,
+  promptSuggestions: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -123,6 +125,7 @@ const settingAccess: Record<Name, Rule> = {
   agentAnswerScope: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
+  promptSuggestions: { access: "agent", confirm: true },
 };
 
 export function settingChange(

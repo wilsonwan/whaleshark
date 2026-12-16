@@ -170,6 +170,7 @@ async function recorded(
     effort: () => undefined,
     ultracode: () => false,
     fastMode: () => false,
+    promptSuggestions: () => false,
     compactsAfterInit: false,
     contextTokens: () => contextTokensBeforeCompaction,
     compacted: () => {},

@@ -295,6 +295,11 @@ export const planStepSchema = z.object({
 
 export type PlanStep = z.output<typeof planStepSchema>;
 
+/** The longest `suggestion` of a session, in characters. */
+export const maxPromptSuggestionLength = 2000;
+
+export const promptSuggestionSchema = boundedText(maxPromptSuggestionLength);
+
 /** The longest `reason` of a session's `hold`, in characters. */
 export const maxHoldReasonLength = 80;
 
@@ -403,6 +408,11 @@ export const entityKinds = {
          * from older servers.
          */
         plan: z.array(planStepReadSchema).max(maxPlanSteps).optional(),
+        /**
+         * The prompt the agent predicts the user sends next, offered while the session waits for
+         * one. Absent while there is none, and from older servers.
+         */
+        suggestion: promptSuggestionSchema.optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**
@@ -469,6 +479,8 @@ export const entityKinds = {
       allowPortForwardStreams: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
+      /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
+      promptSuggestions: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
     }),

@@ -245,6 +245,7 @@ function serverHandlers(
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
+      if (params.promptSuggestions === false) sessions.withdrawSuggestions();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -364,6 +365,7 @@ function serverHandlers(
     limitSettings: () => settings.values,
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
+    promptSuggestions: () => settings.values.promptSuggestions ?? true,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,

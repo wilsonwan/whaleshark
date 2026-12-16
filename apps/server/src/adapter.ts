@@ -142,6 +142,8 @@ export type UsageEvent = Usage<number> & {
 
 export interface AdapterOpenOptions {
   fast?: boolean;
+  /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
+  promptSuggestions?: boolean;
   ultracode?: boolean;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
@@ -382,6 +384,11 @@ export type AdapterEvent =
    * turn or not.
    */
   | { type: "commands"; commands: readonly ReportedCommand[] }
+  /**
+   * The prompt the agent predicts the user sends next: of the running turn, or between turns of
+   * the turn that ended last. Each report replaces the one before, and empty text withdraws it.
+   */
+  | { type: "prompt-suggestion"; text: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null; notice?: string };
 

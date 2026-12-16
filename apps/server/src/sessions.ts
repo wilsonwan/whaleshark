@@ -45,6 +45,7 @@ import {
   type WorktreeState,
   planStepSchema,
   maxPlanSteps,
+  promptSuggestionSchema,
 } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -234,6 +235,7 @@ export interface SessionsOptions {
   limitSettings?: () => LimitSettings;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
+  promptSuggestions?: () => boolean;
   db: DatabaseSync;
   directory: Directory;
   adapters: readonly AgentAdapter[];
@@ -321,6 +323,7 @@ interface Turn {
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
+  suggestion?: string;
 }
 
 function changeInProgress() {
@@ -404,6 +407,7 @@ interface Live {
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
+  suggestion?: string;
 }
 
 const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
@@ -2565,6 +2569,7 @@ export class Sessions implements ToolSessions {
       };
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
+      latest.suggestion = undefined;
       latest.usageTurn = undefined;
       latest.pendingResult = undefined;
       this.#commands.clearWhere((id) => id === session);
@@ -2745,6 +2750,7 @@ export class Sessions implements ToolSessions {
       ultracode,
       fast: fast ?? live.record.fast,
     };
+    live.suggestion = undefined;
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
@@ -2818,6 +2824,7 @@ export class Sessions implements ToolSessions {
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
             ...(live.record.ultracode && { ultracode: true }),
+            ...(this.#suggests() && { promptSuggestions: true }),
             trusted: project.trust === "trusted",
             reference: live.record.reference,
             ...(granted && { tools: granted.tools }),
@@ -2977,6 +2984,8 @@ export class Sessions implements ToolSessions {
         return this.#reportContext(live, event.used, event.limit);
       case "plan":
         return this.#reportPlan(live, event.steps);
+      case "prompt-suggestion":
+        return this.#suggest(live, event.text);
       case "commands": {
         if (live.closeAfterTurn) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
@@ -3174,6 +3183,8 @@ export class Sessions implements ToolSessions {
   ): void {
     turn.requests.set(request.id, request);
     live.record = next;
+    live.suggestion = undefined;
+    if (live.turn) live.turn.suggestion = undefined;
     this.#put(live);
     const open = turn.requests.get(request.id);
     if (next.parent && open?.kind === "question" && !open.personOnly) {
@@ -3544,6 +3555,7 @@ export class Sessions implements ToolSessions {
     }
     if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
+    live.suggestion = this.#suggests() ? turn.suggestion : undefined;
     turn.browserActions?.abort();
     if (turn.firstChildTurn && next.parent) {
       if (outcome.kind === "done") this.#failures.delete(next.parent);
@@ -3776,6 +3788,7 @@ export class Sessions implements ToolSessions {
           ? Math.max(live.hops, input.origin.hops)
           : (input.origin?.hops ?? 0);
     live.turn = turn;
+    live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null };
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
@@ -4029,6 +4042,42 @@ export class Sessions implements ToolSessions {
     this.#put(live);
   }
 
+  #suggests(): boolean {
+    return this.#options.promptSuggestions?.() ?? false;
+  }
+
+  #suggest(live: Live, reported: unknown): void {
+    if (!this.#suggests()) return;
+    if (typeof reported !== "string")
+      return this.#drop(live, "a prompt suggestion that is not text");
+    const text = reported.trim();
+    const suggestion =
+      /[\p{L}\p{N}]/u.test(text) && promptSuggestionSchema.safeParse(text).success
+        ? text
+        : undefined;
+    const turn = live.turn;
+    if (turn) {
+      if (turn.requests.size === 0) turn.suggestion = suggestion;
+      return;
+    }
+    if (live.replacement?.requests.size) return;
+    this.#showSuggestion(live, suggestion);
+  }
+
+  #showSuggestion(live: Live, suggestion: string | undefined): void {
+    if (live.suggestion === suggestion) return;
+    live.suggestion = suggestion;
+    this.#put(live);
+  }
+
+  /** Withdraws every session's suggestion, as when suggestions are switched off. */
+  withdrawSuggestions(): void {
+    for (const live of this.#sessions.values()) {
+      if (live.turn) live.turn.suggestion = undefined;
+      this.#guard(() => this.#showSuggestion(live, undefined));
+    }
+  }
+
   #writeContext(live: Live): void {
     const held = live.unwrittenContext;
     if (held === undefined) return;
@@ -4182,7 +4231,7 @@ export class Sessions implements ToolSessions {
 
   #data(live: Live): Session["data"] {
     const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
-    return session(live.record, oldest, live.queue.length, live.hold).data;
+    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion).data;
   }
 
   #put(live: Live): void {
@@ -4726,6 +4775,7 @@ function session(
   oldest: OpenRequest | undefined,
   queued: number,
   hold?: SessionHold,
+  suggestion?: string,
 ): Session {
   return {
     id: record.id,
@@ -4746,6 +4796,10 @@ function session(
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
       ...(record.plan && { plan: [...record.plan] }),
+      ...(suggestion !== undefined &&
+        oldest === undefined &&
+        hold === undefined &&
+        !turnRuns(record.state) && { suggestion }),
       request:
         oldest === undefined
           ? null

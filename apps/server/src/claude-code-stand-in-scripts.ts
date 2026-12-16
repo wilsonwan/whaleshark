@@ -79,6 +79,8 @@ export interface StandInPlayer {
   effort(): string | undefined;
   ultracode(): boolean;
   fastMode(): boolean;
+  /** Whether the host asked for prompt suggestions in its `initialize` request. */
+  promptSuggestions(): boolean;
   contextTokens(): number;
   /** Claude Code 2.1.345 starts a `/compact` before it writes that run's `init`. */
   readonly compactsAfterInit: boolean;
@@ -1446,6 +1448,21 @@ export const standInScripts: Record<string, StandInScript> = {
     await closing.text([subagentClosingText]);
     await closing.end();
     await success(player, subagentClosingText);
+  },
+
+  async suggest(player) {
+    const asked = player.promptSuggestions();
+    const text = asked ? "Suggestions asked." : "Suggestions not asked.";
+    const message = new Assistant(player, { partial: true });
+    await message.text([text]);
+    await message.end();
+    await success(player, text);
+    if (asked)
+      await player.write({
+        type: "prompt_suggestion",
+        suggestion: "Run the tests",
+        ...envelope(player),
+      });
   },
 
   async fail(player) {

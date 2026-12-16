@@ -309,6 +309,7 @@ export function largeChanges(): Record<string, unknown>[] {
 }
 
 export const floodBytes = 64 * 1024 * 1024;
+export const suggestedPrompt = "Run the tests again";
 
 export const approvalChoices = [
   { id: "once", label: "Allow once", allows: true },
@@ -582,6 +583,26 @@ function stopped(resetsAt: number | null) {
 }
 
 export const scripts: Record<string, Script> = {
+  async suggest(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.emit(done);
+  },
+  async "suggest-symbols"(player) {
+    await player.emit({ type: "prompt-suggestion", text: " ... ?! " });
+    await player.emit(done);
+  },
+  async "suggest-withdraw"(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.emit({ type: "prompt-suggestion", text: "" });
+    await player.emit(done);
+  },
+  async "suggest-ask"(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.answer(
+      await ask(player, approval("Run a command", { kind: "command", command: "ls" })),
+    );
+    await player.emit(done);
+  },
   "own-subagent": ownSubagents("done"),
   "own-subagent-stop": ownSubagents("stopped"),
   "own-subagent-fail": ownSubagents("failed"),

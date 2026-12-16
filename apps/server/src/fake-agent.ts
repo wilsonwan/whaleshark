@@ -34,6 +34,7 @@ const eventTypes = new Set([
   "usage",
   "limits",
   "commands",
+  "prompt-suggestion",
 ]);
 
 async function fakeTitle(

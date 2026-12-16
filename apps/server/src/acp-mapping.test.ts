@@ -1812,3 +1812,51 @@ describe("the plan", () => {
     expect(run.drops).toEqual(["a plan that cannot be read"]);
   });
 });
+
+describe("prompt suggestions", () => {
+  const suggestions = (...prompts: unknown[]) =>
+    note({
+      sessionUpdate: "prompt_suggestions_update",
+      suggestions: prompts.map((prompt) => ({ prompt })),
+    });
+  const suggested = (text: string) => ({ type: "prompt-suggestion", text });
+
+  test("the first suggestion made only of text is reported, its blocks joined", () => {
+    const run = start(acpTest);
+    run.feed(
+      suggestions(
+        [textBlock("Open "), { type: "resource_link", name: "a.ts", uri: "file:///a.ts" }],
+        [],
+        [textBlock("Run the "), textBlock("tests")],
+        [textBlock("Ship it")],
+      ),
+    );
+    expect(run.events).toEqual([suggested("Run the tests")]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("an update with no text-only suggestion, or an empty list, withdraws the suggestion", () => {
+    const run = start(acpTest);
+    run.feed(
+      suggestions([{ type: "image", data: "AA==", mimeType: "image/png" }]),
+      note({ sessionUpdate: "prompt_suggestions_update", suggestions: [] }),
+    );
+    expect(run.events).toEqual([suggested(""), suggested("")]);
+  });
+
+  test("an update after the turn's end is still reported, since suggestions come between turns", () => {
+    const run = start(acpTest);
+    run.mapping.endTurn({ outcome: "done" });
+    run.feed(suggestions([textBlock("Run the tests")]));
+    expect(run.events.at(-1)).toEqual(suggested("Run the tests"));
+    run.mapping.beginTurn();
+    expect(run.logs).toEqual([]);
+  });
+
+  test("an update without a list is dropped", () => {
+    const run = start(acpTest);
+    run.feed(note({ sessionUpdate: "prompt_suggestions_update", suggestions: "Run it" }));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual(["prompt suggestions that are not a list"]);
+  });
+});

@@ -66,6 +66,7 @@ export type SettingsValues = {
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
+  promptSuggestions?: boolean;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -97,6 +98,7 @@ export const settingsUpdateParamsSchema = z
     agentAnswerScope: agentAnswerScopeSchema.optional(),
     /** Replaces the preferences of every agent. */
     agentPreferences: agentPreferencesSchema.optional(),
+    promptSuggestions: z.boolean().optional(),
   })
   .refine(
     (params) =>
@@ -120,7 +122,8 @@ export const settingsUpdateParamsSchema = z
       params.allowPortForwardStreams !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||
-      params.agentPreferences !== undefined,
+      params.agentPreferences !== undefined ||
+      params.promptSuggestions !== undefined,
     "expected at least one setting",
   );
 

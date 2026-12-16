@@ -88,7 +88,6 @@ const silentTypes = new Set([
   "tool_progress",
   "auth_status",
   "tool_use_summary",
-  "prompt_suggestion",
   "conversation_reset",
   "keep_alive",
   "command_lifecycle",
@@ -180,8 +179,17 @@ export class ClaudeCodeMapping {
     if (type === "user") return this.#user(message);
     if (type === "system") return this.#system(message);
     if (type === "result") return this.#result(message);
+    if (type === "prompt_suggestion") return this.#suggestion(message);
     if (typeof type === "string" && silentTypes.has(type)) return;
     this.#sink.drop("a message of an unknown type");
+  }
+
+  /** Claude Code writes a turn's suggestion after its `result`, so one in a turn is of the turn before. */
+  #suggestion(message: Fields): void {
+    if (typeof message.suggestion !== "string")
+      return this.#sink.drop("a prompt suggestion without text");
+    if (this.#sink.inTurn?.()) return;
+    this.#sink.report({ type: "prompt-suggestion", text: message.suggestion });
   }
 
   #discard(message: Fields): void {

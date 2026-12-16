@@ -718,6 +718,25 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   "mcp-echo": mcpEcho,
+  async suggest(player) {
+    const session = (player.initialize as { clientCapabilities?: { session?: unknown } })
+      ?.clientCapabilities?.session;
+    const offered = isObject(session) && isObject(session.promptSuggestions);
+    const later = player.words[0] === "later";
+    const text = player.words.slice(later ? 1 : 0).join(" ") || "Run the tests";
+    const suggest = () =>
+      player.update({
+        sessionUpdate: "prompt_suggestions_update",
+        suggestions: [
+          { prompt: [{ type: "resource_link", name: "a.ts", uri: "file:///a.ts" }] },
+          { prompt: [{ type: "text", text }] },
+        ],
+      });
+    await say(player, [offered ? "suggestions offered" : "suggestions not offered"], "suggest");
+    if (offered && later) player.after(suggest);
+    else if (offered) await suggest();
+    return { stopReason: "end_turn" };
+  },
   async "grok-pricing"(player) {
     return {
       error: {

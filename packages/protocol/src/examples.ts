@@ -280,6 +280,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     snoozeUntilLimit: false,
     worktreeSweep: false,
     worktreeIdleDays: 14,
+    promptSuggestions: true,
     priceOverrides,
   },
 });
@@ -622,7 +623,12 @@ const directoryChanged = [
     epoch,
     previous: 19,
     seq: 20,
-    entities: [session(20, sessionId, "done", 1765451100000, null, "ask", undefined, modelChoice)],
+    entities: [
+      session(20, sessionId, "done", 1765451100000, null, "ask", undefined, {
+        ...modelChoice,
+        suggestion: "Run the tests again",
+      }),
+    ],
   },
   {
     epoch,
@@ -1563,6 +1569,7 @@ const settingsUpdate = {
     { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
+    { promptSuggestions: false },
     { priceOverrides },
     { priceOverrides: [] },
   ],

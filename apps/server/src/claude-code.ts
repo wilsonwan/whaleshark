@@ -444,6 +444,7 @@ class ClaudeCodeSession implements AdapterSession {
       pathToClaudeCodeExecutable: program.command,
       env: environment,
       includePartialMessages: true,
+      ...(open.promptSuggestions && { promptSuggestions: true }),
       ...permissionOptions(open.mode, open.trusted),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),

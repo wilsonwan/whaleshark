@@ -7,6 +7,7 @@ import {
   type CreateElicitationResponse,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
+import type { ClientCapabilities as UnstableClientCapabilities } from "@agentclientprotocol/sdk/unstable";
 import type { Answer as PersonAnswer, PermissionMode } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -274,8 +275,13 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
 }
 
 class AcpFailure extends Error {}
-export function initializeParams(hooks: AcpHooks) {
-  const capabilities: ClientCapabilities = { ...clientCapabilities };
+export function initializeParams(hooks: AcpHooks, promptSuggestions = false) {
+  const capabilities: UnstableClientCapabilities = {
+    ...clientCapabilities,
+    ...(promptSuggestions && {
+      session: { ...clientCapabilities.session, promptSuggestions: {} },
+    }),
+  };
   if (hooks.clientMeta) capabilities._meta = { ...capabilities._meta, ...hooks.clientMeta };
   return {
     protocolVersion: PROTOCOL_VERSION,
@@ -888,7 +894,7 @@ class AcpSession implements AdapterSession {
     const { name } = this.#hooks;
     const answered = await this.#ask(
       "initialize",
-      initializeParams(this.#hooks),
+      initializeParams(this.#hooks, this.#open.promptSuggestions),
       initializeMs,
       acpTexts.didNotStart(name),
     );

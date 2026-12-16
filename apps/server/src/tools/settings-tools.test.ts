@@ -33,6 +33,7 @@ const confirm = [
   "worktreeSweep",
   "continueAfterLimit",
   "snoozeUntilLimit",
+  "promptSuggestions",
 ];
 const protectedNames = [
   "defaultPermissionMode",
@@ -173,7 +174,7 @@ test("unknown names, forged authority and invalid nested values fail without ech
     ["branchPrefix", "unknown"],
   ])
     expect(await h.call("settings_read", { names })).toEqual(invalid);
-  for (const offset of [-1, 0.5, 13, 257])
+  for (const offset of [-1, 0.5, 14, 257])
     expect(await h.call("settings_read", { offset })).toEqual(invalid);
   for (const key of [
     "session",
@@ -296,6 +297,7 @@ test.each(["default", "widened"])(
       worktreeSweep: true,
       continueAfterLimit: true,
       snoozeUntilLimit: true,
+      promptSuggestions: false,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
       subagentDepth: 1,
@@ -751,7 +753,7 @@ test("reads stay out of the directory, project settings and MCP credentials", as
   using directory = vi.spyOn(Directory.prototype, "subscribe").mockImplementation(unexpected);
   using project = vi.spyOn(Projects.prototype, "worktreeSettings").mockImplementation(unexpected);
   using secrets = vi.spyOn(Secrets.prototype, "values").mockImplementation(unexpected);
-  expect((await h.read()).entries).toHaveLength(12);
+  expect((await h.read()).entries).toHaveLength(13);
   for (const name of [
     "projectTrust",
     "dictation",

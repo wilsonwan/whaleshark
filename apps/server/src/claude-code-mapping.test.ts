@@ -41,7 +41,7 @@ afterEach(() => {
   for (const run of finishedRuns) expect(run.violations).toEqual([]);
 });
 
-function start(failInit?: string): Run {
+function start(failInit?: string, inTurn?: () => boolean): Run {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const versions: string[] = [];
@@ -54,6 +54,7 @@ function start(failInit?: string): Run {
   const added = new Set<string>();
   const finished = new Set<string>();
   const mapping = new ClaudeCodeMapping({
+    inTurn,
     report(event) {
       events.push(event);
       if (event.type === "item-added" || event.type === "item-changed") {
@@ -1282,13 +1283,48 @@ describe("system messages and unmapped kinds", () => {
     "auth_status",
     "tool_use_summary",
     "rate_limit_event",
-    "prompt_suggestion",
     "conversation_reset",
   ])("a message of type %s reports and drops nothing", (type) => {
     const run = start();
     run.feed({ type });
     expect(run.events).toEqual([]);
     expect(run.drops).toEqual([]);
+  });
+});
+
+describe("prompt suggestions", () => {
+  const suggestion = (text: unknown) => ({
+    type: "prompt_suggestion",
+    suggestion: text,
+    uuid: "4b8f8f8e-5f0e-4f57-9b1a-1d2c3b4a5f60",
+    session_id: "conversation",
+  });
+
+  test("a suggestion after the turn's result is reported as the predicted next prompt", () => {
+    let running = true;
+    const run = start(undefined, () => running);
+    run.feed({ type: "result", subtype: "success" });
+    running = false;
+    run.feed(suggestion("Run the tests again"));
+    expect(run.events.at(-1)).toEqual({ type: "prompt-suggestion", text: "Run the tests again" });
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a suggestion that arrives once the next turn runs belongs to the turn before and is left out", () => {
+    const run = start(undefined, () => true);
+    run.feed(suggestion("Run the tests again"));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a suggestion without text is dropped", () => {
+    const run = start(undefined, () => false);
+    run.feed(suggestion(undefined), suggestion(42));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual([
+      "a prompt suggestion without text",
+      "a prompt suggestion without text",
+    ]);
   });
 });
 

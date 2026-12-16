@@ -181,6 +181,7 @@ let currentMode = started.mode;
 let refusingModes = false;
 let erroringModes = false;
 let askWhenAutoModeCannotCheck = false;
+let promptSuggestions = false;
 let currentModel = argumentValue("--model") ?? "default";
 let fastMode = argumentValue("--settings")?.includes('"fastMode":true') ?? false;
 let ultracode = argumentValue("--settings")?.includes('"ultracode":true') ?? false;
@@ -427,6 +428,7 @@ async function play(message: Incoming): Promise<void> {
     effort: () => currentEffort,
     ultracode: () => ultracode,
     fastMode: () => fastMode,
+    promptSuggestions: () => promptSuggestions,
     contextTokens: () => contextTokens,
     compactsAfterInit: flags.includes("compacts-after-init"),
     compacted: (tokens) => {
@@ -603,6 +605,7 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     if (flags.includes("mcp-not-applied"))
       process.stderr.write("MCP servers declined by the stand-in.\n");
     askWhenAutoModeCannotCheck = request.askWhenAutoModeCannotCheck === true;
+    promptSuggestions = request.promptSuggestions === true;
     answer(requestId, {
       ...(servers &&
         !flags.includes("mcp-omitted") && {

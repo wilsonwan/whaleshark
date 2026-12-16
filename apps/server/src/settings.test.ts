@@ -55,6 +55,7 @@ describe("the defaults", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -98,6 +99,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -128,6 +130,7 @@ describe("an update", () => {
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},
+          promptSuggestions: true,
         },
       },
     ]);
@@ -160,6 +163,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -211,6 +215,7 @@ describe("an update", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
     });
     expect(next.logs).toEqual([]);
   });
