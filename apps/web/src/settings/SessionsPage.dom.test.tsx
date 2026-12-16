@@ -29,3 +29,18 @@ test("Sessions holds the limit switches, saves each on its own and shows a faile
   expect(continuation.getAttribute("aria-checked")).toBe("true");
   expect(page.queryByText("Write failed")).toBeNull();
 });
+
+test("Sessions holds Suggest next prompt, on by default, which says suggestions can count toward usage", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("abc")] });
+  const write = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  await act(async () => openSettings("sessions"));
+  const page = within(screen.getByRole("dialog", { name: "Sessions" }));
+  expect(page.getByRole("heading", { name: "Composer" })).toBeTruthy();
+  const suggest = page.getByRole("switch", { name: "Suggest next prompt" });
+  expect(suggest.getAttribute("aria-checked")).toBe("true");
+  expect(page.getByText(/each suggestion counts toward usage/u)).toBeTruthy();
+  expect(page.getByText(/for Codex each one is an extra small request/u)).toBeTruthy();
+  await user.click(suggest);
+  expect(write.mock.calls).toEqual([[{ promptSuggestions: false }]]);
+});

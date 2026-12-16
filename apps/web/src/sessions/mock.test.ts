@@ -332,6 +332,7 @@ describe("requests, modes, trust and settings", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
       newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
@@ -516,6 +517,7 @@ describe("requests, modes, trust and settings", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -537,6 +539,7 @@ describe("requests, modes, trust and settings", () => {
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
+      promptSuggestions: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

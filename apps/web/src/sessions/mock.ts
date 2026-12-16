@@ -257,6 +257,7 @@ export const sampleSettings: MachineSettings = {
   continueAfterLimit: false,
   snoozeUntilLimit: false,
   agentPreferences: {},
+  promptSuggestions: true,
 };
 
 export const sampleAgents: readonly Agent[] = [

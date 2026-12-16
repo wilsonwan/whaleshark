@@ -31,6 +31,7 @@ import { splitId } from "../sessions/whole-id";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { Suggestion } from "./Suggestion";
+import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
@@ -148,6 +149,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   }, [entries]);
 
   const enterDelivery: Delivery = !running ? "start" : capabilities.steer ? "steer" : "queue";
+  usePredictionDismissals();
+  const predicted =
+    text || chips.length || dictation || taking || conversing || offline || archived
+      ? undefined
+      : predictionOf(session);
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -366,6 +372,18 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
         onAltArrowUp={editNewest}
         placeholder="Send a message"
+        prediction={
+          predicted === undefined
+            ? undefined
+            : {
+                text: predicted,
+                accept: () => {
+                  caretAtEnd.current = true;
+                  type(predicted);
+                },
+                dismiss: () => dismissPrediction(session),
+              }
+        }
         readOnly={offline || taking === "send" || !!active}
         action={
           <>

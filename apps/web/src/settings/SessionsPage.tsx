@@ -1,4 +1,4 @@
-import { continueAfterLimit, snoozeUntilLimit } from "./machine-settings";
+import { continueAfterLimit, promptSuggestions, snoozeUntilLimit } from "./machine-settings";
 import { MachineCaption } from "./MachineCaption";
 import { DefaultPermissionMode } from "./MachineSetting";
 import { openSettings } from "../shell/overlays";
@@ -18,6 +18,13 @@ export function SessionsPage() {
           .
         </p>
         <DefaultPermissionMode />
+      </SettingsGroup>
+      <SettingsGroup title="Composer">
+        <SwitchSetting
+          setting={promptSuggestions}
+          name="Suggest next prompt"
+          description="After a turn, show the message the agent predicts you send next. Tab or Right arrow puts it in the composer. For some agents each suggestion counts toward usage: for Codex each one is an extra small request."
+        />
       </SettingsGroup>
       <SettingsGroup title="When a limit stops a turn">
         <p className="px-3.5 py-1.5 text-small text-muted">

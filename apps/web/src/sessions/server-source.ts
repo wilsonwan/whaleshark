@@ -177,6 +177,7 @@ function sessionOf(
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     ...(data.plan && { plan: data.plan.map(planStep) }),
+    ...(data.suggestion && { suggestion: data.suggestion }),
     hold: data.hold ?? null,
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
@@ -488,6 +489,7 @@ export function createServerSource(
           continueAfterLimit,
           snoozeUntilLimit,
           agentPreferences,
+          promptSuggestions,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -511,6 +513,7 @@ export function createServerSource(
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
+          ...(promptSuggestions !== undefined && { promptSuggestions }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;

@@ -234,6 +234,7 @@ export function useSuggestions(
     setIndex(0);
   };
   return {
+    open: !!word,
     keyDown,
     props: {
       ...(word && {

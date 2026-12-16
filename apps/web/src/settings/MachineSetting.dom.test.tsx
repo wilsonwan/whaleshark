@@ -34,7 +34,7 @@ describe("the default permission mode, under Sessions", () => {
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(titles).toEqual(["New sessions", "When a limit stops a turn"]);
+    expect(titles).toEqual(["New sessions", "Composer", "When a limit stops a turn"]);
     expect(
       within(group).getByText(
         "New sessions start in this mode, or in the nearest mode their agent offers.",

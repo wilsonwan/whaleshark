@@ -133,6 +133,7 @@ export const worktreeIdleDays = count("worktreeIdleDays", worktrees);
 export const worktreeSweep = flag("worktreeSweep", worktrees);
 export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");
+export const promptSuggestions = flag("promptSuggestions");
 export const allowPortForwardStreams = flag("allowPortForwardStreams");
 export const subagentDepth = count("subagentDepth");
 export const subagentsRunning = count("subagentsRunning");

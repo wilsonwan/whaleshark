@@ -79,6 +79,7 @@ export function MessageField({
   onSend,
   onAltArrowUp,
   placeholder,
+  prediction,
   action,
   readOnly,
   fieldRef,
@@ -96,6 +97,8 @@ export function MessageField({
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
   placeholder: string;
+  /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
+  prediction?: { text: string; accept: () => void; dismiss: () => void };
   action: ReactNode;
   readOnly?: boolean;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
@@ -114,6 +117,7 @@ export function MessageField({
     readOnly ? null : target,
     target?.session && capabilities.commands ? agent : undefined,
   );
+  const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
   const [prompts, setPrompts] = useState(false);
   const add = (files: FileList | null) => {
@@ -168,6 +172,26 @@ export function MessageField({
       restore.current = insertion;
       draft.update({ text: insertion.original, spans: insertion.originalSpans, failure: null });
       return;
+    }
+    if (
+      predicted &&
+      !suggestions.open &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      if (event.key === "Tab" || event.key === "ArrowRight") {
+        event.preventDefault();
+        predicted.accept();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        predicted.dismiss();
+        return;
+      }
     }
     if (suggestions.keyDown(event)) return;
     if (
@@ -276,23 +300,49 @@ export function MessageField({
             </MenuItem>
           </Menu>
           <SavedPrompts open={prompts} onOpenChange={setPrompts} />
-          <textarea
-            ref={ref}
-            aria-label="Message"
-            placeholder={placeholder}
-            rows={1}
-            value={value}
-            readOnly={readOnly}
-            maxLength={maxMessageLength * 2}
-            {...suggestions.props}
-            onPaste={(event) => {
-              if (!event.clipboardData.files.length) return;
-              event.preventDefault();
-              add(event.clipboardData.files);
-            }}
-            onKeyDown={onKeyDown}
-            className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
-          />
+          <div className="relative flex min-w-0 flex-1">
+            <textarea
+              ref={ref}
+              aria-label="Message"
+              placeholder={predicted ? "" : placeholder}
+              aria-description={
+                predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
+              }
+              rows={1}
+              value={value}
+              readOnly={readOnly}
+              maxLength={maxMessageLength * 2}
+              {...suggestions.props}
+              onPaste={(event) => {
+                if (!event.clipboardData.files.length) return;
+                event.preventDefault();
+                add(event.clipboardData.files);
+              }}
+              onKeyDown={onKeyDown}
+              className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+            />
+            {predicted && (
+              <div
+                data-testid="prediction"
+                className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 py-1 text-prose text-subtle"
+              >
+                <span className="min-w-0 truncate">
+                  <Revealed text={predicted.text} />
+                </span>
+                <BaseButton
+                  aria-label="Use the suggestion"
+                  className="pointer-events-auto flex shrink-0 cursor-pointer items-center"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    predicted.accept();
+                    field.current?.focus();
+                  }}
+                >
+                  <KeyHint>Tab</KeyHint>
+                </BaseButton>
+              </div>
+            )}
+          </div>
           {action}
         </div>
       </div>

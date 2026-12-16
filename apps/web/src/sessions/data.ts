@@ -58,6 +58,7 @@ export interface MachineSettings {
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
   agentPreferences?: AgentPreferences;
+  promptSuggestions?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -81,6 +82,7 @@ export type SettingsChange =
   | { subagentDepth: number }
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
+  | { promptSuggestions: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }

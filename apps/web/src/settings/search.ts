@@ -44,6 +44,7 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "sessions", name: "Default permission mode", terms: "mode" },
   { page: "sessions", name: "Continue after the limit resets", terms: "usage" },
   { page: "sessions", name: "Snooze until the limit resets", terms: "usage" },
+  { page: "sessions", name: "Suggest next prompt", terms: "composer prediction tab" },
   { page: "agent-tools", name: "Maximum nesting depth", terms: "subagent" },
   { page: "agent-tools", name: "Maximum running at once per session", terms: "subagent" },
   { page: "agent-tools", name: "Stop after this many failed starts in a row", terms: "subagent" },

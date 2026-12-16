@@ -76,6 +76,8 @@ interface SessionFields {
   context: ContextFigure | null;
   /** The agent's latest plan. Absent while it has reported none, and from older servers. */
   plan?: readonly PlanStep[];
+  /** The prompt the agent predicts the user sends next. Absent while there is none. */
+  suggestion?: string;
   hold: SessionHold | null;
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
