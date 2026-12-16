@@ -29,9 +29,9 @@ internal val Agent.displayName
 
 internal enum class SendAction(val label: String, val delivery: Delivery?) {
     SEND("Send", null),
-    STEER("Steer", Delivery.STEER),
-    QUEUE("Queue", Delivery.QUEUE),
-    INSTEAD("Queue instead", Delivery.QUEUE),
+    STEER("Send now", Delivery.STEER),
+    QUEUE("Send when done", Delivery.QUEUE),
+    INSTEAD("Send when done", Delivery.QUEUE),
 }
 
 internal fun EntityData.Session.sendAction(agent: Agent?) =

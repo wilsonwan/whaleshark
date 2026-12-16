@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -321,7 +323,12 @@ internal fun DraftField(
     BackHandler(enabled = input.suggestions != null) { input.dismiss() }
 }
 
-internal class Alternative(val label: String, val act: () -> Unit)
+internal class Alternative(
+    val label: String,
+    val detail: String? = null,
+    val icon: ImageVector? = null,
+    val act: () -> Unit,
+)
 
 /**
  * The [disabled] text says why the button cannot be used. The alternatives open on a long press.
@@ -369,18 +376,33 @@ internal fun SendButton(
         DropdownMenu(expanded = open && offered.isNotEmpty(), onDismissRequest = { open = false }) {
             CoverConversation()
             for (item in offered) DropdownMenuItem(
-                text = { Text(item.label) },
+                text = {
+                    Column {
+                        Text(item.label)
+                        item.detail?.let {
+                            Text(
+                                it,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                },
                 onClick = {
                     open = false
                     item.act()
                 },
+                leadingIcon =
+                    item.icon?.let {
+                        { Icon(it, contentDescription = null, Modifier.size(20.dp)) }
+                    },
             )
         }
     }
 }
 
 @Composable
-internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
+internal fun StopButton(enabled: Boolean, quiet: Boolean = false, stop: () -> Unit) {
     Box(
         Modifier.size(touchTarget)
             .clip(CircleShape)
@@ -389,7 +411,25 @@ internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
             .combinedClickable(enabled = enabled, role = Role.Button, onClick = stop),
         contentAlignment = Alignment.Center,
     ) {
-        Disc(enabled) { StopMark() }
+        if (quiet) QuietStop(enabled) else Disc(enabled) { StopMark() }
+    }
+}
+
+@Composable
+private fun QuietStop(enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(36.dp).background(colors.surfaceContainerHighest, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(14.dp)
+                .border(
+                    2.dp,
+                    if (enabled) colors.error else colors.onSurfaceVariant,
+                    RoundedCornerShape(3.dp),
+                )
+        )
     }
 }
 

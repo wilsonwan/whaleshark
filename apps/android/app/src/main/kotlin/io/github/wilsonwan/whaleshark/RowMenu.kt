@@ -17,9 +17,10 @@ internal fun RowMenu(
     section: Section,
     name: String,
     target: RowTarget?,
+    start: RowAction? = null,
     dismiss: () -> Unit,
 ) {
-    var step by remember { mutableStateOf<RowAction?>(null) }
+    var step by remember { mutableStateOf(start) }
     val actions = target?.machine?.rowActions
     val enabled =
         target != null &&
