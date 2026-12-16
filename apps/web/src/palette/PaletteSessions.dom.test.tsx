@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
+import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { archivedEntity, flush, liveSource, restart, result, sessionEntity } from "../test/server";
 import { hour, minute, project, session } from "../test/sessions";
@@ -322,4 +323,12 @@ describe("archived sessions from the server in the palette", () => {
     const main = screen.getByRole("main", { name: "Main" });
     expect(within(main).getByText("Old work")).toBeTruthy();
   });
+});
+
+test("a session's connection shows by name, with its state only while it is not connected", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  const dialog = await openPalette(user);
+  await user.keyboard("OpenAPI");
+  const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
+  expect(option.textContent).toMatch(/^On [^,]+Update OpenAPI spec/);
 });

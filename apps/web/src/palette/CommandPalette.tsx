@@ -1,6 +1,6 @@
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
-import { machineDescription } from "../connection/status";
+import { directorySummary, machinePlace } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
@@ -18,6 +18,7 @@ import {
 } from "../commands/registry";
 import { useMachinesStore } from "../machines/context";
 import { filterCommands } from "../machines/filter";
+import { useSeveralMachines } from "../machines/several";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
 import { openSession } from "../sessions/open";
@@ -65,6 +66,7 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
 
 function ItemContent({ item }: { item: PaletteItem }) {
   const state = useSourceState();
+  const several = useSeveralMachines();
   if (item.kind === "file") {
     const { name, folder } = splitPath(item.path);
     return (
@@ -87,9 +89,13 @@ function ItemContent({ item }: { item: PaletteItem }) {
     );
   }
   const machine = state?.machines.find((m) => m.id === item.session.machine);
+  const place =
+    machine && (several || directorySummary(machine).tone !== "connected")
+      ? machinePlace(machine)
+      : null;
   return (
     <>
-      {machine && <span className="truncate text-muted">{machineDescription(machine)}</span>}
+      {place && <span className="truncate text-muted">{place}</span>}
       <span className={cx("min-w-0 shrink truncate", !item.session.title && "text-muted")}>
         <TitleText title={item.session.title} />
       </span>
