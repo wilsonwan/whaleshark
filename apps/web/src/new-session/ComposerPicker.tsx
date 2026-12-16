@@ -373,12 +373,12 @@ export function ComposerPicker({
                         choose(item.id, preferences?.[item.id]?.startWith ?? null);
                     }}
                   >
-                    <span className="relative">
+                    <span className="relative grid">
                       <AgentMark agent={item.id} />
                       {!canRun(item) && (
                         <TriangleAlert
                           aria-label={states[item.state]}
-                          className="absolute -right-1.5 -bottom-1 size-2.5! fill-surface text-amber-600"
+                          className="absolute -right-2 -bottom-1.5 size-3! fill-appr-badge-fg text-surface"
                         />
                       )}
                     </span>
@@ -405,7 +405,15 @@ export function ComposerPicker({
                     }}
                   />
                 </label>
-                {agent && !canRun(agent) && <AgentProblem agent={agent} />}
+                {agent && !canRun(agent) && (
+                  <AgentProblem
+                    agent={agent}
+                    retry={() => {
+                      retryAgents();
+                      retryModels();
+                    }}
+                  />
+                )}
                 <div
                   key={String(stars) + agent?.id + query + models.status}
                   ref={openList}
@@ -418,7 +426,9 @@ export function ComposerPicker({
                   ) : list.status === "loading" ? (
                     "Loading agents…"
                   ) : !stars && agent?.capabilities.models && models.status === "failed" ? (
-                    <Failure message={models.message} retry={retryModels} />
+                    !canRun(agent) && models.message === agent.message ? null : (
+                      <Failure message={models.message} retry={retryModels} />
+                    )
                   ) : !stars && agent?.capabilities.models && models.status === "loading" ? (
                     "Loading models…"
                   ) : !filtered.length ? (
@@ -568,24 +578,30 @@ export function ComposerPicker({
   );
 }
 
-function AgentProblem({ agent }: { agent: Agent }) {
-  const reason = agent.message?.split("\n")[0] || states[agent.state];
+function AgentProblem({ agent, retry }: { agent: Agent; retry: () => void }) {
   return (
     <div
       role="note"
       aria-label={agentName(agent) + " problem"}
-      className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-muted"
+      className="flex shrink-0 gap-2 border-b border-line px-3 py-2"
     >
-      <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-amber-600" />
-      <span className="min-w-0 flex-1 truncate" title={agent.message ?? undefined}>
-        {reason}
-      </span>
-      <Popover.Close
-        className="shrink-0 underline hover:text-primary"
-        onClick={() => openAgentSettings(agent.id)}
-      >
-        Open in Settings
-      </Popover.Close>
+      <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-appr-badge-fg" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="break-words whitespace-pre-line">
+          <Revealed text={agent.message || states[agent.state]} />
+        </p>
+        <div className="flex gap-3 text-muted">
+          <Popover.Close
+            className="underline hover:text-primary"
+            onClick={() => openAgentSettings(agent.id)}
+          >
+            Open in Settings
+          </Popover.Close>
+          <button className="underline hover:text-primary" onClick={retry}>
+            Try again
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

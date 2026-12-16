@@ -21,7 +21,7 @@ export function AgentMark({ agent, size = "size-4" }: { agent: string; size?: st
   return (
     <span
       aria-hidden
-      className={cx(className, "bg-current")}
+      className={cx(className, "inline-block bg-current")}
       style={{ mask: `url("${src}") center / contain no-repeat` }}
     />
   );

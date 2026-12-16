@@ -263,7 +263,7 @@ describe("the agent picker", () => {
     expect(agentButton("Agent c")).toBeTruthy();
   });
 
-  test("lists an installed agent that cannot run with a warning mark, its reason and a link to it in Settings, and lets it be picked", async () => {
+  test("lists an installed agent that cannot run with its own mark and a warning badge, its full reason and a link to it in Settings, and lets it be picked", async () => {
     const { user } = start({
       agents: [agent("a"), agent("b", "signed-out", "Sign in to b, then try again.\nMore detail.")],
     });
@@ -272,13 +272,15 @@ describe("the agent picker", () => {
     const button = agentButton("Agent b");
     expect(button.disabled).toBe(false);
     expect(button.title).toContain("Sign in to b, then try again.");
-    expect(button.querySelector('[aria-label="Signed out"]')).toBeTruthy();
+    const badge = button.querySelector('[aria-label="Signed out"]');
+    expect(badge).toBeTruthy();
+    expect(badge?.parentElement?.children).toHaveLength(2);
     expect(agentButton("Agent a").querySelector('[aria-label="Signed out"]')).toBeNull();
     await user.click(button);
     expect(pickerName()).toContain("model, Agent b");
     const note = screen.getByRole("note", { name: "Agent b problem" });
-    expect(note.textContent).toContain("Sign in to b, then try again.");
-    expect(note.textContent).not.toContain("More detail.");
+    expect(note.textContent).toContain("Sign in to b, then try again.\nMore detail.");
+    expect(within(note).getByRole("button", { name: "Try again" })).toBeTruthy();
     await user.click(within(note).getByRole("button", { name: "Open in Settings" }));
     expect(getOverlays().settings).toBe("agents");
     const row = await screen.findByRole("group", { name: "Agent b" });
@@ -287,6 +289,31 @@ describe("the agent picker", () => {
         within(row).getByRole("button", { name: "Agent b settings and models" }).ariaExpanded,
       ).toBe("true"),
     );
+  });
+
+  test("says why an agent cannot run once, with Try again checking the agent and its models again", async () => {
+    const reason = "Sign in to b, then try again.";
+    const { user, source } = start({
+      agents: [
+        agent("a"),
+        { ...agent("b", "signed-out", reason), capabilities: { ...noCapabilities, models: true } },
+      ],
+    });
+    const models = vi.spyOn(source, "listModels").mockResolvedValue(failed(reason));
+    await listed();
+    await chooseAgent(user, "Agent b");
+    const dialog = await openPicker(user);
+    await waitFor(() => expect(models).toHaveBeenCalled());
+    expect(dialog.getAllByText(reason)).toHaveLength(1);
+    const lists = vi.spyOn(source, "listAgents");
+    const asked = models.mock.calls.length;
+    await user.click(
+      within(dialog.getByRole("note", { name: "Agent b problem" })).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    await waitFor(() => expect(models.mock.calls.length).toBeGreaterThan(asked));
+    expect(lists).toHaveBeenCalled();
   });
 
   test("shows no agent notice or setup button by the composer, and does not block Send", async () => {
