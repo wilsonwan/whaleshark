@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { newSessionView, renderApp } from "../test/app";
 import { hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { createMockSource } from "./mock";
+import { maxTitleLength } from "@whaleshark/protocol";
 import type { Session } from "./model";
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
@@ -286,6 +287,14 @@ describe("rename", () => {
     expect(rename).toHaveBeenCalledWith("a", "New name");
     expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
     expect(document.activeElement).toBe(row("New name"));
+  });
+
+  test("the field takes no more than the longest title a session can have", async () => {
+    const { user, source } = start([session("a", { title: "Old name" })]);
+    const rename = vi.spyOn(source, "rename");
+    row("Old name").focus();
+    await user.keyboard("{F2}" + "x".repeat(maxTitleLength + 20) + "{Enter}");
+    expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
   });
 
   test("the menu's Rename starts it", async () => {
