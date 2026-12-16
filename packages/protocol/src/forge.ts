@@ -98,6 +98,7 @@ const pullSummary = pullRequestSchema.omit({ linkedBy: true, checkedAt: true }).
   changedFiles: safeCount(),
   sessions: z.array(entityIdSchema).max(10),
   fromFork: z.boolean().optional(),
+  unread: z.boolean().optional(),
 });
 const commit = z.object({
   id: pullRequestSchema.shape.headCommit,
@@ -497,6 +498,10 @@ export const forgeMethods = {
     result: page.extend({ items: z.array(pullSummary).max(50) }),
   },
   "forge.pullRequest": { params: item, result: z.object({ repository, pullRequest }) },
+  "forge.markSeen": {
+    params: z.object({ target, number, updatedAt: safeCount() }),
+    result: z.object({}),
+  },
   "forge.changedFiles": {
     params: item.extend({ cursor: cursor.optional() }),
     result: z

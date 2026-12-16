@@ -153,6 +153,30 @@ test("a failed tool shows the error as output", () => {
   });
 });
 
+test("an OpenCode todowrite call reports the plan, leaving out cancelled steps", () => {
+  const { start, events } = run();
+  start("todowrite", {
+    todos: [
+      { content: "Read the queue", status: "completed" },
+      { content: "Batch requests", status: "in_progress" },
+      { content: "Old idea", status: "cancelled" },
+      { content: "Add a test", status: "pending" },
+    ],
+  });
+  expect(events.filter((event) => event.type === "plan")).toEqual([
+    {
+      type: "plan",
+      steps: [
+        { text: "Read the queue", state: "done" },
+        { text: "Batch requests", state: "doing" },
+        { text: "Add a test", state: "todo" },
+      ],
+    },
+  ]);
+  start("shell", { command: "pwd" });
+  expect(events.filter((event) => event.type === "plan")).toHaveLength(1);
+});
+
 test("the timeline receives whole text and whole output, including the tail past its size limit", () => {
   const { start, send, events, lastTool } = run();
   const whole = "x".repeat(maxItemBytes) + "last";

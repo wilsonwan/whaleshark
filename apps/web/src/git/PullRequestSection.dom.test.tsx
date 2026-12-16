@@ -72,11 +72,11 @@ test.each(["signed-out", "unavailable"] as const)(
   },
 );
 
-test("an unsupported remote needs no account or publish action", async () => {
+test("a repository with no GitHub remote, or none at all, needs no account or publish action", async () => {
   const { git } = await start({ destination: null });
   expect(
     section().getByText(
-      "This repository's remote is not on GitHub, so a pull request cannot be published from here.",
+      "This repository has no remote on GitHub, so a pull request cannot be published from here.",
     ),
   ).toBeTruthy();
   expect(publish()).toBeNull();

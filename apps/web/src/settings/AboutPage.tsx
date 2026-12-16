@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { useFacts } from "../help/facts";
+import { openLogs, useLogsFailure } from "../help/logs";
 import { detailsText } from "../help/report";
 import { closeSettings } from "../shell/overlays";
 import { openGettingStarted } from "../start/progress";
@@ -35,7 +36,7 @@ export function AboutPage() {
 function HelpGroup() {
   const { logs } = useDesktop();
   const [facts, listers] = useFacts();
-  const [logsFailure, setLogsFailure] = useState<string | null>(null);
+  const logsFailure = useLogsFailure();
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   async function copy() {
     try {
@@ -67,16 +68,7 @@ function HelpGroup() {
           name="Open logs folder"
           description="The logs of the server on this computer."
           failure={logsFailure}
-          control={() => (
-            <Button
-              onClick={() => {
-                setLogsFailure(null);
-                void logs.open().then((failure) => setLogsFailure(failure || null));
-              }}
-            >
-              Open
-            </Button>
-          )}
+          control={() => <Button onClick={() => void openLogs(logs)}>Open</Button>}
         />
       )}
       <SettingsRow

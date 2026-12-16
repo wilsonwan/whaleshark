@@ -79,7 +79,7 @@ test("Set up later finishes it, and Help opens it again with the done steps tick
   expect(within(section("This computer")).getByText("Done")).toBeTruthy();
 });
 
-test("Start opens the new session screen with the project once an agent is ready", async () => {
+test("once every step is done, Start opens the new session screen with the project and the other button closes", async () => {
   const { fake, source } = await liveSource();
   const { user } = renderApp({ source, fresh: true });
   await page();
@@ -90,6 +90,8 @@ test("Start opens the new session screen with the project once an agent is ready
   expect(
     within(section("First project")).queryByText("alpha") ?? screen.getByText("alpha"),
   ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Set up later" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
   await user.click(start);
   expect(gettingStartedDone()).toBe(true);
   expect(await screen.findByRole("combobox", { name: "Project" })).toBeTruthy();

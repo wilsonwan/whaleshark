@@ -214,21 +214,23 @@ describe("the commit box", () => {
     ]);
   });
 
-  test("Ctrl+Enter with an empty message sends nothing", async () => {
+  test("Ctrl+Enter with an empty message sends nothing and says why", async () => {
     const { git, user } = await start();
     await user.click(field());
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(actionCalls(git)).toEqual([]);
+    expect(screen.getByText("Write a commit message")).toBeTruthy();
     await user.type(field(), "  ");
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(actionCalls(git)).toEqual([]);
   });
 
-  test("Ctrl+Enter sends nothing when nothing is staged", async () => {
+  test("Ctrl+Enter sends nothing when nothing is staged, and says so below the field", async () => {
     const { git, user } = await start({ files: [{ path: "a.txt", worktree: "x\n" }] });
     await user.type(field(), "Work");
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(actionCalls(git)).toEqual([]);
+    expect(screen.getByText("Stage files to commit").closest("[aria-live]")).toBeTruthy();
   });
 
   test("a failure keeps the message and shows below the field, announced politely", async () => {

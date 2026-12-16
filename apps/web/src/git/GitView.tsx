@@ -164,24 +164,29 @@ function Loaded({
   if (repository === null) return <Message>This folder is not a Git repository.</Message>;
   return (
     <>
-      <ScrollArea className="max-h-[70%] shrink-0">
-        <Header repository={repository} />
-        <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
-        <Notices status={status} running={agent} />
-        <NoticeLine snapshot={snapshot} />
-        <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
-      </ScrollArea>
-      <div className="flex min-h-0 flex-1 flex-col ">
-        <ScrollArea
-          aria-label="Files"
-          className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}
-        >
-          <FileLists store={store} snapshot={snapshot} repository={repository} moment={moment} />
+      <ShareOfPane className="max-h-[70%] shrink-0">
+        <ScrollArea className="min-h-0 flex-auto">
+          <Header repository={repository} />
+          <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
+          <Notices status={status} running={agent} />
+          <NoticeLine snapshot={snapshot} />
+          <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
         </ScrollArea>
+      </ShareOfPane>
+      <div className="flex min-h-0 flex-1 flex-col ">
+        <ShareOfPane className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}>
+          <ScrollArea aria-label="Files" className="min-h-0 flex-auto">
+            <FileLists store={store} snapshot={snapshot} repository={repository} moment={moment} />
+          </ScrollArea>
+        </ShareOfPane>
         <GitDiff store={store} snapshot={snapshot} />
       </div>
     </>
   );
+}
+
+function ShareOfPane({ className, children }: { className: string; children: ReactNode }) {
+  return <div className={"flex min-h-0 flex-col " + className}>{children}</div>;
 }
 
 function Body({

@@ -8,7 +8,7 @@ import { openFile, viewerTarget } from "../files/context";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
 import {
   commandMatches,
@@ -275,6 +275,10 @@ export function CommandPalette() {
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();
   }, [palette, fileMode]);
+  const takeInput = useCallback((element: HTMLInputElement | null) => {
+    input.current = element;
+    element?.focus();
+  }, []);
   const highlighted = useKeptHighlight(list, `${step ?? ""}\n${query}`);
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
@@ -500,7 +504,7 @@ export function CommandPalette() {
             <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
           )}
           <Autocomplete.Input
-            ref={input}
+            ref={takeInput}
             aria-label={
               fileMode ? "Go to file" : step ? stepTitles[step] : "Search commands and sessions"
             }

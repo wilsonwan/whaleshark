@@ -50,6 +50,20 @@ describe("regions", () => {
     expect(badge()).toBeTruthy();
   });
 
+  test("beside an instance badge, the title side of the bar takes the free space and the badge under a third", () => {
+    renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
+    const note = within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
+    const share = note.closest<HTMLElement>("[class*='max-w-[30%]']")!;
+    expect(share.classList.contains("max-w-full")).toBe(false);
+    const growing = [...share.parentElement!.children].filter((child) =>
+      child.classList.contains("flex-1"),
+    );
+    expect(growing).toHaveLength(1);
+    expect(
+      growing[0]!.compareDocumentPosition(share) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
     renderApp();
     expect(region("Sidebar")).toBeTruthy();

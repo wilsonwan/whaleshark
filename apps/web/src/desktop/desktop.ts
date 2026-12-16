@@ -19,6 +19,8 @@ export interface DesktopWindow {
   isMaximised(): Promise<boolean>;
   /** Calls the listener whenever the window is maximised or restored. Returns an unsubscribe. */
   onMaximisedChange(listener: (maximised: boolean) => void): () => void;
+  /** Calls the listener each time the screen locks. Returns an unsubscribe. */
+  onScreenLock?(this: void, listener: () => void): () => void;
 }
 
 export interface Desktop {
@@ -72,6 +74,16 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   const raw = methods as unknown as DesktopWindow;
   return {
     ...(callable(source.restart) && { restart: source.restart }),
+    ...(callable(source.onScreenLock) && {
+      onScreenLock: (listener: () => void) => {
+        const unsubscribe: unknown = (source.onScreenLock as (listener: () => void) => unknown)(
+          () => listener(),
+        );
+        return () => {
+          if (callable(unsubscribe)) unsubscribe();
+        };
+      },
+    }),
     minimise: () => raw.minimise(),
     toggleMaximise: () => raw.toggleMaximise(),
     close: () => raw.close(),
@@ -187,7 +199,9 @@ function readLogs(value: unknown): Desktop["logs"] {
   if (!callable(open)) return undefined;
   return {
     open: async () => {
-      const failure: unknown = await open();
+      const failure: unknown = await Promise.resolve()
+        .then(() => open())
+        .catch(() => undefined);
       return typeof failure === "string" ? failure : "The logs folder could not be opened.";
     },
   };

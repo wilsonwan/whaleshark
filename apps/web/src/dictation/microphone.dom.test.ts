@@ -40,9 +40,13 @@ test("the selector starts at default, lists labelled inputs and falls back after
   expect(screen.getByText(/Saved microphone unavailable/)).toBeTruthy();
 });
 
-test.each([false, true])(
-  "the recorder releases the track and context, worklet failure %s",
-  async (fail) => {
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+])(
+  "the recorder releases the track and context, worklet failure %s, echo cancelled %s",
+  async (fail, cancelEcho) => {
     const stop = vi.fn();
     const close = vi.fn();
     const getUserMedia = vi.fn(async () => ({ active: true, getTracks: () => [{ stop }] }));
@@ -78,14 +82,15 @@ test.each([false, true])(
       vi.fn(),
       vi.fn(),
       new AbortController().signal,
+      cancelEcho,
     );
     if (fail) await expect(recording).rejects.toThrow("load");
     else await (await recording)();
     expect(getUserMedia).toHaveBeenCalledWith({
       audio: {
         channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
+        echoCancellation: cancelEcho,
+        noiseSuppression: cancelEcho,
         autoGainControl: false,
         deviceId: { ideal: "usb" },
       },

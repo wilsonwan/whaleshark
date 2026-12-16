@@ -204,3 +204,17 @@ describe("command palette", () => {
     expect(document.activeElement).toBe(trigger);
   });
 });
+
+test("what is typed right after Ctrl+K goes into the palette, not the field below", () => {
+  renderApp();
+  const below = document.createElement("input");
+  document.body.append(below);
+  below.focus();
+  act(() => {
+    below.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+  });
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("combobox"),
+  );
+  below.remove();
+});

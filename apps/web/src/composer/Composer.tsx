@@ -37,6 +37,12 @@ import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { families, runningBelow } from "../sessions/subagents";
 import { StopDialog } from "./StopDialog";
+import {
+  ConversationButton,
+  ConversationPanel,
+  conversationSession,
+  useConversationSession,
+} from "../conversation/VoiceConversation";
 import { QueueList } from "./QueueList";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
@@ -76,6 +82,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     return registerDictation(
       held,
       () => {
+        if (conversationSession() === id) return;
         if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
@@ -98,6 +105,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     [draft],
   );
   const running = agentRunning(session);
+  const conversing = useConversationSession() === id;
   const children = runningBelow(families(useSourceState()?.sessions), id);
   const message = messageText(text);
   const tree = session.worktree?.state;
@@ -330,6 +338,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         </p>
       )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
+      {conversing && (
+        <ConversationPanel
+          session={session}
+          capabilities={capabilities}
+          onSent={onSent}
+          onClosed={() => field.current?.focus()}
+        />
+      )}
       {deafChip && (
         <DeafNotice
           model={hearing.model}
@@ -366,6 +382,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
               disabled={
                 offline ||
                 archived ||
+                conversing ||
                 !!taking ||
                 dictation?.kind === "transcribing" ||
                 dictation?.kind === "downloading"
@@ -379,7 +396,9 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
                 finishing={sending}
                 onClick={() => submit(enterDelivery)}
               />
-            ) : null}
+            ) : offline || archived || conversing || taking ? null : (
+              <ConversationButton session={session} />
+            )}
             {running || children.length ? (
               <IconButton
                 label={children.length ? "Stop the agent and running subagents" : "Stop"}

@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+    onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
   },
   ...(startup?.localServer !== false && startup?.pairing
     ? {
