@@ -78,8 +78,8 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
       { id: "sessions", title: "Sessions", render: () => <SessionsPage /> },
-      { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
-      { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
+      { id: "mcp", title: "MCP servers", render: () => <McpPage /> },
+      { id: "agent-tools", title: "Agent tools", render: () => <AgentTools /> },
     ],
   },
   {
