@@ -59,9 +59,13 @@ function parts(at: number, options: Intl.DateTimeFormatOptions) {
   );
 }
 
-/** A local day and time, such as "Thu 17 Dec 14:00", or "Thu 14:00" within the coming six days. */
+/** A local day and time, such as "Thu 17 Dec 14:00", "Thu 14:00" within the coming six days, or "14:00" later the same day. */
 export function dayText(at: number, now: number) {
   const near = at >= now && at - now < 6 * day * minute;
+  if (near && new Date(at).toDateString() === new Date(now).toDateString()) {
+    const { hour, minute: minutes } = parts(at, {});
+    return `${hour}:${minutes}`;
+  }
   const {
     weekday,
     day: date,

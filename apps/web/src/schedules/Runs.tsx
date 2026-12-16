@@ -2,6 +2,7 @@ import type { ScheduleRun } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
+import { agoText } from "../sessions/time";
 import { useSessionReference, useSource } from "../sessions/data";
 import { SessionLink, whole } from "./Links";
 import { mergeRuns, type Row, type Schedules } from "./source";
@@ -81,15 +82,26 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
           }
         >
           <p>
-            {when(run.startedAt)} · {run.manual ? "Manual" : "Scheduled"} · <RunOutcome run={run} />
+            <time dateTime={new Date(run.startedAt).toISOString()} title={when(run.startedAt)}>
+              {agoText(run.startedAt, Date.now())}
+            </time>{" "}
+            · {run.manual ? "Manual" : "Scheduled"} · <RunOutcome run={run} />
           </p>
           {run.reason && (
             <p>
               <Revealed text={run.reason} controls />
             </p>
           )}
-          {run.checkMs !== undefined && <>Check {run.checkMs} ms </>}
-          {run.checkExit !== undefined && <>Exit {run.checkExit} </>}
+          {(run.checkMs !== undefined || run.checkExit !== undefined) && (
+            <p className="text-muted">
+              {[
+                run.checkMs !== undefined && `Check took ${run.checkMs} ms`,
+                run.checkExit !== undefined && `exit code ${run.checkExit}`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </p>
+          )}
           {run.session && <SessionLink id={run.session} />}
           {run.output !== undefined && (
             <details>
@@ -108,7 +120,9 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
           <Revealed text={error} controls />{" "}
           <Button onClick={() => load({ ...request })}>Retry</Button>
         </p>
-      ) : !runs.length ? null : (
+      ) : !runs.length ? (
+        <p className="px-2 py-1.5 text-small text-muted">No runs yet</p>
+      ) : (
         page.cursor &&
         runs.length < 200 && (
           <Button onClick={() => load({ row, before: page.cursor })}>Show more</Button>
