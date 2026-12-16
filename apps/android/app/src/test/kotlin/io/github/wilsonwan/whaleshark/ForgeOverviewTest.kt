@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeCounts
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePerson
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
+import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeReview
 import io.github.wilsonwan.whaleshark.protocol.ForgeRun
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
@@ -237,6 +238,24 @@ class ForgeOverviewTest {
         assertEquals(
             emptyList<ActivityEntry>(),
             activityEntries(detail(pull(2)), emptyList(), "me"),
+        )
+    }
+
+    @Test
+    fun aSharedRepositoryComesFromAConnectionThatIsOnline() {
+        val shared = ForgeRepository("github.com", "o", "r")
+        fun read(vararg rows: ForgePull) =
+            ForgeRead(shared, rows.toList(), emptySet(), "me", 0, null)
+        val reads = listOf("kept" to read(pull(1), pull(2)), "other" to read(pull(1)))
+        val fromOther = ForgeOverview.merge(reads, ForgeTab.PULLS) { it == "other" }
+        assertEquals(
+            listOf("kept" to "2", "other" to "1"),
+            fromOther.map { it.first to it.second.key },
+        )
+        val offline = ForgeOverview.merge(reads, ForgeTab.PULLS) { false }
+        assertEquals(
+            listOf("kept" to "2", "kept" to "1"),
+            offline.map { it.first to it.second.key },
         )
     }
 }

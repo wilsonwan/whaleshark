@@ -267,27 +267,52 @@ internal class ForgeOverview(
 
     /**
      * The rows of [sources] for the current tab, grouped and newest first within each group. A
-     * repository that several projects share shows its rows once, from the first of them.
+     * repository that several projects share shows its rows once, from the first of them that is
+     * online, or else from the first of them.
      */
     fun entries(sources: List<ForgeSource>): List<ForgeEntry> {
         val tab = tab
-        val seen = mutableSetOf<Pair<ForgeRepository, String>>()
-        val all = sources.flatMap { source ->
-            val read = read(source, tab) ?: return@flatMap emptyList()
-            read.rows.mapNotNull { row ->
-                val repository = read.repository
-                if (repository != null && !seen.add(repository to row.key)) null
-                else ForgeEntry(source, row, group(row, read))
+        return merge(
+                sources.mapNotNull { source -> read(source, tab)?.let { source to it } },
+                tab,
+            ) {
+                it.sessions.link.state.value is Connected
             }
-        }
-        val order = groups(tab)
-        return all.sortedWith(
-            compareBy<ForgeEntry> { order.indexOf(it.group) }.thenByDescending { it.row.updatedAt }
-        )
+            .map { (source, row, group) -> ForgeEntry(source, row, group) }
     }
 
     companion object {
         const val AGE = 60_000L
+
+        /**
+         * The rows of [reads] for [tab] as (source, row, group), grouped and newest first within
+         * each group. A row of a repository that several sources share comes once, from the first
+         * [online] source that has it, or else from the first source.
+         */
+        fun <S> merge(
+            reads: List<Pair<S, ForgeRead>>,
+            tab: ForgeTab,
+            online: (S) -> Boolean,
+        ): List<Triple<S, ForgeRow, String>> {
+            val seen = mutableSetOf<Pair<ForgeRepository, String>>()
+            val chosen =
+                reads
+                    .sortedBy { !online(it.first) }
+                    .flatMap { (source, read) ->
+                        read.rows.mapNotNull { row ->
+                            val repository = read.repository
+                            if (repository != null && !seen.add(repository to row.key)) null
+                            else Triple(source, row, group(row, read))
+                        }
+                    }
+            val order = groups(tab)
+            val position = reads.withIndex().associate { (i, it) -> it.first to i }
+            return chosen.sortedWith(
+                compareBy<Triple<S, ForgeRow, String>> { order.indexOf(it.third) }
+                    .thenByDescending { it.second.updatedAt }
+                    .thenBy { position[it.first] }
+            )
+        }
 
         fun groups(tab: ForgeTab) =
             when (tab) {
