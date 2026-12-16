@@ -79,6 +79,7 @@ class FakeMachine(
             name: String = "Demo",
             path: String = "/demo",
             trust: String? = "ask",
+            secrets: List<String> = emptyList(),
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -87,6 +88,13 @@ class FakeMachine(
                 put("name", name)
                 put("path", path)
                 if (trust != null) put("trust", trust)
+                if (secrets.isNotEmpty())
+                    putJsonArray("env") {
+                        for (name in secrets) addJsonObject {
+                            put("name", name)
+                            put("secret", true)
+                        }
+                    }
             }
         }
 
@@ -741,6 +749,27 @@ class FakeMachine(
                         )
                     }
                 )
+            }
+            "projects.setSecret" -> {
+                val old =
+                    entries[EntityKey("project", params.string("project"))]
+                        ?: return refused("not_found")
+                val data = old.getValue("data").jsonObject
+                val name = params.string("name")
+                val kept =
+                    data["env"]?.jsonArray.orEmpty().filter {
+                        it.jsonObject.string("name") != name
+                    }
+                val listed = buildJsonObject {
+                    put("name", name)
+                    put("secret", true)
+                }
+                change(
+                    old.updated {
+                        put("data", data.updated { put("env", JsonArray(kept + listed)) })
+                    }
+                )
+                return ok()
             }
             "agents.setupRuns" -> return ok(buildJsonObject { put("runs", JsonArray(setupRuns)) })
             "agents.setupStart" ->

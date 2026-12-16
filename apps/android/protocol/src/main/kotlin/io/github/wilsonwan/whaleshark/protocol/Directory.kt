@@ -34,8 +34,16 @@ sealed interface EntityData {
             get() = "machine"
     }
 
-    /** [trust] is null when an older server sends none. */
-    data class Project(val name: String, val path: String, val trust: ProjectTrust?) : EntityData {
+    /**
+     * [trust] is null when an older server sends none. [variables] are the names of the project's
+     * environment variables, plain and secret, in the server's order.
+     */
+    data class Project(
+        val name: String,
+        val path: String,
+        val trust: ProjectTrust?,
+        val variables: List<String> = emptyList(),
+    ) : EntityData {
         override val kind: String
             get() = "project"
     }
@@ -239,6 +247,15 @@ internal fun readProject(data: Fields) =
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
         path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
         trust = data.optional("trust", ::readProjectTrust),
+        variables =
+            data.optional("env") { _, _ ->
+                data.list("env", max = MAX_PROJECT_VARIABLES) { variable ->
+                    variable.string("name").also {
+                        if (!validEnvName(it))
+                            invalid(variable.at("name"), "expected a variable name")
+                    }
+                }
+            } ?: emptyList(),
     )
 
 internal fun readSession(data: Fields): EntityData.Session {

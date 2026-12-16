@@ -56,6 +56,7 @@ import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
@@ -518,6 +519,9 @@ class SessionActions(
 
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
+
+        suspend fun saveSecret(project: String, name: String, value: String) =
+            client.call(setProjectSecret(project, name, value), writeOn = connection)
 
         suspend fun secret(
             session: String,

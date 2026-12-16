@@ -32,7 +32,8 @@ data class Request(val id: Long, val method: String, val params: JsonElement) : 
 
     override fun toString() =
         "Request(id=$id, method=$method, params=" +
-            (if (secret) "[redacted]" else params.toString()) +
+            (if (secret || method == SessionMethods.setProjectSecret.name) "[redacted]"
+            else params.toString()) +
             ")"
 }
 

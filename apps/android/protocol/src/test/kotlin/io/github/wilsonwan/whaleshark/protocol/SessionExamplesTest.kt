@@ -171,6 +171,12 @@ class SessionExamplesTest {
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Project && it.name == "variables" ->
+                                    JsonArray(
+                                        fields["env"]?.jsonArray?.map { row ->
+                                            row.jsonObject.getValue("name")
+                                        } ?: emptyList()
+                                    )
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
@@ -286,6 +292,12 @@ class SessionExamplesTest {
                 setProjectTrust(
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
+                )
+            "projects.setSecret" ->
+                setProjectSecret(
+                    p.str("project"),
+                    p.str("name"),
+                    p.getValue("value").jsonPrimitive.contentOrNull,
                 )
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
@@ -573,6 +585,7 @@ class SessionExamplesTest {
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
+                "projects.setSecret",
                 "projects.icon",
                 "settings.update",
                 "mcp.update",

@@ -94,6 +94,58 @@ class ProjectRulesTest {
     }
 
     @Test
+    fun variableNamesAndSecrets() {
+        fun read(row: JsonObject) =
+            SessionMethods.addProject.result(buildJsonObject { put("project", row) }).data
+        fun env(vararg rows: JsonObject) = project.with("env", JsonArray(rows.toList()))
+        fun plain(name: String) = buildJsonObject {
+            put("name", name)
+            put("value", "x")
+        }
+        fun secret(name: String) = buildJsonObject {
+            put("name", name)
+            put("secret", true)
+        }
+        assertEquals(emptyList<String>(), read(project).variables)
+        val longest = "_" + "a".repeat(127)
+        assertEquals(
+            listOf("API_BASE", longest),
+            read(env(plain("API_BASE"), secret(longest))).variables,
+        )
+        assertEquals(32, read(env(*Array(32) { secret("V$it") })).variables.size)
+        bad { read(env(*Array(33) { secret("V$it") })) }
+        for (name in listOf("", "1A", "A-B", longest + "a", "É")) bad { read(env(secret(name))) }
+        bad { read(project.with("env", JsonNull)) }
+        bad { read(env(buildJsonObject { put("secret", true) })) }
+
+        val call = setProjectSecret(id, longest, "sk-value\twith tab")
+        assertEquals(SessionMethods.setProjectSecret, call.method)
+        assertEquals(longest, call.params.str("name"))
+        assertFalse("sk-value" in Request(0, call.method.name, call.params).toString())
+        assertEquals(JsonNull, setProjectSecret(id, "A", null).params.getValue("value"))
+        assertTrue(validSecretValue("🐋".repeat(4096)))
+        assertTrue(validSecretValue("a".repeat(16384)))
+        for (value in
+            listOf(
+                "",
+                "a".repeat(16385),
+                "🐋".repeat(4096) + "a",
+                "a\nb",
+                "\u0000",
+                "\u2028",
+                "\ud800x",
+            )) assertThrows(IllegalArgumentException::class.java) {
+            setProjectSecret(id, "A", value)
+        }
+        for (name in listOf("", "1A", longest + "a")) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            setProjectSecret(id, name, "value")
+        }
+        assertThrows(IllegalArgumentException::class.java) { setProjectSecret("", "A", "value") }
+    }
+
+    @Test
     fun listingFieldsAndCap() {
         fun read(row: JsonObject) = SessionMethods.folders.result(row)
         fun rows(vararg items: JsonObject) = listing.with("entries", JsonArray(items.toList()))

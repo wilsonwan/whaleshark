@@ -282,7 +282,7 @@ internal fun DraftField(
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
             value = input.value,
-            onValueChange = input::change,
+            onValueChange = input::type,
             readOnly = readOnly,
             enabled = enabled,
             modifier =
@@ -346,6 +346,7 @@ internal fun DraftField(
         )
     }
     BackHandler(enabled = input.suggestions != null) { input.dismiss() }
+    KeyPasteDialog(input)
 }
 
 internal class Alternative(

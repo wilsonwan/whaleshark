@@ -74,8 +74,13 @@ internal class ComposerState(
         }
 
     override val input: MessageInput =
-        MessageInput(machine, key, { !reserved && !dictating }, { session()?.agent }) { connection
-            ->
+        MessageInput(
+            machine,
+            key,
+            { !reserved && !dictating },
+            { session()?.agent },
+            { place?.project },
+        ) { connection ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 

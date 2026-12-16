@@ -119,6 +119,7 @@ object SessionMethods {
     val updateSettings = SessionMethod("settings.update") { Unit }
     val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
+    val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
     val pages =
         SessionMethod("pages.list") {
@@ -239,6 +240,7 @@ object SessionMethods {
                 addProject,
                 renameProject,
                 setTrust,
+                setProjectSecret,
                 updateSettings,
                 updateMcpServer,
                 projectIcon,

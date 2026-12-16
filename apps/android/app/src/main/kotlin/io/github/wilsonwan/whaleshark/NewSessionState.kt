@@ -37,7 +37,13 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         get() = machine.agents
 
     override val input: MessageInput =
-        MessageInput(machine, key, { pending == null && !dictating }, { agentId }) {
+        MessageInput(
+            machine,
+            key,
+            { pending == null && !dictating },
+            { agentId },
+            { place?.project },
+        ) {
             val project = projectId
             val snapshot = directory
             val epoch = snapshot.cursor?.epoch

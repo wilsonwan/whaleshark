@@ -124,6 +124,52 @@ fun setProjectTrust(project: String, trust: ProjectTrust) =
         },
     )
 
+private val envName = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
+
+fun validEnvName(name: String) = envName.matches(name)
+
+/** The protocol's maxAgentVariables, which also bounds a project's variables. */
+const val MAX_PROJECT_VARIABLES = 32
+
+/** The protocol's maxMcpSecretBytes, counted in UTF-8. */
+private const val MAX_SECRET_VALUE_BYTES = 16 * 1024
+
+/**
+ * A value the server saves as a secret: not empty, at most [MAX_SECRET_VALUE_BYTES] in UTF-8, and
+ * free of control characters but the tab, of unpaired surrogates and of line and paragraph
+ * separators.
+ */
+fun validSecretValue(value: String): Boolean {
+    if (value.isEmpty() || value.length > MAX_SECRET_VALUE_BYTES) return false
+    var index = 0
+    while (index < value.length) {
+        val char = value[index]
+        if (char.isHighSurrogate() && index + 1 < value.length && value[index + 1].isLowSurrogate())
+            index += 2
+        else if (
+            char.isSurrogate() ||
+                char != '\t' && Character.getType(char) == Character.CONTROL.toInt() ||
+                char == '\u2028' ||
+                char == '\u2029'
+        )
+            return false
+        else index++
+    }
+    return value.encodeToByteArray().size <= MAX_SECRET_VALUE_BYTES
+}
+
+/** Saves [value] as the secret variable [name] of [project]. A null value deletes it. */
+fun setProjectSecret(project: String, name: String, value: String?) =
+    SessionCall(
+        SessionMethods.setProjectSecret,
+        buildJsonObject {
+            require(validEnvName(name) && (value == null || validSecretValue(value)))
+            put("project", entityId(project))
+            put("name", name)
+            put("value", value)
+        },
+    )
+
 /** The image types the phone can draw, in the order it prefers them. */
 val projectIconTypes = listOf("image/png", "image/webp", "image/jpeg")
 
