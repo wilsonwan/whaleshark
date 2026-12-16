@@ -5,9 +5,12 @@ export const foundMark = "data-found";
 export const foundMs = 1600;
 /** How many frames to wait for the setting's row, while its page renders. */
 const waitFrames = 60;
+const control =
+  "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']";
 
 /**
- * Scrolls the row of the named setting into view inside the container and highlights it briefly.
+ * Scrolls the row of the named setting into view inside the container, focuses its first control
+ * and highlights it briefly.
  * Gives a function that stops the search and the highlight.
  */
 export function revealSetting(container: () => HTMLElement | null, name: string): () => void {
@@ -24,6 +27,7 @@ export function revealSetting(container: () => HTMLElement | null, name: string)
       return;
     }
     row.scrollIntoView?.({ block: "center" });
+    row.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
     row.setAttribute(foundMark, "");
     timer = setTimeout(() => row?.removeAttribute(foundMark), foundMs);
   };

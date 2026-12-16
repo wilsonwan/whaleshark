@@ -48,7 +48,7 @@ test("each searchable setting has a unique name, and a search needs every word",
   expect(findSettings("   ")).toEqual([]);
 });
 
-test("the command menu finds a single setting and opens its page on that row", async () => {
+test("the command menu finds a single setting and opens its page on that row, focused", async () => {
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   await user.keyboard("{Control>}k{/Control}");
   const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
@@ -69,5 +69,12 @@ test("the command menu finds a single setting and opens its page on that row", a
         )
         ?.hasAttribute("data-found"),
     ).toBe(true),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(page).getByRole("switch", {
+        name: "Ask before closing a terminal that is running something",
+      }),
+    ),
   );
 });
