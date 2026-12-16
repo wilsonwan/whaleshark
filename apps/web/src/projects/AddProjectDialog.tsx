@@ -332,13 +332,15 @@ export function FolderDialog({
   const pathOf = (entry: FolderEntry) => entryPath(listing!.path, entry.name);
   const optionId = (index: number) => `${listId}-option-${index}`;
   const selectedIndex = entries.findIndex((entry) => pathOf(entry) === selected);
+  const selectedId = selectedIndex === -1 ? undefined : optionId(selectedIndex);
+  useEffect(() => {
+    if (selectedId) document.getElementById(selectedId)?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedId, listing]);
 
   function select(entry: FolderEntry) {
     if (!live || !entry.readable) return;
     setSelected(pathOf(entry));
     changeField(pathOf(entry));
-    const index = entries.indexOf(entry);
-    document.getElementById(optionId(index))?.scrollIntoView?.({ block: "nearest" });
   }
 
   function openEntry(entry: FolderEntry) {
@@ -497,7 +499,7 @@ export function FolderDialog({
             tabIndex={0}
             aria-disabled={!live || undefined}
             aria-label={`Folders in ${plainText(location)}${worktree ? "" : " on " + plainText(machine)}`}
-            aria-activedescendant={selectedIndex === -1 ? undefined : optionId(selectedIndex)}
+            aria-activedescendant={selectedId}
             aria-busy={loading}
             onKeyDown={onListKey}
             className="h-full overflow-y-auto py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent-border focus-visible:ring-inset"

@@ -391,6 +391,22 @@ describe("typing a path", () => {
     expect(field().value).toBe("~/beta/inner");
   });
 
+  test("a folder picked from a typed path is scrolled into view", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const { user } = await openDialog();
+      await user.click(field());
+      await user.keyboard("~/many/f1900");
+      await waitFor(() => expect(option("f1900").getAttribute("aria-selected")).toBe("true"));
+      expect(scrolled).toContain(option("f1900"));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   test("a path that is not absolute is refused with the app's own words", async () => {
     const { user } = await openDialog();
     await user.click(field());
