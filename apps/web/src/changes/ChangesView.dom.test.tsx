@@ -95,3 +95,15 @@ test("files fold one by one or all at once, and lines can wrap", async () => {
     "whitespace-pre-wrap",
   );
 });
+
+test("Side by side shows each edit in two columns", async () => {
+  const { user } = start();
+  const panel = await showChanges();
+  await within(panel).findByRole("region", { name: "src/second.ts" });
+  expect(panel.querySelector("[data-pair]")).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Side by side" }));
+  const pairs = panel.querySelectorAll("[data-pair]");
+  expect(pairs.length).toBe(2);
+  expect(pairs[0]!.children[0]!.getAttribute("data-line")).toBeNull();
+  expect(pairs[0]!.children[1]!.textContent).toContain("one");
+});

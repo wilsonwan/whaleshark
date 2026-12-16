@@ -131,6 +131,26 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
   return { blocks, widest };
 }
 
+/** Pairs a block's rows for side-by-side: each pair holds an index into `rows` for the old side, the new side or both. */
+export function splitRows(rows: readonly Pick<Row, "kind">[]) {
+  const pairs: { old?: number; next?: number }[] = [];
+  let index = 0;
+  while (index < rows.length) {
+    if (rows[index]!.kind === "context") {
+      pairs.push({ old: index, next: index });
+      index++;
+      continue;
+    }
+    const removed: number[] = [];
+    const added: number[] = [];
+    while (index < rows.length && rows[index]!.kind === "removed") removed.push(index++);
+    while (index < rows.length && rows[index]!.kind === "added") added.push(index++);
+    for (let at = 0; at < Math.max(removed.length, added.length); at++)
+      pairs.push({ old: removed[at], next: added[at] });
+  }
+  return pairs;
+}
+
 function useSeen<T extends Element>() {
   const root = useScrollRoot();
   const element = useRef<T>(null);
@@ -308,6 +328,83 @@ const DiffBlock = memo(function DiffBlock({
   );
 });
 
+function SplitSide({
+  row,
+  line,
+  tokens,
+  gutter,
+  wrap,
+}: {
+  row: Row | undefined;
+  line: number | undefined;
+  tokens: CodeToken[] | undefined;
+  gutter: string;
+  wrap: boolean;
+}) {
+  if (!row) return <div aria-hidden className="min-w-0 bg-canvas" />;
+  const drawn = drawnTokens(tokens, row.text);
+  return (
+    <div data-line={row.kind} className={cx("flex min-w-0", rowBackground[row.kind])}>
+      <span className={cx("flex shrink-0 select-none", rowBackground[row.kind])}>
+        <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
+        <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
+          {signs[row.kind].sign}
+        </span>
+      </span>
+      {row.kind === "context" ? null : <span className="sr-only select-none">{row.kind} </span>}
+      <span
+        className={cx(
+          "min-w-0 pr-3",
+          wrap ? "break-all whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
+        )}
+      >
+        {drawn ? <Tokens tokens={drawn} /> : <Revealed text={row.text} />}
+      </span>
+    </div>
+  );
+}
+
+const SplitBlock = memo(function SplitBlock({
+  block,
+  lang,
+  gutter,
+  wrap,
+}: {
+  block: Block;
+  lang: string | null;
+  gutter: string;
+  wrap: boolean;
+}) {
+  const { element, seen } = useSeen<HTMLDivElement>();
+  const tokens = useRowTokens(lang, block.rows, seen);
+  const pairs = useMemo(() => splitRows(block.rows), [block.rows]);
+  return (
+    <div ref={element} data-highlighted={tokens ? "" : undefined}>
+      {block.header ? (
+        <div className="bg-diff-hunk px-3 whitespace-pre text-diff-hunk-fg">{block.header}</div>
+      ) : null}
+      {pairs.map((pair, index) => (
+        <div key={index} data-pair className="grid grid-cols-2 divide-x divide-line">
+          {(["old", "next"] as const).map((side) => {
+            const at = pair[side];
+            const row = at === undefined ? undefined : block.rows[at];
+            return (
+              <SplitSide
+                key={side}
+                row={row}
+                line={side === "old" ? row?.oldLine : row?.newLine}
+                tokens={at === undefined ? undefined : tokens?.[at]}
+                gutter={gutter}
+                wrap={wrap}
+              />
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+});
+
 const lines = (value: number) => (value === 1 ? "line" : "lines");
 
 export const DiffView = memo(function DiffView({
@@ -318,8 +415,11 @@ export const DiffView = memo(function DiffView({
   onSelectLine,
   annotations,
   wrap = false,
+  split = false,
 }: {
   annotations?: Annotations;
+  /** Shows the old and new lines in two columns. Line selection and annotations are left out. */
+  split?: boolean;
   /** Wraps long lines instead of scrolling sideways. */
   wrap?: boolean;
   onSelectLine?: (selection: LineSelection) => void;
@@ -374,18 +474,22 @@ export const DiffView = memo(function DiffView({
         tabIndex={0}
         className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
       >
-        <div className={wrap ? "w-full" : "w-max min-w-full"}>
-          {blocks.map((block) => (
-            <DiffBlock
-              key={block.key}
-              block={block}
-              lang={lang}
-              gutter={gutter}
-              select={selectable ? select : undefined}
-              annotations={annotations}
-              wrap={wrap}
-            />
-          ))}
+        <div className={wrap || split ? "w-full" : "w-max min-w-full"}>
+          {blocks.map((block) =>
+            split ? (
+              <SplitBlock key={block.key} block={block} lang={lang} gutter={gutter} wrap={wrap} />
+            ) : (
+              <DiffBlock
+                key={block.key}
+                block={block}
+                lang={lang}
+                gutter={gutter}
+                select={selectable ? select : undefined}
+                annotations={annotations}
+                wrap={wrap}
+              />
+            ),
+          )}
         </div>
       </div>
       {!expanded && more > 0 ? (

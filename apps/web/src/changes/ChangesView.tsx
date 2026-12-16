@@ -1,4 +1,11 @@
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, PanelLeft, WrapText } from "lucide-react";
+import {
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
+  PanelLeft,
+  WrapText,
+} from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
@@ -29,6 +36,7 @@ interface Shown {
 
 interface Look {
   wrap: boolean;
+  split: boolean;
   closed: ReadonlySet<string>;
   toggle: (key: string) => void;
 }
@@ -133,11 +141,11 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
 function ChangeDiffs({
   path,
   changes,
-  wrap,
+  look,
 }: {
   path: string;
   changes: readonly FileChange[];
-  wrap: boolean;
+  look: Pick<Look, "wrap" | "split">;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -152,7 +160,8 @@ function ChangeDiffs({
             path={path}
             hunks={shownHunks(change.hunks)}
             linesOmitted={change.linesOmitted}
-            wrap={wrap}
+            wrap={look.wrap}
+            split={look.split}
           />
         ),
       )}
@@ -160,7 +169,11 @@ function ChangeDiffs({
   );
 }
 
-function shownFromChanges(path: string, changes: readonly FileChange[], wrap: boolean): Shown {
+function shownFromChanges(
+  path: string,
+  changes: readonly FileChange[],
+  look: Pick<Look, "wrap" | "split">,
+): Shown {
   const { added, removed } = lineCounts(changes.flatMap((change) => change.hunks ?? []));
   return {
     key: path,
@@ -168,7 +181,7 @@ function shownFromChanges(path: string, changes: readonly FileChange[], wrap: bo
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
     removed,
-    body: <ChangeDiffs path={path} changes={changes} wrap={wrap} />,
+    body: <ChangeDiffs path={path} changes={changes} look={look} />,
   };
 }
 
@@ -230,7 +243,7 @@ function Recorded({
   if (failed) return <Failure text="Could not read the earlier conversation." retry={retry} />;
   if (!timeline.loaded || (wanted && timeline.hasOlder)) return <Status>Reading changes…</Status>;
   const recorded = recordedChanges(timeline.items, range);
-  const files = recorded.files.map((file) => shownFromChanges(file.path, file.changes, look.wrap));
+  const files = recorded.files.map((file) => shownFromChanges(file.path, file.changes, look));
   const commands = recorded.commandsRan ? (
     <p className="px-3 py-1.5 text-small text-muted">
       Files changed by commands are not listed here.{" "}
@@ -307,7 +320,7 @@ function useRowDiff(source: GitSource, session: string, row: FileRow) {
 
 const noChange = <p className="px-3 py-1 text-small text-muted">No changes here now.</p>;
 
-function contentOf(result: GitDiff, path: string, wrap: boolean) {
+function contentOf(result: GitDiff, path: string, look: Pick<Look, "wrap" | "split">) {
   const content = diffContent(result);
   switch (content.kind) {
     case "lines":
@@ -319,7 +332,8 @@ function contentOf(result: GitDiff, path: string, wrap: boolean) {
             path={plainText(path)}
             hunks={content.hunks}
             linesOmitted={content.linesOmitted}
-            wrap={wrap}
+            wrap={look.wrap}
+            split={look.split}
           />
         ),
       };
@@ -366,7 +380,7 @@ function RowSection({
   look: Look;
 }) {
   const { read, retry } = useRowDiff(source, session, row);
-  const shown = read.kind === "read" ? contentOf(read.result, row.path, look.wrap) : null;
+  const shown = read.kind === "read" ? contentOf(read.result, row.path, look) : null;
   const file: Shown = {
     key: row.key,
     path: row.path,
@@ -442,6 +456,7 @@ const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabe
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
   const [range, setRange] = useState<ChangeRange>("session");
   const [wrap, setWrap] = useState(false);
+  const [split, setSplit] = useState(false);
   const [list, setList] = useState(true);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const keys = useRef<readonly string[]>([]);
@@ -452,6 +467,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }));
   const look: Look = {
     wrap,
+    split,
     closed,
     toggle: (key) =>
       setClosed((now) => {
@@ -480,6 +496,12 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           icon={<PanelLeft />}
           pressed={list}
           onPressedChange={setList}
+        />
+        <IconButton
+          label="Side by side"
+          icon={<Columns2 />}
+          pressed={split}
+          onPressedChange={setSplit}
         />
         <IconButton
           label="Wrap lines"
