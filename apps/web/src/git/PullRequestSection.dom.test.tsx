@@ -443,6 +443,12 @@ test("a link the Forge item shows drops the Git card and opens in Forge from Mor
   expect(forge.textContent).toContain("Update the sidebar 100");
   expect(forge.textContent).toContain("Work on this");
 });
+test("a merged link the Forge item shows leaves out the disabled Publish", async () => {
+  await start({ pullRequest: linked({ number: 100, url: null, state: "merged" }) });
+  await screen.findByRole("region", { name: forgeRegion(100) });
+  expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
+});
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });
   const forge = sessions.forge("p1");
