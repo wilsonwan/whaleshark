@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
@@ -159,7 +160,12 @@ class AgentPageTest : ShellFixture() {
         settle()
         assertEquals("""{"fake":{"off":true}}""", fake.preferences().toString())
         tag("agent-on").assertIsOff()
-        tag("agent-show-b").performScrollTo().onChildren().onFirst().performClick()
+        tag("agent-show-b")
+            .performScrollTo()
+            .assert(hasContentDescription("in the picker", substring = true))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState))
+            .assert(hasClickAction())
+            .performClick()
         settle()
         assertEquals("""{"fake":{"off":true,"hidden":["b"]}}""", fake.preferences().toString())
         compose.onNodeWithText("3 models, 2 shown, 0 favourites").assertExists()

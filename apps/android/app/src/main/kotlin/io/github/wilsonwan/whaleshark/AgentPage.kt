@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -278,12 +279,13 @@ private fun ModelSettingRow(
         if (starred != null) StarToggle(starred, name, star)
         if (kept)
             Box(
-                Modifier.size(touchTarget).testTag("agent-show-${model.id}").semantics {
-                    contentDescription = "Show $name in the picker"
-                },
+                Modifier.size(touchTarget)
+                    .testTag("agent-show-${model.id}")
+                    .toggleable(shown, role = Role.Checkbox, onValueChange = show)
+                    .semantics { contentDescription = "Show $name in the picker" },
                 contentAlignment = Alignment.Center,
             ) {
-                Checkbox(shown, onCheckedChange = show)
+                Checkbox(shown, onCheckedChange = null)
             }
     }
 }
