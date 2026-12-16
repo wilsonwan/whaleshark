@@ -122,6 +122,7 @@ describe("the queue, models and compaction through a real server", () => {
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
+      audio: false,
     });
     expect(agents.value.find((agent) => agent.id === "claudecode")?.capabilities).toEqual({
       steer: true,
@@ -137,6 +138,7 @@ describe("the queue, models and compaction through a real server", () => {
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
+      audio: false,
     });
 
     expect(await source.listModels("fake")).toEqual({
