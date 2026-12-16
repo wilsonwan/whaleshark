@@ -106,6 +106,21 @@ class SessionExamplesTest {
         }
     }
 
+    private fun compareFigures(raw: JsonObject, figures: UsageFigures) {
+        for ((key, value) in
+            listOf(
+                "input" to figures.input,
+                "output" to figures.output,
+                "cacheRead" to figures.cacheRead,
+                "cacheWrite" to figures.cacheWrite,
+                "reportedCostMicros" to figures.reportedCostMicros,
+                "estimatedCostMicros" to figures.estimatedCostMicros,
+                "unpricedTokens" to figures.unpricedTokens,
+            )) assertEquals(raw.getValue(key).jsonPrimitive.content, value.toString())
+        assertEquals(raw.num("turns"), figures.turns)
+        assertEquals(raw.str("priced"), figures.priced.name.lowercase())
+    }
+
     private fun compareFields(raw: JsonElement?, value: Any?) {
         when (value) {
             null -> assertTrue("$raw", raw == null || raw == JsonNull)
@@ -334,6 +349,19 @@ class SessionExamplesTest {
                         p["oldPath"]?.jsonPrimitive?.content,
                     )
             }
+            "usage.report" ->
+                if ("project" in p || "scope" in p) null
+                else
+                    usageReport(
+                        p.num("since"),
+                        p.num("until"),
+                        p["buckets"]?.jsonArray?.map { it.jsonPrimitive.long },
+                        UsageGroup.entries.single { it.wire == p.str("by") },
+                        p["agent"]?.jsonPrimitive?.content,
+                        p.num("offset"),
+                        everything = false,
+                    )
+            "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "favorites.add" ->
                 addFavorite(
                     FavoriteModel(
@@ -504,6 +532,8 @@ class SessionExamplesTest {
                 "sessions.switchAgent",
                 "git.status",
                 "git.diff",
+                "usage.report",
+                "usage.limits",
                 "favorites.add",
                 "favorites.remove",
                 "timeline.subscribe",
@@ -615,7 +645,28 @@ class SessionExamplesTest {
                     is FileSearch,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
+                    is UsageReport -> {
+                        compareFigures(raw.obj("totals"), result.totals)
+                        val rows = raw.objects("rows")
+                        assertEquals(rows.size, result.rows.size)
+                        rows.forEachIndexed { i, row ->
+                            compareFigures(row, result.rows[i].figures)
+                        }
+                        assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
+                    }
                     is List<*> -> {
+                        if (method == SessionMethods.usageLimits) {
+                            val agents = raw.objects("agents")
+                            assertEquals(agents.size, result.size)
+                            agents.forEachIndexed { i, agent ->
+                                val read = result[i] as AgentLimits
+                                assertEquals(agent.str("agent"), read.agent)
+                                assertEquals(agent.str("state"), read.state.name.lowercase())
+                                val windows = agent["limits"]?.jsonObject?.objects("windows")
+                                assertEquals(windows?.size, read.limits?.windows?.size)
+                            }
+                            continue
+                        }
                         if (method == SessionMethods.setupRuns) {
                             compareFields(raw["runs"], result)
                             continue

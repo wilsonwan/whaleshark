@@ -135,6 +135,8 @@ object SessionMethods {
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
+    val usageReport = SessionMethod("usage.report", ::readUsageReport)
+    val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val addFavorite = SessionMethod("favorites.add") { Unit }
     val removeFavorite = SessionMethod("favorites.remove") { Unit }
     val start =
@@ -263,6 +265,8 @@ object SessionMethods {
                 switchAgent,
                 gitStatus,
                 gitDiff,
+                usageReport,
+                usageLimits,
                 addFavorite,
                 removeFavorite,
                 answer,

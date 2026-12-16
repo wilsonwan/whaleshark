@@ -158,7 +158,7 @@ internal fun DiffPane(
                     }
                     .horizontalScroll(rememberScrollState())
             ) {
-                DiffText(row.line, "${row.old?:" "}  ${row.new?:" "}  ")
+                DiffText(row.line, coordinates = "${row.old?:" "}  ${row.new?:" "}  ")
             }
             if (
                 start != null &&

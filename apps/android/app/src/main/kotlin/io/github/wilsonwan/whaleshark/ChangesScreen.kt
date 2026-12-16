@@ -236,7 +236,7 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
                 items(lines) { row ->
                     val old = (row.old?.toString() ?: "").padStart(width)
                     val new = (row.new?.toString() ?: "").padStart(width)
-                    DiffText(row.line, "$old $new ", Modifier.widthIn(min = screen), 12.dp)
+                    DiffText(row.line, Modifier.widthIn(min = screen), "$old $new ", 12.dp)
                 }
             }
         }

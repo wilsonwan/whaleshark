@@ -181,6 +181,7 @@ class FakeMachine(
         put("known", false)
     }
     val files = ScriptedFiles()
+    val usage = ScriptedUsage()
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50
@@ -659,6 +660,10 @@ class FakeMachine(
                     else -> ok(files.search(params))
                 }
             }
+            "usage.report" ->
+                return if (usage.supported) ok(usage.report(params)) else refused("unknown_method")
+            "usage.limits" ->
+                return if (usage.supported) ok(usage.limits) else refused("unknown_method")
             "git.status",
             "git.diff" -> {
                 val target = params.getValue("target").jsonObject.string("session")

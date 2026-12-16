@@ -329,20 +329,24 @@ internal fun ChoiceChip(
 
 internal class Segment(val text: String, val tag: String, val icon: ImageVector? = null)
 
-/** A few choices in one bar that fills the width, of which one holds. */
+/** A few choices in one bar that fills the width, of which one holds; [quiet] draws no bar. */
 @Composable
 internal fun Segments(
     segments: List<Segment>,
     selected: Int,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    quiet: Boolean = false,
     choose: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier
             .fillMaxWidth()
-            .background(colors.surfaceContainerHighest, CircleShape)
+            .background(
+                if (quiet) Color.Transparent else colors.surfaceContainerHighest,
+                CircleShape,
+            )
             .height(IntrinsicSize.Min)
             .selectableGroup()
             .padding(4.dp),

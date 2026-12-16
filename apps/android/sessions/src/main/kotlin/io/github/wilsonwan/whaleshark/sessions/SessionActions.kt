@@ -19,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
@@ -57,6 +58,8 @@ import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
+import io.github.wilsonwan.whaleshark.protocol.usageLimits as limitsCall
+import io.github.wilsonwan.whaleshark.protocol.usageReport as reportCall
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
@@ -246,6 +249,25 @@ class SessionActions(
         withContext(dispatcher) {
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
         }
+
+    suspend fun usageReport(
+        connection: Connected,
+        since: Long,
+        until: Long,
+        buckets: List<Long>,
+        by: UsageGroup,
+        agent: String?,
+        offset: Long,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                reportCall(since, until, buckets, by, agent, offset),
+                writeOn = connection,
+            )
+        }
+
+    suspend fun usageLimits(connection: Connected, refresh: Boolean) =
+        withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
 
     suspend fun gitStatus(connection: Connected, session: String) =
         withContext(dispatcher) {

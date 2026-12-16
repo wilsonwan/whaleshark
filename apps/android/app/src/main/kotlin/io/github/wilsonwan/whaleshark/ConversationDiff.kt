@@ -92,8 +92,8 @@ private fun MoreFiles(edit: Tool.Edit) {
 @Composable
 internal fun DiffText(
     line: DiffLine,
-    coordinates: String = "",
     modifier: Modifier = Modifier,
+    coordinates: String = "",
     inset: Dp = 0.dp,
 ) {
     val colors = LocalWhalesharkColors.current
