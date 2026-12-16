@@ -2,6 +2,7 @@ import type { CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "../sessions/data";
 import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
+import { noteReturnedFocus } from "../ui/returned-focus";
 
 /*
   At most one is open. Each remembers the element that had focus before it opened, so focus goes
@@ -228,8 +229,9 @@ export function revealed() {
 */
 export function focusAfterClose(): HTMLElement | boolean {
   if (overlayOpen()) return false;
-  if (focusNext) return focusNext() ?? false;
-  return returnFocus?.isConnected ? returnFocus : true;
+  const target = focusNext ? (focusNext() ?? false) : returnFocus?.isConnected ? returnFocus : true;
+  if (target instanceof HTMLElement) noteReturnedFocus(target);
+  return target;
 }
 
 export function resetOverlays() {

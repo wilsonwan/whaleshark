@@ -252,3 +252,14 @@ test("a spoken message takes the timeline to its end, as a typed one does", asyn
   expect(region.scrollTop).toBe(1500);
   expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
 });
+
+test("the button's tooltip stays hidden when focus comes back to it from closing Settings", async () => {
+  const { user } = await setup({ model: "absent" });
+  const button = await screen.findByRole("button", { name: "Voice conversation" });
+  await user.click(button);
+  await screen.findByRole("dialog", { name: "Dictation" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  await act(async () => {});
+  expect(document.querySelector(".floating-layer")).toBeNull();
+});

@@ -1,5 +1,6 @@
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import type { ReactElement, ReactNode } from "react";
+import { takeReturnedFocus } from "./returned-focus";
 
 export interface TooltipProps {
   content: ReactNode;
@@ -18,7 +19,12 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
 
 export function Tooltip({ content, children, side = "bottom" }: TooltipProps) {
   return (
-    <BaseTooltip.Root>
+    <BaseTooltip.Root
+      onOpenChange={(open, details) => {
+        if (open && details.reason === "trigger-focus" && takeReturnedFocus(details.event.target))
+          details.cancel();
+      }}
+    >
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} sideOffset={6} className="z-50">
