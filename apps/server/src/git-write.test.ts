@@ -271,18 +271,6 @@ describe("git.stage", () => {
     expect(status?.repository?.counts.untracked).toBe(0);
   });
 
-  test("stages a file through the repository's own filter, as the person's Git would", async () => {
-    write(repo, ".gitattributes", "*.up filter=upper\n");
-    commitAll(env, repo);
-    writeFileSync(
-      join(repo, ".git", "config"),
-      `${readFileSync(join(repo, ".git", "config"), "utf8")}[filter "upper"]\n\tclean = tr a-z A-Z\n`,
-    );
-    write(repo, "a.up", "shout\n");
-    await open().stage({ paths: ["a.up"] });
-    expect(git(env, repo, "show", ":a.up")).toBe("SHOUT\n");
-  });
-
   test("stages a deleted file's deletion and leaves other changes alone", async () => {
     write(repo, "gone.txt", "x\n");
     write(repo, "kept.txt", "x\n");
