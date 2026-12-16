@@ -659,6 +659,21 @@ class FakeMachine(
                     else -> ok(files.search(params))
                 }
             }
+            "git.status",
+            "git.diff" -> {
+                val target = params.getValue("target").jsonObject.string("session")
+                if (EntityKey("session", target) !in entries) return refused("not_found")
+                if (call.method == "git.status")
+                    return ok(
+                        files.status
+                            ?: buildJsonObject {
+                                put("folder", "/work/app")
+                                put("repository", JsonNull)
+                            }
+                    )
+                val key = "${params.string("side")}:${params.string("path")}"
+                return ok(files.diffs[key] ?: return refused("not_found"))
+            }
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

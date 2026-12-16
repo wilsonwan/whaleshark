@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
@@ -27,6 +28,8 @@ import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
+import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
+import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -242,6 +245,25 @@ class SessionActions(
     ) =
         withContext(dispatcher) {
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
+        }
+
+    suspend fun gitStatus(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
+        }
+
+    suspend fun gitDiff(
+        connection: Connected,
+        session: String,
+        path: String,
+        side: GitSide,
+        oldPath: String?,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                diffCall(FileTarget.Session(session), path, side, oldPath),
+                writeOn = connection,
+            )
         }
 
     suspend fun models(connection: Connected, agent: String) =

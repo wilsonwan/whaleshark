@@ -133,6 +133,8 @@ object SessionMethods {
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val gitStatus = SessionMethod("git.status", ::readGitStatus)
+    val gitDiff = SessionMethod("git.diff", ::readGitDiff)
     val addFavorite = SessionMethod("favorites.add") { Unit }
     val removeFavorite = SessionMethod("favorites.remove") { Unit }
     val start =
@@ -259,6 +261,8 @@ object SessionMethods {
                 stop,
                 setMode,
                 switchAgent,
+                gitStatus,
+                gitDiff,
                 addFavorite,
                 removeFavorite,
                 answer,

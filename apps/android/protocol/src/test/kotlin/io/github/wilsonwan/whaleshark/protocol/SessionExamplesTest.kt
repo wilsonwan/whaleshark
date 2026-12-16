@@ -319,6 +319,21 @@ class SessionExamplesTest {
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.status",
+            "git.diff" -> {
+                val t = p.obj("target")
+                val target =
+                    if ("session" in t) FileTarget.Session(t.str("session"))
+                    else FileTarget.Project(t.str("project"))
+                if (name == "git.status") gitStatus(target)
+                else
+                    gitDiff(
+                        target,
+                        p.str("path"),
+                        GitSide.entries.single { it.wire == p.str("side") },
+                        p["oldPath"]?.jsonPrimitive?.content,
+                    )
+            }
             "favorites.add" ->
                 addFavorite(
                     FavoriteModel(
@@ -487,6 +502,8 @@ class SessionExamplesTest {
                 "sessions.stop",
                 "sessions.setMode",
                 "sessions.switchAgent",
+                "git.status",
+                "git.diff",
                 "favorites.add",
                 "favorites.remove",
                 "timeline.subscribe",
@@ -521,7 +538,8 @@ class SessionExamplesTest {
                     is ForgeDiff,
                     is LogPage,
                     is LogMatches,
-                    is ForgeStartText -> compareFields(raw, result)
+                    is ForgeStartText,
+                    is GitStatus -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {
                         assertEquals(raw.str("model"), result.model)
