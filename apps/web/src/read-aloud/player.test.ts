@@ -2,7 +2,14 @@ import type { Params, Result } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deviceVoice } from "./choice";
-import { createPlayer, decodePcm, piecesAhead, sentencesOf, type AudioOutput } from "./player";
+import {
+  createPlayer,
+  decodePcm,
+  noDeviceVoice,
+  piecesAhead,
+  sentencesOf,
+  type AudioOutput,
+} from "./player";
 import type { ReadAloudSource } from "./source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -221,6 +228,89 @@ test("this device's voice says each sentence in turn, at the chosen speed", asyn
   await flush();
   expect(player.state().status).toBe("idle");
   vi.unstubAllGlobals();
+});
+
+test("this device's voice stays on the device unless the person chose a network voice", async () => {
+  const spoken: SpeechSynthesisUtterance[] = [];
+  const voices = [
+    { voiceURI: "online", default: true, localService: false },
+    { voiceURI: "here", default: false, localService: true },
+  ];
+  const speech = {
+    getVoices: () => voices,
+    speak: (utterance: SpeechSynthesisUtterance) => spoken.push(utterance),
+    cancel: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  } as unknown as SpeechSynthesis;
+  vi.stubGlobal(
+    "SpeechSynthesisUtterance",
+    class {
+      text: string;
+      voice: unknown = null;
+      rate = 1;
+      onstart?: () => void;
+      onend?: () => void;
+      constructor(text: string) {
+        this.text = text;
+      }
+    },
+  );
+  const { source } = fakeSource();
+  const { player } = setup(source, speech);
+  player.play({
+    target,
+    units: [{ text: "One.", leaf: 1 }],
+    from: deviceVoice,
+    voice: null,
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[0]!.voice).toBe(voices[1]);
+  player.stop();
+  player.play({
+    target,
+    units: [{ text: "Two.", leaf: 1 }],
+    from: deviceVoice,
+    voice: "gone",
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[1]!.voice).toBe(voices[1]);
+  player.stop();
+  player.play({
+    target,
+    units: [{ text: "Three.", leaf: 1 }],
+    from: deviceVoice,
+    voice: "online",
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[2]!.voice).toBe(voices[0]);
+  vi.unstubAllGlobals();
+});
+
+test("with only network voices and none chosen, this device's voice says nothing and says why", async () => {
+  const speak = vi.fn();
+  const speech = {
+    getVoices: () => [{ voiceURI: "online", default: true, localService: false }],
+    speak,
+    cancel: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  } as unknown as SpeechSynthesis;
+  const { source } = fakeSource();
+  const { player } = setup(source, speech);
+  player.play({
+    target,
+    units: [{ text: "One.", leaf: 1 }],
+    from: deviceVoice,
+    voice: null,
+    speed: 1,
+  });
+  await flush();
+  expect(speak).not.toHaveBeenCalled();
+  expect(player.state()).toMatchObject({ status: "idle", failure: noDeviceVoice });
 });
 
 test("samples decode from little-endian 16-bit PCM, and sentences split at their marks", () => {

@@ -197,7 +197,7 @@ export function follow(
   const stops = [
     source.subscribe(check),
     source.subscribeConnection(connection),
-    onScreenLock?.(() => conversation.end("The screen locked.")),
+    onScreenLock?.(() => conversation.end("The screen locked or the computer went to sleep.")),
   ];
   check();
   return () => {

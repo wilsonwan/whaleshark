@@ -68,12 +68,12 @@ export function installWindowControls(
   window.on("unmaximize", report);
 }
 
-/** Tells the window's page each time the screen locks. Returns an unsubscribe. */
+/** Tells the window's page each time the screen locks or the computer goes to sleep. Returns an unsubscribe. */
 export function reportScreenLock(
   window: Pick<ControlledWindow, "webContents" | "isDestroyed">,
   power: {
-    on(event: "lock-screen", listener: () => void): unknown;
-    off(event: "lock-screen", listener: () => void): unknown;
+    on(event: "lock-screen" | "suspend", listener: () => void): unknown;
+    off(event: "lock-screen" | "suspend", listener: () => void): unknown;
   },
 ) {
   const report = () => {
@@ -81,5 +81,9 @@ export function reportScreenLock(
       window.webContents.send(windowChannels.screenLocked);
   };
   power.on("lock-screen", report);
-  return () => void power.off("lock-screen", report);
+  power.on("suspend", report);
+  return () => {
+    power.off("lock-screen", report);
+    power.off("suspend", report);
+  };
 }

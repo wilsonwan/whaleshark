@@ -1,5 +1,6 @@
 import { readAloudSampleRate } from "@whaleshark/protocol";
 import { deviceVoice } from "./choice";
+import { voiceFor } from "./device";
 import type { ReadAloudSource } from "./source";
 import { readingGroups, type SpokenUnit } from "./speech";
 
@@ -40,7 +41,7 @@ export interface PlayRequest {
   units: readonly SpokenUnit[];
   /** A connection's id, or `deviceVoice`. */
   from: string;
-  /** A voice of the model, or the `voiceURI` of a voice of this device, or null for the first. */
+  /** A voice of the model, or the `voiceURI` of a voice of this device, or null for the model's first voice or a device voice that needs no network. */
   voice: string | null;
   speed: number;
 }
@@ -82,6 +83,9 @@ export function sentencesOf(text: string): string[] {
 }
 
 /** Reads one thing aloud at a time, in this app. */
+export const noDeviceVoice =
+  "No voice on this device works without the network. Choose a voice in Settings.";
+
 export function createPlayer(options: PlayerOptions) {
   let state = idle;
   let run = 0;
@@ -192,7 +196,7 @@ export function createPlayer(options: PlayerOptions) {
   }
 
   async function fromDevice(token: number, speech: SpeechSynthesis, request: PlayRequest) {
-    const voice = speech.getVoices().find((entry) => entry.voiceURI === request.voice);
+    const voice = voiceFor(speech.getVoices(), request.voice);
     for (let unit = 0; unit < request.units.length; unit++) {
       for (const sentence of sentencesOf(request.units[unit]!.text)) {
         const said = await new Promise<boolean>((resolve) => {
@@ -239,6 +243,7 @@ export function createPlayer(options: PlayerOptions) {
       if (request.from === deviceVoice) {
         const speech = options.speech();
         if (!speech) return finish(token, "This device has no voice.");
+        if (!voiceFor(speech.getVoices(), request.voice)) return finish(token, noDeviceVoice);
         void fromDevice(token, speech, request);
         return;
       }

@@ -3,7 +3,7 @@ import { useContext, useSyncExternalStore } from "react";
 import { openSettings } from "../shell/overlays";
 import { deviceVoice, readChoice, useReadAloudChoice } from "./choice";
 import { ReadingSession, usePlayerState, useReadAloud } from "./context";
-import { deviceSpeech } from "./device";
+import { deviceSpeech, voiceFor } from "./device";
 import type { ReadAloudSource } from "./source";
 import { spokenUnits } from "./speech";
 
@@ -17,7 +17,8 @@ export function useVoiceReady(source: ReadAloudSource | undefined, from: string)
     source?.status ?? none,
     source?.status ?? none,
   );
-  if (from === deviceVoice) return (deviceSpeech()?.getVoices().length ?? 0) > 0;
+  if (from === deviceVoice)
+    return voiceFor(deviceSpeech()?.getVoices() ?? [], readChoice().deviceVoice) !== undefined;
   return status?.status === "available" && status.state.model.download.state === "ready";
 }
 

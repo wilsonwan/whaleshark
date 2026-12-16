@@ -121,4 +121,20 @@ describe("window controls", () => {
     stop();
     expect(listeners.size).toBe(0);
   });
+
+  test("tell the page when the computer goes to sleep, as when the screen locks", () => {
+    const { window } = context;
+    const listeners = new Map<string, Set<() => void>>();
+    const power = {
+      on: (event: "lock-screen" | "suspend", listener: () => void) =>
+        listeners.set(event, (listeners.get(event) ?? new Set()).add(listener)),
+      off: (event: "lock-screen" | "suspend", listener: () => void) =>
+        listeners.get(event)?.delete(listener),
+    };
+    const stop = reportScreenLock(window, power);
+    for (const listener of listeners.get("suspend") ?? []) listener();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
+    stop();
+    expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
 });
