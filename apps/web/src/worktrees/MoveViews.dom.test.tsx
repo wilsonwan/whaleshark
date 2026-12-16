@@ -171,7 +171,7 @@ test.each([
   ["removed", "This session's worktree was removed."],
   ["missing", "This session's worktree is gone."],
 ] as const)(
-  "a %s worktree replaces Git and Files with what happened to it",
+  "a %s worktree replaces Git, Changes and Files with what happened to it",
   async (state, text) => {
     const ready = session("s1", { title: "Alpha", worktree: { branch: "work", state: "ready" } });
     const { sessions } = await startOpen({ sessions: [ready] });
@@ -179,6 +179,8 @@ test.each([
     await act(async () =>
       sessions.put({ sessions: [{ ...ready, worktree: { branch: "work", state } }] }),
     );
+    expect(screen.getByRole("tabpanel").textContent).toBe(text);
+    await click(screen.getByRole("tab", { name: "Changes" }));
     expect(screen.getByRole("tabpanel").textContent).toBe(text);
     await click(screen.getByRole("tab", { name: "Files" }));
     expect(screen.getByRole("tabpanel").textContent).toBe(text);

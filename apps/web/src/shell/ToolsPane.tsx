@@ -80,8 +80,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "changes",
     label: "Changes",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
