@@ -1,17 +1,27 @@
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
-import { machineDescription } from "../connection/status";
+import { directorySummary, machineDescription } from "../connection/status";
+import { AgentMark } from "../agent-line/AgentMark";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
-import { Search } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CornerDownLeft,
+  FileText,
+  Search,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
 import {
   commandMatches,
   commands,
+  holdsWords,
   runCommand,
   titleMatchesFirst,
   type Command,
@@ -19,7 +29,15 @@ import {
 import { useMachinesStore } from "../machines/context";
 import { filterCommands } from "../machines/filter";
 import { composerOf, focusComposer } from "../composer/focus";
-import { useSource, useSourceState, type SessionSource } from "../sessions/data";
+import {
+  useSource,
+  useSourceState,
+  type SessionSource,
+  projectName,
+  type SourceState,
+} from "../sessions/data";
+import { openedSession } from "../sessions/current";
+import { agoText } from "../sessions/time";
 import { openSession } from "../sessions/open";
 import { newSessionTitle, TitleText } from "../sessions/SessionRow";
 import { matchingSessions, type SessionMatch } from "../sessions/search";
@@ -28,30 +46,70 @@ import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
+import { useAutomationNames } from "./automations";
+import { limitGroups } from "./groups";
+import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
+import {
+  appearanceChoices,
+  automationChoice,
+  connectionChoices,
+  projectChoice,
+  projectGroups,
+  stepCommand,
+  stepOf,
+  stepTitles,
+  type Choice,
+  type Step,
+} from "./steps";
 
 type PaletteItem =
   | { kind: "file"; path: string }
   | { kind: "command"; command: Command }
-  | ({ kind: "session" } & SessionMatch);
+  | ({ kind: "session"; at?: number } & SessionMatch)
+  | { kind: "choice"; choice: Choice }
+  | { kind: "more"; group: string; count: number };
 
 interface PaletteGroup {
   value: string;
   items: PaletteItem[];
 }
 
+const sessionCommands = [
+  "session.stop",
+  "session.switchAgent",
+  "session.changes",
+  "git.commit",
+  "git.openPullRequest",
+];
+
 function itemKey(item: PaletteItem) {
-  if (item.kind === "file") return "file:" + item.path;
-  return item.kind === "command" ? `command:${item.command.id}` : `session:${item.session.id}`;
+  switch (item.kind) {
+    case "file":
+      return "file:" + item.path;
+    case "command":
+      return "command:" + item.command.id;
+    case "session":
+      return "session:" + item.session.id;
+    case "choice":
+      return item.choice.key;
+    case "more":
+      return "more:" + item.group;
+  }
 }
 
 function itemText(item: PaletteItem) {
-  if (item.kind === "file") return item.path;
-  return item.kind === "command" ? item.command.title : item.session.title || newSessionTitle;
-}
-
-function runFromPalette(command: Command) {
-  if (runCommand(command) && command.id === "files.go") return;
-  closePalette({ focus: command.focusAfter });
+  switch (item.kind) {
+    case "file":
+      return item.path;
+    case "command":
+      return item.command.title;
+    case "session":
+      return item.session.title || newSessionTitle;
+    case "choice":
+      return item.choice.title;
+    case "more":
+      return `Show all ${item.count}`;
+  }
 }
 
 function Hint({ keys, children }: { keys: string; children: ReactNode }) {
@@ -63,12 +121,19 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
   );
 }
 
-function ItemContent({ item }: { item: PaletteItem }) {
+const iconClass = "size-4 shrink-0 text-muted";
+
+function Detail({ children }: { children: ReactNode }) {
+  return <span className="max-w-[45%] shrink-0 truncate text-meta text-subtle">{children}</span>;
+}
+
+function ItemContent({ item, several }: { item: PaletteItem; several: boolean }) {
   const state = useSourceState();
   if (item.kind === "file") {
     const { name, folder } = splitPath(item.path);
     return (
       <>
+        <FileText aria-hidden className={iconClass} strokeWidth={1.75} />
         <span className="truncate">
           <PathText text={name} />
         </span>
@@ -79,25 +144,55 @@ function ItemContent({ item }: { item: PaletteItem }) {
     );
   }
   if (item.kind === "command") {
+    const step = stepOf(item.command);
     return (
       <>
+        <CornerDownLeft aria-hidden className={iconClass} strokeWidth={1.75} />
         <span className="min-w-0 flex-1 truncate">{item.command.title}</span>
         {item.command.shortcut ? <KeyHint>{item.command.shortcut}</KeyHint> : null}
+        {step ? <ChevronRight aria-hidden className={iconClass} strokeWidth={1.75} /> : null}
       </>
     );
   }
-  const machine = state?.machines.find((m) => m.id === item.session.machine);
+  if (item.kind === "choice") {
+    const { choice } = item;
+    return (
+      <>
+        {choice.icon}
+        <span className="min-w-0 flex-1 truncate">{choice.title}</span>
+        {choice.detail ? <Detail>{choice.detail}</Detail> : null}
+        {choice.current ? <Check aria-hidden className={iconClass} strokeWidth={1.75} /> : null}
+      </>
+    );
+  }
+  if (item.kind === "more") {
+    return (
+      <>
+        <ChevronDown aria-hidden className={iconClass} strokeWidth={1.75} />
+        <span className="min-w-0 flex-1 truncate text-muted">Show all {item.count}</span>
+      </>
+    );
+  }
+  const machine = several ? state?.machines.find((m) => m.id === item.session.machine) : undefined;
+  const ago = item.at === undefined ? null : agoText(item.at, Date.now());
   return (
     <>
-      {machine && <span className="truncate text-muted">{machineDescription(machine)}</span>}
-      <span className={cx("min-w-0 shrink truncate", !item.session.title && "text-muted")}>
+      <AgentMark agent={item.session.agent} />
+      <span className={cx("min-w-0 flex-1 truncate", !item.session.title && "text-muted")}>
         <TitleText title={item.session.title} />
       </span>
-      <span className="max-w-[40%] shrink-0 truncate text-meta text-subtle">{item.project}</span>
       {item.badge ? <Badge>{item.badge}</Badge> : null}
-      <span className="flex-1" />
+      <Detail>
+        {[item.project, machine?.name, ago].filter(Boolean).join(" · ")}
+        {machine ? <span className="sr-only">, {machineDescription(machine)}</span> : null}
+      </Detail>
     </>
   );
+}
+
+function runFromPalette(command: Command) {
+  if (runCommand(command) && command.id === "files.go") return;
+  closePalette({ focus: command.focusAfter });
 }
 
 function useArchivedSearch(
@@ -145,6 +240,25 @@ function useKeptHighlight(list: React.RefObject<HTMLDivElement | null>, query: s
   };
 }
 
+function sessionItems(matches: readonly SessionMatch[]): PaletteItem[] {
+  return matches.map((match) => ({ kind: "session", ...match }));
+}
+
+function choiceItems(choices: readonly Choice[]): PaletteItem[] {
+  return choices.map((choice) => ({ kind: "choice", choice }));
+}
+
+function choiceMatches(choice: Choice, query: string) {
+  return holdsWords(choice.title, query);
+}
+
+function unreachable(state: SourceState | undefined) {
+  if (!state || state.machines.length < 2) return [];
+  return state.machines
+    .filter((machine) => directorySummary(machine).tone !== "connected")
+    .map((machine) => machine.name);
+}
+
 export function CommandPalette() {
   const { palette, fileMode } = useOverlays();
   const source = useSource();
@@ -152,18 +266,30 @@ export function CommandPalette() {
   const machines = useMachinesStore();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [step, setStep] = useState<Step | null>(null);
+  const [expanded, setExpanded] = useState<{ key: string; groups: ReadonlySet<string> }>({
+    key: "",
+    groups: new Set(),
+  });
   const list = useRef<HTMLDivElement>(null);
-  useArchivedSearch(source, palette && !fileMode, query, state?.archived.searchRevision);
+  const commandsOnly = !fileMode && !step && query.startsWith(">");
+  const text = commandsOnly ? query.slice(1).trim() : query.trim();
+  const searching = palette && !fileMode && !step && !commandsOnly;
+  useArchivedSearch(source, searching, text, state?.archived.searchRevision);
+  const automations = useAutomationNames(
+    palette && !fileMode && (step === "automation" || (searching && text !== "")),
+  );
   const files = useFileMatches(palette, fileMode, query);
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();
   }, [palette, fileMode]);
-  const highlighted = useKeptHighlight(list, query);
+  const highlighted = useKeptHighlight(list, `${step ?? ""}\n${query}`);
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
   const [sameStopTarget, setStopTarget] = useState<() => boolean>();
   const [download, setDownload] = useState<() => void>();
   const [available, setAvailable] = useState<Set<Command>>(() => new Set());
+  const [current, setCurrent] = useState<string>();
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
@@ -171,48 +297,140 @@ export function CommandPalette() {
       const action = downloadAction();
       setDownload(() => action);
       setAvailable(new Set(commands.filter((command) => command.available())));
+      setCurrent(openedSession()?.session.id);
       setQuery("");
+      setStep(null);
     }
   }
-  const groups: PaletteGroup[] = [];
-  const sessions = !fileMode && query.trim() ? matchingSessions(state, query, Date.now()) : [];
-  if (sessions.length > 0) {
-    groups.push({
-      value: "Sessions",
-      items: sessions.map((match) => ({ kind: "session", ...match })),
-    });
-  }
+  const openStep = (next: Step | null) => {
+    setStep(next);
+    setQuery("");
+  };
   const canSwitch = useAgentPickerAvailable();
-  const filters = filterCommands(state, machines).filter((command) =>
-    commandMatches(command, query),
-  );
+  const filters = filterCommands(state, machines);
+  const steps = [
+    stepCommand("new-session", (state?.projects.length ?? 0) > 0),
+    stepCommand("appearance", true),
+    stepCommand("automation", automations.any),
+    stepCommand("connection", filters.length > 0),
+  ].filter((command) => command.available());
   const known = commands.filter((command) => {
-    if (palette && command.id === "session.moveToWorktree")
-      return command.available() && commandMatches(command, query);
-    const shown =
-      palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
-    return shown && commandMatches(command, query);
+    if (palette && command.id === "session.moveToWorktree") return command.available();
+    return palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
   });
-  const matched = titleMatchesFirst([...known, ...filters], query);
-  if (!fileMode && matched.length > 0) {
-    groups.push({
-      value: "Commands",
-      items: matched.map((command) => ({ kind: "command", command })),
-    });
+  const every = [...known, ...steps, ...filters];
+  const several = (state?.machines.length ?? 0) > 1;
+  const expandedGroups =
+    expanded.key === `${step ?? ""}\n${query}` ? expanded.groups : new Set<string>();
+  const groups: PaletteGroup[] = [];
+  if (fileMode) {
+    if (files?.paths?.length)
+      groups.push({
+        value: "Files in this session's folder",
+        items: files.paths.map((path) => ({ kind: "file", path })),
+      });
+  } else if (step) {
+    const chosen =
+      step === "new-session"
+        ? projectGroups(state)
+        : step === "appearance"
+          ? [{ value: "Colour mode", choices: appearanceChoices() }]
+          : step === "automation"
+            ? [
+                {
+                  value: "Automations",
+                  choices: automations.names.map((name) => automationChoice(state, name)),
+                },
+              ]
+            : [{ value: "Connections", choices: connectionChoices(state, machines) }];
+    for (const { value, choices } of chosen) {
+      const shown = choices.filter((choice) => choiceMatches(choice, text));
+      if (shown.length) groups.push({ value, items: choiceItems(shown) });
+    }
+  } else if (!text && !commandsOnly) {
+    const here = current
+      ? sessionCommands.flatMap((id) => known.filter((command) => command.id === id))
+      : [];
+    if (here.length)
+      groups.push({
+        value: "This session",
+        items: here.map((command) => ({ kind: "command", command })),
+      });
+    const recent = recentSessions(state?.sessions ?? [], openedSessions(), current);
+    if (recent.length)
+      groups.push({
+        value: "Recent sessions",
+        items: recent.map(({ session, at }) => ({
+          kind: "session",
+          session,
+          at,
+          project: projectName(state, session.project),
+          badge: null,
+        })),
+      });
+    const rest = byUse(every.filter((command) => !here.includes(command)));
+    if (rest.length)
+      groups.push({
+        value: "Commands",
+        items: rest.map((command) => ({ kind: "command", command })),
+      });
+  } else {
+    const matched = titleMatchesFirst(
+      every.filter((command) => commandMatches(command, text)),
+      text,
+    );
+    const found: PaletteGroup[] = [];
+    if (matched.length)
+      found.push({
+        value: "Commands",
+        items: matched.map((command) => ({ kind: "command", command })),
+      });
+    if (!commandsOnly) {
+      const sessions = matchingSessions(state, text, Date.now());
+      if (sessions.length) found.push({ value: "Sessions", items: sessionItems(sessions) });
+      const projects = (state?.projects ?? [])
+        .filter((project) => holdsWords(project.name, text))
+        .map((project) => projectChoice(state, project));
+      if (projects.length) found.push({ value: "Projects", items: choiceItems(projects) });
+      const named = automations.names
+        .map((name) => automationChoice(state, name))
+        .filter((choice) => choiceMatches(choice, text));
+      if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
+    }
+    groups.push(
+      ...limitGroups<PaletteItem, PaletteItem>(found, expandedGroups, (group, count) => ({
+        kind: "more",
+        group,
+        count,
+      })),
+    );
   }
-  if (files?.paths?.length)
-    groups.push({
-      value: "Files in this session's folder",
-      items: files.paths.map((path) => ({ kind: "file", path })),
-    });
+  const notSearched = searching && text ? unreachable(state) : [];
   const choose = (item: PaletteItem) => {
     if (item.kind === "file") {
       openFile(item.path);
       closePalette({ focus: viewerTarget });
       return;
     }
+    if (item.kind === "more") {
+      setExpanded({
+        key: `${step ?? ""}\n${query}`,
+        groups: new Set([...expandedGroups, item.group]),
+      });
+      return;
+    }
+    if (item.kind === "choice") {
+      item.choice.run();
+      return;
+    }
     if (item.kind === "command") {
       const { command } = item;
+      noteCommand(command.id);
+      const next = stepOf(command);
+      if (next) {
+        openStep(next);
+        return;
+      }
       if (command.id === "session.stop" && !sameStopTarget?.()) {
         closePalette();
         return;
@@ -220,13 +438,28 @@ export function CommandPalette() {
       runFromPalette(
         command.id === "update.download" && download ? { ...command, run: download } : command,
       );
-    } else {
-      const id = item.session.id;
-      openSession(source, item.session);
-      focusComposer(id);
-      closePalette({ focus: () => composerOf(id) });
+      return;
+    }
+    const id = item.session.id;
+    openSession(source, item.session);
+    focusComposer(id);
+    closePalette({ focus: () => composerOf(id) });
+  };
+  const back = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!step) return;
+    if (event.key === "Escape" || (event.key === "Backspace" && query === "")) {
+      event.preventDefault();
+      event.stopPropagation();
+      openStep(null);
     }
   };
+  const empty = step
+    ? text
+      ? `No matches for “${text}”`
+      : "Nothing to choose"
+    : commandsOnly
+      ? "No command matches"
+      : `No matches for “${text}”`;
   return (
     <DialogFrame
       open={palette}
@@ -253,17 +486,39 @@ export function CommandPalette() {
         }
       >
         <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3.5">
-          <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
+          {step ? (
+            <>
+              <button
+                type="button"
+                aria-label="Back"
+                onClick={() => {
+                  openStep(null);
+                  input.current?.focus();
+                }}
+                className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
+              >
+                <ArrowLeft aria-hidden className="size-4" strokeWidth={1.75} />
+              </button>
+              <span className="shrink-0 rounded-sm bg-elevated px-1.5 py-0.5 text-small text-primary">
+                {stepTitles[step]}
+              </span>
+            </>
+          ) : (
+            <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
+          )}
           <Autocomplete.Input
             ref={input}
-            aria-label={fileMode ? "Go to file" : "Search commands and sessions"}
-            placeholder={fileMode ? "Go to file" : "Search"}
+            aria-label={
+              fileMode ? "Go to file" : step ? stepTitles[step] : "Search commands and sessions"
+            }
+            placeholder={fileMode ? "Go to file" : step ? "Search" : "Search, or > for commands"}
+            onKeyDown={back}
             className="h-full min-w-0 flex-1 bg-transparent text-ui text-primary outline-none placeholder:text-subtle"
           />
           <KeyHint>Esc</KeyHint>
         </div>
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-          {!fileMode && query.trim() && state?.filter !== undefined && (
+          {searching && text && state?.filter !== undefined && (
             <>
               {!!state.archived.incomplete?.length && (
                 <p className="px-2.5 text-muted">
@@ -279,7 +534,7 @@ export function CommandPalette() {
           )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
-              No matches
+              {groups.length === 0 ? empty : null}
             </Autocomplete.Empty>
           ) : null}
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
@@ -296,15 +551,24 @@ export function CommandPalette() {
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
-                      className="flex h-8 cursor-default items-center gap-3 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
+                      className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
                     >
-                      <ItemContent item={item} />
+                      <ItemContent item={item} several={several} />
                     </Autocomplete.Item>
                   )}
                 </Autocomplete.Collection>
               </Autocomplete.Group>
             )}
           </Autocomplete.List>
+          {(automations.searching && (step === "automation" || (searching && text))) ||
+          notSearched.length ? (
+            <div role="status" className="px-2.5 py-1 text-small text-subtle">
+              {automations.searching ? <p>Searching automations…</p> : null}
+              {notSearched.length ? (
+                <p>Not searched: {notSearched.join(", ")} (not connected)</p>
+              ) : null}
+            </div>
+          ) : null}
           {files ? (
             <div role="status" className="px-2.5 text-small text-muted">
               {files.message}
@@ -314,8 +578,9 @@ export function CommandPalette() {
         </div>
         <div className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-3.5 py-2 text-small text-muted">
           <Hint keys="↑↓">Navigate</Hint>
-          <Hint keys="↵">Run</Hint>
-          <Hint keys="Esc">Close</Hint>
+          <Hint keys="↵">{step ? "Choose" : "Run"}</Hint>
+          {step ? <Hint keys="⌫">Back</Hint> : null}
+          <Hint keys="Esc">{step ? "Back" : "Close"}</Hint>
         </div>
       </Autocomplete.Root>
     </DialogFrame>

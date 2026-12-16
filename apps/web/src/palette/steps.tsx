@@ -1,0 +1,160 @@
+import { Clock, Monitor, Moon, Sun } from "lucide-react";
+import type { ReactNode } from "react";
+import type { Command } from "../commands/registry";
+import { composerOf, focusComposer } from "../composer/focus";
+import { directorySummary } from "../connection/status";
+import { showView } from "../history/history";
+import { ConnectionIcon } from "../machines/ConnectionIcon";
+import type { MachinesStore } from "../machines/store";
+import { newSessionKey, selectTarget } from "../new-session/memory";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import type { SourceState } from "../sessions/data";
+import type { Project } from "../sessions/model";
+import { closePalette } from "../shell/overlays";
+import { getAppearance, setAppearance, type Appearance } from "../theme/appearance";
+import type { AutomationName } from "./automations";
+
+export type Step = "new-session" | "appearance" | "automation" | "connection";
+
+export const stepTitles: Record<Step, string> = {
+  "new-session": "New session in…",
+  appearance: "Colour mode…",
+  automation: "Open automation…",
+  connection: "Go to connection…",
+};
+
+const stepWords: Record<Step, readonly string[]> = {
+  "new-session": ["start", "create", "project", "chat", "task"],
+  appearance: ["theme", "color", "dark", "light", "system", "appearance"],
+  automation: ["schedule", "find", "show"],
+  connection: ["machine", "computer", "server", "switch", "filter"],
+};
+
+export interface Choice {
+  key: string;
+  title: string;
+  detail?: string;
+  icon: ReactNode;
+  current?: boolean;
+  run: () => void;
+}
+
+export interface ChoiceGroup {
+  value: string;
+  choices: Choice[];
+}
+
+export function stepCommand(step: Step, available: boolean): Command {
+  return {
+    id: "palette." + step,
+    title: stepTitles[step],
+    words: stepWords[step],
+    available: () => available,
+    run: () => undefined,
+  };
+}
+
+export function stepOf(command: Command): Step | undefined {
+  return (Object.keys(stepTitles) as Step[]).find((step) => command.id === "palette." + step);
+}
+
+const iconClass = "size-4 shrink-0 text-muted";
+
+function machineName(state: SourceState | undefined, id: string) {
+  return state?.machines.find((machine) => machine.id === id)?.name ?? id;
+}
+
+export function projectChoice(state: SourceState | undefined, project: Project): Choice {
+  const several = (state?.machines.length ?? 0) > 1;
+  return {
+    key: `project:${project.machine}:${project.id}`,
+    title: project.name,
+    detail: several ? machineName(state, project.machine) : "New session",
+    icon: <ProjectIcon project={project.id} name={project.name} />,
+    run: () => {
+      selectTarget(project.machine, project.id);
+      showView({ kind: "new" });
+      focusComposer(newSessionKey);
+      closePalette({ focus: () => composerOf(newSessionKey) });
+    },
+  };
+}
+
+export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
+  const projects = state?.projects ?? [];
+  const machines = state?.machines ?? [];
+  if (machines.length < 2)
+    return [{ value: "Projects", choices: projects.map((p) => projectChoice(state, p)) }];
+  return machines.map((machine) => ({
+    value: machine.name,
+    choices: projects
+      .filter((project) => project.machine === machine.id)
+      .map((project) => projectChoice(state, project)),
+  }));
+}
+
+export function automationChoice(
+  state: SourceState | undefined,
+  { machine, id, name }: AutomationName,
+): Choice {
+  return {
+    key: `automation:${machine}:${id}`,
+    title: name,
+    detail: (state?.machines.length ?? 0) > 1 ? machineName(state, machine) : "Automation",
+    icon: <Clock aria-hidden className={iconClass} strokeWidth={1.75} />,
+    run: () => {
+      showView({ kind: "schedules", machine, id });
+      closePalette();
+    },
+  };
+}
+
+const modes: { mode: Appearance["mode"]; title: string; Icon: typeof Sun }[] = [
+  { mode: "system", title: "System", Icon: Monitor },
+  { mode: "light", title: "Light", Icon: Sun },
+  { mode: "dark", title: "Dark", Icon: Moon },
+];
+
+export function appearanceChoices(): Choice[] {
+  const current = getAppearance().mode;
+  return modes.map(({ mode, title, Icon }) => ({
+    key: "appearance:" + mode,
+    title,
+    detail: mode === current ? "In use" : undefined,
+    current: mode === current,
+    icon: <Icon aria-hidden className={iconClass} strokeWidth={1.75} />,
+    run: () => {
+      setAppearance({ mode });
+      closePalette();
+    },
+  }));
+}
+
+export function connectionChoices(
+  state: SourceState | undefined,
+  store: MachinesStore | null,
+): Choice[] {
+  if (!state || !store) return [];
+  const choose = (id: string | null) => () => {
+    store.desktop.choose(id);
+    closePalette();
+  };
+  return [
+    {
+      key: "connection:",
+      title: "All connections",
+      detail: state.filter === null ? "Shown" : undefined,
+      current: state.filter === null,
+      icon: <Monitor aria-hidden className={iconClass} strokeWidth={1.75} />,
+      run: choose(null),
+    },
+    ...state.machines.map((machine) => ({
+      key: "connection:" + machine.id,
+      title: machine.name,
+      detail: directorySummary(machine).text,
+      current: state.filter === machine.id,
+      icon: <ConnectionIcon machine={machine.id} className={iconClass} />,
+      run: choose(machine.id),
+    })),
+  ];
+}

@@ -89,28 +89,6 @@ export const commands: readonly Command[] = [
     run: openPalette,
   },
   {
-    id: "help.shortcuts",
-    title: "Keyboard shortcuts",
-    words: ["help", "keys", "hotkeys", "cheat sheet"],
-    shortcut: "Ctrl+/",
-    available: always,
-    run: () => openHelp("shortcuts"),
-  },
-  {
-    id: "help.notes",
-    title: "What's new",
-    words: ["help", "release notes", "changelog", "version"],
-    available: always,
-    run: () => openHelp("notes"),
-  },
-  {
-    id: "help.report",
-    title: "Report a problem",
-    words: ["help", "bug", "issue", "feedback"],
-    available: always,
-    run: () => openHelp("report"),
-  },
-  {
     id: "settings.open",
     title: "Open settings",
     words: ["preferences", "options", "appearance"],
@@ -145,6 +123,28 @@ export const commands: readonly Command[] = [
     words: ["settings", "version", "updates", "releases"],
     available: always,
     run: () => openSettings("about"),
+  },
+  {
+    id: "help.shortcuts",
+    title: "Keyboard shortcuts",
+    words: ["help", "keys", "hotkeys", "cheat sheet"],
+    shortcut: "Ctrl+/",
+    available: always,
+    run: () => openHelp("shortcuts"),
+  },
+  {
+    id: "help.notes",
+    title: "What's new",
+    words: ["help", "release notes", "changelog", "version"],
+    available: always,
+    run: () => openHelp("notes"),
+  },
+  {
+    id: "help.report",
+    title: "Report a problem",
+    words: ["help", "bug", "issue", "feedback"],
+    available: always,
+    run: () => openHelp("report"),
   },
   {
     id: "update.check",
@@ -620,7 +620,8 @@ export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Com
   return command?.press ? { ...command, run: command.press } : command;
 }
 
-function holdsWords(text: string, query: string): boolean {
+/** True when every word typed appears in the text, ignoring case. */
+export function holdsWords(text: string, query: string): boolean {
   const haystack = text.toLowerCase();
   return query
     .toLowerCase()

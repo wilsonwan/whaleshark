@@ -4,14 +4,14 @@ import { matchesShortcut, parseShortcut, shortcutId } from "./shortcuts";
 
 const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | undefined]> = [
   ["Command palette", "Ctrl+K"],
-  ["Keyboard shortcuts", "Ctrl+/"],
-  ["What's new", undefined],
-  ["Report a problem", undefined],
   ["Open settings", "Ctrl+,"],
   ["Open keyboard shortcuts", undefined],
   ["Open projects", undefined],
   ["Open worktree settings", undefined],
   ["Open about", undefined],
+  ["Keyboard shortcuts", "Ctrl+/"],
+  ["What's new", undefined],
+  ["Report a problem", undefined],
   ["Check for updates", undefined],
   ["Download and restart", undefined],
   ["Add project", undefined],
