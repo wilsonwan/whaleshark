@@ -12,56 +12,73 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal fun LazyListScope.commitItems(pull: PullDetail) {
     if (pull.commits.size < pull.commitsTotal)
-        item { Text("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
+        item { ForgeQuiet("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
     items(pull.commits) { c ->
-        Revealed(
-            "${c.id.take(8)} · ${c.headline} · ${c.author?.login?:"ghost"} · ${forgeDate(c.committedAt)}"
-                .forgePlain()
+        ForgeLine(
+            ForgeState(LineIcons.circleDot, "", null),
+            revealHidden(c.headline.forgePlain()),
+            revealHidden(
+                "${c.id.take(8)} · ${c.author?.login ?: "ghost"} · ${forgeDate(c.committedAt)}"
+                    .forgePlain()
+            ),
         )
     }
 }
 
 internal fun LazyListScope.checkItems(store: ForgeStore, pull: PullDetail, enabled: Boolean) {
     item {
-        val checks = pull.summary.checks
-        with(checks.counts) {
-            Text(
-                "${checks.summary} · $passed passed · $failed failed · $pending pending · $skipped skipped"
-            )
+        with(pull.summary.checks.counts) {
+            ForgeQuiet("$passed passed · $failed failed · $pending pending · $skipped skipped")
         }
-        if (pull.truncated) Text("Showing ${pull.checks.size} checks. More on GitHub.")
+        if (pull.truncated) ForgeQuiet("Showing ${pull.checks.size} checks. More on GitHub.")
     }
     itemsIndexed(pull.checks.sortedBy { it.state != "failed" }) { i, c ->
-        Revealed("${c.name} · ${c.state}".forgePlain())
-        if (c.run != null && c.job != null)
-            Action("Open run and job", "check-$i", enabled = enabled) { store.check(c) }
-        else GitHub(c.url, "check-url-$i")
+        val inApp = c.run != null && c.job != null
+        val open = if (inApp) ({ store.check(c) }) else githubOpener(c.url)
+        ForgeLine(
+            checkState(c.state),
+            fileLabel(c.name),
+            null,
+            Modifier.testTag(if (inApp) "check-$i" else "check-url-$i"),
+            enabled = enabled || !inApp,
+            clickLabel = if (inApp) "Open run and job" else "Open on GitHub",
+            onClick = open,
+        )
     }
 }
 
 internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: Boolean) {
     val files = view.selection.files
     itemsIndexed(files?.items.orEmpty()) { i, file ->
-        val name = buildString {
-            append(file.path)
-            file.oldPath?.let { append(" from $it") }
-            append(" · ${file.change.name.lowercase()} +${file.additions} −${file.deletions}")
+        val detail = buildString {
+            file.oldPath?.let { append("from $it · ") }
+            append("+${file.additions} −${file.deletions}")
             if (file.binary) append(" · Binary")
         }
-        ForgeButton(name, "file-$i", enabled) { store.openFile(file.path) }
+        ForgeLine(
+            file.change.forgeState(),
+            fileLabel(file.path),
+            fileLabel(detail),
+            Modifier.testTag("file-$i"),
+            enabled = enabled,
+            clickLabel = "Open file",
+            onClick = { store.openFile(file.path) },
+        )
     }
     item {
         ForgeStatus(store, view, Part.FILES, enabled)
         if (files != null) {
-            if (files.unreadable > 0) Text("${files.unreadable} unreadable files")
-            if (files.filesCapped) Text("GitHub lists only the first 3,000 changed files.")
+            if (files.unreadable > 0) ForgeQuiet("${files.unreadable} unreadable files")
+            if (files.filesCapped) ForgeQuiet("GitHub lists only the first 3,000 changed files.")
             if (files.next != null)
                 Action(
                     "Load more files",
@@ -178,14 +195,6 @@ internal fun DiffPane(
     }
 }
 
-private fun ForgeTask.description() = buildString {
-    append("$name · $status")
-    result?.let { append(" · " + it.replace('-', ' ')) }
-    startedAt?.let { append(" · Started ${forgeDate(it)}") }
-    completedAt?.let { append(" · Finished ${forgeDate(it)}") }
-}
-    .forgePlain()
-
 internal fun LazyListScope.runItems(
     store: ForgeStore,
     view: Browser,
@@ -195,37 +204,62 @@ internal fun LazyListScope.runItems(
     val requested = view.selection.requestedJob
     item {
         with(run.summary) {
-            Revealed("Attempt $attempt · $headCommit")
-            Text("Created ${forgeDate(createdAt)}")
-            startedAt?.let { Text("Started ${forgeDate(it)}") }
-            Text("Pull requests " + pullRequests.joinToString { "#$it" }.ifEmpty { "none" })
-            if (pullRequestsMore) Text("More pull requests on GitHub")
+            ForgeFacts(
+                listOfNotNull(
+                    "Attempt" to "$attempt",
+                    "Commit" to headCommit.take(12),
+                    "Created" to forgeDate(createdAt),
+                    startedAt?.let { "Started" to forgeDate(it) },
+                    "Pull requests" to
+                        (pullRequests.joinToString { "#$it" }.ifEmpty { "None" } +
+                            if (pullRequestsMore) ", more on GitHub" else ""),
+                )
+            )
         }
         if (requested != null && run.jobs.any { it.id == requested })
             ForgeButton("Open log for requested job $requested", "requested-log", enabled) {
                 store.openLog(requested)
             }
-        if (run.jobsMore > 0) Text("${run.jobsMore} more jobs")
         if (requested != null && run.jobs.none { it.id == requested }) {
             Revealed("Job $requested is missing from the latest attempt.")
             ForgeButton("Open log for job $requested", "missing-log", enabled) {
                 store.openLog(requested)
             }
         }
+        ForgeHeading("Jobs")
     }
     for (job in
         run.jobs.sortedBy { it.task.result !in setOf("failed", "timed-out", "needs-action") }) {
         item {
-            HorizontalDivider()
-            Revealed(job.task.description())
-            GitHub(job.url, "job-url-${job.id}")
-            ForgeButton("Open log for ${job.task.name} · ${job.id}", "log-${job.id}", enabled) {
-                store.openLog(job.id)
+            val github = githubOpener(job.url)
+            ForgeLine(
+                job.task.forgeState(),
+                fileLabel(job.task.name),
+                job.task.timing()?.let { AnnotatedString(it) },
+                Modifier.padding(top = 8.dp).testTag("log-${job.id}"),
+                enabled = enabled,
+                clickLabel = "Open log",
+                onClick = { store.openLog(job.id) },
+            ) {
+                if (github != null)
+                    IconAction(LineIcons.globe, "Open on GitHub", "job-url-${job.id}") { github() }
             }
         }
-        items(job.steps) { step -> Revealed("${step.number}. ${step.task.description()}") }
-        if (job.stepsMore > 0) item { Text("${job.stepsMore} more steps") }
+        items(job.steps) { step ->
+            ForgeLine(
+                step.task.forgeState(),
+                fileLabel("${step.number}. ${step.task.name}"),
+                step.task.timing()?.let { AnnotatedString(it) },
+                Modifier.padding(start = 32.dp),
+                small = true,
+            )
+        }
+        if (job.stepsMore > 0)
+            item {
+                Box(Modifier.padding(start = 60.dp)) { ForgeQuiet("${job.stepsMore} more steps") }
+            }
     }
+    if (run.jobsMore > 0) item { ForgeQuiet("${run.jobsMore} more jobs") }
 }
 
 @Composable

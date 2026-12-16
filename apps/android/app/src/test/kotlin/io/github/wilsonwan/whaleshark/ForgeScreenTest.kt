@@ -375,7 +375,7 @@ class ForgeScreenTest : ShellFixture() {
         detailTag("thread-thread-2")
         tag("forge-detail").performScrollToNode(hasTestTag("comment-review_1"))
         detailTag("pull-Commits")
-        tag("forge-detail").performScrollToNode(hasText("aaaaaaaa · Fix login", substring = true))
+        tag("forge-detail").performScrollToNode(hasText("Fix login", substring = true))
         detailTag("pull-Checks")
         detailTag("check-0")
         testScheduler.runCurrent()
@@ -1331,7 +1331,7 @@ class ForgeScreenTest : ShellFixture() {
     fun pullMergeShowsExactTermsAndRefusalAndAutomaticMergingIsSeparate() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        tag("write-MERGE").performScrollTo().performClick()
         tag("write-submit").assertIsNotEnabled()
         tap("method-rebase")
         tag("write-title").assertDoesNotExist()
@@ -1441,7 +1441,7 @@ class ForgeScreenTest : ShellFixture() {
     fun heldEnterAndLockDuringMergeDoNotRepeatOrConfirm() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        tag("write-MERGE").performScrollTo().performClick()
         tap("method-merge")
         tap("write-submit")
         val guard =
@@ -1668,7 +1668,7 @@ class ForgeScreenTest : ShellFixture() {
     fun mergeQuestionOmitsUnsentFieldsAndUnrelatedHeadlines() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        tag("write-MERGE").performScrollTo().performClick()
         tap("method-merge")
         fill("title", "  Custom  ")
         fill("body", "Message")

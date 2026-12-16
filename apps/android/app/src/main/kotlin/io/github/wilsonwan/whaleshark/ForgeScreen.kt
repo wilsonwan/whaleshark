@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -219,6 +220,7 @@ internal fun ForgeScreen(
                 ForgeStatus(store, view, Part.ACCOUNT, online)
                 if (!open) actions()
                 ForgeList(
+                    sessions,
                     nav,
                     store,
                     view,
@@ -297,6 +299,7 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
 
 @Composable
 private fun ForgeList(
+    sessions: MachineSessions,
     nav: ForgeNavigation,
     store: ForgeStore,
     view: Browser,
@@ -312,6 +315,7 @@ private fun ForgeList(
     val fallback = remember { FocusRequester() }
     val target = nav.focus
     val rows = page?.items.orEmpty()
+    val now = remember(page) { System.currentTimeMillis() }
     val index = rows.indexOfFirst { it.key == target }
 
     LaunchedEffect(target, view.item) {
@@ -351,9 +355,7 @@ private fun ForgeList(
                 Chip(
                     "$project · ${view.login.orEmpty()}".marked(),
                     "forge-choose",
-                    icon = {
-                        Icon(LineIcons.folder, contentDescription = null, Modifier.size(14.dp))
-                    },
+                    icon = { ProjectMark(sessions, store.project, project, size = 18.dp) },
                     opens = true,
                     onClick = choose,
                 )
@@ -389,19 +391,25 @@ private fun ForgeList(
                             nav.focus = null
                         }
                     }
-                    Column(
+                    ForgeItem(
+                        row,
+                        now,
                         Modifier.fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 60.dp)
+                            .background(
+                                if (row.key == view.item)
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                else Color.Transparent
+                            )
                             .focusRequester(rowFocus)
                             .focusable()
                             .testTag("forge-row-${row.key}")
                             .clickable(enabled = enabled) { store.open(row.key) }
-                            .semantics { contentDescription = revealHidden(description).text }
-                            .padding(10.dp)
-                    ) {
-                        Revealed(description)
-                        HorizontalDivider()
-                    }
+                            .clearAndSetSemantics {
+                                contentDescription = revealHidden(description).text
+                                selected = row.key == view.item
+                            },
+                    )
                 }
                 item {
                     if (page != null) {
