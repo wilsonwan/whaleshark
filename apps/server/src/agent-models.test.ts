@@ -1,4 +1,12 @@
-import { encodeMessage, maxFrameLength, type AgentState } from "@whaleshark/protocol";
+import {
+  encodeMessage,
+  maxFrameLength,
+  maxModels,
+  type AddedModel,
+  type AgentModel,
+  type AgentState,
+  withAddedModels,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AgentCheck, ReportedModel } from "./adapter.ts";
 import {
@@ -13,7 +21,7 @@ import { TestClock, testAdapter, testModels } from "./test-sessions.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(capabilities = {}) {
+function setup(capabilities = {}, added: AddedModel[] = []) {
   const clock = new TestClock();
   const logs: string[] = [];
   const agent = testAdapter("test", undefined, capabilities);
@@ -26,6 +34,7 @@ function setup(capabilities = {}) {
     environment: () => Promise.resolve({ PATH: "/usr/bin" }),
     clock,
     log: (line) => logs.push(line),
+    added: () => added,
   });
   return { clock, logs, health, models, ...agent };
 }
@@ -284,5 +293,52 @@ describe("checking a choice of model", () => {
     listing.models = [model("large")];
     models.forget(adapter.id);
     await models.checkChoice(aliased, "default", "high");
+  });
+});
+
+describe("models added by id", () => {
+  test("follow the listed models, marked added and named by their id when unnamed", async () => {
+    const { models, adapter } = setup({}, [{ id: "fresh", name: "Fresh" }, { id: "plain" }]);
+    const listed = await models.list(adapter);
+    expect(listed.slice(-2)).toEqual([
+      expect.objectContaining({ id: "fresh", name: "Fresh", added: true, default: false }),
+      expect.objectContaining({ id: "plain", name: "plain", added: true }),
+    ]);
+  });
+
+  test("can start a session, though not with a thinking level", async () => {
+    const { models, adapter } = setup({}, [{ id: "fresh" }]);
+    await models.checkChoice(adapter, "fresh", null);
+    expect((await refusal(models.checkChoice(adapter, "fresh", "high"))).code).toBe(
+      "model_unavailable",
+    );
+  });
+
+  test("an id the agent already lists keeps the agent's entry", () => {
+    const listed: AgentModel[] = [{ ...model("small"), default: false } as AgentModel];
+    expect(withAddedModels(listed, [{ id: "small", name: "Mine" }])).toEqual(listed);
+  });
+
+  test("take the provider shared by listed ids with the same prefix", () => {
+    const listed = [
+      model("cloud/one", { provider: "Cloud" }),
+      model("cloud/two", { provider: "Cloud" }),
+      model("mixed/one", { provider: "A" }),
+      model("mixed/two", { provider: "B" }),
+    ] as AgentModel[];
+    const merged = withAddedModels(listed, [
+      { id: "cloud/new" },
+      { id: "mixed/new" },
+      { id: "bare" },
+    ]);
+    expect(merged.slice(4).map((added) => added.provider)).toEqual(["Cloud", undefined, undefined]);
+  });
+
+  test("stop at the most models a listing can hold", () => {
+    const listed = Array.from(
+      { length: maxModels },
+      (_, index) => model(`m${index}`) as AgentModel,
+    );
+    expect(withAddedModels(listed, [{ id: "extra" }])).toHaveLength(maxModels);
   });
 });

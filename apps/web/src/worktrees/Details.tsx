@@ -5,6 +5,12 @@ import type { Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 
+const stateWords: Record<WorktreeDetails["state"], string> = {
+  ready: "Ready",
+  missing: "Missing",
+  removed: "Removed",
+};
+
 function Fields({ details }: { details: WorktreeDetails }) {
   const { given, commit } = details.base;
   const base =
@@ -23,7 +29,7 @@ function Fields({ details }: { details: WorktreeDetails }) {
     ["Branch", details.branch],
     ["Base", base],
     ["Base commit", commit],
-    ["State", details.state],
+    ["State", stateWords[details.state]],
     ["Created", new Date(details.created).toLocaleString("en-GB")],
   ] as const;
   return (

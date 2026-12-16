@@ -44,11 +44,8 @@ import {
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
-import {
-  logsFolderName,
-  rawLogFileName,
-  rotatedRawLogFileName,
-} from "../apps/server/src/raw-log.ts";
+import { rawLogFileName, rotatedRawLogFileName } from "../apps/server/src/raw-log.ts";
+import { logsFolderName } from "../packages/server-release/src/release.ts";
 import type {
   Agent,
   AgentModel,

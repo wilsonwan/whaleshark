@@ -14,7 +14,7 @@ import { connectionSummary } from "../connection/status";
 import { connectionId } from "../files/context";
 import { plainText } from "../git/paths";
 import { splitId } from "../sessions/whole-id";
-import { useSource, useConnection } from "../sessions/data";
+import { useSource, useConnection, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
 
 import { Button } from "../ui/Button";
@@ -22,6 +22,7 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Tabs } from "../ui/Tabs";
 import { newTerminal, requestFocus, toggleTerminals, useTerminals, viewKey } from "./context";
+import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 import { exitText, terminalList } from "./list";
 
 const Screen = lazy(() => import("./Screen"));
@@ -225,11 +226,20 @@ function SessionTerminals({
 
 export function TerminalPane({ session }: { session: Session | null }) {
   const machine = machineOf(useConnection());
+  const sessions = useSourceState()?.sessions;
   if (!session)
     return (
       <>
         <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
         <p className="sr-only">Open a session to use a terminal</p>
+      </>
+    );
+  const gone = goneWorktree(session, sessions);
+  if (gone)
+    return (
+      <>
+        <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
+        <p className="m-auto p-4 text-muted">{goneWorktreeText[gone]}</p>
       </>
     );
   const id = viewKey(machine, session.id);

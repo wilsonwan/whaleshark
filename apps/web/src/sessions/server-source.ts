@@ -477,6 +477,7 @@ export function createServerSource(
           priceOverrides,
           continueAfterLimit,
           snoozeUntilLimit,
+          agentPreferences,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -498,6 +499,7 @@ export function createServerSource(
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
+          ...(agentPreferences !== undefined && { agentPreferences }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
@@ -1517,9 +1519,11 @@ export function createServerSource(
               defaultThinkingLevel,
               fast,
               audio,
+              added,
             }) => ({
               ...(fast && { fast }),
               ...(audio && { audio }),
+              ...(added && { added }),
               ...(provider && { provider }),
               ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
               id,

@@ -21,12 +21,19 @@ export function SessionActions({
 }) {
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   return (
     <div
       className="session-card group/card relative min-w-0 flex-1"
-      data-actions={enabled && open ? "" : undefined}
+      data-actions={enabled && (open || keyboardFocus) ? "" : undefined}
       onPointerEnter={() => setMounted(true)}
-      onFocus={() => setMounted(true)}
+      onFocus={(event) => {
+        setMounted(true);
+        setKeyboardFocus(event.target.matches(":focus-visible"));
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setKeyboardFocus(false);
+      }}
     >
       {children}
       {enabled && mounted && (

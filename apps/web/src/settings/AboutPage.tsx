@@ -1,4 +1,10 @@
+import { useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
+import { useFacts } from "../help/facts";
+import { detailsText } from "../help/report";
+import { closeSettings } from "../shell/overlays";
+import { openGettingStarted } from "../start/progress";
+import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
 import { appVersionLabel } from "./app-version";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
@@ -21,6 +27,73 @@ export function AboutPage() {
         </SettingsGroup>
       )}
       <UpdateSettings />
+      <HelpGroup />
     </SettingsPageBody>
+  );
+}
+
+function HelpGroup() {
+  const { logs } = useDesktop();
+  const [facts, listers] = useFacts();
+  const [logsFailure, setLogsFailure] = useState<string | null>(null);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(detailsText(facts));
+      setCopied("copied");
+    } catch {
+      setCopied("failed");
+    }
+  }
+  return (
+    <SettingsGroup title="Help">
+      {listers}
+      <SettingsRow
+        name="Getting started"
+        description="The first steps: a connection, its agents and a first project."
+        control={() => (
+          <Button
+            onClick={() => {
+              closeSettings();
+              openGettingStarted();
+            }}
+          >
+            Open
+          </Button>
+        )}
+      />
+      {logs && (
+        <SettingsRow
+          name="Open logs folder"
+          description="The logs of the server on this computer."
+          failure={logsFailure}
+          control={() => (
+            <Button
+              onClick={() => {
+                setLogsFailure(null);
+                void logs.open().then((failure) => setLogsFailure(failure || null));
+              }}
+            >
+              Open
+            </Button>
+          )}
+        />
+      )}
+      <SettingsRow
+        name="Copy details for a bug report"
+        description="The app's version, the system, and each connection's server and agent versions. Connections are named by number."
+        failure={copied === "failed" ? "The details could not be copied." : null}
+        control={() => (
+          <span className="flex items-center gap-2">
+            {copied === "copied" && (
+              <span role="status" className="text-small text-muted">
+                Copied
+              </span>
+            )}
+            <Button onClick={() => void copy()}>Copy</Button>
+          </span>
+        )}
+      />
+    </SettingsGroup>
   );
 }

@@ -3,6 +3,8 @@ import {
   describeIssue,
   errorCode,
   maxModels,
+  type AddedModel,
+  withAddedModels,
   type AgentModel,
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
@@ -26,6 +28,8 @@ export interface AgentModelsOptions {
   environment: () => Promise<AgentEnvironment>;
   clock: SessionClock;
   log: (line: string) => void;
+  /** The models a person added to an agent by id on this connection. */
+  added?: (agent: string) => readonly AddedModel[];
 }
 
 interface Held {
@@ -46,7 +50,8 @@ export class AgentModels {
   }
 
   /**
-   * The agent's models, in its order, once its check found it ready. It fails with `unsupported`
+   * The agent's models, in its order, once its check found it ready, then the models added to it
+   * by id that it does not list, marked `added`. It fails with `unsupported`
    * for an agent that offers no choice of model, `agent_unavailable` for one that is not ready or
    * whose listing failed, and `timed_out` for a listing that passed 30 seconds.
    */
@@ -59,7 +64,7 @@ export class AgentModels {
     }
     const check = await this.#options.check(adapter);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-    return this.#listing(adapter);
+    return withAddedModels(await this.#listing(adapter), this.#options.added?.(adapter.id) ?? []);
   }
 
   /**

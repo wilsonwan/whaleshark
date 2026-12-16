@@ -1,6 +1,6 @@
 import { projectWork } from "./work";
 import { currentView, getHistory, showView } from "../history/history";
-import type { SessionSource, SourceState } from "../sessions/data";
+import type { SessionSource, SourceMachine, SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import type {
   ForgePullRequestSummary,
@@ -30,6 +30,15 @@ export function eligible(state?: SourceState) {
 }
 export function allView(tab: Tab, all: "default" | "chosen" = "chosen"): ForgeView {
   return { kind: "forge", project: "", machine: "", tab, all };
+}
+/** A project's name, followed by its connection's when another listed project has the same name. */
+export function projectLabel(
+  p: Project,
+  listed: readonly Project[],
+  machines: readonly SourceMachine[] = [],
+) {
+  if (!listed.some((other) => other !== p && other.name === p.name)) return p.name;
+  return p.name + " · " + (machines.find((m) => m.id === p.machine)?.name ?? p.machine);
 }
 export function listView(p: Project, tab: Tab): ForgeView {
   return { kind: "forge", project: p.id, machine: p.machine, tab };

@@ -24,6 +24,7 @@ import {
   forgeFocus,
   listView,
   listFor,
+  projectLabel,
   tabs,
   type ForgeView,
   type ForgeNavigation,
@@ -75,12 +76,12 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
       replaceView(listView(first, view.tab));
   }, [view, first]);
 
+  const listed = project && !options.includes(project) ? [project, ...options] : options;
   const items = [
     ...(options.length > 1 ? [{ value: allProjects, label: "All projects" }] : []),
-    ...(project && !options.includes(project) ? [project, ...options] : options).map((p) => ({
+    ...listed.map((p) => ({
       value: p.id,
-      label: p.name,
-      detail: p.machine,
+      label: projectLabel(p, listed, state?.machines),
       icon: <ProjectIcon project={p.id} name={p.name} />,
     })),
   ];

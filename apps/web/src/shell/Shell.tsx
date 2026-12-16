@@ -1,6 +1,6 @@
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
-import { openSettings, overlayOpen } from "./overlays";
+import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge } from "../forge/Forge";
@@ -17,11 +17,6 @@ import {
   ArrowRight,
   FolderPlus,
   Menu as MenuIcon,
-  CircleHelp,
-  Compass,
-  Download,
-  ExternalLink,
-  RotateCw,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -67,14 +62,13 @@ import {
 import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
-import { canCheck, check, useUpdate } from "../update/current";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
 import { comingSoon } from "./coming-soon";
 import { GettingStarted } from "../start/GettingStarted";
-import { openGettingStarted } from "../start/progress";
+import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
 import { ComingSoon } from "./ComingSoon";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
@@ -254,48 +248,6 @@ function HistoryButtons() {
         onClick={() => runCommand(forward)}
       />
     </div>
-  );
-}
-
-function HelpMenu() {
-  const desktop = useDesktop();
-  const state = useUpdate();
-  const repo = "https://github.com/wilsonwan/whaleshark";
-  return (
-    <Menu align="end" trigger={<IconButton label="Help" icon={<CircleHelp />} />}>
-      <MenuItem
-        icon={<Download />}
-        disabled={!!desktop.update && !canCheck(state)}
-        onClick={() => {
-          if (!desktop.update) {
-            window.open(repo + "/releases", "_blank", "noopener,noreferrer");
-            return;
-          }
-          check();
-          openSettings("about");
-        }}
-      >
-        Check for updates
-      </MenuItem>
-      <MenuItem icon={<Compass />} onClick={openGettingStarted}>
-        Getting started
-      </MenuItem>
-      <MenuItem
-        icon={<RotateCw />}
-        onClick={() => {
-          if (desktop.window?.restart) desktop.window.restart();
-          else window.location.reload();
-        }}
-      >
-        Restart
-      </MenuItem>
-      <MenuItem
-        icon={<ExternalLink />}
-        onClick={() => window.open(repo, "_blank", "noopener,noreferrer")}
-      >
-        GitHub
-      </MenuItem>
-    </Menu>
   );
 }
 
@@ -657,6 +609,7 @@ export function Shell({
   );
   return (
     <PageProvider desktop={pages} session={shown?.session ?? null}>
+      <HelpDialogs />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         {layout}
       </WorktreeDialogs>

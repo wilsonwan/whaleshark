@@ -1,3 +1,4 @@
+import { maxTitleLength } from "@whaleshark/protocol";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
 import {
@@ -472,6 +473,7 @@ export function RenamingRow({
           ref={field}
           aria-label="Session title"
           defaultValue={session.title}
+          maxLength={maxTitleLength}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();

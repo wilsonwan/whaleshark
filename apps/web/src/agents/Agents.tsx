@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
@@ -13,7 +13,13 @@ import { MachineCaption } from "../settings/MachineCaption";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { AgentMark } from "../agent-line/AgentMark";
-import { Ellipsis } from "lucide-react";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import { Badge } from "../ui/Badge";
+import { agentPreferences } from "../settings/machine-settings";
+import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
+import { useSetting } from "../settings/setting";
+import { AgentDetail } from "./AgentDetail";
+import { isOff } from "./preferences";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { SetupDialog, type Selection } from "./SetupDialog";
@@ -35,6 +41,9 @@ export function AgentsPage() {
   return (
     <SettingsPageBody>
       <MachineCaption leftOut={false} />
+      <SettingsGroup title="Default for new sessions">
+        <NewSessionAgentSetting />
+      </SettingsGroup>
       {shown.map((each) => (
         <SourceProvider key={each.routeKey ?? ""} source={each}>
           <ConnectionAgents />
@@ -63,6 +72,9 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
   useSyncExternalStore(setups.subscribe, setups.snapshot, setups.snapshot);
   const { list, reload } = useAgentList(setups.source);
   const [selection, select] = useState<Selection | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const preferences = useSetting(agentPreferences, true);
+  const detailIds = useId();
   const active = setups.active();
   function actions(agent: Agent) {
     const check = agent.state === "unknown" && (
@@ -171,35 +183,52 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
         </div>
       ) : (
         <SettingsGroup title={name}>
-          {agents.map((agent) => (
-            <div
-              key={agent.id}
-              role="group"
-              aria-label={agent.name}
-              className="action-row flex flex-wrap items-center gap-3 px-3.5 py-1.5"
-            >
-              <div className="min-w-0 flex-1 basis-48 wrap-anywhere">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    title={states[agent.state]}
-                    className={
-                      "flex items-center gap-2 text-ui font-medium " +
-                      (agent.state === "ready" ? "" : "text-muted grayscale")
-                    }
-                  >
-                    <AgentMark agent={agent.id} />
-                    {agent.name}
-                  </span>
-                  <span className="sr-only">{states[agent.state]}</span>
-                  {agent.version && (
-                    <span className="font-code text-small text-muted">{agent.version}</span>
-                  )}
+          {agents.map((agent) => {
+            const open = opened === agent.id;
+            const off = isOff(preferences.value, agent.id);
+            const detailId = `${detailIds}-${agent.id}`;
+            return (
+              <div key={agent.id} role="group" aria-label={agent.name}>
+                <div className="action-row flex flex-wrap items-center gap-3 px-3.5 py-1.5">
+                  <div className="min-w-0 flex-1 basis-48 wrap-anywhere">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={open ? detailId : undefined}
+                        aria-label={`${agent.name} settings and models`}
+                        className="-ml-1 flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover"
+                        onClick={() => setOpened(open ? null : agent.id)}
+                      >
+                        <ChevronRight
+                          aria-hidden
+                          className={"size-4 transition-transform " + (open ? "rotate-90" : "")}
+                        />
+                      </button>
+                      <span
+                        title={states[agent.state]}
+                        className={
+                          "flex items-center gap-2 text-ui font-medium " +
+                          (agent.state === "ready" ? "" : "text-muted grayscale")
+                        }
+                      >
+                        <AgentMark agent={agent.id} />
+                        {agent.name}
+                      </span>
+                      <span className="sr-only">{states[agent.state]}</span>
+                      {agent.version && (
+                        <span className="font-code text-small text-muted">{agent.version}</span>
+                      )}
+                      {off && <Badge>Turned off</Badge>}
+                    </div>
+                    {agent.message && <p className="mt-1 text-small text-muted">{agent.message}</p>}
+                  </div>
+                  {actions(agent)}
                 </div>
-                {agent.message && <p className="mt-1 text-small text-muted">{agent.message}</p>}
+                {open && <AgentDetail id={detailId} agent={agent} preferences={preferences} />}
               </div>
-              {actions(agent)}
-            </div>
-          ))}
+            );
+          })}
         </SettingsGroup>
       )}
       {selection && (

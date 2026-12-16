@@ -1,7 +1,6 @@
 import { useRepository } from "../mcp/Repository";
-import { directorySummary, machineDescription } from "../connection/status";
-import { useMachines } from "../machines/context";
-import { inSentence } from "../machines/name";
+import { directorySummary, machinePlace } from "../connection/status";
+import { useSeveralMachines } from "../machines/several";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
@@ -39,12 +38,6 @@ function AddProjectButton() {
       Add project…
     </Button>
   );
-}
-
-function useSeveralMachines() {
-  const configured = useMachines().machines.length;
-  const known = useSourceState()?.machines.length ?? 0;
-  return Math.max(configured, known) > 1;
 }
 
 export function ProjectsPage() {
@@ -173,7 +166,7 @@ function ProjectRow({
               {machine && (several || offline) && (
                 <span className="text-muted">
                   {" · "}
-                  {offline ? machineDescription(machine) : "On " + inSentence(machine.name)}
+                  {machinePlace(machine)}
                 </span>
               )}
             </span>

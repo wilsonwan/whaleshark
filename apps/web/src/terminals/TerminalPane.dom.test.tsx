@@ -13,6 +13,7 @@ import { createMockTerminalSource } from "./mock-source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
+import { setAsksFirst } from "../settings/confirmations";
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, "getAnimations", {
@@ -746,4 +747,33 @@ test("restoring focus after a resync does not echo a different client's size", a
   expect(document.activeElement).toBe(input());
   nextFrame();
   expect(f.params("terminals.resize")).toEqual([]);
+});
+test.each([
+  ["removed", "This session's worktree was removed."],
+  ["missing", "This session's worktree is gone."],
+] as const)(
+  "a session whose worktree is %s offers no terminal and says why",
+  async (state, text) => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s1", { worktree: { branch: "work", state } })],
+    });
+    const terminals = createMockTerminalSource(source);
+    const { user } = renderApp({ source, terminals });
+    await openSession("s1");
+    await user.click(toggle());
+    const pane = screen.getByRole("region", { name: "Bottom pane" });
+    expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
+    expect(within(pane).getByText(text)).toBeTruthy();
+  },
+);
+
+test("a running terminal closes without asking when asking first is turned off", async () => {
+  setAsksFirst("closeTerminal", false);
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
+  await user.click(button("Close Terminal 1"));
+  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
 });

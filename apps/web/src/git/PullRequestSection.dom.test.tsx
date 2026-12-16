@@ -74,7 +74,7 @@ test("an unsupported remote needs no account or publish action", async () => {
   const { git } = await start({ destination: null });
   expect(
     section().getByText(
-      "This repository's remote is not on GitHub, so it cannot be published from here.",
+      "This repository's remote is not on GitHub, so a pull request cannot be published from here.",
     ),
   ).toBeTruthy();
   expect(publish()).toBeNull();

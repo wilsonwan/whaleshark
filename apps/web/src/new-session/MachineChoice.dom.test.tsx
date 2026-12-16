@@ -5,6 +5,7 @@ import { draftFor } from "../composer/drafts";
 import { currentView, getHistory, showView } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import type { Agent, Bases, Model, SessionSource } from "../sessions/data";
+import { sampleModels as mockModels } from "../sessions/mock";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { ok, type Outcome } from "../sessions/project-actions";
 import { agentWith, allCapabilities, deferred, sampleModels } from "../test/agents";
@@ -100,7 +101,7 @@ test("model, permission and base choices are restored only when still offered on
   write("remote only");
   await local();
   expect(message().value).toBe("");
-  await expectChoices({ mode: "Full access", model: "Sample large", effort: "Not set" });
+  await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
   expect(screen.getByRole("checkbox", { name: "Worktree" }).getAttribute("aria-checked")).toBe(
     "false",
   );
@@ -120,6 +121,55 @@ test("model, permission and base choices are restored only when still offered on
   expect(effortSlider()).toBeNull();
   await closePicker(user);
   expect(picker("Base").textContent).toBe("origin/main");
+});
+
+test("a picked model and level go along to another connection that has them, and a line says when one does not", async () => {
+  const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
+  await local();
+  await chooseModel(user, /^Sample large/);
+  await chooseEffort("High");
+  await remote();
+  await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
+  expect(screen.queryByText(/is not on/)).toBeNull();
+  await local();
+  vi.spyOn(there, "listModels").mockResolvedValue(
+    ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
+  );
+  await remote();
+  expect(
+    await screen.findByText("Sample large is not on build-linux; using Sample agent."),
+  ).toBeTruthy();
+  await chooseModel(user, /^Sample small/);
+  expect(screen.queryByText(/is not on build-linux/)).toBeNull();
+});
+
+test("a picked permission mode goes along to another connection, or its strictest mode with a line", async () => {
+  const { local, remote, there, user, expectChoices } = await sample();
+  await local();
+  await chooseMode(user, "Ask for everything");
+  await remote();
+  await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "Not set" });
+  expect(screen.queryByText(/is not offered/)).toBeNull();
+  await local();
+  vi.spyOn(there, "listAgents").mockResolvedValue(
+    ok([
+      {
+        ...agentWith("sample-ready", allCapabilities),
+        name: "Sample agent",
+        modes: [
+          { mode: "accept-edits", enforcedBy: "agent" },
+          { mode: "full-access", enforcedBy: "agent" },
+        ],
+      },
+    ]),
+  );
+  await remote();
+  expect(
+    await screen.findByText(
+      "Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
+    ),
+  ).toBeTruthy();
+  await expectChoices({ mode: "Accept edits", model: "Sample large", effort: "Not set" });
 });
 
 test("late setup, model, agent and base listings cannot repopulate an abandoned visit", async () => {

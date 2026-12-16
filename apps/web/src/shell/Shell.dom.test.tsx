@@ -21,16 +21,23 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
-  test("Help offers updates, Getting started, restart and GitHub in the footer", async () => {
+  test("Help offers learning, reporting, the app's own actions and its version, in that order", async () => {
     const restart = vi.fn();
-    const { user } = renderApp({ desktop: { window: { ...fakeDesktopWindow().window, restart } } });
+    const { user } = renderApp({
+      desktop: { window: { ...fakeDesktopWindow().window, restart }, app: { version: "1.2.3" } },
+    });
     await user.click(button("Help", region("Sidebar")!));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Check for updates",
       "Getting started",
+      "Keyboard shortcutsCtrl+/",
+      "What's new",
+      "Documentation",
+      "Report a problem…",
+      "Check for updates",
       "Restart",
-      "GitHub",
+      "Whaleshark 1.2.3",
     ]);
+    expect(within(screen.getByRole("menu")).getAllByRole("separator")).toHaveLength(3);
     await user.click(screen.getByRole("menuitem", { name: "Restart" }));
     expect(restart).toHaveBeenCalledOnce();
   });
