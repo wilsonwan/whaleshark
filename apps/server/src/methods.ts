@@ -52,6 +52,7 @@ import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectIcons } from "./project-icons.ts";
 import { clientProject, Projects } from "./projects.ts";
+import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
@@ -616,6 +617,26 @@ function serverHandlers(
       params,
     );
   }
+  const removals = new ProjectRemovals({
+    db: parts.db,
+    projects,
+    sessions,
+    schedules: {
+      visible: (project) => schedules.visible(project),
+      delete: (id) => schedules.delete(id),
+    },
+    terminals,
+    closeTerminals: (target) =>
+      "session" in target
+        ? closeSessionTerminals(terminals, target.session, parts.log, true)
+        : closeProjectTerminals(terminals, target.project, parts.log),
+    worktrees,
+    sessionWorktrees,
+    variables: projectVariables,
+    attachments,
+    now: () => sessionClock.now(),
+    log: parts.log,
+  });
   const schedules = new Schedules({
     ...parts,
     sessions,
@@ -785,10 +806,11 @@ function serverHandlers(
     },
     "projects.setSecret": ({ project, name, value }) => {
       projectVariables.setSecret(project, name, value);
-      projectVariables.prune();
       reopenProjectSessions(project);
       return {};
     },
+    "projects.removal": ({ id }) => removals.preview(id),
+    "projects.remove": ({ id }) => removals.remove(id),
     "favorites.add": (params) => {
       favorites.add(params);
       return {};
@@ -912,6 +934,20 @@ async function closeSessionTerminals(
     await terminals.close(terminal.id, removal).catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+}
+
+async function closeProjectTerminals(
+  terminals: Terminals,
+  project: string,
+  log: (line: string) => void,
+): Promise<void> {
+  for (const terminal of terminals.list({ project })) {
+    await terminals.close(terminal.id, true).catch((error: unknown) => {
+      log(
+        `Cannot close terminal ${terminal.id} of project ${project}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   }

@@ -10,7 +10,6 @@ import {
   maxPathLength,
   maxProjectNameLength,
   type Project,
-  type ProjectEntity,
   projectTrustSchema,
   type ProjectTrust,
   type ParsedParams,
@@ -75,7 +74,9 @@ export class Projects {
   /** Reads every stored project and puts each in the directory, in the order they were added. */
   load(): void {
     const rows = this.#options.db
-      .prepare("SELECT id, name, path, trust, env FROM projects ORDER BY rowid")
+      .prepare(
+        "SELECT id, name, path, trust, env FROM projects WHERE removed_at IS NULL ORDER BY rowid",
+      )
       .all();
     for (const row of rows) {
       const trust = projectTrustSchema.safeParse(row.trust);
@@ -252,6 +253,20 @@ export class Projects {
     return true;
   }
 
+  /**
+   * Forgets a project whose row the caller marked removed, and tells clients with its tombstone.
+   * Returns false when no project has the id.
+   */
+  forget(id: string): boolean {
+    const project = this.#byId.get(id);
+    if (!project) return false;
+    this.#byId.delete(id);
+    this.#byPath.delete(project.path);
+    this.#options.directory.put({ kind: "project", id, data: { removed: true } });
+    this.#options.log(`Removed the project ${id}`);
+    return true;
+  }
+
   writeTrust(id: string, trust: ProjectTrust): void {
     this.#options.db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run(trust, id);
   }
@@ -285,12 +300,8 @@ export class Projects {
     this.#byPath.set(project.path, project);
   }
 
-  #put(project: StoredProject): ProjectEntity {
-    return this.#options.directory.put({
-      kind: "project",
-      id: project.id,
-      data: projectData(project),
-    }) as ProjectEntity;
+  #put(project: StoredProject): void {
+    this.#options.directory.put({ kind: "project", id: project.id, data: projectData(project) });
   }
 }
 

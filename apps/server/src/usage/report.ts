@@ -104,15 +104,24 @@ interface Group {
 }
 
 function page(db: DatabaseSync, by: Params["by"], groups: Group[]): Report["rows"] {
-  const project = db.prepare("SELECT name FROM projects WHERE id = ?");
-  const session = db.prepare("SELECT title FROM sessions WHERE id = ?");
+  const project = db.prepare("SELECT name, removed_at FROM projects WHERE id = ?");
+  const session = db.prepare(
+    "SELECT title FROM sessions WHERE id = ?1 UNION ALL SELECT title FROM removed_sessions WHERE id = ?1",
+  );
   return groups.map(({ key, agent, model, figures, label }) => {
     const values = figures.result();
     switch (by) {
       case "model":
         return { ...values, agent, model };
-      case "project":
-        return { ...values, project: key, name: label ?? String(project.get(key)?.name) };
+      case "project": {
+        const row = label === undefined ? project.get(key) : undefined;
+        return {
+          ...values,
+          project: key,
+          name: label ?? String(row?.name),
+          ...(row?.removed_at != null && { removed: true as const }),
+        };
+      }
       case "session":
         return { ...values, session: key, agent, title: label ?? String(session.get(key)?.title) };
     }
@@ -240,14 +249,15 @@ export async function usageReport(
     const owned = new Set(
       db
         .prepare(
-          "SELECT DISTINCT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL",
+          `SELECT DISTINCT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL
+          UNION SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL`,
         )
         .all()
         .map((r) => r.agent + ":" + r.agent_reference),
     );
     const projects = new Map(
       db
-        .prepare("SELECT id,path FROM projects")
+        .prepare("SELECT id,path FROM projects WHERE removed_at IS NULL")
         .all()
         .map((r) => [String(r.path), String(r.id)]),
     );

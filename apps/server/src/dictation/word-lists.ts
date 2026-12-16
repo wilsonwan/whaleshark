@@ -71,7 +71,10 @@ export class WordLists {
 
   #terms(project: Project): WordListTerm[] {
     const { db } = this.#parts;
-    if (project !== null && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project))
+    if (
+      project !== null &&
+      !db.prepare("SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL").get(project)
+    )
       throw new MethodError(errorCode.notFound, "The project does not exist");
     return db
       .prepare(

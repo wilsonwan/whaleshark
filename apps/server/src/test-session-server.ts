@@ -297,7 +297,7 @@ export async function waitForOpenRequests(
 
 interface EntityData {
   session: SessionEntity["data"];
-  project: ProjectEntity["data"];
+  project: Exclude<ProjectEntity["data"], { removed: true }>;
   settings: SettingsEntity["data"];
 }
 
@@ -324,7 +324,8 @@ export function directoryChanges(
   return withoutTitleOrSuggestionChanges(client, from).flatMap((event) => {
     if (event.name !== "directory.changed") return [];
     return event.data.entities.flatMap((entity) => {
-      if (entity.kind === "project") return [`project:${entity.data.trust}`];
+      if (entity.kind === "project")
+        return ["removed" in entity.data ? "project:removed" : `project:${entity.data.trust}`];
       if (entity.kind === "settings") return ["settings"];
       if (entity.kind === "session" && sessions.includes(entity.id)) {
         return [`${entity.id === sessions[0] ? "session" : "other"}:${entity.data.state}`];

@@ -436,6 +436,7 @@ export class Sessions implements ToolSessions {
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
   #stopping = new Set<string>();
+  #removing = new Set<string>();
 
   #depth(record: SessionRecord) {
     let depth = 0;
@@ -846,6 +847,8 @@ export class Sessions implements ToolSessions {
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
+    if (this.#removing.has(params.project))
+      throw new MethodError(errorCode.sessionBusy, "The project is being removed");
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
@@ -1791,6 +1794,85 @@ export class Sessions implements ToolSessions {
     }
     await turn.stop.done;
     return {};
+  }
+
+  /** How many of the project's sessions run a turn or are held working now. */
+  runningIn(project: string): number {
+    let count = 0;
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()])
+      if (live.record.project === project && (live.turn || live.hold)) count++;
+    return count;
+  }
+
+  /**
+   * Readies a project's sessions for its removal: from now on no session starts in it and none
+   * takes a message or drains its queue, every running turn stops with its requests cancelled, and
+   * every session not archived is archived, which closes its agent and its terminals. A session
+   * that a move or a switch claims fails it with `session_busy`, and then the project works again.
+   */
+  async stopProject(project: string, ids: readonly string[]): Promise<void> {
+    for (const id of ids) this.#refuseClaim(id);
+    this.#removing.add(project);
+    for (const id of ids) this.#stopping.add(id);
+    try {
+      for (const start of this.#starting) {
+        if (ids.includes(start.parent) || (start.child && ids.includes(start.child))) {
+          start.stopped = true;
+          this.#starting.delete(start);
+        }
+      }
+      const running = ids.flatMap((id) => {
+        const live = this.#find(id);
+        if (!live) return [];
+        live.stopVersion++;
+        live.turn?.browserActions?.abort();
+        return live.turn || live.hold ? [{ live, depth: this.#depth(live.record) }] : [];
+      });
+      for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live && live.record.continueAt !== null) this.#change(live, { continueAt: null });
+      }
+      this.#continues.schedule();
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live && live.record.archivedAt === null)
+          await this.archive({ session: id, archived: true });
+      }
+    } catch (error) {
+      this.releaseProject(project, ids);
+      throw error;
+    }
+  }
+
+  /** Lets a project's sessions work again after its removal failed. */
+  releaseProject(project: string, ids: readonly string[]): void {
+    this.#removing.delete(project);
+    for (const id of ids) this.#stopping.delete(id);
+  }
+
+  /** Forgets the sessions of a removed project, which the caller deleted from the database. */
+  forgetProject(project: string, deleted: { sessions: readonly string[]; archived: number }) {
+    for (const id of deleted.sessions) {
+      const live = this.#find(id);
+      if (live) {
+        this.#dispose(live);
+        this.#cancelIdle(live);
+        this.#endDrops(live);
+        if (live.hold) this.#clock.clearTimeout(live.hold.timer);
+        live.hold = undefined;
+      }
+      this.#sessions.delete(id);
+      this.#heldArchived.delete(id);
+      this.#options.archived?.(id);
+    }
+    const gone = new Set(deleted.sessions);
+    this.#commands.clearWhere((id) => gone.has(id));
+    this.#options.directory.forgetSessions(deleted.sessions);
+    if (deleted.archived) this.#countArchived(-deleted.archived);
+    this.#continues.schedule();
+    this.#scheduleWake();
+    this.releaseProject(project, deleted.sessions);
   }
 
   /** The adapter gets the answer after the reply, once the answer is committed. */

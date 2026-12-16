@@ -204,6 +204,7 @@ test("a real checkout publishes the project before completion, without templates
         (entity) =>
           entity.kind === "project" &&
           entity.id === result.project &&
+          !("removed" in entity.data) &&
           entity.data.path === dest &&
           entity.data.trust === "ask",
       ),
@@ -1077,6 +1078,7 @@ test("the trust default is read only when the clone is added", async () => {
           (entity) =>
             entity.kind === "project" &&
             entity.id === result.project &&
+            !("removed" in entity.data) &&
             entity.data.trust === "untrusted",
         ),
     ),

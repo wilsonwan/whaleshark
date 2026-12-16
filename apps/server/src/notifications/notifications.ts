@@ -44,6 +44,9 @@ export function observeNotifications(
   }
   directory.observeSessions({
     log,
+    removed(session) {
+      standing.delete(sessionKey(session));
+    },
     changed(previous, current) {
       const at = clock.now();
       const session = current.id;

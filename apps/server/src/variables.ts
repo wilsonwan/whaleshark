@@ -212,6 +212,12 @@ export class Variables {
     );
   }
 
+  /** Deletes every saved value of an owner that is gone. */
+  remove(owner: string) {
+    if (!this.#owners.isOwner(owner)) return;
+    this.#secrets.remove(owner);
+  }
+
   /** Deletes saved values that no owner lists as secret any more, and the folders of owners that are gone. */
   prune() {
     const kept = new Map(

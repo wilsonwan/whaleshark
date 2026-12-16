@@ -9,8 +9,15 @@ import { temporaryFolder } from "./test-support.ts";
 
 function databaseAt(version: number): DatabaseSync {
   const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
-  for (const migration of migrations.slice(0, version)) migration.run(db);
+  upgrade(db, 0, version);
   return db;
+}
+
+function upgrade(db: DatabaseSync, from: number, to = migrations.length): void {
+  db.exec("PRAGMA foreign_keys = OFF");
+  for (const migration of migrations.slice(from, to)) migration.run(db);
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  db.exec("PRAGMA foreign_keys = ON");
 }
 
 describe("migration 6", () => {
@@ -87,7 +94,7 @@ describe("migration 20", () => {
     expect(
       backup.prepare("SELECT id, kind, text, at FROM queue_entries ORDER BY position").all(),
     ).toEqual(entries);
-    for (const migration of migrations.slice(20)) migration.run(db);
+    upgrade(db, 20);
     const store = new SessionStore(db);
     expect(store.queueWithTexts("s")).toStrictEqual(entries);
     expect(store.queue("s")).toStrictEqual(entries.map(({ id, kind, at }) => ({ id, kind, at })));
@@ -97,7 +104,7 @@ describe("migration 20", () => {
     const db = databaseAt(20);
     onTestFinished(() => db.close());
     sessions(db);
-    for (const migration of migrations.slice(20)) migration.run(db);
+    upgrade(db, 20);
     const store = new SessionStore(db);
     const entries = (["follow-up", "steer", "steer"] as const).map((kind, i) => ({
       id: String(i),
@@ -236,4 +243,40 @@ test("back up the preceding schema before retaining terminal jobs", async () => 
     { job_id: null },
     { job_id: null },
   ]);
+});
+
+describe("migration 34", () => {
+  function before() {
+    const db = databaseAt(33);
+    db.exec(`
+      INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/project');
+      INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
+        VALUES ('s', 'p', 'fake', '', 'idle', 1, 1, 0);
+      INSERT INTO usage (session_id, project_id, agent, turn_seq, at, model, input, output,
+        cache_read, cache_write) VALUES ('s', 'p', 'fake', 1, 5, 'm', 10, 20, 0, 0);
+    `);
+    upgrade(db, 33);
+    onTestFinished(() => db.close());
+    return db;
+  }
+
+  test("projects and usage keep their rows, and usage outlives its session", () => {
+    const db = before();
+    expect(db.prepare("SELECT id, path, removed_at FROM projects").all()).toEqual([
+      { id: "p", path: "/project", removed_at: null },
+    ]);
+    db.exec("DELETE FROM sessions");
+    expect(db.prepare("SELECT session_id, input FROM usage").all()).toEqual([
+      { session_id: "s", input: 10 },
+    ]);
+  });
+
+  test("a folder is unique among projects not removed, so a removed one can be added again", () => {
+    const db = before();
+    const add = db.prepare("INSERT INTO projects (id, name, path) VALUES (?, 'api', '/project')");
+    expect(() => add.run("again")).toThrow();
+    db.exec("UPDATE projects SET removed_at = 1 WHERE id = 'p'");
+    add.run("again");
+    expect(() => add.run("third")).toThrow();
+  });
 });

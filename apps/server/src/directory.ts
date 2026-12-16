@@ -13,9 +13,14 @@ type ScheduleEntity = Extract<Entity, { kind: "schedule" }>;
 
 interface SessionObserver {
   changed(previous: SessionEntity | undefined, current: SessionEntity): void;
+  removed?(id: string): void;
   scheduleChanged?(previous: ScheduleEntity | undefined, current: ScheduleEntity): void;
   log(line: string): void;
 }
+
+type Held<E> = E extends { data: infer D }
+  ? Omit<E, "data"> & { data: Exclude<D, { removed: true }> }
+  : never;
 
 /** An entity as it is put in the directory: the directory stamps its `seq`. */
 export type EntityChange = {
@@ -77,8 +82,12 @@ export class Directory {
     return this.#listeners.size;
   }
 
-  get<K extends Entity["kind"]>(kind: K, id: string): Extract<Entity, { kind: K }> | undefined {
-    return this.#entities.get(key(kind, id)) as Extract<Entity, { kind: K }> | undefined;
+  /** An entity the directory holds. It holds no removed one. */
+  get<K extends Entity["kind"]>(
+    kind: K,
+    id: string,
+  ): Held<Extract<Entity, { kind: K }>> | undefined {
+    return this.#entities.get(key(kind, id)) as Held<Extract<Entity, { kind: K }>> | undefined;
   }
 
   /**
@@ -93,7 +102,7 @@ export class Directory {
     const previousSchedule =
       entity.kind === "schedule" ? this.get("schedule", entity.id) : undefined;
     this.#entities.delete(name);
-    if (entity.kind === "schedule" && "removed" in entity.data) this.#forgotten = seq;
+    if ("removed" in entity.data) this.#forgotten = seq;
     else this.#entities.set(name, entity);
     this.#archived.delete(name);
     if (isArchived(entity)) {
@@ -126,6 +135,27 @@ export class Directory {
       }
     }
     return entity;
+  }
+
+  /**
+   * Drops sessions without a change of their own: the change that removes their project follows,
+   * and a cursor from before it gets a reset.
+   */
+  forgetSessions(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const name = key("session", id);
+      const entity = this.#entities.get(name);
+      this.#entities.delete(name);
+      this.#archived.delete(name);
+      if (entity) this.#forgotten = Math.max(this.#forgotten, entity.seq);
+      try {
+        this.#observer?.removed?.(id);
+      } catch {
+        this.#observer?.log(
+          `Could not observe the removal of session ${quote(id, maxEntityIdLength)}`,
+        );
+      }
+    }
   }
 
   #forgetOldestArchived(): void {

@@ -578,6 +578,11 @@ export class Attachments implements SessionAttachments {
     for (const attachment of attachments) this.#removePath(join(this.#folder, attachment.id));
   }
 
+  /** Removes the files of attachments whose rows were deleted. */
+  removeFiles(ids: readonly string[]): void {
+    for (const id of ids) if (idPattern.test(id)) this.#removePath(join(this.#folder, id));
+  }
+
   #removePath(path: string): boolean {
     return removeStored(path, (reason) =>
       this.#options.log(`Cannot remove an attachment's file: ${reason}`),
