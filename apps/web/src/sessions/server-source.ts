@@ -458,6 +458,7 @@ export function createServerSource(
           name,
           path,
           trust: entity.data.trust ?? null,
+          ...(entity.data.env ? { env: entity.data.env } : {}),
         };
         const before = projects.get(project.id);
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
@@ -1590,6 +1591,9 @@ export function createServerSource(
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
+    setProjectVariables: (project, env) => call("projects.setVariables", { project, env }, done),
+    setProjectSecret: (project, name, value) =>
+      call("projects.setSecret", { project, name, value }, done),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const machine = state.machine ?? "local";

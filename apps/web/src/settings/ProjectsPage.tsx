@@ -3,6 +3,7 @@ import { directorySummary, machinePlace } from "../connection/status";
 import { useSeveralMachines } from "../machines/several";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { Clones } from "../projects/Clones";
+import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -136,6 +137,7 @@ function ProjectRow({
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
+  const [variables, showVariables] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameChosen = useRef(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
@@ -213,6 +215,9 @@ function ProjectRow({
           <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
             Worktrees
           </MenuCheckboxItem>
+          <MenuCheckboxItem closeOnClick checked={variables} onCheckedChange={showVariables}>
+            Variables
+          </MenuCheckboxItem>
           <MenuCheckboxItem
             closeOnClick
             aria-label={repository.label}
@@ -224,6 +229,7 @@ function ProjectRow({
         </Menu>
       </div>
       {worktrees && <ProjectWorktrees project={project.id} />}
+      {variables && <ProjectVariables project={project} offline={offline} />}
       {repository.panel}
       {trustFailure ? (
         <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">

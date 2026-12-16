@@ -30,7 +30,7 @@ import {
   withPreference,
   withVariables,
 } from "./preferences";
-import { AgentVariables } from "./AgentVariables";
+import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 import { plainText } from "../git/paths";
 
 const iconButton =
@@ -133,8 +133,8 @@ export function AgentDetail({
           Advanced
         </summary>
         <div className="pt-2 pl-5">
-          <AgentVariables
-            agentName={agent.name}
+          <EnvironmentVariables
+            description={`${agent.name} starts with these, over the variables it inherits.`}
             rows={preference?.env ?? []}
             locked={locked || !secrets}
             saveFailure={preferences.failure}

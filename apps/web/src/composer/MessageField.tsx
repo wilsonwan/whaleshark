@@ -1,5 +1,5 @@
 import { Button as BaseButton } from "@base-ui/react/button";
-import { maxMessageLength, type GitTarget } from "@whaleshark/protocol";
+import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
 import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, X } from "lucide-react";
 import {
   useCallback,
@@ -10,12 +10,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useSource, type AgentCapabilities } from "../sessions/data";
+import { useSource, useSourceState, type AgentCapabilities } from "../sessions/data";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";
 import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
+import { KeyDialog, type PastedKey } from "./KeyDialog";
 import { addFiles } from "./attachments";
 import type { Draft } from "./drafts";
 import { useSuggestions } from "./Suggestions";
@@ -120,6 +121,20 @@ export function MessageField({
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
   const [prompts, setPrompts] = useState(false);
+  const sessions = useSourceState()?.sessions;
+  const project =
+    target?.project ?? sessions?.find((session) => session.id === target?.session)?.project;
+  const [pastedKey, setPastedKey] = useState<
+    (PastedKey & { text: string; start: number; end: number }) | null
+  >(null);
+  const caret = useRef<number | undefined>(undefined);
+  const insertPasted = (text: string) => {
+    if (!pastedKey) return;
+    const { start, end } = pastedKey;
+    setPastedKey(null);
+    caret.current = start + text.length;
+    onChange(value.slice(0, start) + text + value.slice(end));
+  };
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;
     const error = addFiles(source, draft, files, capabilities);
@@ -157,6 +172,13 @@ export function MessageField({
       element.scrollTop = insertion.scroll;
     }
   }, [field, value, insertion]);
+
+  useLayoutEffect(() => {
+    const at = caret.current;
+    if (at === undefined) return;
+    caret.current = undefined;
+    field.current?.setSelectionRange(at, at);
+  }, [field, value]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an input method composes text, its keys belong to it.
@@ -300,6 +322,12 @@ export function MessageField({
             </MenuItem>
           </Menu>
           <SavedPrompts open={prompts} onOpenChange={setPrompts} />
+          <KeyDialog
+            pasted={pastedKey}
+            pasteAsIs={() => insertPasted(pastedKey?.text ?? "")}
+            stored={(name) => insertPasted("$" + name)}
+            cancel={() => setPastedKey(null)}
+          />
           <div className="relative flex min-w-0 flex-1">
             <textarea
               ref={ref}
@@ -314,9 +342,23 @@ export function MessageField({
               maxLength={maxMessageLength * 2}
               {...suggestions.props}
               onPaste={(event) => {
-                if (!event.clipboardData.files.length) return;
+                if (event.clipboardData.files.length) {
+                  event.preventDefault();
+                  add(event.clipboardData.files);
+                  return;
+                }
+                const text = event.clipboardData.getData("text/plain");
+                const match = matchKey(text);
+                if (!match || project === undefined || readOnly) return;
                 event.preventDefault();
-                add(event.clipboardData.files);
+                const element = event.currentTarget;
+                setPastedKey({
+                  match,
+                  project,
+                  text,
+                  start: element.selectionStart,
+                  end: element.selectionEnd,
+                });
               }}
               onKeyDown={onKeyDown}
               className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"

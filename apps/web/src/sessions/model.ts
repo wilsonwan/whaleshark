@@ -1,4 +1,5 @@
 import type {
+  AgentVariable,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
@@ -18,6 +19,8 @@ export interface Project {
   path: string;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
+  /** The environment variables its sessions start with. Absent when there are none. */
+  env?: readonly AgentVariable[];
 }
 
 export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";

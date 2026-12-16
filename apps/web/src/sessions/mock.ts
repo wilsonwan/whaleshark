@@ -23,6 +23,7 @@ import {
   sessionsStopSubagentParamsSchema,
   turnedOffText,
   withAddedModels,
+  type AgentVariable,
   type Attachment,
 } from "@whaleshark/protocol";
 import {
@@ -1482,6 +1483,37 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function changeProjectVariables(
+    id: string,
+    change: (env: readonly AgentVariable[]) => AgentVariable[],
+  ): Promise<Outcome<void>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const { env: before = [], ...rest } = project;
+    const env = change(before);
+    publish({ projects: [env.length ? { ...rest, env } : rest] });
+    return done;
+  }
+
+  function setProjectSecret(
+    id: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    if (value !== null && Array.from(value).length < 4)
+      return Promise.resolve(
+        failed("A secret value needs at least four characters.", errorCode.invalidParams),
+      );
+    return changeProjectVariables(id, (env) => {
+      const others = env.filter((row) => row.name !== name);
+      return value === null ? others : [...others, { name, secret: true }];
+    });
+  }
+
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
@@ -1713,6 +1745,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(undefined));
     },
     setProjectTrust,
+    setProjectVariables: (id: string, env: AgentVariable[]) =>
+      changeProjectVariables(id, () => env),
+    setProjectSecret,
     ...trees.actions,
     updateSettings,
     setAgentSecret,

@@ -8,6 +8,7 @@ import type {
   MachineIcon,
   NewSessionAgent,
   AgentPreferences,
+  AgentVariable,
   Notification,
   PriceRow,
   Params,
@@ -517,6 +518,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
+  setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
+  /** Saves the value of a secret variable of a project, or deletes it with a null value. */
+  setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;

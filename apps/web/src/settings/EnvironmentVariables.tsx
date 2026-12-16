@@ -39,15 +39,15 @@ function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null
     : "A secret value holds at most 16 KiB, without line breaks.";
 }
 
-export function AgentVariables({
-  agentName,
+export function EnvironmentVariables({
+  description,
   rows,
   locked,
   saveFailure,
   save,
   setSecret,
 }: {
-  agentName: string;
+  description: string;
   rows: readonly AgentVariable[];
   locked: boolean;
   /** Why the last change of the agent's preferences was not taken, if it was not. */
@@ -124,8 +124,8 @@ export function AgentVariables({
         Environment variables
       </h4>
       <p className="text-small text-muted">
-        {agentName} starts with these, over the variables it inherits. A secret value is kept in a
-        private file on the server and is never shown again.
+        {description} A secret value is kept in a private file on the server and is never shown
+        again.
       </p>
       {rows.length > 0 && (
         <ul className="flex flex-col gap-1">

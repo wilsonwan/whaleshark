@@ -152,6 +152,9 @@ export function routed(
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
+    setProjectVariables: (id, env) => entity(id, (s, key) => s.setProjectVariables(key, env)),
+    setProjectSecret: (id, name, value) =>
+      entity(id, (s, key) => s.setProjectSecret(key, name, value)),
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);

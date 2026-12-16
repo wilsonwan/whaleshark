@@ -112,6 +112,37 @@ describe("a project's menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
     expect(await screen.findByRole("dialog", { name: "Word list" })).toBeTruthy();
   });
+
+  test("Variables shows the project's variables and changes them through the source", async () => {
+    const source = createMockSource({
+      projects: [{ ...project("a", "Alpha"), env: [{ name: "OPENROUTER_API_KEY", secret: true }] }],
+      sessions: [],
+    });
+    const { user } = renderApp({ source });
+    const save = vi.spyOn(source, "setProjectVariables");
+    const secret = vi.spyOn(source, "setProjectSecret");
+    const dialog = await openProjects(user);
+    await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
+    const panel = await within(dialog).findByRole("group", { name: "Variables" });
+    expect(within(panel).getByText("OPENROUTER_API_KEY")).toBeTruthy();
+    expect(within(panel).getByText("Saved")).toBeTruthy();
+
+    await user.click(within(panel).getByRole("button", { name: "Add variable" }));
+    const form = within(panel).getByRole("form", { name: "New variable" });
+    await user.type(within(form).getByLabelText("Name"), "API_BASE");
+    await user.type(within(form).getByLabelText("Value"), "https://example.test");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledExactlyOnceWith("a", [
+      { name: "OPENROUTER_API_KEY", secret: true },
+      { name: "API_BASE", value: "https://example.test" },
+    ]);
+    expect(await within(panel).findByText("https://example.test")).toBeTruthy();
+
+    await user.click(within(panel).getByRole("button", { name: "Remove OPENROUTER_API_KEY" }));
+    expect(secret).toHaveBeenCalledExactlyOnceWith("a", "OPENROUTER_API_KEY", null);
+    await waitFor(() => expect(within(panel).queryByText("OPENROUTER_API_KEY")).toBeNull());
+  });
 });
 
 test("a project says that MCP preview is unavailable only when its file is opened", async () => {
