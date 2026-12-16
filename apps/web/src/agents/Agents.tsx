@@ -116,7 +116,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
               </MenuItem>
             </Menu>
           ) : (
-            <Button disabled={!!reason} onClick={open}>
+            <Button disabled={!!reason} onClick={open} aria-label={title}>
               {compact
                 ? title
                 : action === "signIn"

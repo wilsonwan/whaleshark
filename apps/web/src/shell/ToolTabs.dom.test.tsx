@@ -151,3 +151,32 @@ test("closing every tab leaves them closed when the pane comes back", async () =
   await openSession("s1");
   expect(screen.getByRole("group", { name: "Open a tab" })).toBeTruthy();
 });
+
+test("in a narrow window opening the pane moves focus into it, and Escape or the dimmed page returns it to its button", async () => {
+  const { user } = await start();
+  const width = window.innerWidth;
+  await act(async () => {
+    window.innerWidth = 900;
+    window.dispatchEvent(new Event("resize"));
+  });
+  const toggle = () => screen.getByRole("button", { name: "Tools pane" });
+  toggle().focus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
+  expect(document.activeElement).toBe(toggle());
+  await user.keyboard("{Enter}");
+  const pane = screen.getByRole("complementary", { name: "Tools" });
+  expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  expect(pane.contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
+  expect(document.activeElement).toBe(toggle());
+  await user.keyboard("{Enter}");
+  await act(async () => fireEvent.click(document.querySelector<HTMLElement>("[data-scrim]")!));
+  expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
+  expect(document.activeElement).toBe(toggle());
+  await act(async () => {
+    window.innerWidth = width;
+    window.dispatchEvent(new Event("resize"));
+  });
+});

@@ -24,7 +24,7 @@ const target: Agent = {
   capabilities: noCapabilities,
   setup: sampleSetup,
 };
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 const sample = (agents: readonly Agent[]) =>
   createMockSource({ projects: [project("p1")], sessions: [] }, { agents });
 
@@ -89,7 +89,7 @@ test("the palette opens Agents and Cancel and Escape never start a command", asy
   await user.type(within(palette).getByRole("combobox"), "agent settings{Enter}");
   const page = within(await screen.findByRole("dialog", { name: "Agents" }));
   for (const cancel of [true, false]) {
-    await user.click(await page.findByRole("button", { name: "Update" }));
+    await user.click(await page.findByRole("button", { name: "Update Future" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Future" });
     await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
     expect(dialog.querySelector("pre")?.textContent).toBe("sample install");
@@ -183,9 +183,9 @@ test("provider preview, early private output, explicit link activation, one pend
     ...target,
     setup: { install: null, signIn: { provider: true, command: "run  <provider> ", docs: null } },
   });
-  expect(button("Sign in").disabled).toBe(true);
+  expect(button(/^Sign in /).disabled).toBe(true);
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await user.click(button("Sign in"));
+  await user.click(button(/^Sign in /));
   expect(button("Start").disabled).toBe(true);
   const provider = screen.getByLabelText(/Provider/);
   await user.type(provider, "X-1");
@@ -303,7 +303,7 @@ test("an older server still shows states and a failed read can be retried", asyn
   await act(async () =>
     fake.replyTo("agents.setupRuns", { outcome: "error", code: "unknown_method", message: "Old" }),
   );
-  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
   expect(screen.getByText("Signed out")).toBeTruthy();
   act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
   expect(screen.getByText("Connect to forge to see its agents.")).toBeTruthy();
@@ -317,7 +317,9 @@ async function begin(agent: Agent) {
   const { fake, user, run } = context;
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
   await user.click(
-    button(run.action === "signIn" ? "Sign in" : agent.state === "outdated" ? "Update" : "Install"),
+    button(
+      run.action === "signIn" ? /^Sign in / : agent.state === "outdated" ? /^Update / : /^Install /,
+    ),
   );
   await user.click(button("Start"));
   expect(fake.requests[0]?.params).toStrictEqual({ agent: agent.id, action: run.action });
@@ -346,7 +348,7 @@ test("an update can end before Start returns and only a post-run list may offer 
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   expect(fake.waiting()).toEqual(["agents.list", "agents.list"]);
   await act(async () => fake.replyTo("agents.list", result({ agents: [target] })));
-  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
   await act(async () =>
     fake.replyTo(
       "agents.list",
@@ -399,7 +401,7 @@ test.each([
     );
     expect(screen.getByText("Command: " + resultText)).toBeTruthy();
     expect(screen.getByText("Future: " + stateText)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
   },
 );
 
@@ -506,7 +508,7 @@ test("a machine switch closes setup and reads the runs again on return", async (
     fake.replyTo("agents.setupRuns", result({ runs: [] }));
     fake.replyTo("agents.list", result({ agents: [target] }));
   });
-  await user.click(button("Sign in"));
+  await user.click(button(/^Sign in /));
   act(() => fake.setState(connectedState(2)));
   expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
   expect(fake.waiting()).toContain("agents.setupRuns");
@@ -517,10 +519,10 @@ test("an install elsewhere disables another install, and a racing start never re
   const { fake, user, run } = await pageWith({ ...target, state: "unknown" });
   const other = { ...run, agent: "other" };
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [other] })));
-  expect(button("Install").disabled).toBe(true);
+  expect(button(/^Install /).disabled).toBe(true);
   expect(screen.getByTitle(/Wait for the other installation/)).toBeTruthy();
-  expect(button("Sign in").disabled).toBe(false);
-  await user.click(button("Sign in"));
+  expect(button(/^Sign in /).disabled).toBe(false);
+  await user.click(button(/^Sign in /));
   await user.click(button("Start"));
   await act(async () =>
     fake.replyTo("agents.setupStart", {
@@ -570,7 +572,7 @@ test.each(["command", "docs", "provider", "signIn", "connection"])(
     const agent = install ? missing : providerAgent;
     const { fake, source, user } = await pageWith(agent);
     await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-    const label = install ? "Install" : "Sign in";
+    const label = install ? /^Install / : /^Sign in /;
     await user.click(button(label));
     if (!install) await user.type(screen.getByLabelText("Provider"), "before");
     const old = button("Start");
@@ -622,7 +624,7 @@ test("commands and output mark hidden characters without changing the copied tex
     setup: { install: { ...sampleSetup.install, command }, signIn: null },
   });
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await user.click(button("Install"));
+  await user.click(button(/^Install /));
   const marks = () =>
     Array.from(document.querySelectorAll("[data-hidden-character]"), (el) =>
       el.getAttribute("data-hidden-character"),
@@ -735,7 +737,7 @@ test("a disconnect before Start replies still shows the matching stopped sign-in
 test("replacing the connection cancels approval even for the same install command", async () => {
   const { fake, user } = await pageWith(missing);
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await user.click(button("Install"));
+  await user.click(button(/^Install /));
   const start = button("Start");
   act(() => fake.setState(connectedState(2)));
   await act(async () => {
@@ -777,7 +779,7 @@ const studio = { id: "studio", account: false, apiKey: true, removable: true };
 async function piDialog(agent = piAgent) {
   const page = await pageWith(agent);
   await act(async () => page.fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await page.user.click(button("Sign in"));
+  await page.user.click(button(/^Sign in /));
   await act(async () =>
     page.fake.replyTo(
       "agents.setupProviders",
@@ -871,7 +873,7 @@ test("an adapter can offer a provider picker without provider management", async
     },
   });
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await user.click(button("Sign in"));
+  await user.click(button(/^Sign in /));
   expect(fake.requests[0]?.params).toEqual({ agent: target.id, action: "list" });
   await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [studio] })));
   await user.click(screen.getByRole("combobox", { name: "Provider" }));
@@ -923,4 +925,10 @@ test("the key prompt uses the adapter name", async () => {
   await user.click(button("Start"));
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   expect(screen.getByText(/Enter your API key when Future prompts you/)).toBeTruthy();
+});
+
+test("the Install, Update and Sign in buttons name their agent", async () => {
+  const { fake } = await pageWith(missing);
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  expect(button(`Install ${missing.name}`).textContent).toBe("Install");
 });

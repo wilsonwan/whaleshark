@@ -90,6 +90,11 @@ const toggleCommands: Record<Toggle, string> = {
 
 let pendingFocus: Toggle | null = null;
 
+function closeOverTools() {
+  pendingFocus = "tools";
+  toggleTools();
+}
+
 function RegionToggle({
   region,
   label,
@@ -435,6 +440,28 @@ export function Shell({
     document.addEventListener("keydown", leave);
     return () => document.removeEventListener("keydown", leave);
   }, [toolsWide]);
+  const toolsOpened = useRef(state.tools);
+  useLayoutEffect(() => {
+    const opened = state.tools && !toolsOpened.current;
+    toolsOpened.current = state.tools;
+    if (!opened || !toolsOver) return;
+    const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
+    if (!pane) return;
+    const focusTab = () =>
+      pane.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    focusTab();
+    if (pane.contains(document.activeElement)) return;
+    pane.addEventListener("transitionend", focusTab, { once: true });
+    return () => pane.removeEventListener("transitionend", focusTab);
+  }, [state.tools, toolsOver]);
+  useEffect(() => {
+    if (!toolsOver) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) closeOverTools();
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsOver]);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
@@ -561,7 +588,7 @@ export function Shell({
               aria-hidden
               data-scrim
               className="absolute inset-0 z-20 bg-backdrop"
-              onClick={toggleTools}
+              onClick={closeOverTools}
             />
           ) : null}
           <div
