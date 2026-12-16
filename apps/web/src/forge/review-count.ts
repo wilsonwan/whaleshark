@@ -4,13 +4,14 @@ import { ready } from "../sessions/merged-source";
 import { distinctTotal, readProjectPage } from "./all-reads";
 import { waitingForMe } from "./groups";
 import { eligible } from "./navigation";
+import { outsideGitHub } from "./Problem";
 
 /** How often the sidebar asks again while the window is in front. */
 export const reviewCountEveryMs = 10 * 60_000;
 
 /**
   Open pull requests waiting for my review across the listed projects. Null while offline and
-  until the first answer for the current projects.
+  until the first answer. When a project's read fails, the last whole count stays.
 */
 export function useReviewCount() {
   const source = useSource();
@@ -20,8 +21,10 @@ export function useReviewCount() {
     .join("\n");
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
-    setCount(null);
-    if (!online || !listed) return;
+    if (!online || !listed) {
+      setCount(null);
+      return;
+    }
     let stopped = false;
     let last = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,7 +37,11 @@ export function useReviewCount() {
         listed.map((p) => readProjectPage(source, p, waitingForMe, { wanted: () => !stopped })),
       );
       if (stopped) return;
-      setCount(distinctTotal(outcomes));
+      const partial = outcomes.some(
+        (outcome) => !outcome.ok && !outsideGitHub.has(outcome.failure.code ?? ""),
+      );
+      const total = distinctTotal(outcomes);
+      setCount((last) => (partial && last !== null ? last : total));
       timer = setTimeout(() => void read(), reviewCountEveryMs);
     }
     function shown() {
