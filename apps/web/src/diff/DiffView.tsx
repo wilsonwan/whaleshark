@@ -334,17 +334,23 @@ function SplitSide({
   tokens,
   gutter,
   wrap,
+  repeated,
 }: {
   row: Row | undefined;
   line: number | undefined;
   tokens: CodeToken[] | undefined;
   gutter: string;
   wrap: boolean;
+  repeated: boolean;
 }) {
   if (!row) return <div aria-hidden className="min-w-0 bg-canvas" />;
   const drawn = drawnTokens(tokens, row.text);
   return (
-    <div data-line={row.kind} className={cx("flex min-w-0", rowBackground[row.kind])}>
+    <div
+      data-line={row.kind}
+      aria-hidden={repeated || undefined}
+      className={cx("flex min-w-0", rowBackground[row.kind])}
+    >
       <span className={cx("flex shrink-0 select-none", rowBackground[row.kind])}>
         <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
         <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
@@ -396,6 +402,7 @@ const SplitBlock = memo(function SplitBlock({
                 tokens={at === undefined ? undefined : tokens?.[at]}
                 gutter={gutter}
                 wrap={wrap}
+                repeated={side === "old" && row?.kind === "context"}
               />
             );
           })}
