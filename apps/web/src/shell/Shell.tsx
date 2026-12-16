@@ -1,4 +1,5 @@
 import { ProjectIcon } from "../projects/ProjectIcon";
+import { ForgePath } from "../forge/ForgePath";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
@@ -504,6 +505,8 @@ export function Shell({
                     <PullRequestChip session={shown.session} />
                     <SessionMenu />
                   </>
+                ) : view.kind === "forge" && view.item ? (
+                  <ForgePath view={view} />
                 ) : (
                   <span className="min-w-0 truncate px-1.5 font-semibold">{viewTitle(view)}</span>
                 )}

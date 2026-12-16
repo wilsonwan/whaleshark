@@ -9,7 +9,7 @@ import {
   Diamond,
   GitMerge,
 } from "lucide-react";
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { agoText } from "../sessions/time";
@@ -78,38 +78,72 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
   const href = githubAddress(check.url);
   const took = duration(check);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-small">
-      <Icon aria-label={check.state} className={"size-3.5 shrink-0 " + checkTones[check.state]} />
-      <span className="min-w-0 flex-1 truncate">
-        <Revealed controls text={check.name} />
-      </span>
-      {took && <span className="shrink-0 text-muted">{took}</span>}
-      {check.run && check.job ? (
-        <Button
-          aria-label={"Open log of " + check.name}
-          onClick={() =>
-            showView({ ...listFor(view, "runs"), repository, item: check.run, job: check.job })
-          }
-        >
-          Open log
-        </Button>
-      ) : (
-        href && (
-          <a className="shrink-0 underline" href={href} target="_blank" rel="noreferrer">
-            Details
-          </a>
-        )
-      )}
-      {check.state === "failed" && check.run && rerunFailed && (
-        <Button
-          aria-label={"Rerun failed jobs of " + check.name}
-          disabled={disabled}
-          onClick={() => rerunFailed(check.run!)}
-        >
-          Rerun failed
-        </Button>
-      )}
+    <li className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-2 text-small">
+        <Icon aria-label={check.state} className={"size-3.5 shrink-0 " + checkTones[check.state]} />
+        <span className="min-w-0 flex-1 truncate">
+          <Revealed controls text={check.name} />
+        </span>
+        {took && <span className="shrink-0 text-muted">{took}</span>}
+        {check.run && check.job ? (
+          <Button
+            aria-label={"Open log of " + check.name}
+            onClick={() =>
+              showView({ ...listFor(view, "runs"), repository, item: check.run, job: check.job })
+            }
+          >
+            Open log
+          </Button>
+        ) : (
+          href && (
+            <a className="shrink-0 underline" href={href} target="_blank" rel="noreferrer">
+              Details
+            </a>
+          )
+        )}
+        {check.state === "failed" && check.run && rerunFailed && (
+          <Button
+            aria-label={"Rerun failed jobs of " + check.name}
+            disabled={disabled}
+            onClick={() => rerunFailed(check.run!)}
+          >
+            Rerun failed
+          </Button>
+        )}
+      </div>
+      {check.state === "failed" && check.job && <Excerpt job={check.job} />}
     </li>
+  );
+}
+
+type Line = { line: number; text: string };
+function Excerpt({ job }: { job: string }) {
+  const { forge } = useForge();
+  const [lines, setLines] = useState<Line[]>([]);
+  useEffect(() => {
+    let live = true;
+    void forge.logEnd({ job }).then((result) => {
+      if (live && result.ok) setLines(result.value.lines);
+    });
+    return () => {
+      live = false;
+    };
+  }, [forge, job]);
+  if (!lines.length) return null;
+  return (
+    <pre
+      aria-label="End of the log"
+      className="ml-5.5 max-h-48 overflow-auto rounded-md bg-surface-2 px-3 py-2 font-code text-code"
+    >
+      {lines.map((line) => (
+        <div key={line.line} className="flex gap-3">
+          <span className="w-12 shrink-0 text-right text-subtle select-none">{line.line}</span>
+          <span className="min-w-0 whitespace-pre-wrap">
+            <Revealed controls text={line.text} />
+          </span>
+        </div>
+      ))}
+    </pre>
   );
 }
 

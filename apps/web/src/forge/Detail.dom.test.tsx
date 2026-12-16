@@ -804,6 +804,7 @@ test("a completed file refresh clears a selection removed during the traversal",
 test("the header offers the next step, Work on this and the rest under More actions", async () => {
   setup();
   await open();
+  expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#100");
   const more = within(region()).getByRole("button", { name: "More actions" });
   const menu = document.getElementById(more.getAttribute("aria-controls")!)!;
   expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -844,3 +845,25 @@ test("an issue without sessions or closing pull requests shows neither heading",
   expect(within(region()).queryByRole("region", { name: "Sessions on this" })).toBeNull();
   expect(within(region()).queryByRole("region", { name: "Pull requests" })).toBeNull();
 });
+test.each([true, false])(
+  "a failed check shows the end of its log only when the server gives it (%s)",
+  async (given) => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const job = value(await forge.run({ run: "1001" })).run.jobs[0]!.id;
+    data.pullRequest.checks = {
+      summary: "failed",
+      counts: { failed: 1, passed: 0, pending: 0, skipped: 0 },
+      truncated: false,
+      items: [{ name: "build", state: "failed", url: null, run: "1001", job }],
+    };
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    const end = vi.spyOn(forge, "logEnd");
+    if (!given) end.mockResolvedValue(failed("No such method", "unknown_method"));
+    await open();
+    expect(end).toHaveBeenCalledExactlyOnceWith({ job });
+    const excerpt = within(region()).queryByLabelText("End of the log");
+    if (given) expect(excerpt?.textContent).toContain("Error: the build failed");
+    else expect(excerpt).toBeNull();
+  },
+);
