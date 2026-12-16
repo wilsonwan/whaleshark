@@ -35,6 +35,7 @@ import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 
 export const loadingDelayMs = 250;
+const followTypingMs = 300;
 
 /**
   The parent of a path as typed, for "Up" after a listing of it failed. Null at `/`, and for a
@@ -49,6 +50,19 @@ export function typedParent(path: string): string | null {
   if (cut === 0) return "/";
   if (cut === 1 && trimmed.startsWith("~/")) return "~";
   return trimmed.slice(0, cut);
+}
+
+/**
+  Where the list goes while a path is typed: the folder itself when the path ends in `/`, otherwise
+  its parent with the named folder picked. Null for a path that is neither absolute nor starts
+  with `~`.
+*/
+export function typedPlace(path: string): { folder: string; pick?: string } | null {
+  if (!path.startsWith("/") && !path.startsWith("~")) return null;
+  if (path === "~" || path.endsWith("/")) return { folder: path };
+  const folder = typedParent(path);
+  if (folder === null) return null;
+  return { folder, pick: path.slice(path.lastIndexOf("/") + 1) };
 }
 
 /** The accessible name of a row: its name and the marks that apply. */
@@ -73,6 +87,7 @@ interface Pending {
   path: string | undefined;
   fill: boolean;
   snapshot: Snapshot;
+  pick?: string;
 }
 
 interface Shown {
@@ -184,6 +199,8 @@ export function FolderDialog({
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
+  const following = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(following.current), []);
 
   useLayoutEffect(() => {
     if (abandoned && open && addProject) closeAddProject();
@@ -240,10 +257,12 @@ export function FolderDialog({
     fill = false,
     showHidden = hidden,
     snapshot: Snapshot = { field: fieldNow.current, selected: selectedNow.current },
+    pick?: string,
   ) {
     if (!live) return;
+    clearTimeout(following.current);
     const asked = ++generation.current;
-    pending.current = { path, fill, snapshot };
+    pending.current = { path, fill, snapshot, pick };
     setLoading(true);
     const before = source.getConnection();
     const outcome = await source.listFolder(
@@ -281,6 +300,8 @@ export function FolderDialog({
       setHome(outcome.value.home);
       setShown({ location: outcome.value.path, listing: outcome.value, failure: null });
       if (fill && untouched) changeField(outcome.value.path);
+      const picked = outcome.value.entries.find((entry) => entry.name === pick && entry.readable);
+      if (picked && untouched) setSelected(entryPath(outcome.value.path, picked.name));
     } else {
       setShown({ location: path ?? "~", listing: null, failure: outcome.failure.message });
     }
@@ -288,7 +309,7 @@ export function FolderDialog({
 
   const browseOnOpen = useEffectEvent(() => {
     const going = pending.current;
-    if (going) void browse(going.path, going.fill, hidden, going.snapshot);
+    if (going) void browse(going.path, going.fill, hidden, going.snapshot, going.pick);
     else
       void browse(
         shown.listing?.path ?? (shown.location === "~" ? picker?.parent : shown.location),
@@ -334,7 +355,7 @@ export function FolderDialog({
   function switchHidden(next: boolean) {
     setHidden(next);
     const going = pending.current;
-    if (going) void browse(going.path, going.fill, next, going.snapshot);
+    if (going) void browse(going.path, going.fill, next, going.snapshot, going.pick);
     else void browse(failure === null && listing ? listing.path : location, false, next);
   }
 
@@ -422,7 +443,16 @@ export function FolderDialog({
           spellCheck={false}
           autoComplete="off"
           aria-describedby={addFailure === null ? undefined : `${fieldId}-failure`}
-          onChange={(event) => changeField(event.currentTarget.value)}
+          onChange={(event) => {
+            const text = event.currentTarget.value;
+            changeField(text);
+            clearTimeout(following.current);
+            const place = typedPlace(text);
+            if (place)
+              following.current = setTimeout(() => {
+                void browse(place.folder, false, hidden, undefined, place.pick);
+              }, followTypingMs);
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();

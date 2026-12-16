@@ -16,7 +16,7 @@ import { getOverlays } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { connectedState, fakeServer, onLocal } from "../test/server";
 import { project } from "../test/sessions";
-import { loadingDelayMs, typedParent } from "./AddProjectDialog";
+import { loadingDelayMs, typedParent, typedPlace } from "./AddProjectDialog";
 
 function many(count: number): Record<string, TreeEntry> {
   const entries: Record<string, TreeEntry> = {};
@@ -380,6 +380,17 @@ describe("typing a path", () => {
     expect(field().value).toBe("/home/u/beta/inner");
   });
 
+  test("the list follows a path as it is typed, picking the folder it names", async () => {
+    const { user } = await openDialog();
+    await user.click(field());
+    await user.keyboard("~/beta/");
+    await browsed("/home/u/beta");
+    await user.keyboard("inner");
+    await waitFor(() => expect(option(/^inner/).getAttribute("aria-selected")).toBe("true"));
+    expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on This server");
+    expect(field().value).toBe("~/beta/inner");
+  });
+
   test("a path that is not absolute is refused with the app's own words", async () => {
     const { user } = await openDialog();
     await user.click(field());
@@ -649,4 +660,13 @@ test("the parent of a typed path", () => {
   expect(typedParent("~/a")).toBe("~");
   expect(typedParent("~/a/b")).toBe("~/a");
   expect(typedParent("relative")).toBeNull();
+});
+
+test("where the list goes for a typed path", () => {
+  expect(typedPlace("/")).toEqual({ folder: "/" });
+  expect(typedPlace("/a/")).toEqual({ folder: "/a/" });
+  expect(typedPlace("~")).toEqual({ folder: "~" });
+  expect(typedPlace("/a")).toEqual({ folder: "/", pick: "a" });
+  expect(typedPlace("~/a/b")).toEqual({ folder: "~/a", pick: "b" });
+  expect(typedPlace("relative")).toBeNull();
 });
