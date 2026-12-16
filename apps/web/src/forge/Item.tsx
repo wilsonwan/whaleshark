@@ -19,6 +19,7 @@ import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
@@ -295,7 +296,7 @@ export function Item({
             </MoreActions>
           </div>
         </div>
-        {row && <ItemMeta row={row} />}
+        {row && <ItemMeta row={row} indent={!scoped} />}
         {extras}
       </header>
       {load.status}
@@ -357,10 +358,15 @@ export function Item({
     </div>
   );
 }
-function ItemMeta({ row }: { row: Detail }) {
+function ItemMeta({ row, indent }: { row: Detail; indent: boolean }) {
   const time = "workflow" in row ? row.createdAt : row.updatedAt;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted @md:pl-9">
+    <p
+      className={cx(
+        "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted",
+        indent && "@md:pl-9",
+      )}
+    >
       <StateChip row={row} />
       {"workflow" in row ? (
         <Revealed
