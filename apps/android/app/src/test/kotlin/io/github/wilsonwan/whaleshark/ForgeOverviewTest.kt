@@ -258,4 +258,23 @@ class ForgeOverviewTest {
             offline.map { it.first to it.second.key },
         )
     }
+
+    @Test
+    fun checkTimesSayHowLongAndWhen() {
+        val hour = 3_600_000L
+        val timed =
+            detail(pull(1, checks = "failed"))
+                .copy(
+                    checks =
+                        listOf(
+                            ForgeCheck("test", "failed", null, null, null, "failed", 0, 180_000),
+                            ForgeCheck("lint", "passed", null, null, null, "passed", 0, hour),
+                        )
+                )
+        assertEquals("test, after 3m 00s", checksLine(timed).detail)
+        assertEquals("Finished 1h ago", checksLine(timed, 2 * hour).detail)
+        val running =
+            timed.copy(checks = timed.checks + ForgeCheck("e2e", "pending", null, null, null))
+        assertEquals("test, after 3m 00s", checksLine(running, 2 * hour).detail)
+    }
 }

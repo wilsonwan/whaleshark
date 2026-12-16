@@ -1462,7 +1462,11 @@ class ForgeStore(
         }
     }
 
-    fun check(check: ForgeCheck) {
+    /**
+     * Opens the run of [check] on its job, then does [then] once the run is read: opens the job's
+     * log, or asks to rerun the failed jobs when the run offers that.
+     */
+    fun check(check: ForgeCheck, then: CheckFollow = CheckFollow.NONE) {
         if (!canReadChild() || selected.runId != null) return
         val id = check.run ?: return
         if (check.job == null || selected.pull?.checks?.contains(check) != true) return
@@ -1470,7 +1474,24 @@ class ForgeStore(
         view = view.copy(visit = view.visit + 1, question = null)
         cancel(Part.RUN, Part.LOG, Part.MATCHES)
         selected = selected.copy(runId = id, requestedJob = check.job, run = null, log = null)
+        follow = then
         run(id, false)
+    }
+
+    private var follow = CheckFollow.NONE
+
+    /**
+     * The end of the log of [job], up to its last error, or null when the server has none: the job
+     * is unfinished, the server is older, or it could not be read.
+     */
+    suspend fun logEnd(job: String): LogEnd? {
+        val captured = connection ?: return null
+        if (!forgeReadId(job) || !current()) return null
+        val result =
+            actions.forge(captured, forgeLogEnd(target, job)) {
+                current() && captured === connection
+            }
+        return (result as? SessionResult.Success)?.value
     }
 
     private fun run(id: String, refresh: Boolean) {
@@ -1491,11 +1512,15 @@ class ForgeStore(
             }
             val job = selected.log?.job
             selected = selected.copy(run = result.run, log = null)
+            val next = follow
+            follow = CheckFollow.NONE
             if (
                 job != null &&
                     (selected.requestedJob == job || result.run.jobs.any { it.id == job })
             )
                 openLog(job, true)
+            else if (next == CheckFollow.LOG) selected.requestedJob?.let { openLog(it) }
+            else if (next == CheckFollow.RERUN) begin(ForgeOperation.FAILED, view)
         }
     }
 
@@ -1626,4 +1651,11 @@ class ForgeStore(
             updateLog { it.copy(index = index, focus = line, jump = it.jump + 1) }
         else range(line, 200, hit = index)
     }
+}
+
+/** What opening a check of a pull request does once its run is read. */
+enum class CheckFollow {
+    NONE,
+    LOG,
+    RERUN,
 }

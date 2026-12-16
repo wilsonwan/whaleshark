@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -18,7 +20,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,10 +48,12 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.forge.Browser
+import io.github.wilsonwan.whaleshark.forge.CheckFollow
 import io.github.wilsonwan.whaleshark.forge.ForgeStore
 import io.github.wilsonwan.whaleshark.forge.PullTab
 import io.github.wilsonwan.whaleshark.protocol.ForgeCheck
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
+import io.github.wilsonwan.whaleshark.protocol.LogEnd
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -54,8 +62,33 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 /** One line of the status card of a pull request: where it stands, in plain words. */
 internal data class PullStatusLine(val state: ForgeState, val title: String, val detail: String)
 
-/** Where the checks of [pull] stand. */
-internal fun checksLine(pull: PullDetail): PullStatusLine {
+private fun finishedWords(at: Long, now: Long): String {
+    val age = ago(at, now)
+    return when {
+        age == "now" -> "Finished just now"
+        ' ' in age -> "Finished on $age"
+        else -> "Finished $age ago"
+    }
+}
+
+/** How long [this] check ran, when it has finished and the server sent both times. */
+internal fun ForgeCheck.took(): String? {
+    val start = startedAt ?: return null
+    val end = completedAt ?: return null
+    return duration((end - start).coerceAtLeast(0))
+}
+
+/**
+ * Where the checks of [pull] stand. With [finishedSince], the detail of failed or passed checks
+ * says how long ago the last of them finished, when the server sent the times.
+ */
+internal fun checksLine(pull: PullDetail, finishedSince: Long? = null): PullStatusLine {
+    val finished = finishedSince?.let { now ->
+        pull.checks
+            .takeIf { all -> all.isNotEmpty() && all.all { it.completedAt != null } }
+            ?.maxOf { checkNotNull(it.completedAt) }
+            ?.let { finishedWords(it, now) }
+    }
     val checks = pull.checks
     val failed = checks.filter { it.state == "failed" }
     val pending = checks.count { it.state == "pending" }
@@ -67,7 +100,9 @@ internal fun checksLine(pull: PullDetail): PullStatusLine {
             PullStatusLine(
                 checkState("failed"),
                 if (total == 1) "The check failed" else "${failed.size} of $total checks failed",
-                failed.joinToString { it.name },
+                finished
+                    ?: failed.singleOrNull()?.took()?.let { "${failed.single().name}, after $it" }
+                    ?: failed.joinToString { it.name },
             )
         pending > 0 ->
             PullStatusLine(
@@ -79,7 +114,12 @@ internal fun checksLine(pull: PullDetail): PullStatusLine {
             PullStatusLine(
                 checkState("passed"),
                 if (total == 1) "The check passed" else "All $total checks passed",
-                checks.count { it.state == "skipped" }.let { if (it > 0) "$it skipped" else "" },
+                finished
+                    ?: checks
+                        .count { it.state == "skipped" }
+                        .let {
+                            if (it > 0) "$it skipped" else ""
+                        },
             )
     }
 }
@@ -413,6 +453,36 @@ internal fun CardLine(
     }
 }
 
+/** The last lines of a failed job's log, up to its last error, when the server sends them. */
+@Composable
+private fun LogEnding(store: ForgeStore, job: String) {
+    var end by remember(store, job) { mutableStateOf<LogEnd?>(null) }
+    LaunchedEffect(store, job) { end = store.logEnd(job) }
+    val lines = end?.lines?.takeLast(6).orEmpty()
+    if (lines.isEmpty()) return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.padding(start = 47.dp, end = 16.dp, bottom = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag("check-excerpt"),
+        Arrangement.spacedBy(2.dp),
+    ) {
+        for (line in lines) Text(
+            remember(line) { fileLabel(line.text) },
+            inlineContent = marks,
+            color = muted,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            softWrap = false,
+        )
+    }
+}
+
 /** A check inside the opened checks line: its mark and name, opening its run. */
 @Composable
 internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: (() -> Unit)?) {
@@ -438,7 +508,11 @@ internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: ((
             overflow = TextOverflow.Ellipsis,
             fontSize = 14.sp,
         )
-        Text(state.words, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Text(
+            check.took() ?: state.words,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+        )
     }
 }
 
@@ -481,16 +555,18 @@ internal fun LazyListScope.overviewItems(
         pull.checks.sortedBy { if (it.state == "failed") 0 else if (it.state == "passed") 2 else 1 }
     val failed = sorted.filter { it.state == "failed" }
     item(key = "status-card", contentType = "card") {
+        val now = remember(pull) { System.currentTimeMillis() }
         val open = folded["checks"] ?: false
         val passedOpen = folded["passed"] ?: false
         ForgeCard(Modifier.bleed(4.dp)) {
             CardLine(
-                checksLine(pull),
+                checksLine(pull, now.takeIf { open }),
                 "status-checks",
                 open = open,
                 onClick = if (sorted.isEmpty()) null else ({ folded["checks"] = !open }),
             )
             if (open) {
+                val first = failed.firstOrNull { it.run != null && it.job != null }
                 sorted.forEachIndexed { i, check ->
                     if (check.state != "passed" || passedOpen) {
                         val inApp = check.run != null && check.job != null
@@ -500,22 +576,31 @@ internal fun LazyListScope.overviewItems(
                             enabled || !inApp,
                             if (inApp) ({ store.check(check) }) else githubOpener(check.url),
                         )
+                        if (check === first) LogEnding(store, checkNotNull(first.job))
                     }
                 }
-                val first = failed.firstOrNull { it.run != null && it.job != null }
                 if (first != null)
                     Row(
                         Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
                         Arrangement.spacedBy(8.dp),
                     ) {
                         Action(
-                            "Open the run",
-                            "check-open",
+                            "Open log",
+                            "check-log",
                             Modifier.weight(1f),
                             enabled = enabled,
                             look = Look.TONAL,
                         ) {
-                            store.check(first)
+                            store.check(first, CheckFollow.LOG)
+                        }
+                        Action(
+                            "Rerun failed",
+                            "check-rerun",
+                            Modifier.weight(1f),
+                            enabled = enabled,
+                            look = Look.TONAL,
+                        ) {
+                            store.check(first, CheckFollow.RERUN)
                         }
                     }
                 val passed = sorted.count { it.state == "passed" }

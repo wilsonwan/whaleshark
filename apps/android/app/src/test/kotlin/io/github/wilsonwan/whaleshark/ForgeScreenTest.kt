@@ -440,6 +440,67 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun aFailedCheckShowsItsTimeItsLogEndAndRerunsFromTheCard() = runTest {
+        val fake = browser()
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        val checks = pull.getValue("checks").jsonObject
+        val failing =
+            checks.getValue("items").jsonArray.first().jsonObject.changed {
+                put("name", "test")
+                put("state", "failed")
+                put("result", "failed")
+                put("startedAt", 1_000)
+                put("completedAt", 181_000)
+            }
+        val page = result.changed {
+            put(
+                "pullRequest",
+                pull.changed {
+                    put("checks", checks.changed { put("items", JsonArray(listOf(failing))) })
+                },
+            )
+        }
+        fake.forge.enqueue("pullRequest", page, page, page, page)
+        val run = fake.forge.example("run")
+        val failed = run.changed {
+            put(
+                "run",
+                run.getValue("run").jsonObject.changed {
+                    put("canRerun", true)
+                    put("result", "failed")
+                },
+            )
+        }
+        fake.forge.enqueue("run", failed, failed, failed, failed)
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks").assertTextContains("test, after 3m 00s")
+        assertTrue(fake.params("forge.logEnd").isEmpty())
+        detailTag("status-checks")
+        flush()
+        awaitTag("check-excerpt")
+        tag("check-excerpt").assertTextContains("exit code 1", substring = true)
+        tag("check-0").assertTextContains("3m 00s")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.logEnd").single()["job"])
+        tap("check-log")
+        flush()
+        awaitTag("log-lines")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.log").single()["job"])
+        tap("back")
+        flush()
+        tap("back")
+        flush()
+        awaitTag("check-rerun")
+        tap("check-rerun")
+        flush()
+        compose.onNodeWithText("Rerun request accepted.").assertExists()
+        assertEquals(JsonPrimitive(true), fake.params("forge.rerunRun").single()["failedOnly"])
+    }
+
+    @Test
     @Config(qualifiers = "w420dp-h1000dp")
     fun lazyDiffAndUnsentPullProposal() = runTest {
         val fake = browser()
