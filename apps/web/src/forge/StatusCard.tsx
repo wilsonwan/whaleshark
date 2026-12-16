@@ -1,3 +1,4 @@
+import { mergeCaveats } from "./ListRow";
 import type { ForgePullRequest } from "@whaleshark/protocol";
 import {
   ChevronDown,
@@ -19,17 +20,10 @@ import { Revealed } from "../ui/Revealed";
 import { ItemEdits } from "./ItemFrame";
 import { listFor } from "./navigation";
 import { useForge } from "./reads";
-import { date, resultTone } from "./Rows";
+import { date, elapsed, resultTone } from "./Rows";
 
 const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
-
-function duration(check: Check) {
-  if (!check.startedAt || !check.completedAt || check.completedAt < check.startedAt) return null;
-  const seconds = Math.round((check.completedAt - check.startedAt) / 1000);
-  const minutes = Math.floor(seconds / 60);
-  return minutes ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
-}
 
 const checkIcons = {
   passed: CircleCheck,
@@ -77,7 +71,7 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
   const { rerunFailed, disabled } = useContext(ItemEdits);
   const Icon = checkIcons[check.state];
   const href = githubAddress(check.url);
-  const took = duration(check);
+  const took = elapsed(check.startedAt, check.completedAt);
   return (
     <li className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2 text-small">
@@ -169,7 +163,9 @@ function Checks({
     ? `${failed} of ${total} checks failed`
     : pending
       ? `${pending} of ${total} checks running`
-      : `All ${total} checks passed`;
+      : total === 1
+        ? "1 check passed"
+        : `All ${total} checks passed`;
   const Icon = failed ? CircleX : pending ? CircleDot : CircleCheck;
   const tone = failed ? checkTones.failed : pending ? checkTones.pending : checkTones.passed;
   return (
@@ -288,8 +284,12 @@ function Merging({ pull }: { pull: ForgePullRequest }) {
   if (pull.state === "closed") return null;
   if (pull.state === "merged")
     return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
-  const [title, detail] = mergeTexts[pull.mergeable];
-  const ready = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const allowed = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const caveats = allowed ? mergeCaveats(pull) : [];
+  const [title, detail] = caveats.length
+    ? ["Can be merged", caveats.join(". ")]
+    : mergeTexts[pull.mergeable];
+  const ready = allowed && !caveats.length;
   const bad = pull.mergeable === "conflicting";
   return (
     <Row

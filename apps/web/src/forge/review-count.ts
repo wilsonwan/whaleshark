@@ -8,14 +8,20 @@ import { eligible, repositoryKey } from "./navigation";
 /** How often the sidebar asks again while the window is in front. */
 export const reviewCountEveryMs = 10 * 60_000;
 
-/** Open pull requests waiting for my review across the listed projects, or null before the first answer. */
+/**
+  Open pull requests waiting for my review across the listed projects. Null while offline and
+  until the first answer for the current projects.
+*/
 export function useReviewCount() {
   const source = useSource();
   const online = ready(useConnection());
-  const listing = eligible(useSourceState()).length > 0;
+  const listed = eligible(useSourceState())
+    .map((p) => p.machine + "/" + p.id)
+    .join("\n");
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
-    if (!online || !listing) return;
+    setCount(null);
+    if (!online || !listed) return;
     let stopped = false;
     let last = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,6 +50,6 @@ export function useReviewCount() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [source, online, listing]);
+  }, [source, online, listed]);
   return count;
 }

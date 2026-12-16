@@ -9,7 +9,7 @@ import {
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { states } from "../sessions/SessionRow";
 import type { Project } from "../sessions/model";
-import type { Ref } from "react";
+import { useState, type KeyboardEvent, type Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
 import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
@@ -41,7 +41,20 @@ export function reviewCell({ review, state }: Pull, asked = false) {
       ? { text: "Changes asked", tone: "changes-requested" }
       : { text: "Waiting", tone: null };
 }
-export function mergeCell({ mergeable, state }: Pull) {
+/**
+  What still stands in the way of a pull request GitHub would merge: failed or running checks
+  and requested changes. Empty when nothing does.
+*/
+export function mergeCaveats({ checks, review }: Pick<Pull, "checks" | "review">) {
+  return [
+    checks.summary === "failed" && "Checks failed",
+    checks.summary === "pending" && "Checks are running",
+    review === "changes-requested" && "Changes asked for",
+  ].filter((caveat): caveat is string => !!caveat);
+}
+
+export function mergeCell(row: Pull) {
+  const { mergeable, state } = row;
   if (state === "merged" || state === "closed") return null;
   const text = {
     clean: "Ready",
@@ -53,6 +66,7 @@ export function mergeCell({ mergeable, state }: Pull) {
     unknown: null,
   }[mergeable];
   if (!text) return null;
+  if (text === "Ready" && mergeCaveats(row).length) return { text: "Can merge", tone: null };
   return {
     text,
     tone: mergeable === "conflicting" ? "failed" : text === "Ready" ? "passed" : null,
@@ -264,6 +278,9 @@ export function RowList({
   listRef?: Ref<HTMLUListElement>;
   showProject?: boolean;
 }) {
+  const [active, setActive] = useState<string>();
+  const keys = groups.flatMap((group) => group.items.map((item) => item.key));
+  const tabbable = active !== undefined && keys.includes(active) ? active : keys[0];
   return (
     <ul
       data-focus=""
@@ -271,6 +288,7 @@ export function RowList({
       ref={listRef}
       aria-label={tabs[tab] + " (" + count + ")"}
       className="@container"
+      onKeyDown={moveAmongRows}
     >
       {groups.flatMap((group) => [
         tab !== "runs" && (
@@ -289,8 +307,10 @@ export function RowList({
             <button
               type="button"
               data-row={item.id}
+              tabIndex={item.key === tabbable ? 0 : -1}
               aria-label={listRowName(item.row, showProject ? item.project.name : undefined)}
               className="block min-w-0 flex-1 text-left"
+              onFocus={() => setActive(item.key)}
               onClick={item.open}
             >
               <ListRowContent row={item.row} project={item.project} asked={item.asked} />
@@ -305,6 +325,33 @@ export function RowList({
   );
 }
 
+/** Up, Down, Home and End move between rows; Right and Left move to a row's sessions and back. */
+function moveAmongRows(event: KeyboardEvent<HTMLUListElement>) {
+  const target = event.target as HTMLElement;
+  const row = target.closest("li");
+  if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button[data-row]")];
+  const own = row.querySelector<HTMLElement>("button[data-row]");
+  const at = own ? rows.indexOf(own) : -1;
+  const next =
+    event.key === "ArrowDown"
+      ? rows[at + 1]
+      : event.key === "ArrowUp"
+        ? rows[at - 1]
+        : event.key === "Home"
+          ? rows[0]
+          : event.key === "End"
+            ? rows.at(-1)
+            : event.key === "ArrowRight" && target === own
+              ? row.querySelector<HTMLElement>("button[data-session]:not(:disabled)")
+              : event.key === "ArrowLeft" && target !== own
+                ? own
+                : undefined;
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 export function RowSessions({ ids }: { ids: readonly string[] }) {
   return ids.slice(0, 3).map((id) => <RowSession key={id} id={id} />);
 }
@@ -315,6 +362,8 @@ function RowSession({ id }: { id: string }) {
   return (
     <button
       type="button"
+      data-session=""
+      tabIndex={-1}
       disabled={!session}
       title={session ? "Session: " + title : "Session not available here"}
       className={

@@ -188,7 +188,7 @@ export function PullRequestSection({
       ? diagnostic(account.message)
       : readError;
   const availability = publishAvailability(repository, moment, snapshot);
-  const publish = !form && offerPublish(snapshot);
+  const publish = !form && offerPublish(snapshot) && (!inForge || availability.enabled);
   const gone = inForge && !!link && !error && !publish;
   const wasGone = useRef(gone);
   useLayoutEffect(() => {

@@ -262,7 +262,7 @@ test("changed files restart once, count skipped records and hold only the select
   expect(content()).toContain("Unreadable files: 6");
   expect(content()).toContain("GitHub lists only the first 3,000 changed files.");
   expect(marks()).toHaveLength(3);
-  expect(content()).toContain("renamed +2 −1");
+  expect(content()).toMatch(/renamed\s*\+2\s*−1/);
   expect(diff).not.toHaveBeenCalled();
   await click(button("new[U+202E]"));
   expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
@@ -832,6 +832,7 @@ test("the details column lists the sessions on an item and what it closes, openi
   await open();
   const sessions = within(region()).getByRole("region", { name: "Sessions on this" });
   expect(within(sessions).getAllByRole("button")).toHaveLength(1);
+  expect(within(sessions).getByRole("button").textContent).toContain("s on ");
   const issues = within(region()).getByRole("region", { name: "Issues" });
   expect(issues.textContent).toContain("There are more.");
   await click(within(issues).getByRole("button", { name: /#1/ }));
@@ -912,4 +913,68 @@ test("sub-issues are rows with their state, and Add sub-issue sits on the headin
   expect(within(heading).getByRole("button", { name: "Add sub-issue" })).toBeTruthy();
   const rows = within(subIssues).getAllByRole("button", { name: /^#\d+ .*, (open|closed)$/ });
   expect(rows.map((row) => row.textContent!.split(" ")[0])).toEqual(["#2", "#7"]);
+});
+test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
+  setup();
+  await open("1001", "runs");
+  expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#1");
+  const line = within(region()).getByText(/^Attempt /).parentElement!;
+  expect(line.querySelector("code")?.textContent).toHaveLength(7);
+  expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
+  expect(
+    within(line)
+      .getByText(/^Updated /)
+      .getAttribute("title"),
+  ).toMatch(/\d{4}/);
+  const job = region().querySelector<HTMLElement>("li[data-job]")!;
+  expect(job.textContent).toMatch(/\d+m \d{2}s|\d+s/);
+  expect(job.querySelector("details, summary")).toBeNull();
+});
+test("the Activity count covers its comments, reviews and review threads, and diff line numbers are plain numbers", async () => {
+  const { forge } = setup();
+  const { pullRequest: p } = value(await forge.pullRequest({ number: 101 }));
+  await open("101");
+  const tab = within(region()).getByRole("tab", { name: /Activity/ });
+  expect(tab.textContent).toBe("Activity" + (p.comments + p.reviews.length + p.threads.length));
+  await click(within(region()).getByRole("tab", { name: /Files/ }));
+  await click(button("README.md"));
+  expect(button("Select new line 1").textContent).toBe("1");
+});
+test("with failed checks the merge line says it can be merged, in neutral words, and why to wait", async () => {
+  setup();
+  await open("101");
+  const status = within(region()).getByRole("group", { name: "Status" });
+  expect(status.textContent).toContain("Can be merged");
+  expect(status.textContent).toContain("Checks failed. Changes asked for");
+  expect(status.textContent).not.toContain("Ready to merge");
+});
+test("the sample lists the sessions linked to any pull request under Sessions on this", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("first"),
+        session("linked", {
+          title: "Linked",
+          pullRequest: { number: 101, state: "open", checks: "failed", failed: 1, pending: 0 },
+        }),
+      ],
+    },
+    { forgeLinksByNumber: true },
+  );
+  renderApp({ source });
+  await open("101");
+  const sessions = await within(region()).findByRole("region", { name: "Sessions on this" });
+  expect(sessions.textContent).toContain("Linked");
+});
+test("a merged pull request offers no Review, lists no waiting reviewers and counts one check in words", async () => {
+  setup();
+  await open("104");
+  expect(within(region()).queryByRole("button", { name: "Review", hidden: true })).toBeNull();
+  expect(within(region()).getByRole("region", { name: "Reviewers" }).textContent).not.toContain(
+    "Waiting",
+  );
+  expect(within(region()).getByRole("group", { name: "Status" }).textContent).toContain(
+    "1 check passed",
+  );
 });

@@ -81,6 +81,7 @@ const prerollMs = 600;
 const maxUnclear = 2;
 
 const line = (text: string): SpokenUnit[] => [{ text, leaf: -1 }];
+type TurnOutcome = "done" | "stopped" | "failed";
 
 /**
   A voice conversation in one session: it listens, turns what is said into text when the person
@@ -111,7 +112,16 @@ export function createConversation(options: ConversationOptions) {
   let stopLongWork: (() => void) | undefined;
   let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
   let blockedBy: string | undefined;
-  let heldAnswer: { text: string; item: string } | undefined;
+  let heldAnswer: { text: string; item: string; outcome: TurnOutcome } | undefined;
+  let heldSpeech:
+    | { units: readonly SpokenUnit[]; after: Phase; item?: string; request?: string }
+    | undefined;
+
+  function answerSpeech(answer: { text: string; outcome: TurnOutcome }) {
+    const units = answerUnits(answer.text, options.settings().read);
+    if (answer.outcome === "done") return units;
+    return [...units, ...line(answer.outcome === "failed" ? failedLine : stoppedLine)];
+  }
 
   function makeActivity() {
     const settings: VoiceActivityOptions = {
@@ -241,7 +251,11 @@ export function createConversation(options: ConversationOptions) {
     if (failure && !state.ended) set({ note: failure });
   }
 
-  async function say(units: readonly SpokenUnit[], after: Phase, item?: string) {
+  async function say(units: readonly SpokenUnit[], after: Phase, item?: string, request?: string) {
+    if (state.paused && units.length) {
+      heldSpeech = { units, after, item, request };
+      return;
+    }
     const token = ++speaking;
     if (!units.length) return set({ phase: after === "listening" ? restingPhase() : after });
     set({ phase: "speaking" });
@@ -304,13 +318,9 @@ export function createConversation(options: ConversationOptions) {
       stopLongWork = undefined;
       awaiting = undefined;
       if (result.answer) {
-        if (state.paused) heldAnswer = result.answer;
-        else
-          void say(
-            answerUnits(result.answer.text, options.settings().read),
-            "listening",
-            result.answer.item,
-          );
+        const answer = { ...result.answer, outcome: result.outcome };
+        if (state.paused) heldAnswer = answer;
+        else void say(answerSpeech(answer), "listening", answer.item);
         return;
       }
       if (result.outcome !== "done")
@@ -326,10 +336,11 @@ export function createConversation(options: ConversationOptions) {
         ? { request: request.id, answer: spoken.answer, unclear: 0 }
         : undefined;
       if (!spoken.answer) waitForClick(request.id);
-      void say(line(spoken.text), spoken.answer ? "listening" : "working");
+      void say(line(spoken.text), spoken.answer ? "listening" : "working", undefined, request.id);
     },
     requestClosed(id: string) {
       if (awaiting?.request === id) awaiting = undefined;
+      if (heldSpeech?.request === id) heldSpeech = undefined;
       if (blockedBy !== id) return;
       blockedBy = undefined;
       if (state.note === clickNote) set({ note: null });
@@ -357,8 +368,11 @@ export function createConversation(options: ConversationOptions) {
       set({ paused: false });
       mouth.resume();
       const held = heldAnswer;
+      const speech = heldSpeech;
       heldAnswer = undefined;
-      if (held) void say(answerUnits(held.text, options.settings().read), "listening", held.item);
+      heldSpeech = undefined;
+      if (held) void say(answerSpeech(held), "listening", held.item);
+      else if (speech) void say(speech.units, speech.after, speech.item, speech.request);
       void listen();
     },
     end: (note?: string) => end(note),

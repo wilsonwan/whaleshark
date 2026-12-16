@@ -51,19 +51,27 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [results, setResults] = useState<Record<string, Result>>({});
+  const [loaded, setLoaded] = useState<Fields>();
   const [filtering, setFiltering] = useState(false);
+  const [round, setRound] = useState(0);
   const serial = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const search = useRef<HTMLInputElement>(null);
   const valid = filterFor(tab, fields);
   const show = tab === "runs" ? undefined : showOf(fields);
-  const people = usePeople(source, projects, tab === "pullRequests" && show === "everything");
+  const people = usePeople(
+    source,
+    projects,
+    tab === "pullRequests" && show === "everything",
+    round,
+  );
 
   function load(values: Fields, refresh = false, more?: Record<string, Result>) {
     clearTimeout(timer.current);
     const id = ++serial.current;
     const filter = filterFor(tab, values);
     if (!filter) return;
+    setLoaded(values);
     const targets = projects.filter((p) => {
       if (!more) return true;
       const result = more[p.id];
@@ -107,17 +115,21 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
     if (delay) timer.current = setTimeout(() => load(next), 400);
     else load(next);
   }
-  const refresh = () => load(fields, true);
+  const refresh = () => {
+    setRound((r) => r + 1);
+    load(fields, true);
+  };
 
   const loadInitial = useEffectEvent(() => load(fields));
   const stop = useEffectEvent(() => {
     serial.current++;
     clearTimeout(timer.current);
   });
+  const listed = projects.map((p) => p.machine + "/" + p.id).join("\n");
   useEffect(() => {
     loadInitial();
     return stop;
-  }, []);
+  }, [listed]);
   useLayoutEffect(() =>
     registerActions({ refresh, search: tab === "runs" ? undefined : () => search.current }),
   );
@@ -242,7 +254,9 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           />
         </p>
       )}
-      {settled && more && <Button onClick={() => load(fields, false, results)}>Load more</Button>}
+      {settled && more && loaded === fields && (
+        <Button onClick={() => load(fields, false, results)}>Load more</Button>
+      )}
     </>
   );
 }

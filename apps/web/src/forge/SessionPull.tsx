@@ -5,6 +5,7 @@ import type { Session } from "../sessions/model";
 import { Revealed } from "../ui/Revealed";
 import { forgeRegion } from "../git/PullRequestSection";
 import { Item } from "./Item";
+import { ReviewLeaveGuard } from "./LeaveGuard";
 import { forgeNavigation, type ForgeView } from "./navigation";
 import { ForgeContext } from "./reads";
 import { projectWork } from "./work";
@@ -126,7 +127,9 @@ function Linked({
           scoped: true,
         }}
       >
-        <Item remember={noLinks} extras={shown && extras} onShown={show} onRefresh={onRefresh} />
+        <ReviewLeaveGuard work={() => work}>
+          <Item remember={noLinks} extras={shown && extras} onShown={show} onRefresh={onRefresh} />
+        </ReviewLeaveGuard>
       </ForgeContext.Provider>
     </section>
   );

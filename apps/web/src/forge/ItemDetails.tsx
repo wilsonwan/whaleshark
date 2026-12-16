@@ -8,6 +8,8 @@ import {
   GitPullRequestDraft,
 } from "lucide-react";
 import { useContext } from "react";
+import { Copy } from "lucide-react";
+import { IconButton } from "../ui/IconButton";
 import { showView } from "../history/history";
 import { linkColors } from "../ui/github";
 import { useForge } from "./reads";
@@ -82,15 +84,18 @@ export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
     <>
       {"requestedReviewers" in row && (
         <DetailSection title="Reviewers" edit={pencil("reviewers", "Edit reviewers")}>
-          {row.requestedReviewers.map((r) => (
-            <Person key={r.login} login={r.login} note="Waiting" />
-          ))}
+          {(row.state === "open" || row.state === "draft") &&
+            row.requestedReviewers.map((r) => (
+              <Person key={r.login} login={r.login} note="Waiting" />
+            ))}
           {[...latest]
             .filter(([login]) => !row.requestedReviewers.some((r) => r.login === login))
             .map(([login, note]) => (
               <Person key={login} login={login} note={note} />
             ))}
-          {!row.requestedReviewers.length && !latest.size && none}
+          {!(row.state === "open" || row.state === "draft" ? row.requestedReviewers.length : 0) &&
+            !latest.size &&
+            none}
         </DetailSection>
       )}
       <DetailSection title="Assigned to" edit={pencil("assignees", "Assignees")}>
@@ -206,4 +211,22 @@ function RelatedIcon({ pull, state }: { pull: boolean; state: string }) {
           ? linkColors.merged
           : linkColors.draft;
   return <Icon aria-hidden className={"size-3.5 shrink-0 " + tone} />;
+}
+
+export function CommitHash({ id }: { id: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <code aria-hidden className="font-code text-code" title={id}>
+        {id.slice(0, 7)}
+      </code>
+      <span className="sr-only">
+        <Revealed controls text={id} />
+      </span>
+      <IconButton
+        label="Copy commit"
+        icon={<Copy />}
+        onClick={() => void navigator.clipboard?.writeText(id)}
+      />
+    </span>
+  );
 }

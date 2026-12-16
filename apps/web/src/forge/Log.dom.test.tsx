@@ -97,9 +97,11 @@ test("unfinished runs, jobs in source order, exact omissions, hidden fields, no 
   expect(content()).toContain("3 more steps omitted");
   expect(within(region()).getByLabelText("running")).toBeTruthy();
   expect(content().indexOf("Build")).toBeLessThan(content().indexOf("Failed"));
-  for (const details of region().querySelectorAll("details")) {
-    expect(details.open).toBe(details.textContent!.includes("failed"));
-    details.open = true;
+  for (const job of region().querySelectorAll<HTMLElement>("li[data-job]")) {
+    const failed = !!job.querySelector(':scope > div [aria-label="failed"]');
+    expect(!!job.querySelector("[data-steps]")).toBe(failed);
+    const show = within(job).queryByRole("button", { name: "Show steps" });
+    if (show) fireEvent.click(show);
   }
   expect(
     within(region()).getByRole("link", { name: "Open job on GitHub" }).getAttribute("href"),

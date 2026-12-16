@@ -761,6 +761,33 @@ test("Work on this fills the new session with the chosen request and a worktree 
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
+test.each([
+  [true, "This pull request comes from a fork"],
+  [undefined, "The server did not say whether this pull request comes from a fork"],
+])(
+  "Work on this for a pull request whose branch may be in a fork (%s) starts from its base",
+  async (fromFork, line) => {
+    const { forge } = setup();
+    const pull = forge.pullRequest.bind(forge);
+    vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+      const result = await pull(params);
+      if (!result.ok) return result;
+      return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, fromFork } });
+    });
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    expect(getMemory().choice).toMatchObject({
+      base: { kind: "remote", remote: "origin", branch: "main" },
+    });
+    expect(newSessionView()?.querySelector("textarea")?.value).toContain(
+      line +
+        ", so the worktree starts from main. Fetch its commit " +
+        "a".repeat(40) +
+        " with `git fetch origin pull/101/head` before you change anything.",
+    );
+  },
+);
 test("the composer draft itself stops at 16,384 code points", async () => {
   const { forge } = await opened();
   const text = "😀".repeat(16384);
@@ -1002,4 +1029,43 @@ test("readers check currency before, after and on retry, including stale retry c
     retry();
   });
   expect(request).toHaveBeenCalledTimes(3);
+});
+test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
+  const { forge } = setup();
+  const pull = forge.pullRequest.bind(forge);
+  vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+    const result = await pull(params);
+    if (!result.ok || params.number !== 102) return result;
+    return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
+  });
+  await command("pullRequests");
+  await click(row(102));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(entries()).not.toContain("Fix the failing checks");
+  expect(entries()).not.toContain("Answer the review comments");
+  await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+  await command("pullRequests");
+  await click(row(101));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  expect(entries()).toContain("Fix the failing checks");
+  expect(entries()).toContain("Answer the review comments");
+});
+test("rows are one Tab stop moved through with the arrow keys, and Escape on an item returns to the list", async () => {
+  setup();
+  await command("pullRequests");
+  const rows = () => [...region().querySelectorAll<HTMLElement>("button[data-row]")];
+  expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  act(() => rows()[0]!.focus());
+  fireEvent.keyDown(rows()[0]!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(rows()[1]!.tabIndex).toBe(0);
+  fireEvent.keyDown(rows()[1]!, { key: "End" });
+  expect(document.activeElement).toBe(rows().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(rows()[0]);
+  const list = currentView(getHistory());
+  await click(row(101));
+  await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+  expect(currentView(getHistory())).toBe(list);
 });

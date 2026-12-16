@@ -264,8 +264,9 @@ export function PullActions({
       </>
     );
   }
+  const unmerged = p.state === "open" || p.state === "draft";
   const next =
-    !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
+    unmerged && !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
       ? "review"
       : merge &&
           (p.mergeable === "clean" || p.mergeable === "unstable") &&
@@ -293,7 +294,7 @@ export function PullActions({
       {frame(
         <>
           <Slot to="more">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col">
               <Button disabled={disabled} onClick={() => start("pullComment")}>
                 Comment
               </Button>
@@ -309,9 +310,11 @@ export function PullActions({
                   </Button>
                 </Slot>
               ) : (
-                <Button disabled={disabled} onClick={() => start("review")}>
-                  Review
-                </Button>
+                unmerged && (
+                  <Button disabled={disabled} onClick={() => start("review")}>
+                    Review
+                  </Button>
+                )
               )}
               {active && (
                 <Button

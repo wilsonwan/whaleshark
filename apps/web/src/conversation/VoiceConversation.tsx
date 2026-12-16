@@ -1,5 +1,5 @@
 import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
@@ -38,6 +38,11 @@ function subscribeActive(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+const unfocused = () => !document.activeElement || document.activeElement === document.body;
+
+/** The session with a voice conversation on now, if any, for code outside React. */
+export const conversationSession = () => active;
 
 /** The session with a voice conversation on, if any. One runs at a time. */
 export function useConversationSession(): string | null {
@@ -117,8 +122,12 @@ function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["
   };
 }
 
-function follow(
-  conversation: Conversation,
+/** Tells the conversation of the session's turns and requests. Returns a stop. */
+export function follow(
+  conversation: Pick<
+    Conversation,
+    "end" | "turnStarted" | "turnEnded" | "requestOpened" | "requestClosed"
+  >,
   source: SessionSource,
   id: string,
   onScreenLock: ((listener: () => void) => () => void) | undefined,
@@ -127,15 +136,23 @@ function follow(
   let running = !!find() && agentRunning(find()!);
   let request: string | null = null;
   let closed = false;
+  let turns = 0;
   const check = () => {
     const session = find();
     if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
     const now = agentRunning(session);
-    if (now && !running) conversation.turnStarted();
-    if (!now && running)
+    if (now && !running) {
+      turns++;
+      conversation.turnStarted();
+    }
+    if (!now && running) {
+      const ended = turns;
       void source.fetchTimeline(id).then((page) => {
-        if (!closed) conversation.turnEnded(lastAnswer(page.items));
+        if (closed) return;
+        conversation.turnEnded(lastAnswer(page.items));
+        if (turns !== ended && running) conversation.turnStarted();
       });
+    }
     running = now;
     const open = session.state === "needs-you" ? session.request.id : null;
     if (open === request) return;
@@ -170,11 +187,23 @@ export function ConversationPanel({
   session,
   capabilities,
   onSent,
+  onClosed,
 }: {
   session: Session;
   capabilities: AgentCapabilities;
   onSent: () => void;
+  /** Runs when the panel goes away while nothing else holds the focus. */
+  onClosed: () => void;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
+  useEffect(
+    () => () => {
+      if (unfocused()) closed.current();
+    },
+    [],
+  );
   const source = useSource();
   const own = useDictationSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
@@ -260,20 +289,28 @@ export function ConversationPanel({
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  return <Panel state={state} conversation={conversation} />;
+  const shown = state !== null;
+  useEffect(() => {
+    if (shown && unfocused()) panel.current?.querySelector("button")?.focus();
+  }, [shown]);
+
+  return <Panel state={state} conversation={conversation} panel={panel} />;
 }
 
 function Panel({
   state,
   conversation,
+  panel,
 }: {
   state: ConversationState | null;
   conversation: Conversation | null;
+  panel: RefObject<HTMLElement | null>;
 }) {
   if (!state) return null;
   const label = state.ended ? "Ended" : state.paused ? "Paused" : phaseLabels[state.phase];
   return (
     <section
+      ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
       className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"
@@ -308,7 +345,7 @@ function Panel({
       {!state.ended && (
         <>
           <IconButton
-            label={state.muted ? "Unmute" : "Mute"}
+            label="Mute"
             icon={state.muted ? <MicOff /> : <Mic />}
             pressed={state.muted}
             onPressedChange={(muted) => (muted ? conversation?.mute() : conversation?.unmute())}

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
+import { folder } from "../sessions/mock-folders";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
@@ -11,6 +12,7 @@ import { forgetAllProjectsAnswers } from "./AllList";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { ForgeSource } from "./source";
+import { showEverythingInForge } from "../test/forge";
 
 afterEach(() => {
   forgetAllProjectsAnswers();
@@ -28,7 +30,11 @@ const allView = {
 } as const;
 
 function setup(ids: string[], forges: Record<string, Partial<ForgeSource>> = {}) {
-  const source = createMockSource({ projects: ids.map((id) => project(id)), sessions: [] });
+  const source = createMockSource({
+    projects: ids.map((id) => project(id)),
+    sessions: [],
+    folders: { home: "/home/u", root: folder({ home: folder({ u: folder({ a: folder() }) }) }) },
+  });
   const made = new Map<string, ForgeSource>();
   source.forge = (id) => {
     if (!made.has(id)) made.set(id, { ...createMockForgeSource(id), ...forges[id] });
@@ -74,6 +80,19 @@ test("a row opens the item in its own project and back returns to All projects",
   expect(currentView(getHistory())).toHaveProperty("item");
 });
 
+test("the back arrow of an item opened from All projects returns to All projects", async () => {
+  setup(["alpha", "beta"]);
+  await act(async () => showView(allView));
+  await settle();
+  const row = within(region()).getAllByRole("button", { name: /· beta$/ })[0]!;
+  await act(async () => fireEvent.click(row));
+  await settle();
+  await act(async () =>
+    fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
+  );
+  expect(currentView(getHistory())).toMatchObject({ kind: "forge", all: "chosen", project: "" });
+});
+
 test("reads at most four projects at once and reuses an answer younger than a minute", async () => {
   const ids = ["a", "b", "c", "d", "e", "f"];
   let open = 0;
@@ -112,6 +131,80 @@ test("reads at most four projects at once and reuses an answer younger than a mi
   while (pending.length) await act(async () => pending.shift()!());
   await settle();
   expect(reads).toHaveBeenCalledOnce();
+});
+
+test("a queued read given up by a list that went away is read anew for the list that came back", async () => {
+  const ids = ["a", "b", "c", "d", "e"];
+  const pending: (() => void)[] = [];
+  const slow = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      {
+        pullRequests: async (p: Parameters<ForgeSource["pullRequests"]>[0]) => {
+          await new Promise<void>((resolve) => pending.push(resolve));
+          return createMockForgeSource(id).pullRequests(p);
+        },
+      },
+    ]),
+  );
+  showEverythingInForge();
+  setup(ids, slow);
+  await act(async () => showView(allView));
+  await act(async () => showView({ ...allView, tab: "issues" }));
+  await act(async () => showView(allView));
+  while (pending.length) {
+    await act(async () => pending.shift()!());
+    await settle();
+  }
+  expect(region().textContent).not.toContain("Not read.");
+  expect(within(region()).getAllByRole("button", { name: /· e$/ }).length).toBeGreaterThan(0);
+});
+
+test("Load more never sends the earlier search's cursors with a newer search", async () => {
+  showEverythingInForge();
+  const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
+  setup(["alpha", "beta"], { alpha: { pullRequests: reads } });
+  await act(async () => showView(allView));
+  await settle();
+  expect(within(region()).getByRole("button", { name: "Load more" })).toBeTruthy();
+  fireEvent.change(within(region()).getByRole("textbox", { name: "Search" }), {
+    target: { value: "sidebar" },
+  });
+  const more = within(region()).queryByRole("button", { name: "Load more" });
+  if (more) await act(async () => fireEvent.click(more));
+  for (const [params] of reads.mock.calls)
+    if (params.cursor) expect(params.filter).not.toHaveProperty("query", "sidebar");
+});
+
+test("a project added while All projects is open is read without Refresh", async () => {
+  const { source } = setup(["alpha", "beta"]);
+  await act(async () => showView(allView));
+  await settle();
+  const added = await act(async () => source.addProject("~/a"));
+  await settle();
+  expect(added).toMatchObject({ ok: true, value: { name: "a" } });
+  expect(within(region()).queryByRole("status")).toBeNull();
+  expect(within(region()).getAllByRole("button", { name: /· a$/ }).length).toBeGreaterThan(0);
+});
+
+test("a sign-in after a signed-out answer shows Yours on Refresh", async () => {
+  showEverythingInForge();
+  const account = vi.fn(
+    async () =>
+      failed("gh is not signed in.", "forge_signed_out") as Awaited<
+        ReturnType<ForgeSource["account"]>
+      >,
+  );
+  const { forge } = setup(["alpha", "beta"], { alpha: { account }, beta: { account } });
+  await act(async () => showView(allView));
+  await settle();
+  expect(within(region()).queryByRole("heading", { name: /^Yours/ })).toBeNull();
+  account.mockImplementation(() => createMockForgeSource("alpha").account({}));
+  await act(async () => fireEvent.click(within(region()).getByRole("button", { name: "Refresh" })));
+  await settle();
+  expect(account.mock.calls.length).toBeGreaterThan(1);
+  expect(forge("alpha")).toBeTruthy();
+  expect(within(region()).getByRole("heading", { name: /^Yours/ })).toBeTruthy();
 });
 
 test("a signed-out connection shows once with Copy command and Check again", async () => {

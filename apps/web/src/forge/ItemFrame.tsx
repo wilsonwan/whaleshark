@@ -32,7 +32,8 @@ export function Slot({ to, children }: { to: "primary" | "more"; children: React
     claim(true);
     return () => claim(false);
   }, [claim, claimed]);
-  return target ? createPortal(children, target) : children;
+  if (!slots) return children;
+  return target ? createPortal(children, target) : null;
 }
 
 export type EditField = "reviewers" | "assignees" | "labels" | "milestone" | "subIssue";
@@ -93,8 +94,9 @@ export function MoreActions({
         aria-label="More actions"
         hidden={!open}
         className={
-          "flex floating-layer absolute top-full right-0 z-50 mt-1 min-w-52 flex-col rounded-md p-1" +
-          " [&_a]:rounded-sm [&_a]:px-2 [&_a]:py-1 [&_a]:text-small [&_a:hover]:bg-hover" +
+          "flex floating-layer absolute top-full left-0 z-50 mt-1 min-w-52 flex-col rounded-md p-1 @2xl:right-0 @2xl:left-auto" +
+          " [&>*+*]:mt-1 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-1 [&>*:empty]:hidden" +
+          " [&_a]:flex [&_a]:h-7 [&_a]:items-center [&_a]:rounded-sm [&_a]:px-2 [&_a]:text-small [&_a:hover]:bg-hover" +
           " [&_button]:h-7 [&_button]:w-full [&_button]:justify-start [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-2 [&_button]:font-normal"
         }
         onClickCapture={(e) => {

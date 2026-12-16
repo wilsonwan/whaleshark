@@ -1,8 +1,6 @@
-import { Copy } from "lucide-react";
 import { useContext, type ReactNode } from "react";
-import { IconButton } from "../ui/IconButton";
 import { DetailSection, ItemColumns, ItemEdits, ItemTabs } from "./ItemFrame";
-import { ClosingDetails, PeopleDetails } from "./ItemDetails";
+import { ClosingDetails, CommitHash, PeopleDetails } from "./ItemDetails";
 import { StatusCard } from "./StatusCard";
 import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
@@ -13,27 +11,58 @@ import { Badge } from "../ui/Badge";
 import { Revealed } from "../ui/Revealed";
 import { Comments, Comment } from "./Comments";
 import { Files } from "./Files";
-import { date } from "./Rows";
+import { Ago } from "./Rows";
+import { Eye, GitCommitHorizontal } from "lucide-react";
+
+const reviewWords: Record<ForgePullRequest["reviews"][number]["state"], string> = {
+  approved: "approved",
+  "changes-requested": "asked for changes",
+  commented: "reviewed",
+  dismissed: "review dismissed",
+};
 
 function Thread({ thread: t }: { thread: ForgeThread }) {
   const tools = useContext(PullTools);
   const place =
     t.line === null ? "" : " line " + (t.startLine === null ? "" : t.startLine + "–") + t.line;
+  const actions = tools?.thread(t);
   return (
     <div
       role="group"
       aria-label={plainText(t.path) + " " + t.side + place}
-      className="my-2  px-3 font-sans"
+      className="my-2 overflow-hidden rounded-lg border border-line bg-surface font-ui text-ui text-primary whitespace-normal"
     >
-      <PathText text={t.path} /> <Revealed controls text={t.side + place} />{" "}
-      <Badge>{t.resolved ? "Resolved" : "Unresolved"}</Badge>{" "}
-      {t.outdated && <Badge>Outdated</Badge>}
-      {t.comments.map((item) => (
-        <Comment key={item.id} item={item} />
-      ))}
-      {tools?.thread(t)}
-      {t.commentsMore && <p>More comments are available in this thread.</p>}
+      <p className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-small">
+        <span className="min-w-0 truncate font-medium">
+          <PathText text={t.path} />
+        </span>
+        <span className="text-muted">
+          <Revealed controls text={t.side + place} />
+        </span>
+        <Badge>{t.resolved ? "Resolved" : "Unresolved"}</Badge>
+        {t.outdated && <Badge>Outdated</Badge>}
+      </p>
+      <div className="divide-y divide-line">
+        {t.comments.map((item) => (
+          <Comment key={item.id} item={item} bare />
+        ))}
+      </div>
+      {t.commentsMore && (
+        <p className="px-3 pb-2 text-small text-muted">
+          More comments are available in this thread.
+        </p>
+      )}
+      {actions && (
+        <div className="flex flex-wrap gap-2 border-t border-line px-3 py-2">{actions}</div>
+      )}
     </div>
+  );
+}
+function Event({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex min-w-0 items-center gap-2 px-1 text-small text-muted [&_svg]:size-3.5 [&_svg]:shrink-0">
+      {children}
+    </p>
   );
 }
 export function PullRequest({
@@ -80,19 +109,7 @@ export function PullRequest({
                   <PeopleDetails row={p} />
                   <ClosingDetails row={p} />
                   <DetailSection title="Head commit">
-                    <span className="flex items-center gap-1.5">
-                      <code aria-hidden className="font-code text-code" title={p.headCommit}>
-                        {p.headCommit.slice(0, 7)}
-                      </code>
-                      <span className="sr-only">
-                        <Revealed controls text={p.headCommit} />
-                      </span>
-                      <IconButton
-                        label="Copy commit"
-                        icon={<Copy />}
-                        onClick={() => void navigator.clipboard?.writeText(p.headCommit)}
-                      />
-                    </span>
+                    <CommitHash id={p.headCommit} />
                   </DetailSection>
                   {linked}
                 </>
@@ -103,43 +120,49 @@ export function PullRequest({
         {
           value: "Activity",
           label: "Activity",
-          count: p.comments + p.reviews.length,
+          count: p.comments + p.reviews.length + threads.length,
           panel: (
-            <>
+            <div className="flex flex-col gap-3">
               {p.reviews.map((r, i) => (
-                <p key={i}>
-                  <Revealed
-                    controls
-                    text={
-                      (r.author?.login ?? "ghost") + " · " + r.state + " · " + date(r.submittedAt)
-                    }
-                  />
-                </p>
+                <Event key={i}>
+                  <Eye aria-hidden />
+                  <span className="font-medium text-primary">
+                    <Revealed controls text={r.author?.login ?? "ghost"} />
+                  </span>
+                  {reviewWords[r.state]}
+                  <Ago time={r.submittedAt} />
+                </Event>
               ))}
               <Comments key={revision} issue={p} restart={restart} />
-              <h3 className="font-medium">Review threads</h3>
-              {threads.map(renderThread)}
-              {p.threadsMore && <p>More review threads are available.</p>}
-              <h3 className="font-medium">Commits</h3>
-              {commits.length < p.commitsTotal && (
-                <p>
-                  Showing {commits.length} of {p.commitsTotal} commits.
-                </p>
+              {threads.length > 0 && (
+                <section aria-label="Review threads" className="flex flex-col">
+                  <h3 className="text-small font-medium text-muted">Review threads</h3>
+                  {threads.map(renderThread)}
+                </section>
               )}
-              {commits.map((c) => (
-                <p key={c.id}>
-                  <Revealed
-                    controls
-                    text={[
-                      c.headline,
-                      c.author?.login ?? "ghost",
-                      date(c.committedAt),
-                      c.id.slice(0, 7),
-                    ].join(" · ")}
-                  />
-                </p>
-              ))}
-            </>
+              {p.threadsMore && (
+                <p className="text-small text-muted">More review threads are available.</p>
+              )}
+              <section aria-label="Commits" className="flex flex-col gap-1">
+                <h3 className="text-small font-medium text-muted">Commits</h3>
+                {commits.length < p.commitsTotal && (
+                  <p className="text-small text-muted">
+                    Showing {commits.length} of {p.commitsTotal} commits.
+                  </p>
+                )}
+                {commits.map((c) => (
+                  <Event key={c.id}>
+                    <GitCommitHorizontal aria-hidden />
+                    <span className="min-w-0 truncate text-primary">
+                      <Revealed controls text={c.headline} />
+                    </span>
+                    <Revealed controls text={c.author?.login ?? "ghost"} />
+                    <code className="font-code text-code">{c.id.slice(0, 7)}</code>
+                    <Ago time={c.committedAt} />
+                  </Event>
+                ))}
+              </section>
+            </div>
           ),
         },
         {
@@ -148,11 +171,8 @@ export function PullRequest({
           count: p.changedFiles,
           panel: (
             <>
-              <p className="text-small text-muted">
-                At commit{" "}
-                <code className="font-code text-code break-all">
-                  <Revealed controls text={p.headCommit} />
-                </code>
+              <p className="flex items-center gap-1.5 text-small text-muted">
+                At commit <CommitHash id={p.headCommit} />
               </p>
               <Files
                 number={p.number}

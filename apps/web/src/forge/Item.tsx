@@ -19,8 +19,9 @@ import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import { listFor, registerActions, repositoryKey } from "./navigation";
+import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { agoText } from "../sessions/time";
@@ -76,6 +77,23 @@ export function Item({
   const row = detail?.row;
   const shown = !!row;
   useEffect(() => onShown?.(shown), [onShown, shown]);
+  useEffect(() => {
+    if (row) setShownNumber(view, row.number);
+  }, [view, row]);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scoped) return;
+    const leave = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (page.current?.querySelector("[data-forge-form]")) return;
+      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox']")) return;
+      showListOf(view);
+    };
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [scoped, view]);
   useLayoutEffect(() => {
     if (row && "stateReason" in row) rememberIssue(view.project, row);
   }, [row, view.project]);
@@ -211,7 +229,7 @@ export function Item({
   );
   const slots = useMemo(() => ({ primary, more, claimPrimary }), [primary, more, claimPrimary]);
   return (
-    <div className="@container flex flex-col gap-3">
+    <div ref={page} className="@container flex flex-col gap-3">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
           {!scoped && (
@@ -220,10 +238,10 @@ export function Item({
               tooltip="Back to the list"
               icon={<ArrowLeft />}
               className="mt-0.5"
-              onClick={() => showView(listFor(view))}
+              onClick={() => showListOf(view)}
             />
           )}
-          <div className="min-w-0 flex-1 basis-64">
+          <div className="min-w-0 flex-1 basis-0">
             <h2 data-focus="" tabIndex={-1} className="w-fit max-w-full text-title font-semibold">
               {row ? (
                 <>
@@ -237,44 +255,52 @@ export function Item({
               )}
             </h2>
           </div>
-          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+          <div className="order-3 flex basis-full flex-wrap items-center gap-2 @2xl:order-none @2xl:ml-auto @2xl:shrink-0 @2xl:basis-auto">
             {startable && proposal.controls(claimed === 0)}
             <span ref={setPrimary} className="contents" />
             <MoreActions register={setMore}>
-              {url && (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  referrerPolicy="no-referrer"
-                >
-                  Open on GitHub
-                </a>
-              )}
-              {url && (
-                <Button onClick={() => void navigator.clipboard?.writeText(url)}>Copy link</Button>
-              )}
-              {scoped && (
+              <div className="flex flex-col">
+                {url && (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    referrerPolicy="no-referrer"
+                  >
+                    Open on GitHub
+                  </a>
+                )}
+                {url && (
+                  <Button onClick={() => void navigator.clipboard?.writeText(url)}>
+                    Copy link
+                  </Button>
+                )}
+                {scoped && (
+                  <Button
+                    onClick={() =>
+                      showView({ ...view, origin: view.origin && { ...view.origin, url } })
+                    }
+                  >
+                    Open in Forge
+                  </Button>
+                )}
                 <Button
-                  onClick={() =>
-                    showView({ ...view, origin: view.origin && { ...view.origin, url } })
-                  }
+                  onClick={() => {
+                    refresh();
+                    onRefresh?.();
+                  }}
                 >
-                  Open in Forge
+                  Refresh
                 </Button>
-              )}
-              <Button
-                onClick={() => {
-                  refresh();
-                  onRefresh?.();
-                }}
-              >
-                Refresh
-              </Button>
+              </div>
             </MoreActions>
           </div>
+          {row && (
+            <div className="order-2 min-w-0 basis-full @2xl:order-none">
+              <ItemMeta row={row} indent={!scoped} />
+            </div>
+          )}
         </div>
-        {row && <ItemMeta row={row} />}
         {extras}
       </header>
       {load.status}
@@ -336,10 +362,15 @@ export function Item({
     </div>
   );
 }
-function ItemMeta({ row }: { row: Detail }) {
+function ItemMeta({ row, indent }: { row: Detail; indent: boolean }) {
   const time = "workflow" in row ? row.createdAt : row.updatedAt;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted @md:pl-9">
+    <p
+      className={cx(
+        "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted",
+        indent && "@md:pl-9",
+      )}
+    >
       <StateChip row={row} />
       {"workflow" in row ? (
         <Revealed
