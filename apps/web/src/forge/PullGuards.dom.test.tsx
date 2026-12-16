@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useContext, useReducer } from "react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ForgePullRequest } from "@whaleshark/protocol";
 import { createMockForgeSource } from "./mock-source";
 import { writeActions, type ForgeView } from "./navigation";
@@ -10,6 +10,9 @@ import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
 import { ForgeContext } from "./reads";
 import { projectWork, type Work } from "./work";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const anchor = { path: "README.md", side: "new" as const, line: 1 };
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });

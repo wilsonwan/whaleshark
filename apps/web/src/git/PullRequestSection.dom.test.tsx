@@ -74,7 +74,7 @@ test("an unsupported remote needs no account or publish action", async () => {
   const { git } = await start({ destination: null });
   expect(
     section().getByText(
-      "This repository's remote is not on GitHub, so it cannot be published from here.",
+      "This repository's remote is not on GitHub, so a pull request cannot be published from here.",
     ),
   ).toBeTruthy();
   expect(publish()).toBeNull();
@@ -428,7 +428,7 @@ test.each([
   });
   const forge = screen.getByRole("region", { name: "Forge" });
   expect(forge.textContent).toContain(matched ? "Update the sidebar " + number : "Could not match");
-  expect(forge.textContent?.includes("Start session")).toBe(matched);
+  expect(forge.textContent?.includes("Work on this")).toBe(matched);
 });
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });

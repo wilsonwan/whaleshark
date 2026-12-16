@@ -34,6 +34,7 @@ export function sameView(a: View, b: View) {
       a.item === b.item &&
       a.job === b.job &&
       a.repository === b.repository &&
+      a.all === b.all &&
       a.origin?.session === b.origin?.session &&
       a.origin?.url === b.origin?.url
     );

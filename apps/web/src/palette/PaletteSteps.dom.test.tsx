@@ -92,7 +92,7 @@ describe("the palette while typing", () => {
     const { user } = start([session("a", { title: "Settings copy" })]);
     const dialog = await openPalette(user);
     await user.keyboard("settings");
-    expect(groupLabels(dialog)).toEqual(["Commands", "Sessions"]);
+    expect(groupLabels(dialog)).toEqual(["Commands", "Sessions", "Settings"]);
     await user.clear(within(dialog).getByRole("combobox"));
     await user.keyboard(">settings");
     expect(groupLabels(dialog)).toEqual(["Commands"]);

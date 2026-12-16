@@ -104,14 +104,21 @@ describe("command palette", () => {
     expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]);
     await user.clear(screen.getByRole("combobox"));
     await user.keyboard("MODE");
-    expect(titles()).toEqual(["Use light mode", "Use dark mode", "Colour mode…"]);
+    expect(titles()).toEqual([
+      "Use light mode",
+      "Use dark mode",
+      "Colour mode…",
+      "Colour mode",
+      "Agent and model",
+      "Default permission mode",
+    ]);
   });
 
   test("a command named for what was typed comes before one that only relates to it", async () => {
     const { user } = renderApp();
     await openPalette(user);
     await user.keyboard("cleanup");
-    expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings"]);
+    expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings", "Worktree cleanup"]);
     expect(highlighted()).toBe("Clean up worktrees…");
   });
 

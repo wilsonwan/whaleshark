@@ -1,4 +1,5 @@
 import { machineIconOf, type MachineIcon } from "@whaleshark/protocol";
+import { useSyncExternalStore } from "react";
 import {
   CircuitBoard,
   Cloud,
@@ -11,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { localMachine } from "../desktop/server";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { useConnection, useSource } from "../sessions/data";
 import { useMachines, useMachinesStore } from "./context";
 
 const MiniPc = createLucideIcon("mini-pc", [
@@ -59,10 +60,11 @@ function useMachineIcon(machine?: string | null): MachineIcon {
   const source = useSource();
   const connected = status.source === "server" ? status.state.machine : null;
   const id = machine === undefined ? (source.machineId ?? connected) : machine;
-  const state = useSourceState();
+  const row = useSyncExternalStore(source.subscribe, () =>
+    source.getState()?.machines.find((machine) => machine.id === id),
+  );
   const { machines } = useMachines();
   const fallback = useFallbackIcon(id);
-  const row = state?.machines.find((machine) => machine.id === id);
   const saved = row?.icon ?? machines.find((machine) => machine.id === id)?.icon;
   const connection =
     row?.connection ??

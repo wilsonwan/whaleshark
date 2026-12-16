@@ -1,5 +1,5 @@
 import { defaultModel, findModel } from "../agent-line/choices";
-import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { useAgentList, useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine, useMemory } from "../new-session/memory";
 import { startingChoice, useModelsOf, usePreset, type Preset } from "../new-session/starting";
@@ -67,7 +67,7 @@ export function NewSessionAgentSetting() {
   const source = useSource();
   const state = useSetting(newSessionAgent);
   useListAgentsWhenShown(source, "settings");
-  const { list, reload } = useAgentList(source);
+  const { list, reload } = useOfferedAgents(source);
   const agents = list.status === "listed" ? list.agents : null;
   const preset = usePreset(source, agents);
   useMemory();

@@ -7,7 +7,8 @@ import {
 } from "@whaleshark/protocol";
 import { chosenModel } from "../agent-line/choices";
 import type { RequestOutcome } from "../desktop/server";
-import type { ConnectionStatus } from "../sessions/data";
+import { useState, useSyncExternalStore } from "react";
+import type { ConnectionStatus, SessionSource } from "../sessions/data";
 
 type Method = "favorites.add" | "favorites.remove";
 type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;
@@ -173,3 +174,25 @@ export function createFavorites(request: Request, key: string) {
   };
 }
 export type Favorites = ReturnType<typeof createFavorites>;
+
+const noFavorites = () => () => {};
+
+/** The favorite models of the source's server, or of this browser for a server that keeps none. */
+export function useModelFavorites(source: SessionSource) {
+  const key = browserKey(source.machineId);
+  const [kept, setKept] = useState(() => readBrowserFavorites(key));
+  const shared = useSyncExternalStore(source.favorites?.subscribe ?? noFavorites, () =>
+    source.favorites?.models(),
+  );
+  const [refused, setRefused] = useState<string>();
+  async function toggleFavorite(item: FavoriteModel) {
+    if (!shared || !source.favorites) {
+      setKept(toggleBrowserFavorite(key, kept, item));
+      return;
+    }
+    setRefused(undefined);
+    const reason = await source.favorites.toggle(item);
+    if (reason) setRefused(reason);
+  }
+  return { favorites: shared ?? kept, toggleFavorite, refused, setRefused };
+}

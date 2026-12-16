@@ -2,7 +2,7 @@ import { Log } from "./Log";
 import { ForgeContext } from "./reads";
 import { openPalette, closePalette } from "../shell/overlays";
 import { render, act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
@@ -13,6 +13,9 @@ import { createMockForgeSource } from "./mock-source";
 import { forgeActions } from "./navigation";
 import type { Reply } from "./source";
 import { extendLog } from "./log-range";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 afterEach(() => {
   vi.useRealTimers();

@@ -22,6 +22,7 @@ import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { dayText } from "./timing";
 import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
+import { setAsksFirst } from "../settings/confirmations";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
@@ -868,4 +869,21 @@ test("rows say near dates in words and keep the full date and time on hover", as
   expect(screen.getByTitle(when(row.data.nextDueAt)).textContent).toBe(
     dayText(row.data.nextDueAt, now),
   );
+});
+test("a connection without automations says so", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  await user.click(button("Automations"));
+  expect(
+    await screen.findByRole("heading", { name: /^No automations on .+ yet$/, level: 2 }),
+  ).toBeTruthy();
+});
+
+test("delete sends at once when asking first is turned off", async () => {
+  setAsksFirst("deleteAutomation", false);
+  const { user, requests } = await start();
+  await user.click(button(/Actions for/));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  expect(screen.queryByRole("dialog", { name: "Delete automation" })).toBeNull();
+  expect(requests()).toMatchObject([{ method: "schedules.delete", params: { id } }]);
 });

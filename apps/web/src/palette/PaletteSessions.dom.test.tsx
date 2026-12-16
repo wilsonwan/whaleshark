@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
+import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { archivedEntity, flush, liveSource, restart, result, sessionEntity } from "../test/server";
 import { hour, minute, project, session } from "../test/sessions";
@@ -56,9 +57,9 @@ describe("sessions in the palette", () => {
       groups.map(
         (group) =>
           group.getAttribute("aria-labelledby") &&
-          within(group).getAllByText(/^(Sessions|Commands)$/)[0]!.textContent,
+          within(group).getAllByText(/^(Sessions|Commands|Settings)$/)[0]!.textContent,
       ),
-    ).toEqual(["Commands", "Sessions"]);
+    ).toEqual(["Commands", "Sessions", "Settings"]);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.clear(within(dialog).getByRole("combobox"));
     expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
@@ -328,4 +329,13 @@ describe("archived sessions from the server in the palette", () => {
     const main = screen.getByRole("main", { name: "Main" });
     expect(within(main).getByText("Old work")).toBeTruthy();
   });
+});
+
+test("a session's connection shows by name, with its state only while it is not connected", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  const dialog = await openPalette(user);
+  await user.keyboard("OpenAPI");
+  const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
+  expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, Connected");
+  expect(option.querySelector(".sr-only")?.textContent).toBe(", On build-linux, Connected");
 });

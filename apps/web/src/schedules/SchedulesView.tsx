@@ -29,6 +29,7 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
+import { asksFirst } from "../settings/confirmations";
 import { Actions, type Action } from "./Actions";
 import type { Draft } from "./Editor";
 import { filters, shown, type Filter } from "./filter";
@@ -392,10 +393,22 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const opener = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement>(null);
   function open(value: Action, trigger?: HTMLElement | null) {
+    if (value.kind === "delete" && !asksFirst("deleteAutomation")) {
+      void remove(value.row);
+      return;
+    }
     navigation.current++;
     opener.current =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     change(value);
+  }
+  async function remove(row: Row) {
+    report("");
+    try {
+      await store.write(row, "schedules.delete", { id: row.id });
+    } catch (problem) {
+      report(problem instanceof Error ? problem.message : "Could not delete the automation.");
+    }
   }
   function failure(problem: unknown) {
     return problem instanceof ScheduleError && problem.code === "busy"

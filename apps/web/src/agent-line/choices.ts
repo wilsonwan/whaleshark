@@ -3,6 +3,7 @@ import { AudioLines } from "lucide-react";
 import type { Model } from "../sessions/data";
 import type { ModelList } from "../new-session/models";
 import { cut } from "../ui/cut";
+import { groupOf } from "../agents/preferences";
 import type { SelectItem } from "../ui/Select";
 
 export const defaultChoice = "";
@@ -71,11 +72,16 @@ export function modelItems(list: ModelList, current: string | null): SelectItem<
   ];
 }
 
-/** Each model's provider, for an agent that lists models from more than one. Else empty. */
+/**
+ * Each model's provider, or "Added by you" for an added model without one, for an agent whose
+ * models come from more than one. Else empty.
+ */
 export function modelProviders(list: ModelList): ReadonlyMap<string, string> {
   const providers = new Map<string, string>();
-  for (const { id, provider } of list.status === "listed" ? list.models : [])
-    if (provider) providers.set(id, named(provider));
+  for (const model of list.status === "listed" ? list.models : []) {
+    const group = groupOf(model);
+    if (group) providers.set(model.id, named(group));
+  }
   return new Set(providers.values()).size > 1 ? providers : new Map();
 }
 

@@ -45,8 +45,9 @@ const small: NewSessionAgent = {
 function app(
   set: NewSessionAgent | null | undefined,
   agents = [agent("claudecode", "Claude Code"), agent("codex", "Codex")],
+  agentPreferences = sampleSettings.agentPreferences,
 ) {
-  const settings = { ...sampleSettings, newSessionAgent: set };
+  const settings = { ...sampleSettings, newSessionAgent: set, agentPreferences };
   const source = createMockSource(
     { projects: [project("p1", "alpha")], sessions: [], settings },
     { agents, models },
@@ -63,8 +64,8 @@ const picker = (name: RegExp) => screen.findByRole("button", { name });
 const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
 
 async function settingsPage() {
-  act(() => openSettings("sessions"));
-  return within(await screen.findByRole("dialog", { name: "Sessions" }));
+  act(() => openSettings("agents"));
+  return within(await screen.findByRole("dialog", { name: "Agents" }));
 }
 
 async function send(user: User, text: string) {
@@ -163,19 +164,32 @@ test("a new schedule starts from what is set, and a pick replaces it", async () 
   const write = vi.spyOn(source.schedules!, "write");
   act(() => showView({ kind: "schedules", machine: "local" }));
   await user.click(await screen.findByRole("button", { name: "New automation" }));
-  const picker = () => screen.getByRole("button", { name: /^Agent and model, / });
-  await waitFor(() => expect(picker().getAttribute("aria-label")).toMatch(/Codex Small.* High$/));
-  expect(within(picker()).getByLabelText("Fast mode")).toBeTruthy();
+  const set = await screen.findByRole(
+    "button",
+    { name: /^Agent and model, Codex Small High/ },
+    { timeout: 3000 },
+  );
+  expect(within(set).getByLabelText("Fast mode")).toBeTruthy();
   await user.type(screen.getByLabelText("Name"), "Nightly");
   await user.type(screen.getByLabelText(/Prompt/), "Report");
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(write.mock.lastCall?.[2]).toMatchObject({
     target: { agent: "codex", model: "small", thinkingLevel: "high", fast: true },
   });
-  await user.click(await screen.findByRole("button", { name: "New automation" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New automation" })).toBeNull());
+  await user.click(screen.getByRole("button", { name: "New automation" }));
   await user.click(await screen.findByRole("menuitem", { name: "Blank automation" }));
-  await waitFor(() => expect(picker().getAttribute("aria-label")).toMatch(/Codex Small.* High$/));
-  await user.click(picker());
-  await user.click(await screen.findByRole("button", { name: /^Large/ }));
-  await waitFor(() => expect(picker().getAttribute("aria-label")).toMatch(/Codex Large.* Low$/));
+  await user.click(await picker(/^Agent and model, Codex Small High/));
+  await user.click(await popup().findByRole("button", { name: /^Large/ }));
+  await user.keyboard("{Escape}");
+  expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
+});
+
+test("the automation editor leaves out an agent turned off on its connection", async () => {
+  const { user } = app(null, undefined, { codex: { off: true } });
+  act(() => showView({ kind: "schedules", machine: "local" }));
+  await user.click(await screen.findByRole("button", { name: "New automation" }));
+  await user.click(await picker(/^Agent and model, Claude Code/));
+  expect(popup().getByRole("button", { name: "Claude Code" })).toBeTruthy();
+  expect(popup().queryByRole("button", { name: "Codex" })).toBeNull();
 });

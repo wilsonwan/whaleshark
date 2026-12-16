@@ -114,6 +114,7 @@ describe("settings window", () => {
     expect(
       within(pages)
         .getAllByRole("button")
+        .filter((button) => !button.closest('[aria-label^="Settings on "]'))
         .map((page) => page.textContent),
     ).toEqual([title]);
   });

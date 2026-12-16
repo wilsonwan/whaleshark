@@ -38,7 +38,7 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   const load = useRead();
   const proposal = useProposal(
     detail?.verify,
-    detail && "threads" in detail.row ? detail.row.headCommit : undefined,
+    detail && "threads" in detail.row ? detail.row : undefined,
   );
   const number = Number(view.item);
   const row = detail?.row;

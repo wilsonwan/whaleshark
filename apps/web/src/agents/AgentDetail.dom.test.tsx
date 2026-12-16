@@ -1,0 +1,137 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import { createMockSource, sampleSettings } from "../sessions/mock";
+import { closeSettings, openSettings } from "../shell/overlays";
+import { renderApp } from "../test/app";
+import { project } from "../test/sessions";
+
+const agent = (id: string, name: string): Agent => ({
+  id,
+  name,
+  state: "ready",
+  version: null,
+  message: null,
+  modes: [{ mode: "ask", enforcedBy: "agent" }],
+  capabilities: { ...noCapabilities, models: true },
+});
+const model = (id: string, name: string, isDefault = false): Model => ({
+  id,
+  name,
+  description: null,
+  isDefault,
+  levels: [],
+});
+
+function app(newSessionAgent: typeof sampleSettings.newSessionAgent = null) {
+  const source = createMockSource(
+    {
+      projects: [project("p1", "alpha")],
+      sessions: [],
+      settings: { ...sampleSettings, newSessionAgent },
+    },
+    {
+      agents: [agent("claudecode", "Claude Code"), agent("codex", "Codex")],
+      models: {
+        claudecode: [model("opus", "Opus", true), model("sonnet", "Sonnet")],
+        codex: [model("large", "Large", true), model("small", "Small")],
+      },
+    },
+  );
+  return {
+    start: vi.spyOn(source, "startSession"),
+    update: vi.spyOn(source, "updateSettings"),
+    ...renderApp({ source }),
+  };
+}
+
+async function codexDetail(user: ReturnType<typeof app>["user"]) {
+  act(() => openSettings("agents"));
+  const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+  await user.click(await page.findByRole("button", { name: "Codex settings and models" }));
+  await page.findByRole("switch", { name: "Show Small in the picker" });
+  return page;
+}
+
+const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
+
+async function openPicker(user: ReturnType<typeof app>["user"]) {
+  act(() => closeSettings());
+  await user.click(await screen.findByRole("button", { name: /^Agent and model, / }));
+  return popup();
+}
+
+test("a hidden model leaves the picker and comes back in its saved place", async () => {
+  const { user, update, source } = app();
+  const page = await codexDetail(user);
+  expect(page.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
+  await user.click(page.getByRole("switch", { name: "Show Small in the picker" }));
+  expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
+  await page.findByText("2 models, 1 shown, 0 favorites");
+  await user.click(page.getByRole("button", { name: "Actions for Small" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+  await waitFor(() =>
+    expect(source.getState()?.settings?.agentPreferences).toEqual({
+      codex: { hidden: ["small"], order: ["small", "large"] },
+    }),
+  );
+  let picker = await openPicker(user);
+  await user.click(picker.getByRole("button", { name: "Codex" }));
+  expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
+  expect(picker.getByRole("button", { name: /^Large/ })).toBeTruthy();
+  const shownAgain = await codexDetail(user);
+  await user.click(shownAgain.getByRole("button", { name: "Show all" }));
+  picker = await openPicker(user);
+  await user.click(picker.getByRole("button", { name: "Codex" }));
+  const rows = picker
+    .getAllByRole("button", { name: /^(Small|Large)/ })
+    .map((row) => row.textContent);
+  expect(rows).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Large/)]);
+});
+
+test("an added model shows as added, refuses a duplicate, and starts a session", async () => {
+  const { user, update, start } = app();
+  const page = await codexDetail(user);
+  await user.type(page.getByRole("textbox", { name: "Model id for Codex" }), "small");
+  await user.click(page.getByRole("button", { name: "Add" }));
+  expect(page.getByRole("alert").textContent).toBe("The agent already lists this model.");
+  await user.clear(page.getByRole("textbox", { name: "Model id for Codex" }));
+  await user.type(page.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
+  await user.type(page.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
+  await user.click(page.getByRole("button", { name: "Add" }));
+  expect(update).toHaveBeenLastCalledWith({
+    agentPreferences: { codex: { added: [{ id: "fresh-1", name: "Fresh" }] } },
+  });
+  await page.findByRole("switch", { name: "Show Fresh in the picker" });
+  expect(page.getByText("Added")).toBeTruthy();
+  const picker = await openPicker(user);
+  await user.click(picker.getByRole("button", { name: "Codex" }));
+  await user.click(picker.getByRole("button", { name: /^Fresh/ }));
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "hello");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(start).toHaveBeenCalled());
+  expect(start.mock.calls[0]![0]).toMatchObject({ agent: "codex", model: "fresh-1" });
+  expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
+});
+
+test("a turned-off agent leaves the picker until turned on, and the default cannot be turned off", async () => {
+  const { user } = app({ agent: "claudecode", model: null, thinkingLevel: null, fast: false });
+  const page = await codexDetail(user);
+  await user.click(page.getByRole("switch", { name: "Turned on" }));
+  await page.findByText("Turned off");
+  let picker = await openPicker(user);
+  expect(picker.queryByRole("button", { name: "Codex" })).toBeNull();
+  expect(picker.getByRole("button", { name: "Claude Code" })).toBeTruthy();
+  const again = await codexDetail(user);
+  await user.click(again.getByRole("switch", { name: "Turned on" }));
+  picker = await openPicker(user);
+  expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
+  act(() => openSettings("agents"));
+  const agents = within(await screen.findByRole("dialog", { name: "Agents" }));
+  await user.click(agents.getByRole("button", { name: "Claude Code settings and models" }));
+  const claude = within(agents.getByRole("group", { name: "Claude Code" }));
+  expect(claude.getByRole("switch", { name: "Turned on" }).hasAttribute("data-disabled")).toBe(
+    true,
+  );
+  expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
+});

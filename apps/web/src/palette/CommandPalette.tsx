@@ -20,6 +20,7 @@ import {
 } from "../commands/registry";
 import { useMachinesStore } from "../machines/context";
 import { filterCommands } from "../machines/filter";
+import { useSeveralMachines } from "../machines/several";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
   useSource,
@@ -40,6 +41,7 @@ import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
 import { limitGroups, sessionGroup } from "./groups";
+import { findSettings } from "../settings/search";
 import { commandIcon } from "./icons";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
@@ -48,6 +50,7 @@ import {
   connectionChoices,
   projectChoice,
   projectGroups,
+  settingChoice,
   stepCommand,
   stepOf,
   stepTitles,
@@ -158,7 +161,11 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       </>
     );
   }
-  const machine = several ? state?.machines.find((m) => m.id === item.session.machine) : undefined;
+  const known = state?.machines.find((m) => m.id === item.session.machine);
+  const summary = known && directorySummary(known);
+  const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
+  const place =
+    machine && summary?.tone !== "connected" ? machine.name + ", " + summary?.text : machine?.name;
   const ago = item.at === undefined ? null : agoText(item.at, Date.now());
   return (
     <>
@@ -168,7 +175,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       </span>
       {item.badge ? <Badge>{item.badge}</Badge> : null}
       <Detail>
-        {[item.project, machine?.name, ago].filter(Boolean).join(" · ")}
+        {[item.project, place, ago].filter(Boolean).join(" · ")}
         {machine ? <span className="sr-only">, {machineDescription(machine)}</span> : null}
       </Detail>
     </>
@@ -304,7 +311,7 @@ export function CommandPalette() {
     return palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
   });
   const every = [...known, ...steps, ...filters];
-  const several = (state?.machines.length ?? 0) > 1;
+  const several = useSeveralMachines();
   const expandedGroups =
     expanded.key === `${step ?? ""}\n${query}` ? expanded.groups : new Set<string>();
   const groups: PaletteGroup[] = [];
@@ -380,6 +387,8 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
+      const settings = findSettings(text).map(settingChoice);
+      if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     groups.push(
       ...limitGroups<PaletteItem, PaletteItem>(found, expandedGroups, (group, count) => ({

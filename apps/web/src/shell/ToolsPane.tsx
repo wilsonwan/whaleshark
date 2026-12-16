@@ -50,19 +50,26 @@ import {
   type ToolsTab,
 } from "./tools-tab";
 import { setToolsWide, useToolsWide } from "./tools-wide";
+import { goneWorktree, goneWorktreeText, type GoneWorktree } from "../worktrees/gone";
 
 interface ToolsTabEntry {
   value: ToolsTab;
   label: string;
-  panel: (session: Session | null, branch?: string) => ReactNode;
+  panel: (session: Session | null, branch?: string, gone?: GoneWorktree) => ReactNode;
+}
+
+function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
+  return <div className="m-auto p-4 text-center text-muted">{goneWorktreeText[state]}</div>;
 }
 
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
     label: "Git",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <GitView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
@@ -73,8 +80,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "changes",
     label: "Changes",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
@@ -83,8 +92,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "pull-request",
     label: "Pull request",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <PullRequestView
           key={JSON.stringify([session.id, branch])}
           session={session}
@@ -107,8 +118,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "files",
     label: "Files",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <FilesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
@@ -216,6 +229,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
   const directory = useSourceState();
   const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
+  const gone = session ? goneWorktree(session, directory?.sessions) : undefined;
   useGitDirectory(source, session, branch);
   const store = session ? gitStoreFor(source, session.id, branch) : null;
   const snapshot = useSyncExternalStore(
@@ -299,7 +313,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
             onClick={() => closeTab(value)}
           />
         ) : undefined,
-      panel: shown && selected === value ? entry.panel(session, branch) : null,
+      panel: shown && selected === value ? entry.panel(session, branch, gone) : null,
     };
   });
   if (book)

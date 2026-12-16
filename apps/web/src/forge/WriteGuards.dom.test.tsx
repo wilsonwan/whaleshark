@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
 import * as overlays from "../shell/overlays";
@@ -10,6 +10,9 @@ import { ForgeContext } from "./reads";
 import type { Reply } from "./source";
 import { projectWork } from "./work";
 import { Writes } from "./Writes";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const press = async (name: string) => {

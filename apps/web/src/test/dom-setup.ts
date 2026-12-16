@@ -2,6 +2,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
 import { resetDrafts } from "../composer/drafts";
 import { resetComposerFocus } from "../composer/focus";
+import { forgetAllProjectsAnswers } from "../forge/AllList";
 import { resetToolTabs } from "../shell/tool-tabs";
 import { setToolsWide } from "../shell/tools-wide";
 
@@ -11,6 +12,7 @@ afterEach(() => {
   resetDrafts();
   resetComposerFocus();
   resetToolTabs();
+  forgetAllProjectsAnswers();
   setToolsWide(false);
   for (const name of ["mode", "font", "scale"]) delete document.documentElement.dataset[name];
 });

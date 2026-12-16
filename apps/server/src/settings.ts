@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  agentPreferencesSchema,
   errorCode,
   settingsUpdateParamsSchema,
   type Approval,
@@ -19,6 +20,7 @@ import {
   projectTrustSchema,
   newSessionAgentUpdateSchema,
   settingsEntityId,
+  type NewSessionAgent,
   type ParsedParams,
   type SettingsValues,
   worktreeFolderSchema,
@@ -50,6 +52,7 @@ export const defaultSettings: SettingsValues = {
   allowPortForwardStreams: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
+  agentPreferences: {},
 };
 
 interface ValueSchema<T> {
@@ -75,6 +78,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   allowPortForwardStreams: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
+  agentPreferences: agentPreferencesSchema,
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -84,6 +88,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "displayName",
   "displayIcon",
   "priceOverrides",
+  "agentPreferences",
 ]);
 
 const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
@@ -117,6 +122,7 @@ const settingAccess: Record<Name, Rule> = {
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
+  agentPreferences: { access: "person", confirm: false },
 };
 
 export function settingChange(
@@ -155,6 +161,10 @@ function sameStoredValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function isAgentChoice(value: object): value is NewSessionAgent {
+  return "thinkingLevel" in value && "fast" in value;
+}
+
 function checkStrings(scrub: (text: string) => string, value: SettingsValues[Name]) {
   if (typeof value === "string") checkSettingText(scrub, value);
   if (Array.isArray(value)) {
@@ -162,7 +172,7 @@ function checkStrings(scrub: (text: string) => string, value: SettingsValues[Nam
       if (row.agent !== null) checkSettingText(scrub, row.agent);
       checkSettingText(scrub, row.model);
     }
-  } else if (typeof value === "object" && value !== null) {
+  } else if (typeof value === "object" && value !== null && isAgentChoice(value)) {
     for (const part of [value.agent, value.model, value.thinkingLevel])
       if (part !== null) checkSettingText(scrub, part);
   }
