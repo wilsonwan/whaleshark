@@ -30,6 +30,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Use the system colour scheme", undefined],
   ["Move to worktree…", undefined],
   ["Continue in…", undefined],
+  ["Show changes", undefined],
   ["Show subagents", undefined],
   ["Stop the agent", undefined],
   ["Switch agent…", undefined],

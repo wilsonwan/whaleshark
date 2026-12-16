@@ -238,9 +238,11 @@ const DiffBlock = memo(function DiffBlock({
   gutter,
   select,
   annotations,
+  wrap,
 }: {
   annotations?: Annotations;
   select?: SelectLine;
+  wrap: boolean;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -281,7 +283,12 @@ const DiffBlock = memo(function DiffBlock({
               {row.kind === "context" ? null : (
                 <span className="sr-only select-none">{row.kind} </span>
               )}
-              <span className="pr-3 whitespace-pre">
+              <span
+                className={cx(
+                  "pr-3",
+                  wrap ? "min-w-0 break-all whitespace-pre-wrap" : "whitespace-pre",
+                )}
+              >
                 {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
               </span>
             </div>
@@ -302,8 +309,11 @@ export const DiffView = memo(function DiffView({
   full = false,
   onSelectLine,
   annotations,
+  wrap = false,
 }: {
   annotations?: Annotations;
+  /** Wraps long lines instead of scrolling sideways. */
+  wrap?: boolean;
   onSelectLine?: (selection: LineSelection) => void;
   /** The file's path, which gives its language. */
   path: string;
@@ -356,7 +366,7 @@ export const DiffView = memo(function DiffView({
         tabIndex={0}
         className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
       >
-        <div className="w-max min-w-full">
+        <div className={wrap ? "w-full" : "w-max min-w-full"}>
           {blocks.map((block) => (
             <DiffBlock
               key={block.key}
@@ -365,6 +375,7 @@ export const DiffView = memo(function DiffView({
               gutter={gutter}
               select={selectable ? select : undefined}
               annotations={annotations}
+              wrap={wrap}
             />
           ))}
         </div>
