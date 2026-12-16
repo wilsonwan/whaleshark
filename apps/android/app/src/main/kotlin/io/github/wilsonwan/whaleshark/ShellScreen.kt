@@ -795,6 +795,7 @@ private fun SettingsPage(
     when (page) {
         "notifications" -> notifications()
         "key" -> PhoneKeyScreen(shell.keys, back)
+        "lock" -> AppLockScreen(back)
         "add",
         "scan" ->
             MachineForm(

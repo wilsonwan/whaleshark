@@ -37,7 +37,10 @@ internal data class RecentSession(
     val id: String,
     val title: String,
     val project: String,
-)
+) {
+    /** The session with its title left out, for when app lock hides titles. */
+    fun masked() = copy(title = project)
+}
 
 /** The newest sessions that are not archived, newest first. */
 internal fun recentSessions(
@@ -73,11 +76,17 @@ internal class Shortcuts(private val context: Context) {
         get() = (manager?.maxShortcutCountPerActivity ?: 0).coerceAtMost(MOST)
 
     @OptIn(FlowPreview::class)
-    fun follow(scope: CoroutineScope, machines: StateFlow<List<Machine>?>) {
+    fun follow(
+        scope: CoroutineScope,
+        machines: StateFlow<List<Machine>?>,
+        lock: StateFlow<LockSettings?>,
+    ) {
         scope.launch {
             machines
                 .directories()
-                .map { recentSessions(it, room - 1) }
+                .combine(lock.filterNotNull()) { all, settings ->
+                    recentSessions(all, room - 1).map { if (settings.enabled) it.masked() else it }
+                }
                 .distinctUntilChanged()
                 .debounce(2.seconds)
                 .flowOn(Dispatchers.Default)

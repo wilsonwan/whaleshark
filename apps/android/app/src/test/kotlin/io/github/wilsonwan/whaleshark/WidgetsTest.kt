@@ -111,7 +111,7 @@ class WidgetViewsTest {
     fun theSessionsWidgetCountsWhatRunsAndSaysWhenItWasRead() {
         val manager = shadowOf(AppWidgetManager.getInstance(app))
         val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
-        val widgets = Widgets(app) { System.currentTimeMillis() }
+        val widgets = Widgets(app, hides = { false })
         assertTrue(widgets.sessionsShown)
         assertFalse(widgets.limitsShown)
         assertEquals("Open Whaleshark to load this", text(manager.getViewFor(id), R.id.widget_when))

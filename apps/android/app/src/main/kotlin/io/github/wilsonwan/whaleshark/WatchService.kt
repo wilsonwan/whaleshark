@@ -57,10 +57,11 @@ internal class WatchOwner(
         ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
     },
 ) {
-    val notices = Notices(app)
+    val notices = Notices(app) { app.lock.hidesText }
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
     private val machines = app.shell.machines
+    private val lock = app.lock
     private val links = mutableMapOf<String, Link>()
     private var visible = false
     private var onScreen: NoticeDestination? = null
@@ -296,6 +297,7 @@ internal class WatchOwner(
                     )
                 }
                 .leading()
+                .map { if (lock.hidesText) it.masked() else it }
         val running = sessions.map { it.target }
         seen += running
         return Ongoing(

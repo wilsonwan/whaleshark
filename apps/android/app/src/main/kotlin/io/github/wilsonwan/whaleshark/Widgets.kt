@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.text.format.DateFormat
+import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -51,9 +52,10 @@ private fun AppWidgetProvider.redraw(context: Context) {
     val widgets = Widgets(context)
     thread(name = "widgets") {
         val state = runCatching { widgets.read() }.getOrDefault(WidgetState())
+        val hidden = runCatching { widgets.hidden() }.getOrDefault(true)
         context.mainExecutor.execute {
             try {
-                widgets.render(state)
+                widgets.render(state, hidden)
             } finally {
                 pending?.finish()
             }
@@ -124,6 +126,7 @@ internal fun resetWords(at: Long, now: Long, time: (Long) -> String): String {
 internal class Widgets(
     private val context: Context,
     private val now: () -> Long = System::currentTimeMillis,
+    private val hides: () -> Boolean = { storedLock(context).enabled },
 ) {
     private val manager = AppWidgetManager.getInstance(context)
     private val store by lazy { WidgetStore(File(context.noBackupFilesDir, "widgets")) }
@@ -144,9 +147,15 @@ internal class Widgets(
         render(state)
     }
 
-    fun render(state: WidgetState = store.read()) {
+    fun hidden() = hides()
+
+    /** [hidden] reads a file, so callers on the main thread read it elsewhere first. */
+    fun render(state: WidgetState = store.read(), hidden: Boolean = hides()) {
         val sessions = ids(SessionsWidget::class.java)
-        if (sessions.isNotEmpty()) manager.updateAppWidget(sessions, sessions(state.sessions))
+        val shown =
+            if (hidden) state.sessions.copy(items = state.sessions.items.map { it.masked() })
+            else state.sessions
+        if (sessions.isNotEmpty()) manager.updateAppWidget(sessions, sessions(shown))
         val limits = ids(LimitsWidget::class.java)
         if (limits.isNotEmpty()) manager.updateAppWidget(limits, limits(state.limits))
     }
@@ -249,7 +258,11 @@ internal class Widgets(
             row.setTextViewText(R.id.widget_name, noticeText(limit.name))
             row.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
             val left = limit.left
-            row.setTextViewText(R.id.widget_percent, left?.let { percent(it) + " left" } ?: "")
+            row.setTextViewText(
+                R.id.widget_percent,
+                left?.let { percent(it) + " left" } ?: "Not reported",
+            )
+            row.setViewVisibility(R.id.widget_bar, if (left == null) View.GONE else View.VISIBLE)
             row.color(
                 R.id.widget_percent,
                 "setTextColor",
