@@ -35,6 +35,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -413,7 +415,13 @@ internal fun CardLine(
         modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .then(
+                if (onClick == null) Modifier
+                else
+                    Modifier.clickable(role = Role.Button, onClick = onClick).foldable(open) {
+                        onClick()
+                    }
+            )
             .padding(horizontal = 15.dp, vertical = 12.dp)
             .testTag(tag),
         Arrangement.spacedBy(13.dp),
@@ -528,6 +536,25 @@ internal fun PullHeading(text: String, modifier: Modifier = Modifier) =
         fontWeight = FontWeight.Medium,
     )
 
+/**
+ * Tells TalkBack that a line opens and folds, and whether it is open now; null when it does not.
+ */
+internal fun Modifier.foldable(open: Boolean?, toggle: () -> Unit) =
+    if (open == null) this
+    else
+        semantics {
+            if (open)
+                collapse {
+                    toggle()
+                    true
+                }
+            else
+                expand {
+                    toggle()
+                    true
+                }
+        }
+
 /** Lets a part of a padded list reach [by] further on both sides. */
 internal fun Modifier.bleed(by: androidx.compose.ui.unit.Dp) = layout { measurable, constraints ->
     val extra = (by * 2).roundToPx()
@@ -608,7 +635,8 @@ internal fun LazyListScope.overviewItems(
                     Row(
                         Modifier.fillMaxWidth()
                             .heightIn(min = 44.dp)
-                            .clickable { folded["passed"] = !passedOpen }
+                            .clickable(role = Role.Button) { folded["passed"] = !passedOpen }
+                            .foldable(passedOpen) { folded["passed"] = !passedOpen }
                             .padding(start = 18.dp, end = 16.dp, top = 7.dp, bottom = 10.dp)
                             .testTag("checks-passed"),
                         Arrangement.spacedBy(12.dp),
