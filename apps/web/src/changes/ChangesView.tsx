@@ -224,10 +224,11 @@ function Recorded({
   arranged: Arranged;
   showUncommitted: () => void;
 }) {
-  const { view, loadOlder } = useFeed(session.id);
+  const { view, loadOlder, loadAll } = useFeed(session.id);
   const { timeline, loadingOlder } = view;
   const wanted = range === "session" || !timeline.items.some((item) => item.kind === "user");
-  const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, loadOlder);
+  const load = range === "session" ? loadAll : loadOlder;
+  const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
   if (failed) return <Failure text="Could not read the earlier conversation." retry={retry} />;
   if (!timeline.loaded || (wanted && timeline.hasOlder)) return <Status>Reading changes…</Status>;
   const recorded = recordedChanges(timeline.items, range);
