@@ -966,3 +966,10 @@ test("the sample lists the sessions linked to any pull request under Sessions on
   const sessions = await within(region()).findByRole("region", { name: "Sessions on this" });
   expect(sessions.textContent).toContain("Linked");
 });
+test("a merged pull request never offers Review as its next step", async () => {
+  setup();
+  await open("104");
+  expect(within(region()).queryByRole("button", { name: "Review" })?.className ?? "").not.toContain(
+    "bg-btn-primary",
+  );
+});

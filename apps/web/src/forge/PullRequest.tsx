@@ -30,7 +30,7 @@ function Thread({ thread: t }: { thread: ForgeThread }) {
     <div
       role="group"
       aria-label={plainText(t.path) + " " + t.side + place}
-      className="my-2 overflow-hidden rounded-lg border border-line bg-surface font-sans text-primary whitespace-normal"
+      className="my-2 overflow-hidden rounded-lg border border-line bg-surface font-ui text-ui text-primary whitespace-normal"
     >
       <p className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-small">
         <span className="min-w-0 truncate font-medium">
@@ -171,11 +171,8 @@ export function PullRequest({
           count: p.changedFiles,
           panel: (
             <>
-              <p className="text-small text-muted">
-                At commit{" "}
-                <code className="font-code text-code break-all">
-                  <Revealed controls text={p.headCommit} />
-                </code>
+              <p className="flex items-center gap-1.5 text-small text-muted">
+                At commit <CommitHash id={p.headCommit} />
               </p>
               <Files
                 number={p.number}

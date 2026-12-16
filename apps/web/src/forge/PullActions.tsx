@@ -264,8 +264,9 @@ export function PullActions({
       </>
     );
   }
+  const unmerged = p.state === "open" || p.state === "draft";
   const next =
-    !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
+    unmerged && !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
       ? "review"
       : merge &&
           (p.mergeable === "clean" || p.mergeable === "unstable") &&
