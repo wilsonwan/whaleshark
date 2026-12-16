@@ -203,6 +203,18 @@ test("without a dictation model or a voice, the button leads to the missing sett
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
 
+test("without a dictation model, Dictation says why and puts the focus on getting the chosen model", async () => {
+  const { user } = await setup({ model: "absent" });
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  const page = await screen.findByRole("dialog", { name: "Dictation" });
+  expect(
+    within(page).getByText("A voice conversation needs a dictation model on this connection."),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Download /),
+  );
+});
+
 test("without a voice, the button leads to the Read aloud settings", async () => {
   vi.stubGlobal("speechSynthesis", undefined);
   const { user } = await setup();
@@ -257,4 +269,15 @@ test("a spoken message takes the timeline to its end, as a typed one does", asyn
   await waitFor(() => expect(send).toHaveBeenCalled());
   expect(region.scrollTop).toBe(1500);
   expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
+test("the button's tooltip stays hidden when focus comes back to it from closing Settings", async () => {
+  const { user } = await setup({ model: "absent" });
+  const button = await screen.findByRole("button", { name: "Voice conversation" });
+  await user.click(button);
+  await screen.findByRole("dialog", { name: "Dictation" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  await act(async () => {});
+  expect(document.querySelector(".floating-layer")).toBeNull();
 });

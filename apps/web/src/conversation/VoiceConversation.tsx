@@ -13,6 +13,7 @@ import { useSource, type AgentCapabilities, type SessionSource } from "../sessio
 import { worktreeBlock } from "../composer/worktree-block";
 import type { Session } from "../sessions/model";
 import { splitId } from "../sessions/whole-id";
+import { getModelSetting } from "../settings/reveal";
 import { openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
 import { begin as beginActivity } from "../update/current";
@@ -101,7 +102,7 @@ export function dictationReady(target: SpeechTarget): Ready {
   if (provider === "local") {
     const chosen = status.state.models.find((model) => model.id === status.state.model);
     if (chosen?.download.state !== "ready")
-      return { ok: false, message: "Download a dictation model first.", page: "dictation" };
+      return { ok: false, message: modelMissing, page: "dictation" };
   }
   return {
     ok: true,
@@ -110,6 +111,13 @@ export function dictationReady(target: SpeechTarget): Ready {
     ...(target.engine && { engine: target.engine }),
   };
 }
+
+const modelMissing = "Download a dictation model first.";
+
+const voiceNeedsModel = (message: string) =>
+  message === modelMissing
+    ? "A voice conversation needs a dictation model on this connection."
+    : message;
 
 /** The button in a session's message box that starts a voice conversation, or leads to what is missing. */
 export function ConversationButton({ session }: { session: Session }) {
@@ -125,7 +133,8 @@ export function ConversationButton({ session }: { session: Session }) {
       icon={<AudioLines />}
       onClick={() => {
         const dictation = dictationReady(speech());
-        if (!dictation.ok) return openSettings("dictation");
+        if (!dictation.ok)
+          return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
         if (!voiceReady) return openSettings("read-aloud");
         setActive(session.id);
       }}
