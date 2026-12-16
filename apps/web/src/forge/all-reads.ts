@@ -2,6 +2,7 @@ import type { SessionSource } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { failed, type Outcome } from "../sessions/project-actions";
 import type { filterFor } from "./Filters";
+import { repositoryKey } from "./navigation";
 import type { Reply } from "./source";
 
 export type Page = Reply<"issues" | "runs" | "pullRequests">;
@@ -16,7 +17,10 @@ export const limitPauseMs = 60_000;
 
 const limitReached =
   "GitHub's rate limit for this sign-in is used up. Nothing more is asked for a minute.";
-const answers = new Map<string, { at: number; outcome: Promise<Outcome<Page>> }>();
+const answers = new Map<
+  string,
+  { at: number; outcome: Promise<Outcome<Page>>; wanted: Set<() => boolean> }
+>();
 const limited = new Map<string, number>();
 const waiting: (() => void)[] = [];
 let running = 0;
@@ -39,7 +43,8 @@ async function inTurn<T>(work: () => Promise<T>) {
 
 /**
   One page of a project's list, shared by everything that asks for the same page within a
-  minute. `wanted` is asked again when the read's turn comes; once false, nothing is sent.
+  minute. Every sharer's `wanted` is asked when the read's turn comes; when none is true, nothing
+  is sent and the page is no longer shared.
 */
 export function readProjectPage(
   source: SessionSource,
@@ -59,9 +64,16 @@ export function readProjectPage(
     return Promise.resolve(failed(limitReached, "forge_rate_limited"));
   const key = JSON.stringify([project.machine, project.id, filter.tab, filter.value, cursor]);
   const kept = answers.get(key);
-  if (!refresh && kept && Date.now() - kept.at < reuseAnswersMs) return kept.outcome;
+  if (!refresh && kept && Date.now() - kept.at < reuseAnswersMs) {
+    kept.wanted.add(wanted);
+    return kept.outcome;
+  }
+  const sharers = new Set([wanted]);
   const outcome = inTurn(async (): Promise<Outcome<Page>> => {
-    if (!wanted()) return failed("Not read.", "cancelled");
+    if (![...sharers].some((ask) => ask())) {
+      if (answers.get(key)?.wanted === sharers) answers.delete(key);
+      return failed("Not read.", "cancelled");
+    }
     const forge = source.forge(project.id);
     const params = { limit: 30, ...(cursor && { cursor }), ...(refresh && { refresh: true }) };
     const result =
@@ -74,12 +86,18 @@ export function readProjectPage(
       limited.set(project.machine, Date.now() + limitPauseMs);
     return result;
   });
-  answers.set(key, { at: Date.now(), outcome });
-  void outcome.then((result) => {
+  answers.set(key, { at: Date.now(), outcome, wanted: sharers });
+  void outcome.then(() => {
     const entry = answers.get(key);
-    if (entry?.outcome !== outcome) return;
-    if (!result.ok && result.failure.code === "cancelled") answers.delete(key);
-    else entry.at = Date.now();
+    if (entry?.outcome === outcome) entry.at = Date.now();
   });
   return outcome;
+}
+
+/** The sum of the pages' totals, counting a repository that several projects reach once. Null when no page was read. */
+export function distinctTotal(outcomes: readonly Outcome<Page>[]): number | null {
+  const totals = new Map<string, number>();
+  for (const outcome of outcomes)
+    if (outcome.ok) totals.set(repositoryKey(outcome.value.repository), outcome.value.total);
+  return totals.size ? [...totals.values()].reduce((a, b) => a + b, 0) : null;
 }

@@ -3,6 +3,7 @@ import { failed, ok, type Failure, type Outcome } from "../sessions/project-acti
 import { countLines, hunksBetween } from "./line-diff";
 import type {
   DiffRequest,
+  BaseFiles,
   GitDiff,
   LinkedPullRequest,
   PullRequestReading,
@@ -251,6 +252,22 @@ const hiddenIn = (...versions: (FileVersion | undefined)[]): HiddenVersion | und
 
 const textOf = (version: FileVersion | undefined) => (typeof version === "string" ? version : "");
 
+/** Treats the head as where the branch left `origin/main`. */
+export function baseFilesOf(repository: MockRepository): BaseFiles {
+  const files = repository.files
+    .filter((file) => !file.conflict && !sameVersion(file.head, file.worktree))
+    .map((file) => ({
+      path: file.path,
+      change:
+        file.head === undefined
+          ? ("added" as const)
+          : file.worktree === undefined
+            ? ("deleted" as const)
+            : ("modified" as const),
+    }));
+  return { base: repository.remote === null ? null : "origin/main", files, more: false };
+}
+
 export function diffOf(repository: MockRepository, request: DiffRequest): GitDiff {
   const { path, oldPath, side } = request;
   const file = repository.files.find((candidate) => candidate.path === path);
@@ -262,9 +279,16 @@ export function diffOf(repository: MockRepository, request: DiffRequest): GitDif
         )?.[1]
       : undefined;
   if (from) return renamedDiff(path, from.path);
-  const before = side === "staged" ? file.head : file.conflict ? file.head : file.index;
+  const before = side === "base" || side === "staged" || file.conflict ? file.head : file.index;
   const after = side === "staged" ? file.index : file.worktree;
   if (sameVersion(before, after)) return noChange(path);
+  if (
+    request.ignoreWhitespace &&
+    typeof before === "string" &&
+    typeof after === "string" &&
+    before.replace(/\s/g, "") === after.replace(/\s/g, "")
+  )
+    return noChange(path);
   const change = before === undefined ? "added" : after === undefined ? "deleted" : "modified";
   const hidden = hiddenIn(after, before);
   if (hidden) {

@@ -117,7 +117,7 @@ describe("the line of an edit", () => {
         now={T0}
       />,
     );
-    const line = screen.getByRole("button");
+    const line = screen.getByRole("button", { name: /^Edit/ });
     expect(line.textContent).toBe("Edittunnel.ts" + (word ?? ""));
     expect(line.querySelector("[data-status]")?.getAttribute("data-status")).toBe(
       word ? status : undefined,

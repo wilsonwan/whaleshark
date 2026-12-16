@@ -1,4 +1,5 @@
 import { methods, type ForgePullRequest, type ForgeThread } from "@whaleshark/protocol";
+import { ItemEdits, Slot } from "./ItemFrame";
 import {
   useEffectEvent,
   createContext,
@@ -263,6 +264,16 @@ export function PullActions({
       </>
     );
   }
+  const unmerged = p.state === "open" || p.state === "draft";
+  const next =
+    unmerged && !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
+      ? "review"
+      : merge &&
+          (p.mergeable === "clean" || p.mergeable === "unstable") &&
+          p.checks.summary !== "failed" &&
+          p.review !== "changes-requested"
+        ? "merge"
+        : null;
   const close = () =>
     ask({
       question: `Close pull request #${p.number}? It will be closed without merging.`,
@@ -282,88 +293,108 @@ export function PullActions({
     >
       {frame(
         <>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={disabled} onClick={() => start("pullComment")}>
-              Comment
-            </Button>
-            {p.viewer.canEdit && (
-              <Button disabled={disabled} onClick={() => start("editPullRequest")}>
-                Edit
+          <Slot to="more">
+            <div className="flex flex-col">
+              <Button disabled={disabled} onClick={() => start("pullComment")}>
+                Comment
               </Button>
-            )}
-            <Button disabled={disabled} onClick={() => start("review")}>
-              Review
-            </Button>
-            {active && (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  send({
-                    success: open ? "Converted to draft." : "Ready for review.",
-                    send: () => forge.setDraft({ ...destination, draft: open }),
-                  })
-                }
-              >
-                {open ? "Convert to draft" : "Ready for review"}
-              </Button>
-            )}
-            {open && p.mergeable === "behind" && (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  send({
-                    success: "Updating the branch on GitHub.",
-                    send: () => forge.updateBranch({ ...destination, expectedHead: p.headCommit }),
-                  })
-                }
-              >
-                Update branch
-              </Button>
-            )}
-            {merge && (
-              <Button disabled={disabled} onClick={() => start("merge")}>
-                Merge
-              </Button>
-            )}
-            {p.autoMerge ? (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  send({
-                    success: "Automatic merging disabled.",
-                    send: () => forge.setAutoMerge({ ...destination, enabled: false }),
-                  })
-                }
-              >
-                Disable automatic merging
-              </Button>
-            ) : (
-              merge &&
-              p.mergeable !== "clean" && (
-                <Button disabled={disabled} onClick={() => start("setAutoMerge")}>
-                  Set automatic merging
+              {p.viewer.canEdit && (
+                <Button disabled={disabled} onClick={() => start("editPullRequest")}>
+                  Edit
                 </Button>
-              )
-            )}
-            {active && (
-              <Button disabled={disabled} onClick={close}>
-                Close
-              </Button>
-            )}
-            {p.state === "closed" && (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  send({
-                    success: "Pull request reopened.",
-                    send: () => forge.setPullRequestState({ ...destination, state: "open" }),
-                  })
-                }
-              >
-                Reopen
-              </Button>
-            )}
-          </div>
+              )}
+              {next === "review" ? (
+                <Slot to="primary">
+                  <Button variant="primary" disabled={disabled} onClick={() => start("review")}>
+                    Review
+                  </Button>
+                </Slot>
+              ) : (
+                unmerged && (
+                  <Button disabled={disabled} onClick={() => start("review")}>
+                    Review
+                  </Button>
+                )
+              )}
+              {active && (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    send({
+                      success: open ? "Converted to draft." : "Ready for review.",
+                      send: () => forge.setDraft({ ...destination, draft: open }),
+                    })
+                  }
+                >
+                  {open ? "Convert to draft" : "Ready for review"}
+                </Button>
+              )}
+              {open && p.mergeable === "behind" && (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    send({
+                      success: "Updating the branch on GitHub.",
+                      send: () =>
+                        forge.updateBranch({ ...destination, expectedHead: p.headCommit }),
+                    })
+                  }
+                >
+                  Update branch
+                </Button>
+              )}
+              {merge &&
+                (next === "merge" ? (
+                  <Slot to="primary">
+                    <Button variant="primary" disabled={disabled} onClick={() => start("merge")}>
+                      Merge
+                    </Button>
+                  </Slot>
+                ) : (
+                  <Button disabled={disabled} onClick={() => start("merge")}>
+                    Merge
+                  </Button>
+                ))}
+              {p.autoMerge ? (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    send({
+                      success: "Automatic merging disabled.",
+                      send: () => forge.setAutoMerge({ ...destination, enabled: false }),
+                    })
+                  }
+                >
+                  Disable automatic merging
+                </Button>
+              ) : (
+                merge &&
+                p.mergeable !== "clean" && (
+                  <Button disabled={disabled} onClick={() => start("setAutoMerge")}>
+                    Set automatic merging
+                  </Button>
+                )
+              )}
+              {active && (
+                <Button disabled={disabled} onClick={close}>
+                  Close
+                </Button>
+              )}
+              {p.state === "closed" && (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    send({
+                      success: "Pull request reopened.",
+                      send: () => forge.setPullRequestState({ ...destination, state: "open" }),
+                    })
+                  }
+                >
+                  Reopen
+                </Button>
+              )}
+            </div>
+          </Slot>
           {selection && (
             <p role="status">
               Selected <Place anchor={selection} />{" "}
@@ -411,7 +442,19 @@ export function PullActions({
           )}
         </>,
       )}
-      {children}
+      <ItemEdits.Provider
+        value={{
+          disabled,
+          login: checks.login,
+          rerunFailed: (run) =>
+            send({
+              success: "Rerun request accepted.",
+              send: () => forge.rerunRun({ ...checks, run, failedOnly: true }),
+            }),
+        }}
+      >
+        {children}
+      </ItemEdits.Provider>
     </PullTools.Provider>
   );
 }

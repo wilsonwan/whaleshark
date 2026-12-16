@@ -13,7 +13,7 @@ import { ok } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -28,7 +28,9 @@ const shown = () => currentView(getHistory());
 const warning = () => screen.queryByRole("dialog", { name: "Leave with pending review comments?" });
 async function press(name: string, role = "button") {
   await act(async () => {
-    fireEvent.click(screen.getByRole(role, { name }));
+    fireEvent.click(
+      role === "button" ? actionButton(document.body, name) : screen.getByRole(role, { name }),
+    );
   });
 }
 async function staged() {
@@ -38,7 +40,7 @@ async function staged() {
   renderApp({ source });
   await act(async () => showView({ kind: "session", id: "s" }));
   await act(async () => showView(view));
-  await press("Files changed", "tab");
+  await press("Files", "tab");
   await press("README.md");
   await press("Select new line 1");
   await press("Comment on selected lines");

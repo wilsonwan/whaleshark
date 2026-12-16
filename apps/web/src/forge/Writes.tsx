@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ItemEdits, Slot } from "./ItemFrame";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
@@ -43,6 +44,7 @@ const buttons: Record<Form, [string, string, string]> = {
   setMilestone: ["Milestone", "Apply", "Milestone updated."],
   addSubIssue: ["Add sub-issue", "Add", "Sub-issue added."],
 };
+const fieldForms = new Set<Form>(["setLabels", "setAssignees", "setMilestone", "addSubIssue"]);
 function editable(form: Form, issue: ForgeIssue) {
   if (form === "addComment") return issue.viewer.canComment;
   return issue.viewer.canEdit && (form !== "setIssueState" || issue.state === "open");
@@ -412,9 +414,11 @@ export function Writes({
         }}
       >
         {login && (
-          <p>
-            <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
-          </p>
+          <Slot to="more">
+            <p className="px-2 py-1 text-meta text-muted">
+              <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
+            </p>
+          </Slot>
         )}
         <div role="status">
           {pending && <p>Sending…</p>}
@@ -485,76 +489,81 @@ export function Writes({
     <>
       {frame(
         <>
-          <div className="flex flex-wrap gap-2">
-            {forms
-              .filter((f) => !issue || editable(f, issue))
-              .map((f) => (
-                <Button disabled={disabled} key={f} onClick={() => open(f)}>
-                  {buttons[f][0]}
-                </Button>
-              ))}
-            {issue?.viewer.canEdit && issue.state === "closed" && (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  send({
-                    success: "Issue reopened.",
-                    send: () =>
-                      forge.setIssueState({ ...checks, number: issue.number, state: "open" }),
-                  })
-                }
-              >
-                Reopen
-              </Button>
-            )}
-            {issue?.viewer.canEdit &&
-              issue.subIssueItems
-                .slice(0, 50)
-                .filter((s) => s.number !== issue.number)
-                .map(({ number: child }) => (
-                  <Button
-                    key={child}
-                    disabled={disabled}
-                    onClick={() =>
-                      ask({
-                        child,
-                        question: `Remove #${child} from the sub-issues of #${issue.number}?`,
-                        explanation: `This removes the link and leaves #${child}'s state unchanged.`,
-                        success: "Sub-issue removed.",
-                        send: () =>
-                          forge.removeSubIssue({ ...checks, number: issue.number, child }),
-                      })
-                    }
-                  >
-                    Remove #{child}
+          <Slot to="more">
+            <div className="flex flex-col">
+              {forms
+                .filter((f) => !issue || editable(f, issue))
+                .filter((f) => !fieldForms.has(f))
+                .map((f) => (
+                  <Button disabled={disabled} key={f} onClick={() => open(f)}>
+                    {buttons[f][0]}
                   </Button>
                 ))}
-            {run?.canRerun && (
-              <Button disabled={disabled} onClick={() => rerun(false)}>
-                Rerun all jobs
-              </Button>
-            )}
-            {failedJobs && (
-              <Button disabled={disabled} onClick={() => rerun(true)}>
-                Rerun failed jobs
-              </Button>
-            )}
-            {run?.canCancel && (
-              <Button
-                disabled={disabled}
-                onClick={() =>
-                  ask({
-                    question: `Cancel run #${run.number}?`,
-                    explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
-                    success: "Cancellation request accepted.",
-                    send: () => forge.cancelRun({ ...checks, run: run.id }),
-                  })
-                }
-              >
-                Cancel run
-              </Button>
-            )}
-          </div>
+              {issue?.viewer.canEdit && issue.state === "closed" && (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    send({
+                      success: "Issue reopened.",
+                      send: () =>
+                        forge.setIssueState({ ...checks, number: issue.number, state: "open" }),
+                    })
+                  }
+                >
+                  Reopen
+                </Button>
+              )}
+              {issue?.viewer.canEdit &&
+                issue.subIssueItems
+                  .slice(0, 50)
+                  .filter((s) => s.number !== issue.number)
+                  .map(({ number: child }) => (
+                    <Button
+                      key={child}
+                      disabled={disabled}
+                      onClick={() =>
+                        ask({
+                          child,
+                          question: `Remove #${child} from the sub-issues of #${issue.number}?`,
+                          explanation: `This removes the link and leaves #${child}'s state unchanged.`,
+                          success: "Sub-issue removed.",
+                          send: () =>
+                            forge.removeSubIssue({ ...checks, number: issue.number, child }),
+                        })
+                      }
+                    >
+                      Remove #{child}
+                    </Button>
+                  ))}
+              {run?.canRerun && (
+                <Button disabled={disabled} onClick={() => rerun(false)}>
+                  Rerun all jobs
+                </Button>
+              )}
+              {failedJobs && (
+                <Slot to="primary">
+                  <Button variant="primary" disabled={disabled} onClick={() => rerun(true)}>
+                    Rerun failed jobs
+                  </Button>
+                </Slot>
+              )}
+              {run?.canCancel && (
+                <Button
+                  disabled={disabled}
+                  onClick={() =>
+                    ask({
+                      question: `Cancel run #${run.number}?`,
+                      explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
+                      success: "Cancellation request accepted.",
+                      send: () => forge.cancelRun({ ...checks, run: run.id }),
+                    })
+                  }
+                >
+                  Cancel run
+                </Button>
+              )}
+            </div>
+          </Slot>
           {edit && (
             <div
               ref={editor}
@@ -624,7 +633,20 @@ export function Writes({
           )}
         </>,
       )}
-      {children}
+      <ItemEdits.Provider
+        value={{
+          disabled,
+          login,
+          edit: issue && {
+            labels: editable("setLabels", issue) ? () => open("setLabels") : undefined,
+            assignees: editable("setAssignees", issue) ? () => open("setAssignees") : undefined,
+            milestone: editable("setMilestone", issue) ? () => open("setMilestone") : undefined,
+            subIssue: editable("addSubIssue", issue) ? () => open("addSubIssue") : undefined,
+          },
+        }}
+      >
+        {children}
+      </ItemEdits.Provider>
     </>
   );
 }

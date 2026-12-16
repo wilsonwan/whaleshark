@@ -8,6 +8,8 @@ import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions, MockGitSource } from "./mock-source";
 import type { LinkedPullRequest } from "./source";
+import { forgeRegion } from "./PullRequestSection";
+import { actionButton } from "../test/forge";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -420,7 +422,6 @@ test.each([
   [101, "https://github.com/example/p1/pull/100", false],
   [101, "https://elsewhere.example/example/p1/pull/101", false],
   [101, "http://github.com/example/p1/pull/101", false],
-  [100, null, true],
 ] as const)("Open in Forge verifies the link for #%s from %s", async (number, url, matched) => {
   await start({ pullRequest: linked({ number, url }) });
   await act(async () => {
@@ -429,6 +430,24 @@ test.each([
   const forge = screen.getByRole("region", { name: "Forge" });
   expect(forge.textContent).toContain(matched ? "Update the sidebar " + number : "Could not match");
   expect(forge.textContent?.includes("Work on this")).toBe(matched);
+});
+test("a link the Forge item shows drops the Git card and opens in Forge from More actions", async () => {
+  await start({ pullRequest: linked({ number: 100, url: null }) });
+  const item = await screen.findByRole("region", { name: forgeRegion(100) });
+  expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
+  expect(within(item).getByRole("switch", { name: "Watch pull request #100" })).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(actionButton(item, "Open in Forge"));
+  });
+  const forge = screen.getByRole("region", { name: "Forge" });
+  expect(forge.textContent).toContain("Update the sidebar 100");
+  expect(forge.textContent).toContain("Work on this");
+});
+test("a merged link the Forge item shows leaves out the disabled Publish", async () => {
+  await start({ pullRequest: linked({ number: 100, url: null, state: "merged" }) });
+  await screen.findByRole("region", { name: forgeRegion(100) });
+  expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
 });
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });
@@ -444,4 +463,27 @@ test("a stored link never follows a wrong-kind redirect", async () => {
   });
   expect(screen.getByRole("region", { name: "Forge" }).textContent).toContain("Could not match");
   expect(issue).not.toHaveBeenCalled();
+});
+test("the Git card comes back while the connection is down and the Forge item cannot show", async () => {
+  const { sessions } = await start({ pullRequest: linked({ number: 100, url: null }) });
+  await screen.findByRole("region", { name: forgeRegion(100) });
+  vi.spyOn(sessions, "getConnection").mockReturnValue({
+    source: "server",
+    state: { state: "not-running", connectedBefore: true, machine: "local", socket: "" },
+    machine: "local",
+    live: false,
+    tooOld: false,
+  } as ReturnType<typeof sessions.getConnection>);
+  await act(async () =>
+    sessions.put({
+      sessions: [
+        session("s1", {
+          title: "Renamed",
+          pullRequest: summaryOf(linked({ number: 100, url: null })),
+        }),
+      ],
+    }),
+  );
+  expect(screen.queryByRole("region", { name: forgeRegion(100) })).toBeNull();
+  expect(screen.getByRole("region", { name: "Pull request" })).toBeTruthy();
 });

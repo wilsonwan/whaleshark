@@ -1,4 +1,5 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { actionButton } from "../test/forge";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { commandById } from "../commands/registry";
 import { createMockForgeSource } from "../forge/mock-source";
@@ -46,8 +47,50 @@ test("a linked pull request shows its Forge view with the same actions, outside 
   await showPullRequestTab();
   const forge = await screen.findByRole("region", { name: "Pull request #100 on GitHub" });
   expect(await within(forge).findByRole("button", { name: /Work on this/ })).toBeTruthy();
-  expect(within(forge).getByRole("button", { name: "Convert to draft" })).toBeTruthy();
+  expect(actionButton(forge, "Convert to draft")).toBeTruthy();
   expect(within(forge).queryByRole("button", { name: "Show list" })).toBeNull();
   expect(forgeActions()).toBeUndefined();
   expect(writeActions()).toBeUndefined();
+});
+
+test("pending review comments in the Pull request tab survive a reconnect and warn before leaving", async () => {
+  const { sessions, git } = startGit({
+    sessions: [
+      session("s1", {
+        title: "Alpha",
+        pullRequest: { number: 100, state: "open", checks: "passed", failed: 0, pending: 0 },
+      }),
+      session("s2", { title: "Beta" }),
+    ],
+  });
+  const forge = createMockForgeSource("p1", "s1");
+  sessions.forge = () => forge;
+  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  await openSession("s1");
+  await showPullRequestTab();
+  const item = () => screen.getByRole("region", { name: "Pull request #100 on GitHub" });
+  await screen.findByRole("region", { name: "Pull request #100 on GitHub" });
+  const press = async (name: string, role = "button") =>
+    act(async () => {
+      fireEvent.click(
+        role === "button" ? actionButton(item(), name) : within(item()).getByRole(role, { name }),
+      );
+    });
+  await press("Files", "tab");
+  await press("README.md");
+  await press("Select new line 1");
+  await press("Comment on selected lines");
+  fireEvent.change(within(item()).getByLabelText("Line comment"), {
+    target: { value: "keep this line" },
+  });
+  await press("Start a review");
+  act(() => git.setConnected(false));
+  await act(async () => git.setConnected(true));
+  await screen.findByRole("region", { name: "Pull request #100 on GitHub" });
+  await press("Files", "tab");
+  expect(within(item()).getByLabelText<HTMLTextAreaElement>("Pending comment 1").value).toBe(
+    "keep this line",
+  );
+  await openSession("s2");
+  expect(screen.getByRole("dialog", { name: "Leave with pending review comments?" })).toBeTruthy();
 });

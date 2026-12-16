@@ -42,7 +42,40 @@ export const pullWork = {
   },
 };
 export type Work = keyof typeof issueWork | keyof typeof pullWork;
-type Pull = { headCommit: string; head: string };
+type Pull = {
+  number: number;
+  headCommit: string;
+  head: string;
+  base: string;
+  fromFork?: boolean;
+  checks: { summary: string };
+  review: string | null;
+  threads: { resolved: boolean }[];
+};
+function pullWorks(pull?: Pull) {
+  const { checks, comments, ...rest } = pullWork;
+  return {
+    ...(pull?.checks.summary === "failed" && { checks }),
+    ...((pull?.review === "changes-requested" || pull?.threads.some((t) => !t.resolved)) && {
+      comments,
+    }),
+    ...rest,
+  };
+}
+function forkLine(pull: Pull) {
+  return (
+    (pull.fromFork
+      ? "This pull request comes from a fork"
+      : "The server did not say whether this pull request comes from a fork") +
+    ", so the worktree starts from " +
+    pull.base +
+    ". Fetch its commit " +
+    pull.headCommit +
+    " with `git fetch origin pull/" +
+    pull.number +
+    "/head` before you change anything."
+  );
+}
 const maxPrompt = 16_384;
 
 export function useProposal(verify?: Verify, pull?: Pull) {
@@ -67,7 +100,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
   }, [head]);
   const { machine, project } = view;
   const works: Partial<Record<Work, { label: string; prompt: string }>> =
-    view.tab === "issues" ? issueWork : pullWork;
+    view.tab === "issues" ? issueWork : pullWorks(pull);
   function start(work: Work = (Object.keys(works) as Work[])[0]!) {
     if (prepare.pending() || confirming.current || !current()) return;
     setProblem(undefined);
@@ -102,7 +135,10 @@ export function useProposal(verify?: Verify, pull?: Pull) {
         }),
       ({ text: proposal }) => {
         const quote = Array.from(proposal);
-        const intent = Array.from((works[work]?.prompt ?? "") + "\n\n");
+        const inRepository = !pull || pull.fromFork === false;
+        const intent = Array.from(
+          (works[work]?.prompt ?? "") + "\n\n" + (inRepository ? "" : forkLine(pull) + "\n\n"),
+        );
         const text = (quote.length + intent.length <= maxPrompt ? [...intent, ...quote] : quote)
           .slice(0, maxPrompt)
           .join("");
@@ -119,12 +155,23 @@ export function useProposal(verify?: Verify, pull?: Pull) {
               machine: machineOf(target.getConnection()),
               project,
               checked: true,
-              base: pull ? { kind: "remote", remote: "origin", branch: pull.head } : null,
+              base: pull
+                ? {
+                    kind: "remote",
+                    remote: "origin",
+                    branch: inRepository ? pull.head : pull.base,
+                  }
+                : null,
             },
           });
           draft.update({
             text,
             issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
+            from: {
+              project,
+              kind: view.tab === "issues" ? "issue" : "pullRequest",
+              number: Number(view.item),
+            },
             spans: [],
             copied: undefined,
             dictation: undefined,
@@ -142,11 +189,11 @@ export function useProposal(verify?: Verify, pull?: Pull) {
   }
   return {
     start: prepare.busy || replace ? undefined : () => start(),
-    controls: (
+    controls: (primary = true) => (
       <>
         <Menu
           trigger={
-            <Button variant="primary" disabled={prepare.busy || !!replace}>
+            <Button variant={primary ? "primary" : "default"} disabled={prepare.busy || !!replace}>
               {prepare.busy ? "Preparing…" : "Work on this"}
               <ChevronDown aria-hidden className="ml-1 inline size-4 align-[-3px]" />
             </Button>

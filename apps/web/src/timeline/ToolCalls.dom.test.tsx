@@ -130,7 +130,9 @@ function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHe
 const articles = (region: HTMLElement) => within(region).queryAllByRole("article");
 const itemName = (item: HTMLElement) =>
   item.getAttribute("aria-label") ??
-  item.querySelector("button[aria-label]")?.getAttribute("aria-label") ??
+  item
+    .querySelector('button[aria-label]:not([aria-label$=" in Changes"])')
+    ?.getAttribute("aria-label") ??
   item.querySelector(".sr-only")?.textContent ??
   item.querySelector("button")!.textContent;
 const toolLine = (region: HTMLElement, name: string) =>
@@ -253,9 +255,10 @@ describe("tool calls in the timeline", () => {
         void source.write("a", toolDraft("c1", command("make", "a", null), "cancelled", 41_000)),
     );
     await nextFrame();
-    const line = toolLine(region, "Ran make, cancelled, 41s");
+    const line = toolLine(region, "Cancelled make, 41s");
     expect(line.querySelector('[data-status="running"]')).toBeNull();
-    expect(line.querySelector("[data-end]")!.textContent).toBe("Cancelled41s");
+    expect(line.textContent).not.toContain("Ran");
+    expect(line.querySelector("[data-end]")!.textContent).toBe("41s");
   });
 
   test('the live region says "Command failed" once when a command fails while the session is open', async () => {

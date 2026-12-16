@@ -4200,6 +4200,10 @@ const forgeExamples = {
       },
     ],
   },
+  "forge.markSeen": {
+    params: [{ target: forgeProject, number: 421, updatedAt: 1765451102000 }],
+    result: [{}],
+  },
   "forge.logEnd": {
     params: [{ target: forgeSession, job: "2001" }],
     result: [
@@ -4848,9 +4852,25 @@ const gitStatus = {
   ],
 };
 
+const gitBaseFiles = {
+  params: [{ target: { session: sessionId } }],
+  result: [
+    {
+      base: "origin/main",
+      files: [
+        { path: "src/app.ts", change: "modified" },
+        { path: "src/logger.ts", change: "added" },
+      ],
+      more: false,
+    },
+    { base: null, files: [], more: false },
+  ],
+};
+
 const gitDiff = {
   params: [
     { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
+    { target: { session: sessionId }, path: "src/app.ts", side: "base", ignoreWhitespace: true },
     { target: { session: sessionId }, path: "src/app.ts", side: "staged" },
     {
       target: { session: sessionId },
@@ -5412,6 +5432,7 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.baseFiles": gitBaseFiles,
   "git.stage": gitStage,
   "git.unstage": gitUnstage,
   "git.commit": gitCommit,

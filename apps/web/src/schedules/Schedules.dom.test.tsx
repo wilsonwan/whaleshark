@@ -17,7 +17,7 @@ import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
-import { result, flush } from "../test/server";
+import { result, flush, sessionEntity } from "../test/server";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { dayText } from "./timing";
 import { outcomes, when } from "./Runs";
@@ -886,4 +886,26 @@ test("delete sends at once when asking first is turned off", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   expect(screen.queryByRole("dialog", { name: "Delete automation" })).toBeNull();
   expect(requests()).toMatchObject([{ method: "schedules.delete", params: { id } }]);
+});
+test("a run that started a session shows how that session is doing or ended, once it is known", async () => {
+  const { fake, user } = await start();
+  await user.click(button(sample.name));
+  const started = { ...run(100), outcome: "started" as const, session: "s" };
+  await act(async () => fake.replyTo("schedules.runs", result({ runs: [started], more: false })));
+  const section = () => within(screen.getByRole("region", { name: "Run history" }));
+  expect(section().getByText(/Manual · Started/)).toBeTruthy();
+  const states = [
+    ["working", "Running"],
+    ["done", "Done"],
+    ["error", "Error"],
+    ["stopped", "Stopped"],
+  ] as const;
+  for (const [index, [state, label]] of states.entries()) {
+    const seq = index + 2;
+    act(() =>
+      fake.changed(1, "e", seq - 1, seq, [sessionEntity("s", seq, { schedule: id, state })]),
+    );
+    await waitFor(() => expect(section().getByText(new RegExp(`Manual · ${label}`))).toBeTruthy());
+    expect(section().queryByText(/Manual · Started/)).toBeNull();
+  }
 });

@@ -16,6 +16,8 @@ import {
   count,
   invalid,
   issueDetail,
+  closingIssues,
+  closingPullRequests,
   issueSummary,
   label,
   milestone,
@@ -169,7 +171,10 @@ export abstract class GitHubReads {
       { ...location(repository), number },
       (data) => {
         const { value, write } = item(data, number, "Issue");
-        return issueDetail(value, write);
+        return {
+          ...issueDetail(value, write),
+          ...closingPullRequests(value.closedByPullRequestsReferences, repository),
+        };
       },
     );
     await fillBodies(issue, this.#loadBodies(request, "readIssue"));
@@ -185,7 +190,10 @@ export abstract class GitHubReads {
       variables,
       (data) => {
         const { repo, value, write } = item(data, number, "PullRequest");
-        return pullDetail(value, repo, write, request.scrub);
+        return {
+          ...pullDetail(value, repo, write, request.scrub),
+          ...closingIssues(value.closingIssuesReferences, repository),
+        };
       },
     );
     const checks = await this.fullChecks(repository, request, detail);

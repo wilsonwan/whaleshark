@@ -3,13 +3,13 @@ import {
   CircleDashed,
   CircleDot,
   CircleX,
-  Diamond,
   MessageSquare,
   SquareTerminal,
 } from "lucide-react";
 import { ProjectIcon } from "../projects/ProjectIcon";
+import { states } from "../sessions/SessionRow";
 import type { Project } from "../sessions/model";
-import type { Ref } from "react";
+import { useState, type KeyboardEvent, type Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
 import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
@@ -20,6 +20,7 @@ import { Revealed } from "../ui/Revealed";
 import { date, resultTone, RowIcon } from "./Rows";
 import type { Grouped } from "./groups";
 import { tabs, type Row, type Tab } from "./navigation";
+import { isUnread } from "./seen";
 
 type Pull = ForgePullRequestSummary;
 
@@ -41,7 +42,20 @@ export function reviewCell({ review, state }: Pull, asked = false) {
       ? { text: "Changes asked", tone: "changes-requested" }
       : { text: "Waiting", tone: null };
 }
-export function mergeCell({ mergeable, state }: Pull) {
+/**
+  What still stands in the way of a pull request GitHub would merge: failed or running checks
+  and requested changes. Empty when nothing does.
+*/
+export function mergeCaveats({ checks, review }: Pick<Pull, "checks" | "review">) {
+  return [
+    checks.summary === "failed" && "Checks failed",
+    checks.summary === "pending" && "Checks are running",
+    review === "changes-requested" && "Changes asked for",
+  ].filter((caveat): caveat is string => !!caveat);
+}
+
+export function mergeCell(row: Pull) {
+  const { mergeable, state } = row;
   if (state === "merged" || state === "closed") return null;
   const text = {
     clean: "Ready",
@@ -53,6 +67,7 @@ export function mergeCell({ mergeable, state }: Pull) {
     unknown: null,
   }[mergeable];
   if (!text) return null;
+  if (text === "Ready" && mergeCaveats(row).length) return { text: "Can merge", tone: null };
   return {
     text,
     tone: mergeable === "conflicting" ? "failed" : text === "Ready" ? "passed" : null,
@@ -67,13 +82,16 @@ export function pullCells(row: Pull, asked = false) {
   ];
 }
 
-export function listRowName(row: Row, project?: string) {
+const rowUnread = (row: Row, projectId: string) => "unread" in row && isUnread(row, projectId);
+
+export function listRowName(row: Row, project?: string, unread = false) {
   const parts = ["#" + row.number, row.title];
   if ("status" in row) parts.push([row.status, row.result].filter(Boolean).join(" "));
   else parts.push(row.state);
   if ("checks" in row)
     for (const { name, cell } of pullCells(row))
       if (cell) parts.push(name.toLowerCase() + " " + cell.text.toLowerCase());
+  if (unread) parts.push("unread");
   if (project) parts.push(project);
   return parts.join(" · ");
 }
@@ -105,7 +123,7 @@ const cellIcons = {
   failed: CircleX,
   "changes-requested": CircleX,
   pending: CircleDot,
-  you: Diamond,
+  you: states["needs-you"][0],
 } as const;
 const cellColumns = ["@3xl:col-start-3", "@3xl:col-start-4", "@3xl:col-start-5"];
 const rowGrid =
@@ -193,6 +211,9 @@ export function ListRowContent({
     <span className={rowGrid + " items-center"}>
       <RowIcon row={row} className="row-span-2 self-start mt-0.5" />
       <span className="col-start-2 flex min-w-0 items-center gap-1.5 font-medium">
+        {rowUnread(row, project?.id ?? "") && (
+          <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+        )}
         <span className="min-w-0 truncate">
           <Revealed controls text={row.title} />
         </span>
@@ -217,7 +238,7 @@ export function GroupHeading({
   columns,
 }: {
   title: string;
-  count: number;
+  count: string;
   columns: boolean;
 }) {
   return (
@@ -264,6 +285,9 @@ export function RowList({
   listRef?: Ref<HTMLUListElement>;
   showProject?: boolean;
 }) {
+  const [active, setActive] = useState<string>();
+  const keys = groups.flatMap((group) => group.items.map((item) => item.key));
+  const tabbable = active !== undefined && keys.includes(active) ? active : keys[0];
   return (
     <ul
       data-focus=""
@@ -271,13 +295,14 @@ export function RowList({
       ref={listRef}
       aria-label={tabs[tab] + " (" + count + ")"}
       className="@container"
+      onKeyDown={moveAmongRows}
     >
       {groups.flatMap((group) => [
         tab !== "runs" && (
           <GroupHeading
             key={"group:" + group.title}
             title={group.title}
-            count={group.items.length}
+            count={group.count ?? String(group.items.length)}
             columns={tab === "pullRequests"}
           />
         ),
@@ -289,8 +314,14 @@ export function RowList({
             <button
               type="button"
               data-row={item.id}
-              aria-label={listRowName(item.row, showProject ? item.project.name : undefined)}
+              tabIndex={item.key === tabbable ? 0 : -1}
+              aria-label={listRowName(
+                item.row,
+                showProject ? item.project.name : undefined,
+                rowUnread(item.row, item.project.id),
+              )}
               className="block min-w-0 flex-1 text-left"
+              onFocus={() => setActive(item.key)}
               onClick={item.open}
             >
               <ListRowContent row={item.row} project={item.project} asked={item.asked} />
@@ -305,6 +336,33 @@ export function RowList({
   );
 }
 
+/** Up, Down, Home and End move between rows; Right and Left move to a row's sessions and back. */
+function moveAmongRows(event: KeyboardEvent<HTMLUListElement>) {
+  const target = event.target as HTMLElement;
+  const row = target.closest("li");
+  if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button[data-row]")];
+  const own = row.querySelector<HTMLElement>("button[data-row]");
+  const at = own ? rows.indexOf(own) : -1;
+  const next =
+    event.key === "ArrowDown"
+      ? rows[at + 1]
+      : event.key === "ArrowUp"
+        ? rows[at - 1]
+        : event.key === "Home"
+          ? rows[0]
+          : event.key === "End"
+            ? rows.at(-1)
+            : event.key === "ArrowRight" && target === own
+              ? row.querySelector<HTMLElement>("button[data-session]:not(:disabled)")
+              : event.key === "ArrowLeft" && target !== own
+                ? own
+                : undefined;
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 export function RowSessions({ ids }: { ids: readonly string[] }) {
   return ids.slice(0, 3).map((id) => <RowSession key={id} id={id} />);
 }
@@ -315,8 +373,10 @@ function RowSession({ id }: { id: string }) {
   return (
     <button
       type="button"
+      data-session=""
+      tabIndex={-1}
       disabled={!session}
-      title={session ? title : "Linked to a session"}
+      title={session ? "Session: " + title : "Session not available here"}
       className={
         "grid size-7 shrink-0 place-items-center rounded-md hover:bg-hover disabled:opacity-50 " +
         linkColors.open
@@ -327,12 +387,12 @@ function RowSession({ id }: { id: string }) {
     >
       <SquareTerminal aria-hidden className="size-4" />
       <span className="sr-only">
-        Linked to a session
-        {session && (
+        {session ? (
           <>
-            {" · "}
-            <Revealed controls text={title} />
+            Session: <Revealed controls text={title} />
           </>
+        ) : (
+          "Session not available here"
         )}
       </span>
     </button>

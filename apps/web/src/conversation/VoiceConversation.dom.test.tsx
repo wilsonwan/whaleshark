@@ -136,7 +136,8 @@ test("mute closes the microphone and End ends the conversation", async () => {
   await user.click(within(panel()).getByRole("button", { name: "Mute" }));
   expect(stop).toHaveBeenCalledOnce();
   expect(within(panel()).getByText("Muted")).toBeTruthy();
-  await user.click(within(panel()).getByRole("button", { name: "Unmute" }));
+  expect(within(panel()).getByRole("button", { name: "Mute", pressed: true })).toBeTruthy();
+  await user.click(within(panel()).getByRole("button", { name: "Mute" }));
   await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
   await user.click(within(panel()).getByRole("button", { name: "Pause" }));
   expect(phase()).toBe("paused");
@@ -144,6 +145,26 @@ test("mute closes the microphone and End ends the conversation", async () => {
   await user.click(within(panel()).getByRole("button", { name: "End" }));
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
   expect(stop).toHaveBeenCalledTimes(3);
+});
+
+test("the dictation shortcut opens no second microphone while a conversation listens", async () => {
+  const { start, user } = await setup();
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(phase()).toBe("listening");
+});
+
+test("starting a conversation puts the focus in its panel, and ending it puts it in the message box", async () => {
+  const { user } = await setup();
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await waitFor(() => expect(phase()).toBe("listening"));
+  expect(panel().contains(document.activeElement)).toBe(true);
+  await user.click(within(panel()).getByRole("button", { name: "End" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Message"));
 });
 
 test("leaving the session ends the conversation and closes the microphone", async () => {

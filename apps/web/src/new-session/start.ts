@@ -80,12 +80,16 @@ export async function startNewSession(
   const connection = source.getConnection();
   const machine = machineOf(connection);
   const draft = draftFor(newSessionKey, machine);
-  const issue = draft.read().issue;
+  const { issue, from } = draft.read();
   const files = readyFiles(draft.read().chips);
   remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
   try {
-    outcome = await source.startSession(request);
+    outcome = await source.startSession(
+      from?.project === request.project
+        ? { ...request, from: { kind: from.kind, number: from.number } }
+        : request,
+    );
   } catch (error) {
     if (mine === attempt) remember({ starting: false });
     throw error;

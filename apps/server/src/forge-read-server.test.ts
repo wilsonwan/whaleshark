@@ -7,6 +7,7 @@ import {
   answer,
   choices,
   comment,
+  date,
   detail,
   issue,
   note,
@@ -335,4 +336,38 @@ test("an item lists the sessions started from it, and a pull request from this r
   const forked = await client.call("forge.pullRequests", { target, refresh: true });
   expect(forked.items[0]!.fromFork).toBe(true);
   expect(forked.items[0]!.sessions).toEqual([fromPull]);
+});
+
+test("a pull request is unread when it changed after it was last seen, the same for every client", async () => {
+  const { gh, env } = prepare();
+  gh.answer(none, {
+    user: account,
+    Search: search([pull]),
+    Pull: detail(pull),
+    Threads: threads(),
+    Bodies: answer({ nodes: [comment] }),
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const other = await connect();
+  const target = { project: await addProject(peer) };
+  const unread = async (client = peer.client) =>
+    (await client.call("forge.pullRequests", { target })).items[0]!.unread;
+  expect(await unread()).toBe(false);
+  const changed = Date.parse(date);
+  const calls = gh.calls().length;
+  await peer.client.call("forge.markSeen", { target, number: 42, updatedAt: changed - 1 });
+  expect(gh.calls()).toHaveLength(calls);
+  expect(await unread()).toBe(true);
+  expect(await unread(other.client)).toBe(true);
+  expect(
+    (await other.client.call("forge.pullRequest", { target, number: 42 })).pullRequest.unread,
+  ).toBe(true);
+  await other.client.call("forge.markSeen", { target, number: 42, updatedAt: changed });
+  expect(await unread()).toBe(false);
+  await peer.client.call("forge.markSeen", { target, number: 42, updatedAt: 0 });
+  expect(await unread(other.client)).toBe(false);
+  expect(
+    (await refusal(peer.client.call("forge.markSeen", { target, number: 0, updatedAt: 1 }))).code,
+  ).toBe("invalid_params");
 });

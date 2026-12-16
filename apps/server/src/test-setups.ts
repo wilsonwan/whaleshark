@@ -304,6 +304,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "timeline.unsubscribe": noSessions,
     "git.status": noProjects,
     "git.diff": noProjects,
+    "git.baseFiles": noProjects,
     "git.stage": noProjects,
     "git.unstage": noProjects,
     "git.commit": noProjects,
@@ -379,6 +380,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.log": noProjects,
     "forge.logSearch": noProjects,
     "forge.logEnd": noProjects,
+    "forge.markSeen": noProjects,
   };
 };
 

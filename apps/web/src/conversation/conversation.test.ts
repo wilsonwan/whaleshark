@@ -287,6 +287,19 @@ describe("a voice conversation", () => {
     expect(t.log).toEqual(["send Run the tests", "pause", "resume"]);
   });
 
+  test("while paused, a request is not read aloud until it resumes", async () => {
+    const t = setup({ running: true });
+    await settle();
+    t.conversation.pause();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "git status" } }),
+    );
+    expect(t.said).toEqual([]);
+    t.conversation.resume();
+    await settle();
+    expect(t.said[0]!.text).toBe("It asks to run git status. Allow it? Say yes or no.");
+  });
+
   test("end stops everything", async () => {
     const t = setup();
     await settle();
@@ -304,6 +317,14 @@ describe("a voice conversation", () => {
     await t.speak(t.saying());
     t.conversation.turnEnded({ answer: null, outcome: "failed" });
     expect(t.said[0]!.text).toBe("The turn failed. The reason is on screen.");
+  });
+
+  test("a turn that fails after writing something reads it and says it failed", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "Let me run it.", item: "a1" }, outcome: "failed" });
+    expect(t.said[0]!.text).toBe("Let me run it. The turn failed. The reason is on screen.");
   });
 
   test("a microphone that cannot open ends the conversation with the reason", async () => {
