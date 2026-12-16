@@ -89,7 +89,7 @@ internal fun ConversationBar(conversation: VoiceConversation) {
             conversation.interrupt(SOUND_TAKEN_LINE)
         onDispose {
             audio?.abandonAudioFocusRequest(focus)
-            conversation.end()
+            conversation.left()
         }
     }
     val colors = MaterialTheme.colorScheme

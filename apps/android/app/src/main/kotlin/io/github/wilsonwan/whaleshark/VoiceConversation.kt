@@ -19,7 +19,11 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -54,6 +58,7 @@ internal const val REST_ON_SCREEN = "The rest is on screen."
 internal const val LEFT_LINE = "The conversation ended when the session left the screen."
 internal const val SOUND_TAKEN_LINE =
     "The conversation ended because a call or another app took the sound."
+internal const val REQUEST_LINE = "Something waits for you on the screen."
 internal const val LOST_LINE = "The conversation ended because the connection was lost."
 internal const val TYPED_LINE = "The conversation ended because the message box has text."
 internal const val NO_VOICE_LINE =
@@ -256,6 +261,9 @@ internal class VoiceConversation(
         finish()
     }
 
+    /** Ends because the session left the screen or the connection went. */
+    fun left() = interrupt(if (machine.connection !== connection) LOST_LINE else LEFT_LINE)
+
     /** Ends without sending what was being recorded, with [reason] on screen. */
     fun interrupt(reason: String) {
         if (finished) return
@@ -277,15 +285,15 @@ internal class VoiceConversation(
 
     private suspend fun talk() {
         while (true) {
+            if (machine.connection !== connection) {
+                note = LOST_LINE
+                return
+            }
             val session = composer.session() ?: return
             if (session.running) {
                 phase = TalkPhase.WORKING
                 answer(lastAgentSeq())
                 continue
-            }
-            if (machine.connection !== connection) {
-                note = LOST_LINE
-                return
             }
             if (!composer.draft.text.isBlank() || composer.draft.attachments.isNotEmpty()) {
                 note = TYPED_LINE
@@ -317,7 +325,22 @@ internal class VoiceConversation(
                 delay(LONG_WORK_MS)
                 speaker.say(STARTED_LINE)
             }
-        snapshotFlow { composer.session()?.running }.first { it != true }
+        val requests =
+            machine.scope.launch {
+                snapshotFlow { composer.session()?.request?.id }
+                    .filterNotNull()
+                    .distinctUntilChanged()
+                    .collect {
+                        announce.cancel()
+                        speaker.say(REQUEST_LINE)
+                    }
+            }
+        merge(
+                snapshotFlow { composer.session()?.running != true },
+                machine.link.state.map { it !== connection },
+            )
+            .first { it }
+        requests.cancel()
         announce.cancel()
         speaker.stop()
         val state = composer.session()?.state

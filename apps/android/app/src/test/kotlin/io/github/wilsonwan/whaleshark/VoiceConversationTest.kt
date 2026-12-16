@@ -237,4 +237,30 @@ class VoiceConversationTest {
         assertEquals(TYPED_LINE, t.conversation.note)
         assertNull(t.composer.conversation)
     }
+
+    @Test
+    fun aRequestIsAnnouncedAndLeftToTaps() = runTest {
+        val t = talk(start = false)
+        t.fake.play("s", Turn.APPROVAL)
+        t.run()
+        t.conversation.start()
+        t.run()
+        assertEquals(TalkPhase.WORKING, t.conversation.phase)
+        assertEquals(listOf(REQUEST_LINE), t.speaker.said)
+        assertEquals(0, t.mic.starts)
+        assertTrue(t.fake.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun aLostConnectionEndsTheConversationWithAReason() = runTest {
+        val t = talk(start = false)
+        t.fake.play("s", Turn.APPROVAL)
+        t.run()
+        t.conversation.start()
+        t.run()
+        t.fake.drop()
+        t.run()
+        assertNull(t.composer.conversation)
+        assertEquals(LOST_LINE, t.conversation.note)
+    }
 }

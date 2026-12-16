@@ -109,7 +109,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     fun leave(owner: Dictated) {
         (owner as? ComposerState)?.conversation?.let {
-            return it.interrupt(LEFT_LINE)
+            return it.left()
         }
         if (waiting === owner) waiting = null
         current(owner)?.recording?.stop()
