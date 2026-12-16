@@ -2,6 +2,7 @@ import { weekdays } from "@whaleshark/protocol";
 import { listNames } from "../settings/setting";
 import { localZone, type Time } from "./form";
 
+const minute = 60000;
 const hour = 60;
 const day = 24 * hour;
 const week = 7 * day;
@@ -43,4 +44,29 @@ export function repeatText(time: Exclude<Time, { kind: "once" }>, zone = localZo
   if (time.kind === "every") return everyText(time.minutes);
   const text = `${daysText(time.days)} at ${listNames(time.times.toSorted())}`;
   return currentName(time.zone) === currentName(zone) ? text : `${text} (${time.zone})`;
+}
+
+function parts(at: number, options: Intl.DateTimeFormatOptions) {
+  return Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { ...options, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(at)
+      .map(({ type, value }) => [type, value]),
+  );
+}
+
+/** A local day and time, such as "Thu 17 Dec 14:00", or "Thu 14:00" within the coming six days. */
+export function dayText(at: number, now: number) {
+  const near = at >= now && at - now < 6 * day * minute;
+  const { weekday, day: date, month, hour: hours, minute: minutes } = parts(
+    at,
+    near ? { weekday: "short" } : { weekday: "short", day: "numeric", month: "short" },
+  );
+  return [weekday, near ? "" : `${date} ${month}`, `${hours}:${minutes}`].filter(Boolean).join(" ");
+}
+
+/** When an automation runs, in words, such as "Weekdays at 09:00" or "Once, Thu 17 Dec 14:00". */
+export function whenText(time: Time, now: number, zone = localZone()) {
+  return time.kind === "once"
+    ? "Once, " + dayText(time.at, Number.POSITIVE_INFINITY)
+    : repeatText(time, zone);
 }

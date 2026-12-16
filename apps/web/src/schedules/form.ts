@@ -10,36 +10,63 @@ export function supported(zone: string) {
     return false;
   }
 }
+export type Field = "name" | "prompt" | "when" | "script" | "target";
+export interface Problem {
+  field: Field;
+  message: string;
+}
 export function validate(value: Definition, original?: Schedule, now = Date.now(), sample = false) {
+  return check(value, original, now, sample)?.message;
+}
+/** The first problem with `value`, and the field it belongs to. */
+export function check(
+  value: Definition,
+  original?: Schedule,
+  now = Date.now(),
+  sample = false,
+): Problem | undefined {
   const time = value.trigger.time;
+  const when = (message: string): Problem => ({ field: "when", message });
   if (time.kind === "once" && original && !original.enabled && value.enabled && time.at <= now)
-    return "This automation’s time has passed. Choose a future time before enabling it.";
+    return when("This automation’s time has passed. Choose a future time before enabling it.");
   if (
     time.kind === "once" &&
     (!original || !same(value.trigger, original.trigger)) &&
     (time.at < now + 60000 || time.at > now + 366 * 86400000)
   )
-    return "Choose a time 60 seconds to 366 days ahead.";
-  if (time.kind === "daily" && !supported(time.zone)) return "Choose a supported time zone.";
+    return when("Choose a time 60 seconds to 366 days ahead.");
+  if (time.kind === "daily" && !supported(time.zone)) return when("Choose a supported time zone.");
   const parsed = scheduleMethods["schedules.create"].params.safeParse(value);
   if (parsed.success) return;
   const issue = parsed.error.issues.find((i) => !sample || i.path.join(".") !== "target.agent");
   if (!issue) return;
   switch (issue.path[0]) {
     case "name":
-      return "Name must be 1 to 60 characters without controls.";
+      return { field: "name", message: "Name must be 1 to 60 characters without controls." };
     case "script":
-      return "Check script must be 1 to 16,384 characters without NUL or unpaired surrogates.";
+      return {
+        field: "script",
+        message:
+          "Check script must be 1 to 16,384 characters without NUL or unpaired surrogates.",
+      };
     case "prompt":
-      return "Prompt must include non-whitespace and be at most 8,000 characters.";
+      return {
+        field: "prompt",
+        message: "Prompt must include non-whitespace and be at most 8,000 characters.",
+      };
     case "trigger":
-      return time.kind === "daily"
-        ? "Choose 1–7 distinct days and 1–24 distinct HH:MM times at least 15 minutes apart, and a valid zone."
-        : time.kind === "every"
-          ? "Enter 15 to 10,080 whole minutes."
-          : "Choose a date and time.";
+      return when(
+        time.kind === "daily"
+          ? "Choose 1–7 distinct days and 1–24 distinct HH:MM times at least 15 minutes apart, and a valid zone."
+          : time.kind === "every"
+            ? "Enter 15 to 10,080 whole minutes."
+            : "Choose a date and time.",
+      );
     default:
-      return "Check the target, model and thinking level. Worktree hints allow up to 500 characters.";
+      return {
+        field: "target",
+        message: "Check the target, model and thinking level. Worktree hints allow up to 500 characters.",
+      };
   }
 }
 function same(a: unknown, b: unknown): boolean {
