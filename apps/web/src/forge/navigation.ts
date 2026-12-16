@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { projectWork } from "./work";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import type { SessionSource, SourceMachine, SourceState } from "../sessions/data";
@@ -153,4 +154,22 @@ export function listFor({ machine, project, tab, all }: ForgeView, selected = ta
 }
 export function repositoryKey({ owner, name }: { owner: string; name: string }) {
   return (owner + "/" + name).toLowerCase();
+}
+
+const shownNumbers = new WeakMap<ForgeView, number>();
+const numberListeners = new Set<() => void>();
+/** Records the number of the item `view` shows, such as a run's number, for the top bar. */
+export function setShownNumber(view: ForgeView, number: number) {
+  if (shownNumbers.get(view) === number) return;
+  shownNumbers.set(view, number);
+  for (const listener of numberListeners) listener();
+}
+export function useShownNumber(view: ForgeView) {
+  return useSyncExternalStore(
+    (listener) => {
+      numberListeners.add(listener);
+      return () => numberListeners.delete(listener);
+    },
+    () => shownNumbers.get(view),
+  );
 }

@@ -20,7 +20,7 @@ import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { registerActions, repositoryKey, showListOf } from "./navigation";
+import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { agoText } from "../sessions/time";
@@ -76,6 +76,9 @@ export function Item({
   const row = detail?.row;
   const shown = !!row;
   useEffect(() => onShown?.(shown), [onShown, shown]);
+  useEffect(() => {
+    if (row) setShownNumber(view, row.number);
+  }, [view, row]);
   useLayoutEffect(() => {
     if (row && "stateReason" in row) rememberIssue(view.project, row);
   }, [row, view.project]);

@@ -209,6 +209,12 @@ export function createMockForgeSource(
     result: "passed" as const,
     url: null,
   };
+  function jobOf(row: ForgeRunSummary) {
+    const completedAt =
+      row.status === "completed" && row.startedAt !== null ? row.startedAt + 95_000 : null;
+    const state = { status: row.status, result: row.result, startedAt: row.startedAt, completedAt };
+    return { ...job, ...state, steps: job.steps.map((step) => ({ ...step, ...state })) };
+  }
   function summary(row: ForgeIssueSummary) {
     return row.labels.length > 20
       ? { ...row, labels: row.labels.slice(0, 20), labelsMore: true }
@@ -628,7 +634,7 @@ export function createMockForgeSource(
             repository,
             run: {
               ...row,
-              jobs: [job],
+              jobs: [jobOf(row)],
               jobsMore: 0,
               canRerun: row.status === "completed",
               canCancel: row.status !== "completed",

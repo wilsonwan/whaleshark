@@ -916,6 +916,7 @@ test("sub-issues are rows with their state, and Add sub-issue sits on the headin
 test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
   setup();
   await open("1001", "runs");
+  expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#1");
   const line = within(region()).getByText(/^Attempt /).parentElement!;
   expect(line.querySelector("code")?.textContent).toHaveLength(7);
   expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
