@@ -2,7 +2,14 @@ import type { Params, Result } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deviceVoice } from "./choice";
-import { createPlayer, decodePcm, piecesAhead, sentencesOf, type AudioOutput } from "./player";
+import {
+  createPlayer,
+  decodePcm,
+  noDeviceVoice,
+  piecesAhead,
+  sentencesOf,
+  type AudioOutput,
+} from "./player";
 import type { ReadAloudSource } from "./source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -281,6 +288,29 @@ test("this device's voice stays on the device unless the person chose a network 
   await flush();
   expect(spoken[2]!.voice).toBe(voices[0]);
   vi.unstubAllGlobals();
+});
+
+test("with only network voices and none chosen, this device's voice says nothing and says why", async () => {
+  const speak = vi.fn();
+  const speech = {
+    getVoices: () => [{ voiceURI: "online", default: true, localService: false }],
+    speak,
+    cancel: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  } as unknown as SpeechSynthesis;
+  const { source } = fakeSource();
+  const { player } = setup(source, speech);
+  player.play({
+    target,
+    units: [{ text: "One.", leaf: 1 }],
+    from: deviceVoice,
+    voice: null,
+    speed: 1,
+  });
+  await flush();
+  expect(speak).not.toHaveBeenCalled();
+  expect(player.state()).toMatchObject({ status: "idle", failure: noDeviceVoice });
 });
 
 test("samples decode from little-endian 16-bit PCM, and sentences split at their marks", () => {

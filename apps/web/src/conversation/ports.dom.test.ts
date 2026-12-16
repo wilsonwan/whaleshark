@@ -106,7 +106,7 @@ describe("the mouth", () => {
     const ends: (() => void)[] = [];
     const said: string[] = [];
     const synthesis = {
-      getVoices: () => [],
+      getVoices: () => [{ voiceURI: "v1", default: true, localService: true }],
       speak(utterance: Utterance) {
         said.push(utterance.text);
         if (fail) utterance.onerror?.({ error: "synthesis-failed" });

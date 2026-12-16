@@ -64,13 +64,10 @@ export function ReadAloudPage() {
           note: voice.language,
         })) ?? []);
   const voice =
-    (from === deviceVoice
-      ? voiceFor(deviceVoices, choice.deviceVoice)?.voiceURI
-      : choice.modelVoice) ??
-    voiceItems[0]?.value ??
-    null;
-  const ready =
-    from === deviceVoice ? deviceVoices.length > 0 : state?.model.download.state === "ready";
+    from === deviceVoice
+      ? (voiceFor(deviceVoices, choice.deviceVoice)?.voiceURI ?? null)
+      : (choice.modelVoice ?? voiceItems[0]?.value ?? null);
+  const ready = from === deviceVoice ? voice !== null : state?.model.download.state === "ready";
   const sampling = player?.target?.item === sampleTarget.item;
   const playing = sampling && player?.status !== "idle";
 
@@ -100,6 +97,11 @@ export function ReadAloudPage() {
         {source && <ModelRow source={source} status={status} />}
         <SettingsRow
           name="Voice"
+          description={
+            from === deviceVoice && deviceVoices.length > 0 && voice === null
+              ? "No voice on this device works without the network. Choose one to use it."
+              : null
+          }
           control={(id) => (
             <Select
               aria-labelledby={id}

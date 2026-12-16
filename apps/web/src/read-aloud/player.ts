@@ -83,6 +83,9 @@ export function sentencesOf(text: string): string[] {
 }
 
 /** Reads one thing aloud at a time, in this app. */
+export const noDeviceVoice =
+  "No voice on this device works without the network. Choose a voice in Settings.";
+
 export function createPlayer(options: PlayerOptions) {
   let state = idle;
   let run = 0;
@@ -240,6 +243,7 @@ export function createPlayer(options: PlayerOptions) {
       if (request.from === deviceVoice) {
         const speech = options.speech();
         if (!speech) return finish(token, "This device has no voice.");
+        if (!voiceFor(speech.getVoices(), request.voice)) return finish(token, noDeviceVoice);
         void fromDevice(token, speech, request);
         return;
       }

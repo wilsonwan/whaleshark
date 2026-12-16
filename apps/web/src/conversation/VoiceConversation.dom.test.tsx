@@ -32,7 +32,7 @@ beforeEach(() => {
   ending = [];
   vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
   vi.stubGlobal("speechSynthesis", {
-    getVoices: () => [{ voiceURI: "v1", name: "Voice", lang: "en" }],
+    getVoices: () => [{ voiceURI: "v1", name: "Voice", lang: "en", localService: true }],
     addEventListener() {},
     removeEventListener() {},
     speak(utterance: Utterance) {
