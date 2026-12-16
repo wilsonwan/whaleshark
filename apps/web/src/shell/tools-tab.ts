@@ -35,7 +35,16 @@ export function selectToolsTab(tab: ToolsTab) {
     for (const listener of listeners) listener();
   }
 }
+let shows = 0;
+
+/** How many times a tab was asked for with `showToolsTab`. */
+export function getToolsTabShows(): number {
+  return shows;
+}
+
 export function showToolsTab(tab: ToolsTab) {
+  shows++;
   selectToolsTab(tab);
+  for (const listener of listeners) listener();
   updateLayout((state, window) => withTools(state, true, window));
 }
