@@ -44,6 +44,9 @@ internal fun SettingsScreen(page: String?, back: () -> Unit, open: (page: String
             NavRow("App lock", "settings-lock", LineIcons.lockKeyhole, selected = page == "lock") {
                 open("lock")
             }
+            NavRow("About", "settings-about", LineIcons.info, selected = page == "about") {
+                open("about")
+            }
         }
     }
     if (choosing)

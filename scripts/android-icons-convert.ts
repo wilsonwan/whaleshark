@@ -30,6 +30,7 @@ export const lucideIcons = {
   chevronDown: "chevron-down",
   circle: "circle",
   circleAlert: "circle-exclamation-point",
+  circleArrowUp: "circle-arrow-up",
   circleCheck: "circle-check",
   circleDot: "circle-dot",
   circlePlay: "circle-play",

@@ -45,6 +45,14 @@ open class WhalesharkApp : Application() {
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
+    internal val updates by lazy { createUpdates(scope) }
+
+    internal open fun createUpdates(scope: CoroutineScope) =
+        Updates(this, scope, BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+
+    internal fun lookForUpdates() {
+        scope.launch { updates.start() }
+    }
 
     private fun lockChanged(settings: LockSettings) {
         if (settings.enabled) watch.notices.forgetShown()

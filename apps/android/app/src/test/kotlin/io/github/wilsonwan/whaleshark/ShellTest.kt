@@ -61,6 +61,11 @@ class ScriptedApp : WhalesharkApp() {
         onCreate()
     }
 
+    var latestRelease: () -> String = { throw java.io.IOException("offline") }
+
+    override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =
+        Updates(this, scope, "1.0.0", { latestRelease() })
+
     var watchWall: Long? = null
     var watchStarts = 0
     var elapsed = 0L

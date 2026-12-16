@@ -436,6 +436,8 @@ internal fun ShellScreen(shell: Shell) {
                                     if (activity != null)
                                         SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)
+                                        UpdateLine((activity.application as WhalesharkApp).updates)
+                                    if (activity != null)
                                         NotificationLine(activity) { event ->
                                             refusal = event
                                             show("notifications")
@@ -796,6 +798,7 @@ private fun SettingsPage(
         "notifications" -> notifications()
         "key" -> PhoneKeyScreen(shell.keys, back)
         "lock" -> AppLockScreen(back)
+        "about" -> AboutPage(back)
         "add",
         "scan" ->
             MachineForm(
