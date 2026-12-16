@@ -1270,7 +1270,7 @@ class ForgeStore(
         }
     }
 
-    fun prepare(ready: (String) -> Unit) {
+    fun prepare(ready: (String, StartedFrom) -> Unit) {
         val number = view.detail?.number ?: selected.pull?.summary?.number ?: return
         if (
             !canReadChild() ||
@@ -1284,7 +1284,7 @@ class ForgeStore(
             forgeStartText(target, number, if (selected.pull != null) "pullRequest" else "issue"),
             { prepare(ready) },
         ) {
-            ready(it.text)
+            ready(it.text, StartedFrom(selected.pull != null, number))
         }
     }
 

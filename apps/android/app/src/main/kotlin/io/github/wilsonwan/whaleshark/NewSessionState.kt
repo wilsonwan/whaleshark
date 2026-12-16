@@ -110,8 +110,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)
+    private var proposedFrom: StartedFrom? = null
 
-    fun propose(project: String, text: String): Boolean {
+    fun propose(project: String, text: String, from: StartedFrom? = null): Boolean {
         val snapshot = directory
         val entity = snapshot.entities[EntityKey("project", project)] ?: return false
         val epoch = snapshot.cursor?.epoch ?: return false
@@ -125,6 +126,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.drafts[key] = draft
         if (machine.drafts[key] !== draft) return false
         proposal = epoch to entity
+        proposedFrom = from
         failure = null
         open(project)
         return true
@@ -136,7 +138,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun open(filter: String?) {
-        if (machine.drafts[key].empty) proposal = null
+        if (machine.drafts[key].empty) {
+            proposal = null
+            proposedFrom = null
+        }
         input.dismiss()
         input.invalidatePicker()
         visit++
@@ -410,6 +415,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         fast = sent.choice.fast,
                         worktree = sent.base,
                         ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
+                        from = proposedFrom.takeIf { proposal != null },
                         onCreated = start::created,
                         projectCurrent = {
                             proposal == null || it == project && matches(directory)

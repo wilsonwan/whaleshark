@@ -69,6 +69,13 @@ class IssueProposalTest {
         form.start(machine.connection!!, choices())
         testScheduler.runCurrent()
         assertEquals(JsonPrimitive("a/b"), fake.params("sessions.start").single()["project"])
+        assertEquals(
+            buildJsonObject {
+                put("kind", "issue")
+                put("number", 41)
+            },
+            fake.params("sessions.start").single()["from"],
+        )
         assertEquals(text, drafts[DraftKey("office", checkNotNull(form.destination))].text)
         assertTrue(drafts[key].empty)
     }
@@ -217,7 +224,7 @@ class IssueProposalTest {
         store.refresh()
         testScheduler.runCurrent()
         worker.paused = true
-        store.prepare { fail() }
+        store.prepare { _, _ -> fail() }
         testScheduler.runCurrent()
         fake.removeProject("p")
         testScheduler.runCurrent()

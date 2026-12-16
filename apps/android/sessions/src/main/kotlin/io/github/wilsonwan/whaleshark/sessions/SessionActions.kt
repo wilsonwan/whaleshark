@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.StartedFrom
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
@@ -328,6 +329,7 @@ class SessionActions(
         worktree: Base? = null,
         ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
+        from: StartedFrom? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -358,6 +360,7 @@ class SessionActions(
                                 fast,
                                 worktree,
                                 ultracode,
+                                from,
                             ),
                             writeOn = connection,
                         )

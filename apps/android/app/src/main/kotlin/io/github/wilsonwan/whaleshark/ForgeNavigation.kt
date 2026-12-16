@@ -110,12 +110,12 @@ internal class IssueProposal(
             return warning == null
         }
         if (!allowed()) return
-        store.prepare { quoted ->
+        store.prepare { quoted, from ->
             val text = if (lead == null) quoted else "$lead\n\n$quoted"
             fun insert() {
                 replace = null
                 if (!allowed()) return
-                if (!form.propose(store.project, text)) {
+                if (!form.propose(store.project, text, from)) {
                     warning = "There is no free draft slot. Finish another message first."
                     return
                 }
