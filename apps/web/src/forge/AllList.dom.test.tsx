@@ -80,6 +80,19 @@ test("a row opens the item in its own project and back returns to All projects",
   expect(currentView(getHistory())).toHaveProperty("item");
 });
 
+test("the back arrow of an item opened from All projects returns to All projects", async () => {
+  setup(["alpha", "beta"]);
+  await act(async () => showView(allView));
+  await settle();
+  const row = within(region()).getAllByRole("button", { name: /· beta$/ })[0]!;
+  await act(async () => fireEvent.click(row));
+  await settle();
+  await act(async () =>
+    fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
+  );
+  expect(currentView(getHistory())).toMatchObject({ kind: "forge", all: "chosen", project: "" });
+});
+
 test("reads at most four projects at once and reuses an answer younger than a minute", async () => {
   const ids = ["a", "b", "c", "d", "e", "f"];
   let open = 0;

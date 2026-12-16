@@ -20,7 +20,7 @@ import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { listFor, registerActions, repositoryKey } from "./navigation";
+import { registerActions, repositoryKey, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { agoText } from "../sessions/time";
@@ -220,7 +220,7 @@ export function Item({
               tooltip="Back to the list"
               icon={<ArrowLeft />}
               className="mt-0.5"
-              onClick={() => showView(listFor(view))}
+              onClick={() => showListOf(view)}
             />
           )}
           <div className="min-w-0 flex-1 basis-64">
