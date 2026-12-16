@@ -237,6 +237,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalSessionIcon provides (app?.sessionIcon ?: LocalSessionIcon.current),
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
+        LocalVoice provides (app?.voice ?: LocalVoice.current),
     ) {
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
@@ -821,6 +822,7 @@ private fun SettingsPage(
         "mcp" -> McpPage(machine, machines, pick, back)
         "about" -> AboutPage(machines, back)
         "lock" -> AppLockScreen(back)
+        "dictation" -> DictationPage(machines, back)
         "add",
         "scan" ->
             MachineForm(

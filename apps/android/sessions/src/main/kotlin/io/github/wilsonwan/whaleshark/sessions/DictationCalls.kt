@@ -24,8 +24,18 @@ internal constructor(private val client: SessionClient, private val worker: Coro
 
     suspend fun subscribe(source: Connected) = on(source) { subscribeDictation() }
 
-    suspend fun begin(source: Connected, project: String, agent: String?) =
-        on(source) { beginDictation(project, agent) }
+    suspend fun begin(source: Connected, project: String, agent: String?, engine: String? = null) =
+        on(source) {
+            beginDictation(project, agent, engine.takeIf { "dictation-engines" in source.features })
+        }
+
+    suspend fun cleanUp(source: Connected, on: Boolean) = on(source) { configureDictation(on) }
+
+    suspend fun setKey(source: Connected, provider: String, key: String) =
+        on(source) { setDictationKey(provider, key) }
+
+    suspend fun consent(source: Connected, provider: String, given: Boolean) =
+        on(source) { consentDictation(provider, given) }
 
     suspend fun audio(source: Connected, id: String, seq: Long, samples: ShortArray) =
         on(source) {

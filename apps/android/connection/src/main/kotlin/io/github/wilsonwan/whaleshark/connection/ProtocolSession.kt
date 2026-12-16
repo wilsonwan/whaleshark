@@ -59,7 +59,7 @@ internal class ProtocolSession(
         ClientConnection(
             carrier::write,
             appVersion,
-            listOf("dictation", "favorites", "project-icons"),
+            listOf("dictation", "dictation-engines", "favorites", "project-icons"),
         )
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)

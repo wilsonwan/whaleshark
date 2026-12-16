@@ -43,6 +43,13 @@ internal val settingsEntries =
             "theme colour color mode light dark system icon session lists project agent",
         ),
         SettingsEntry(
+            "dictation",
+            "Dictation",
+            "App",
+            LineIcons.mic,
+            "voice speech microphone cloud model key clean up",
+        ),
+        SettingsEntry(
             "notifications",
             "Notifications",
             "App",

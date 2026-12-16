@@ -394,7 +394,7 @@ class ComposerDictationTest {
                     when (code) {
                         "dictation_busy" -> "Another dictation is running on desk."
                         "other" -> "bad reply"
-                        else -> "$code. Finish cloud dictation setup on desktop."
+                        else -> "Finish cloud dictation setup in Settings, Dictation."
                     },
                     owner.failure,
                 )

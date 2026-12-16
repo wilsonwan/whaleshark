@@ -42,6 +42,9 @@ internal class MachineSessions(
 
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
+
+    /** The engine the person chose for dictation on this connection. */
+    var dictationEngine: () -> String = { LOCAL_ENGINE }
     val selected = MutableStateFlow<String?>(null)
 
     val connection

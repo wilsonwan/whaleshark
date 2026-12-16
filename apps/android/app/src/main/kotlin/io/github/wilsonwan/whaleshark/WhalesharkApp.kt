@@ -45,6 +45,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var sessionIcon: SessionIconSetting
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
+    internal lateinit var voice: VoiceSettings
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
@@ -90,7 +91,10 @@ open class WhalesharkApp : Application() {
                 machineId = connection.entry.id,
                 drafts = drafts,
             )
-            .also { sessions -> sessions.fetchFirst = { phone.fetchBeforeWorktree } }
+            .also { sessions ->
+                sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.dictationEngine = { voice.engine(connection.entry.id) }
+            }
 
     override fun onCreate() {
         super.onCreate()
@@ -98,6 +102,8 @@ open class WhalesharkApp : Application() {
         phone = PhoneSettings(scope, this)
         scope.launch { phone.load() }
         reading = ReadingSettings(scope, this)
+        voice = VoiceSettings(scope, this)
+        scope.launch { voice.load() }
         scope.launch { reading.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)

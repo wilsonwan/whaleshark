@@ -227,6 +227,38 @@ class SessionExamplesTest {
                 beginDictation(
                     p["project"]?.jsonPrimitive?.content,
                     p["agent"]?.jsonPrimitive?.content,
+                    p["engine"]?.jsonPrimitive?.content,
+                    p["terms"]?.jsonArray?.map { term ->
+                        DictationTerm(
+                            term.jsonObject.str("term"),
+                            term.jsonObject.getValue("heardAs").jsonArray.map {
+                                it.jsonPrimitive.content
+                            },
+                        )
+                    },
+                )
+            "dictation.configure" ->
+                configureDictation(
+                    DictationChange(
+                        model = p["model"]?.jsonPrimitive?.content,
+                        device = p["device"]?.jsonPrimitive?.content,
+                        cleanUp = p["cleanUp"]?.jsonPrimitive?.boolean,
+                        provider = p["provider"]?.jsonPrimitive?.content,
+                        cloudModels =
+                            p["cloudModels"]?.jsonObject?.mapValues {
+                                it.value.jsonPrimitive.content
+                            },
+                        customAddress = p["customAddress"]?.jsonPrimitive?.contentOrNull,
+                        clearsAddress = p["customAddress"] == JsonNull,
+                        cloudFallback = p["cloudFallback"]?.jsonPrimitive?.boolean,
+                    )
+                )
+            "dictation.setKey" -> setDictationKey(p.str("provider"), p.str("key"))
+            "dictation.consent" ->
+                consentDictation(
+                    p.str("provider"),
+                    p.flag("given"),
+                    p["address"]?.jsonPrimitive?.content,
                 )
             "dictation.audio" -> dictationAudio(p.str("dictation"), p.num("seq"), p.str("pcm"))
             "dictation.finish" -> finishDictation(p.str("dictation"))
@@ -234,7 +266,12 @@ class SessionExamplesTest {
             "dictation.download" -> downloadDictation(p.str("model"))
             "dictation.cancelDownload" -> cancelDictationDownload(p.str("model"))
             "attachments.upload" ->
-                uploadAttachment(p.str("name"), p.num("size"), p.num("transfer").toInt())
+                uploadAttachment(
+                    p.str("name"),
+                    p.num("size"),
+                    p.num("transfer").toInt(),
+                    p["audio"]?.jsonPrimitive?.boolean == true,
+                )
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
@@ -466,6 +503,9 @@ class SessionExamplesTest {
                 "dictation.cancel",
                 "dictation.download",
                 "dictation.cancelDownload",
+                "dictation.configure",
+                "dictation.setKey",
+                "dictation.consent",
                 "attachments.upload",
                 "folders.list",
                 "projects.add",

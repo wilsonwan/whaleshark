@@ -56,7 +56,7 @@ internal fun Group(title: String, caption: String? = null) {
 }
 
 @Composable
-private fun Caption(text: String, modifier: Modifier = Modifier) =
+internal fun Caption(text: String, modifier: Modifier = Modifier) =
     Text(
         text,
         modifier,
