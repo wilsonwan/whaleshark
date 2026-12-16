@@ -107,10 +107,15 @@ export interface ClientOptions {
   app: { name: string; version: string };
   /**
    * Reports an event this side knows, with its data checked against the event table. Events of
-   * other names are ignored. A known event whose data fails its schema ends the connection with a
-   * protocol error.
+   * other names are ignored, and so is a known event whose data fails its schema: that goes to
+   * `onUnreadableEvent` and the connection stays.
    */
   onEvent?(event: KnownEvent): void;
+  /**
+   * Reports a known event whose data this side cannot read, such as a value from a newer server.
+   * The event is dropped. A client that follows what the event changes reads it again.
+   */
+  onUnreadableEvent?(name: KnownEvent["name"], problem: string): void;
   /**
    * Called with each data frame, in order with events. Without it, data frames are skipped. An
    * invalid data frame ends the connection with a protocol error.
@@ -478,9 +483,11 @@ export class ClientConnection {
         if (!schema) return;
         const parsed = schema.safeParse(message.data);
         if (!parsed.success) {
-          return this.#protocolError(
+          this.#options.onUnreadableEvent?.(
+            message.name as KnownEvent["name"],
             `a ${message.name} event is invalid: ${describeIssue(parsed.error, "data")}`,
           );
+          return;
         }
         this.#options.onEvent?.({ name: message.name, data: parsed.data } as KnownEvent);
         return;

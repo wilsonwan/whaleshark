@@ -121,19 +121,20 @@ Every `message` is written for people, and names the folder where there is one.
 
 Each side validates every message it receives before anything else reads it.
 
-| A peer receives                                                                     | It does                                                 |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| A field it does not know                                                            | Ignores and drops the field.                            |
-| A message with a `type` it does not know                                            | Ignores the message and keeps the connection.           |
-| A frame of a kind it does not know                                                  | Skips the frame and keeps the connection.               |
-| An event with a `name` it does not know                                             | Ignores the event.                                      |
-| A request for a method it does not know                                             | Replies with `unknown_method` and keeps the connection. |
-| A request whose params fail the method's schema                                     | Replies with `invalid_params` and keeps the connection. |
-| A feature flag it does not know                                                     | Ignores it.                                             |
-| A known `type` with a missing or wrong envelope field                               | Sends `bye` with `protocol_error` and closes.           |
-| A message frame that is not UTF-8, not JSON, not an object, or has no string `type` | Sends `bye` with `protocol_error` and closes.           |
-| A frame length out of bounds                                                        | Sends `bye` with `protocol_error` and closes.           |
-| A stream that does not start with the preamble                                      | Closes, without a `bye`.                                |
+| A peer receives                                                                     | It does                                                                       |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A field it does not know                                                            | Ignores and drops the field.                                                  |
+| A message with a `type` it does not know                                            | Ignores the message and keeps the connection.                                 |
+| A frame of a kind it does not know                                                  | Skips the frame and keeps the connection.                                     |
+| An event with a `name` it does not know                                             | Ignores the event.                                                            |
+| A known event whose `data` it cannot read                                           | Drops the event, keeps the connection and reads again what the event changes. |
+| A request for a method it does not know                                             | Replies with `unknown_method` and keeps the connection.                       |
+| A request whose params fail the method's schema                                     | Replies with `invalid_params` and keeps the connection.                       |
+| A feature flag it does not know                                                     | Ignores it.                                                                   |
+| A known `type` with a missing or wrong envelope field                               | Sends `bye` with `protocol_error` and closes.                                 |
+| A message frame that is not UTF-8, not JSON, not an object, or has no string `type` | Sends `bye` with `protocol_error` and closes.                                 |
+| A frame length out of bounds                                                        | Sends `bye` with `protocol_error` and closes.                                 |
+| A stream that does not start with the preamble                                      | Closes, without a `bye`.                                                      |
 
 The server also treats any message of a known type other than `hello` before the client's hello, and a second `hello`, as `protocol_error`. A message of an unknown type is ignored before the hello as well as after it, as the row above says. The server ignores client events. Without `clientRequests`, the server also ignores replies and the client ignores requests. A field such as `__proto__` or `constructor` is an ordinary unknown field.
 
@@ -194,7 +195,7 @@ The server also treats any message of a known type other than `hello` before the
 | `clones.changed`    | `clones`, the whole list as in `clones.subscribe`.                                                                                       |
 | `timeline.changed`  | `session`: the session's id. `epoch`. `previous`: the `seq` the receiver must hold. `seq`: the session's `seq` after. `items`: an array. |
 
-The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema is a broken server: the client sends `bye` with `protocol_error` and closes. An event of a name it does not know is ignored.
+The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema, such as one with a value from a newer server, is dropped and the connection stays: the client reports it through `onUnreadableEvent`, and a client that follows what the event changes reads it again. For `directory.changed`, the client subscribes to the directory again. An event of a name it does not know is ignored.
 
 ## The directory
 
@@ -250,6 +251,7 @@ The server sends events whether or not a client reads them. When a connection's 
 ### Growth of the directory
 
 - A client ignores an entity of a kind it does not know: it keeps it out of what it holds and does not fail. This is how an older client meets a newer server's kinds. The package's schemas leave such entities out of every list they parse.
+- A client leaves out an entity of a known kind whose `data` it cannot read, such as one with a value a newer server added, and does not fail. In a `directory.changed` it keeps the copy it holds; on a reset it holds none. The package's `entityListSchema` leaves such entities out.
 - A client ignores fields of `data` it does not know, as for every message.
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
