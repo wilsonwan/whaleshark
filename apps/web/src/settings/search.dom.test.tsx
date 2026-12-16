@@ -48,6 +48,12 @@ test("each searchable setting has a unique name, and a search needs every word",
   expect(findSettings("   ")).toEqual([]);
 });
 
+test("an automation's failed runs can be found among the notification settings", () => {
+  expect(findSettings("automation fail").map((item) => `${item.page}/${item.name}`)).toEqual([
+    "notifications/Automation failed",
+  ]);
+});
+
 test("the command menu finds a single setting and opens its page on that row, focused", async () => {
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   await user.keyboard("{Control>}k{/Control}");
