@@ -396,6 +396,12 @@ class SessionExamplesTest {
                     if ("session" in t) FileTarget.Session(t.str("session"))
                     else FileTarget.Project(t.str("project"))
                 if (name == "git.status") gitStatus(target)
+                else if (
+                    GitSide.entries.none { it.wire == p.str("side") } ||
+                        "ignoreWhitespace" in p ||
+                        "more" in p
+                )
+                    null
                 else
                     gitDiff(
                         target,
