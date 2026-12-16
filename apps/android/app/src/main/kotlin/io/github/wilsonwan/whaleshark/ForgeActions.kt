@@ -880,6 +880,22 @@ internal fun ForgeBar(
     val enabled = forgeReady(store, view)
     val modal = view.form != null || view.question != null || view.full
     HorizontalDivider()
+    val comment = main.find { it.action == ForgeOperation.COMMENT && it.child == null }
+    val activity =
+        view.selection.pull != null &&
+            view.selection.runId == null &&
+            view.selection.section == PullTab.Activity
+    if (activity && comment != null && start == null) {
+        CommentField(
+            enabled && !modal,
+            Modifier.fillMaxWidth()
+                .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp)
+                .testTag(comment.tag),
+        ) {
+            store.begin(comment.action, view, comment.child)
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp),
         Arrangement.spacedBy(10.dp),

@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -228,7 +227,7 @@ internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifie
                 )
             }
             val author = pull.author?.login ?: "ghost"
-            Avatar(author)
+            PersonMark(author)
             Text(
                 author.forgePlain().oneLine(),
                 Modifier.weight(1f, fill = false),
@@ -288,21 +287,6 @@ private fun pullPill(pull: ForgePull) =
         "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
         else -> ForgeState(LineIcons.gitPullRequest, "Open", ColorTokens.githubOpen)
     }
-
-@Composable
-private fun Avatar(login: String) {
-    Box(
-        Modifier.size(20.dp).clip(CircleShape).background(tileColor(login)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            tileLetter(login),
-            color = ColorTokens.projectFg.light,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
 
 /** The tabs of a pull request, with an underline under the chosen one. */
 @Composable

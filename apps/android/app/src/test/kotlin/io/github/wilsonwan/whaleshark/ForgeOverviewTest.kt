@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.ForgeCheck
 import io.github.wilsonwan.whaleshark.protocol.ForgeChecks
+import io.github.wilsonwan.whaleshark.protocol.ForgeComment
 import io.github.wilsonwan.whaleshark.protocol.ForgeComments
+import io.github.wilsonwan.whaleshark.protocol.ForgeCommit
 import io.github.wilsonwan.whaleshark.protocol.ForgeCounts
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePerson
@@ -10,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgePull
 import io.github.wilsonwan.whaleshark.protocol.ForgeReview
 import io.github.wilsonwan.whaleshark.protocol.ForgeRun
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
+import io.github.wilsonwan.whaleshark.protocol.ForgeThread
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.protocol.PullViewer
 import org.junit.Assert.assertEquals
@@ -181,5 +184,59 @@ class ForgeOverviewTest {
         )
         assertEquals("Ready to merge", mergeLine(detail(pull(1, mergeable = "clean"))).title)
         assertEquals("Still a draft", mergeLine(detail(pull(1, state = "draft"))).title)
+    }
+
+    @Test
+    fun theActivityTellsWhatHappenedInOrder() {
+        fun commit(who: String, at: Long) =
+            ForgeCommit("a".repeat(40), "c$at", ForgePerson(who), at)
+        fun note(id: String, at: Long) =
+            ForgeComment(id, ForgePerson("ines"), false, null, at, at, "hi", false)
+        val thread =
+            ForgeThread(
+                "t1",
+                "a.ts",
+                3,
+                null,
+                "new",
+                false,
+                false,
+                listOf(note("n", 25)),
+                false,
+                true,
+                true,
+            )
+        val pull =
+            detail(pull(1), requested = listOf("me", "ines"))
+                .copy(
+                    commits = listOf(commit("tomo", 10), commit("tomo", 12), commit("ines", 30)),
+                    reviews = listOf(ForgeReview(ForgePerson("ines"), "changes-requested", 20)),
+                    threads = listOf(thread),
+                )
+        val entries = activityEntries(pull, listOf(note("c1", 15)), "me")
+        assertEquals(
+            listOf(
+                ActivityEntry.Pushed("tomo", 2, 12),
+                ActivityEntry.Said(note("c1", 15)),
+                ActivityEntry.Reviewed("ines", "changes-requested", 20),
+                ActivityEntry.Discussed(thread),
+                ActivityEntry.Pushed("ines", 1, 30),
+                ActivityEntry.Asked(listOf("ines"), you = true),
+            ),
+            entries,
+        )
+        assertEquals("asked for changes", (entries[2] as ActivityEntry.Reviewed).words())
+        assertEquals(
+            "Your review is requested, and from ines",
+            (entries.last() as ActivityEntry.Asked).words(),
+        )
+        assertEquals(
+            "Review requested from me, ines",
+            (activityEntries(pull, emptyList(), "other").last() as ActivityEntry.Asked).words(),
+        )
+        assertEquals(
+            emptyList<ActivityEntry>(),
+            activityEntries(detail(pull(2)), emptyList(), "me"),
+        )
     }
 }

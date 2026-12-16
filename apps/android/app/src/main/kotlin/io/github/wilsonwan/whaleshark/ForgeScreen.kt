@@ -140,6 +140,7 @@ internal fun ForgeScreen(
         val enabled = online && Part.ACCOUNT !in view.busy && view.login != null
         val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
         val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
+        val viewed = retain(store) { mutableStateMapOf<String, Boolean>() }
         val diffPosition = retain(store, view.selection.path) { LazyListState() }
         val actions: @Composable () -> Unit = {
             ForgeActions(store, view) { active() && nav.store === store }
@@ -154,6 +155,7 @@ internal fun ForgeScreen(
                     proposal,
                     positions,
                     folded,
+                    viewed,
                     diffPosition,
                 ) {
                     if (

@@ -5,8 +5,10 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalContext
@@ -14,43 +16,93 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-internal fun LazyListScope.commitItems(pull: PullDetail) {
+internal fun LazyListScope.commitItems(pull: PullDetail, now: Long) {
+    item(contentType = "heading") { PullHeading("Commits", Modifier.bleed(20.dp)) }
     if (pull.commits.size < pull.commitsTotal)
         item { ForgeQuiet("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
-    items(pull.commits) { c ->
-        ForgeLine(
-            ForgeState(LineIcons.circleDot, "", null),
-            revealHidden(c.headline.forgePlain()),
-            revealHidden(
-                "${c.id.take(8)} · ${c.author?.login ?: "ghost"} · ${forgeDate(c.committedAt)}"
-                    .forgePlain()
-            ),
-        )
+    items(pull.commits, key = { "commit-${it.id}" }, contentType = { "commit" }) { c ->
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 4.dp)
+                .semantics(mergeDescendants = true) {}
+                .testTag("commit-${c.id.take(8)}"),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(LineIcons.circleDot, contentDescription = null, Modifier.size(16.dp), tint = muted)
+            Text(
+                remember(c.headline) { revealHidden(c.headline.forgePlain().oneLine()) },
+                Modifier.weight(1f),
+                inlineContent = marks,
+                color = muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
+            )
+            Text(c.id.take(7), color = muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Text(ago(c.committedAt, now), color = muted, fontSize = 12.sp)
+        }
     }
 }
 
-internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: Boolean) {
+/** Where the phone keeps that a file of [pull] was looked at, for its current head commit. */
+internal fun viewedKey(pull: PullDetail, path: String) =
+    "${pull.summary.number}@${pull.summary.headCommit}/$path"
+
+internal fun LazyListScope.fileItems(
+    store: ForgeStore,
+    view: Browser,
+    enabled: Boolean,
+    viewed: MutableMap<String, Boolean>,
+) {
     val files = view.selection.files
-    itemsIndexed(files?.items.orEmpty()) { i, file ->
-        val detail = buildString {
-            file.oldPath?.let { append("from $it · ") }
-            append("+${file.additions} −${file.deletions}")
-            if (file.binary) append(" · Binary")
+    val pull = view.selection.pull
+    val shown = files?.items.orEmpty()
+    if (pull != null && shown.isNotEmpty())
+        item(key = "files-viewed", contentType = "progress") {
+            val seen = shown.count { viewed[viewedKey(pull, it.path)] == true }
+            Column(
+                Modifier.padding(horizontal = 4.dp, vertical = 6.dp).testTag("files-viewed"),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "$seen of ${shown.size} viewed",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
+                LinearProgressIndicator(
+                    progress = { seen.toFloat() / shown.size },
+                    Modifier.fillMaxWidth(),
+                    drawStopIndicator = {},
+                )
+            }
         }
-        ForgeLine(
-            file.change.forgeState(),
-            fileLabel(file.path),
-            fileLabel(detail),
-            Modifier.testTag("file-$i"),
-            enabled = enabled,
-            clickLabel = "Open file",
-            onClick = { store.openFile(file.path) },
-        )
+    itemsIndexed(shown, key = { _, f -> "file-${f.path}" }, contentType = { _, _ -> "file" }) {
+        i,
+        file ->
+        val key = pull?.let { viewedKey(it, file.path) }
+        FileRow(
+            file,
+            "file-$i",
+            enabled,
+            seen = key != null && viewed[key] == true,
+            onSeen = key?.let { k -> { viewed[k] = viewed[k] != true } },
+        ) {
+            if (key != null) viewed[key] = true
+            store.openFile(file.path)
+        }
     }
     item {
         ForgeStatus(store, view, Part.FILES, enabled)
@@ -65,6 +117,104 @@ internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: 
                     onClick = store::moreFiles,
                 )
         }
+    }
+}
+
+/** A changed file: its name and folder, its size of change, and a mark for having looked at it. */
+@Composable
+private fun FileRow(
+    file: ChangedFile,
+    tag: String,
+    enabled: Boolean,
+    seen: Boolean,
+    onSeen: (() -> Unit)?,
+    open: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val palette = LocalWhalesharkColors.current
+    val state = file.change.forgeState()
+    val name = file.path.substringAfterLast('/')
+    val folder = file.path.substringBeforeLast('/', "")
+    val below =
+        listOfNotNull(
+                folder.takeIf { it.isNotEmpty() },
+                file.oldPath?.let { "from $it" },
+                "new".takeIf { file.change == ChangeKind.ADDED },
+                "deleted".takeIf { file.change == ChangeKind.DELETED },
+                "Binary".takeIf { file.binary },
+            )
+            .joinToString(" · ")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f)
+                .clickable(
+                    enabled = enabled,
+                    onClickLabel = "Open file",
+                    role = Role.Button,
+                    onClick = open,
+                )
+                .testTag(tag)
+                .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (file.change == ChangeKind.ADDED) LineIcons.plus else LineIcons.file,
+                contentDescription = state.words,
+                Modifier.size(20.dp),
+                tint =
+                    if (file.change == ChangeKind.ADDED) state.tint() else colors.onSurfaceVariant,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    fileLabel(name),
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 15.sp,
+                )
+                if (below.isNotEmpty())
+                    Text(
+                        fileLabel(below),
+                        inlineContent = marks,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 12.sp,
+                    )
+            }
+            Text(
+                "+${file.additions}",
+                color = palette[ColorTokens.statusDone],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "−${file.deletions}",
+                color = palette[ColorTokens.statusError],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        if (onSeen != null)
+            Box(
+                Modifier.size(48.dp)
+                    .toggleable(seen, role = Role.Checkbox, onValueChange = { onSeen() })
+                    .semantics { contentDescription = "Viewed" }
+                    .testTag("$tag-viewed"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (seen) LineIcons.circleCheck else LineIcons.circle,
+                    contentDescription = null,
+                    Modifier.size(20.dp),
+                    tint = if (seen) colors.primary else colors.onSurfaceVariant,
+                )
+            }
     }
 }
 

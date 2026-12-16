@@ -3,14 +3,17 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -57,6 +60,7 @@ internal fun ForgeDetailPane(
     proposal: IssueProposal,
     positions: MutableMap<String, LazyListState>,
     folded: MutableMap<String, Boolean>,
+    viewed: MutableMap<String, Boolean>,
     diffPosition: LazyListState,
     linked: (String) -> Unit,
 ) {
@@ -91,34 +95,47 @@ internal fun ForgeDetailPane(
             false,
             reveal = true,
         )
+    val now = remember(view.version, view.visit) { System.currentTimeMillis() }
     @Composable
-    fun Comment(original: ForgeComment) {
+    fun Comment(original: ForgeComment, inThread: Boolean = false) {
         val expanded = view.expanded?.takeIf { it.id == original.id }
         val note = expanded ?: original
         Column(
-            Modifier.fillMaxWidth().testTag("comment-${note.id}"),
-            Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth()
+                .then(
+                    if (inThread) Modifier.padding(horizontal = 15.dp, vertical = 6.dp)
+                    else
+                        Modifier.bleed(4.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 15.dp, vertical = 12.dp)
+                )
+                .testTag("comment-${note.id}"),
+            Arrangement.spacedBy(6.dp),
         ) {
-            HorizontalDivider(Modifier.padding(bottom = 8.dp))
-            ForgeByline(
+            PersonLine(
                 note.author?.login ?: "ghost",
                 note.createdAt,
+                now,
                 "Sent from Whaleshark".takeIf { note.fromApp == true },
             )
-            Markdown(
-                source(
-                    "comment/${note.id}/${expanded!=null}",
-                    note.updatedAt,
-                    note.body,
-                ),
-                cache,
-            ) {}
+            Box(Modifier.padding(start = 30.dp)) {
+                Markdown(
+                    source(
+                        "comment/${note.id}/${expanded!=null}",
+                        note.updatedAt,
+                        note.body,
+                    ),
+                    cache,
+                ) {}
+            }
             if (note.cut) {
-                Text("Comment shortened")
+                Text("Comment shortened", Modifier.padding(start = 30.dp))
                 if (expanded == null)
                     Action(
                         "Show the whole comment",
                         "expand-${note.id}",
+                        Modifier.padding(start = 30.dp),
                         enabled = interactive && Part.EXPAND !in view.busy,
                     ) {
                         store.expand(note.id)
@@ -130,64 +147,84 @@ internal fun ForgeDetailPane(
     fun ThreadCard(thread: ForgeThread) {
         val open = folded[thread.id] ?: !thread.resolved
         val where = buildString {
-            append(thread.side)
             thread.line?.let { end ->
-                append(" line ")
+                append("line ")
                 thread.startLine?.let { append("$it–") }
                 append(end)
             }
-            if (thread.outdated) append(" · Outdated")
+            if (thread.side == "old") append(if (isEmpty()) "old side" else " · old side")
+            if (thread.outdated) append(if (isEmpty()) "Outdated" else " · Outdated")
         }
         val state =
             if (thread.resolved)
                 ForgeState(LineIcons.circleCheck, "Resolved", ColorTokens.statusDone)
-            else ForgeState(LineIcons.messagesSquare, "Unresolved", ColorTokens.statusApprBadgeFg)
-        Column {
-            ForgeLine(
+            else ForgeState(LineIcons.messagesSquare, "Open", ColorTokens.statusApprBadgeFg)
+        ForgeCard(Modifier.bleed(4.dp)) {
+            ThreadHeading(
+                thread.path,
+                where,
                 state,
-                fileLabel(thread.path),
-                fileLabel(where),
                 Modifier.testTag("thread-${thread.id}"),
-                clickLabel = if (open) "Fold" else "Show",
-                onClick = { folded[thread.id] = !open },
-            )
+                if (open) "Fold" else "Show",
+            ) {
+                folded[thread.id] = !open
+            }
             if (open) {
+                for (note in thread.comments) Comment(note, inThread = true)
+                if (thread.commentsMore)
+                    Text(
+                        "More comments on GitHub",
+                        Modifier.padding(horizontal = 15.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
                 val pending by store.work.pending.collectAsState()
                 val here = store.place(view)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (action in
-                        listOf(
+                val offered =
+                    listOf(
                             ForgeOperation.REPLY,
                             ForgeOperation.RESOLVE,
                             ForgeOperation.UNRESOLVE,
-                        )) if (selection.pull?.offers(action, thread.id) == true) {
-                        val focusReply = remember(thread.id, action) { FocusRequester() }
-                        val enabledAction =
-                            here != null && store.ready(view) && pending.none { it.conflicts(here) }
-                        Box(
-                            Modifier.focusRequester(focusReply).focusProperties {
-                                canFocus = enabledAction
-                            }
-                        ) {
-                            Action(
-                                action.label,
-                                "write-$action-${thread.id}",
-                                enabled = enabledAction,
+                        )
+                        .filter { selection.pull?.offers(it, thread.id) == true }
+                if (offered.isNotEmpty())
+                    Row(
+                        Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (action in offered) {
+                            val focusReply = remember(thread.id, action) { FocusRequester() }
+                            val enabledAction =
+                                here != null &&
+                                    store.ready(view) &&
+                                    pending.none { it.conflicts(here) }
+                            Box(
+                                Modifier.weight(1f).focusRequester(focusReply).focusProperties {
+                                    canFocus = enabledAction
+                                }
                             ) {
-                                store.begin(action, view, thread = thread.id)
+                                Action(
+                                    action.label,
+                                    "write-$action-${thread.id}",
+                                    Modifier.fillMaxWidth(),
+                                    enabled = enabledAction,
+                                    look = Look.TONAL,
+                                    icon =
+                                        if (action == ForgeOperation.RESOLVE) LineIcons.check
+                                        else null,
+                                ) {
+                                    store.begin(action, view, thread = thread.id)
+                                }
                             }
+                            if (action == ForgeOperation.REPLY && view.restoreThread == thread.id)
+                                LaunchedEffect(view.visit) {
+                                    withFrameNanos {}
+                                    if (enabledAction && store.state.value.visit == view.visit)
+                                        focusReply.requestFocus()
+                                    store.restoredThread()
+                                }
                         }
-                        if (action == ForgeOperation.REPLY && view.restoreThread == thread.id)
-                            LaunchedEffect(view.visit) {
-                                withFrameNanos {}
-                                if (enabledAction && store.state.value.visit == view.visit)
-                                    focusReply.requestFocus()
-                                store.restoredThread()
-                            }
                     }
-                }
-                for (note in thread.comments) Comment(note)
-                if (thread.commentsMore) Text("More comments on GitHub")
             }
         }
     }
@@ -309,26 +346,51 @@ internal fun ForgeDetailPane(
                                 store.leaving { proposal.prepare(lead) }
                         }
                     PullTab.Activity -> {
-                        if (pull.reviews.isNotEmpty()) item { ForgeHeading("Reviews") }
-                        items(pull.reviews) {
-                            ForgeByline(
-                                it.author?.login ?: "ghost",
-                                it.submittedAt,
-                                it.state.replace('-', ' ').replaceFirstChar(Char::uppercase),
-                            )
+                        val entries =
+                            activityEntries(pull, view.commentPage?.items.orEmpty(), view.login)
+                        if (entries.isEmpty())
+                            item(contentType = "quiet") { ForgeQuiet("Nothing has happened yet.") }
+                        items(entries, contentType = { it::class }) { entry ->
+                            when (entry) {
+                                is ActivityEntry.Pushed ->
+                                    QuietLine(
+                                        LineIcons.circleDot,
+                                        entry.login,
+                                        if (entry.count == 1) "added a commit"
+                                        else "added ${entry.count} commits",
+                                        entry.at,
+                                        now,
+                                        entry.key,
+                                    )
+                                is ActivityEntry.Reviewed ->
+                                    QuietLine(
+                                        if (entry.state == "approved") LineIcons.circleCheck
+                                        else LineIcons.messagesSquare,
+                                        entry.login,
+                                        entry.words(),
+                                        entry.at,
+                                        now,
+                                        entry.key,
+                                    )
+                                is ActivityEntry.Said -> Comment(entry.comment)
+                                is ActivityEntry.Discussed -> ThreadCard(entry.thread)
+                                is ActivityEntry.Asked ->
+                                    QuietLine(
+                                        if (entry.you) LineIcons.needsYou else LineIcons.circle,
+                                        null,
+                                        entry.words(),
+                                        null,
+                                        now,
+                                        entry.key,
+                                    )
+                            }
                         }
-                        item {
-                            ForgeHeading("Review threads")
-                            if (pull.threads.isEmpty()) ForgeQuiet("No review threads.")
-                            if (pull.threadsMore) ForgeQuiet("More threads on GitHub")
-                        }
-                        items(pull.threads.sortedBy { it.resolved }) { ThreadCard(it) }
-                        item { ForgeHeading("Comments") }
+                        if (pull.threadsMore)
+                            item(contentType = "quiet") { ForgeQuiet("More threads on GitHub") }
                     }
                     PullTab.Files -> {
-                        fileItems(store, view, interactive)
-                        item { ForgeHeading("Commits") }
-                        commitItems(pull)
+                        fileItems(store, view, interactive, viewed)
+                        commitItems(pull, now)
                     }
                 }
                 if (selection.section == PullTab.Overview) {
@@ -389,9 +451,10 @@ internal fun ForgeDetailPane(
                     (pull == null || selection.section == PullTab.Activity) &&
                     selection.runId == null
             ) {
-                items(comments.items) { original ->
-                    Comment(original)
-                }
+                if (pull == null)
+                    items(comments.items) { original ->
+                        Comment(original)
+                    }
                 item {
                     ForgeStatus(store, view, Part.COMMENTS, enabled)
                     if (view.moreComments)
