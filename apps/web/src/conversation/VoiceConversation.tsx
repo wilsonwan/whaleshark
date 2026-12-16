@@ -39,6 +39,9 @@ function subscribeActive(listener: () => void) {
   };
 }
 
+/** The session with a voice conversation on now, if any, for code outside React. */
+export const conversationSession = () => active;
+
 /** The session with a voice conversation on, if any. One runs at a time. */
 export function useConversationSession(): string | null {
   return useSyncExternalStore(

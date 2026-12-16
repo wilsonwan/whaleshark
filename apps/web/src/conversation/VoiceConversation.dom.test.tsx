@@ -146,6 +146,17 @@ test("mute closes the microphone and End ends the conversation", async () => {
   expect(stop).toHaveBeenCalledTimes(3);
 });
 
+test("the dictation shortcut opens no second microphone while a conversation listens", async () => {
+  const { start, user } = await setup();
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(phase()).toBe("listening");
+});
+
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
   await user.click(await screen.findByRole("button", { name: "Voice conversation" }));

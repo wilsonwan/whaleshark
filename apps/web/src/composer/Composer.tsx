@@ -40,6 +40,7 @@ import { StopDialog } from "./StopDialog";
 import {
   ConversationButton,
   ConversationPanel,
+  conversationSession,
   useConversationSession,
 } from "../conversation/VoiceConversation";
 import { QueueList } from "./QueueList";
@@ -81,6 +82,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     return registerDictation(
       held,
       () => {
+        if (conversationSession() === id) return;
         if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
