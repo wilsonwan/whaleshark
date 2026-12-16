@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.protocol.ForgeDetail
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
@@ -41,25 +42,26 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 /** A state as a row shows it: a mark, words and a colour, or the muted text colour without one. */
 internal data class ForgeState(val icon: ImageVector, val words: String, val color: ColorToken?)
 
-/** What the row of a pull request says about it, most pressing first. */
+/** What the row of a pull request says about it: the one state that matters most. */
 internal fun ForgePull.forgeState(): ForgeState =
     when {
         state == "merged" -> ForgeState(LineIcons.gitMerge, "Merged", ColorTokens.githubMerged)
         state == "closed" -> ForgeState(LineIcons.circleX, "Closed", ColorTokens.githubClosed)
-        state == "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
+        mergeable == "conflicting" ->
+            ForgeState(LineIcons.triangleAlert, "Conflicts", ColorTokens.statusError)
         checks.summary == "failed" ->
             ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError)
         review == "changes-requested" ->
-            ForgeState(LineIcons.triangleAlert, "Changes requested", ColorTokens.statusApprBadgeFg)
-        review == "required" ->
-            ForgeState(LineIcons.triangleAlert, "Review needed", ColorTokens.statusApprBadgeFg)
-        mergeable == "conflicting" ->
-            ForgeState(LineIcons.triangleAlert, "Conflicts", ColorTokens.statusApprBadgeFg)
-        checks.summary == "pending" -> ForgeState(LineIcons.clock, "Checks running", null)
-        checks.summary == "passed" ->
-            ForgeState(LineIcons.circleCheck, "Checks passed", ColorTokens.statusDone)
+            ForgeState(LineIcons.triangleAlert, "Changes asked", ColorTokens.statusApprBadgeFg)
+        state == "open" && review == "required" ->
+            ForgeState(LineIcons.circleDot, "Review needed", ColorTokens.statusApprBadgeFg)
+        checks.summary == "pending" ->
+            ForgeState(LineIcons.clock, "Checks running", ColorTokens.statusWorking)
+        state == "open" && mergeable == "clean" ->
+            ForgeState(LineIcons.gitMerge, "Ready to merge", ColorTokens.statusDone)
         review == "approved" ->
             ForgeState(LineIcons.circleCheck, "Approved", ColorTokens.statusDone)
+        state == "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
         else -> ForgeState(LineIcons.gitPullRequest, "Open", null)
     }
 
@@ -104,18 +106,29 @@ private fun ForgeRow.facts(): List<String> =
 internal fun ForgeState.tint(): Color =
     color?.let { LocalWhalesharkColors.current[it] } ?: MaterialTheme.colorScheme.onSurfaceVariant
 
-/** A row of a pull request, an issue or a run: what it is, its title, age and state. */
+/**
+ * A row of a pull request, an issue or a run: what it is, its title, age and state. With [lead] the
+ * row starts with it, as the project icon, and the kind mark moves to the second line.
+ */
 @Composable
-internal fun ForgeItem(row: ForgeRow, now: Long, modifier: Modifier = Modifier) {
+internal fun ForgeItem(
+    row: ForgeRow,
+    now: Long,
+    modifier: Modifier = Modifier,
+    lead: (@Composable () -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val (kind, state) = row.marks()
     Row(
         modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-        Arrangement.spacedBy(14.dp),
+        Arrangement.spacedBy(if (lead == null) 14.dp else 13.dp),
+        if (lead == null) Alignment.Top else Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(top = 2.dp).size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(kind.icon, contentDescription = null, Modifier.size(22.dp), tint = kind.tint())
-        }
+        if (lead != null) lead()
+        else
+            Box(Modifier.padding(top = 2.dp).size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(kind.icon, contentDescription = null, Modifier.size(22.dp), tint = kind.tint())
+            }
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -123,17 +136,30 @@ internal fun ForgeItem(row: ForgeRow, now: Long, modifier: Modifier = Modifier) 
                     Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    style =
+                        if (lead == null) MaterialTheme.typography.bodyLarge
+                        else MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                    fontWeight = if (lead == null) FontWeight.SemiBold else FontWeight.Medium,
                 )
                 Text(
                     ago(row.updatedAt, now),
                     Modifier.padding(start = 10.dp),
                     color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth(),
+                Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (lead != null)
+                    Icon(
+                        kind.icon,
+                        contentDescription = null,
+                        Modifier.size(15.dp),
+                        tint = kind.tint(),
+                    )
                 Text(
                     row.facts().joinToString(" · ") { it.forgePlain().oneLine() },
                     Modifier.weight(1f),

@@ -163,6 +163,11 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is ForgePull && it.name == "fromFork" ->
+                                    fields["fromFork"] ?: JsonPrimitive(false)
+                                (value is ForgeIssue || value is ForgeDetail) &&
+                                    it.name == "startedSessions" ->
+                                    fields["startedSessions"] ?: JsonArray(emptyList())
                                 value is AgentModel && it.name == "added" ->
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
@@ -996,6 +1001,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.log" ->
             forgeLog(target, p.str("job"), p.num("from"), p.num("count").toInt(), refresh)
         "forge.logSearch" -> forgeLogSearch(target, p.str("job"), p.str("text"))
+        "forge.logEnd" -> forgeLogEnd(target, p.str("job"))
         "forge.startText" -> forgeStartText(target, number(), p.str("kind"))
         else -> {
             val filter =

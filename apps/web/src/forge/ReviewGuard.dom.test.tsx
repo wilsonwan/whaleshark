@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   blockViewChange,
   currentView,
@@ -13,6 +13,9 @@ import { ok } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const view = {
   kind: "forge",

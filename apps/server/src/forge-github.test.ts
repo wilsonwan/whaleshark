@@ -147,11 +147,93 @@ test("the last page and legacy commit statuses count even when the list is full"
   expect(checks.counts).toEqual({ passed: 246, skipped: 1, pending: 1, failed: 2 });
   expect(checks.items).toHaveLength(100);
   expect(checks.items.slice(0, 4)).toEqual([
-    { name: "test\u202e" + "🌊".repeat(195), state: "failed", url: long },
-    { name: "external", state: "failed", url: null },
-    { name: "build", state: "pending", url: null },
-    { name: "build", state: "passed", url: "https://example.org" },
+    {
+      name: "test\u202e" + "🌊".repeat(195),
+      state: "failed",
+      url: long,
+      result: "timed-out",
+      startedAt: null,
+      completedAt: null,
+    },
+    {
+      name: "external",
+      state: "failed",
+      url: null,
+      result: "failed",
+      startedAt: null,
+      completedAt: null,
+    },
+    {
+      name: "build",
+      state: "pending",
+      url: null,
+      result: null,
+      startedAt: null,
+      completedAt: null,
+    },
+    {
+      name: "build",
+      state: "passed",
+      url: "https://example.org",
+      result: "passed",
+      startedAt: null,
+      completedAt: null,
+    },
   ]);
+});
+
+test("each check says when it started and finished and whether it failed, was skipped or was cancelled", async () => {
+  const started = "2026-03-01T10:00:00Z";
+  const finished = "2026-03-01T10:03:00Z";
+  const timed = { started_at: started, completed_at: finished };
+  gh.answer(none, {
+    [pulls + "/1"]: { json: pull },
+    [runs + "1"]: {
+      json: {
+        total_count: 4,
+        check_runs: [
+          { ...run, ...timed, name: "test", conclusion: "failure" },
+          { ...run, ...timed, name: "lint", conclusion: "cancelled" },
+          { ...run, ...timed, name: "docs", conclusion: "skipped" },
+          { ...run, name: "build", status: "in_progress", conclusion: null, started_at: started },
+        ],
+      },
+    },
+    [statuses]: {
+      json: {
+        total_count: 1,
+        statuses: [{ context: "external", state: "success", updated_at: finished }],
+      },
+    },
+  });
+  const byName = Object.fromEntries((await read()).checks.items.map((item) => [item.name, item]));
+  const start = Date.parse(started);
+  const end = Date.parse(finished);
+  expect(byName.test).toMatchObject({
+    state: "failed",
+    result: "failed",
+    startedAt: start,
+    completedAt: end,
+  });
+  expect(byName.lint).toMatchObject({
+    state: "failed",
+    result: "cancelled",
+    startedAt: start,
+    completedAt: end,
+  });
+  expect(byName.docs).toMatchObject({ state: "skipped", result: "skipped", completedAt: end });
+  expect(byName.build).toMatchObject({
+    state: "pending",
+    result: null,
+    startedAt: start,
+    completedAt: null,
+  });
+  expect(byName.external).toMatchObject({
+    state: "passed",
+    result: "passed",
+    startedAt: null,
+    completedAt: end,
+  });
 });
 
 test("a pending status outranks a pass and 100 completed checks fit", async () => {

@@ -18,7 +18,8 @@ import {
   secretTool,
   sinkVariable,
 } from "../fake-tool-scripts.ts";
-import { rawLogFileName, logsFolderName } from "../raw-log.ts";
+import { logsFolderName } from "@whaleshark/server-release";
+import { rawLogFileName } from "../raw-log.ts";
 import {
   connect,
   dataDir,

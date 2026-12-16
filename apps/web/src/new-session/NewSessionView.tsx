@@ -14,6 +14,7 @@ import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { Agents } from "../agents/Agents";
 import { MachineChoice } from "../machines/MachineChoice";
+import { ConnectionNotice } from "../connection/ConnectionNotice";
 import { inSentence } from "../machines/name";
 import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
@@ -37,9 +38,10 @@ import {
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
-import { startingMode } from "../permissions/modes";
+import { modeName, startingMode } from "../permissions/modes";
 import {
   noCapabilities,
+  useConnection,
   useSource,
   useSourceState,
   type Agent,
@@ -49,10 +51,10 @@ import {
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
-import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
+import { useOfferedAgents, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
-import { startingChoice, useModelsOf, usePreset } from "./starting";
+import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
 
@@ -182,11 +184,15 @@ export function NewSessionView() {
     creating,
     picked,
     pickedModel,
+    carried,
+    carriedMode,
   } = useMemory();
-  const { list, reload } = useAgentList(source);
+  const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
   const live = !source.forMachine || !!(target?.active && ready(target.connection));
+  const connection = useConnection();
+  const serverDown = connection.source === "server" && connection.state.state !== "connected";
   const projects =
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
@@ -216,14 +222,27 @@ export function NewSessionView() {
     offered.map((entry) => entry.mode),
     state?.settings?.defaultPermissionMode ?? null,
   );
-  const mode =
-    picked?.agent === agent && offered.some((entry) => entry.mode === picked.mode)
-      ? picked.mode
-      : starts;
+  const mode = pickedMode(picked, agent, offered, !!carriedMode) ?? starts;
   const field = useRef<HTMLTextAreaElement>(null);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const running = modelEntry ?? (wanted === null ? defaultModel(models) : undefined);
+  const place = target?.name ?? "this connection";
+  const modeNote =
+    carriedMode && picked && mode !== null && mode !== picked.mode && chosenAgent
+      ? `${modeName(picked.mode)} is not offered by ${chosenAgent.name} on ${place}; using ${modeName(mode)}.`
+      : null;
+  const modelNote = carried
+    ? carriedText(
+        pickedModel,
+        choice,
+        models,
+        place,
+        (modelEntry ?? (model === null ? defaultModel(models) : undefined))?.name ??
+          chosenAgent?.name,
+      )
+    : null;
+  const switchedNote = [modelNote, modeNote].filter(Boolean).join(" ") || null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
@@ -304,7 +323,7 @@ export function NewSessionView() {
         <StartContent />
       </div>
       <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-        <div data-column className={`${composerColumn} flex flex-col gap-1 pb-2`}>
+        <div data-column className={`${composerColumn} flex flex-col gap-2 pb-2`}>
           {source.forMachine && dictation && (
             <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
           )}
@@ -319,6 +338,7 @@ export function NewSessionView() {
             />
           )}
 
+          {serverDown && <ConnectionNotice hasData={false} />}
           <MessageField
             compact
             fieldRef={field}
@@ -415,15 +435,23 @@ export function NewSessionView() {
                 level={level}
                 mode={mode}
                 fast={fast}
-                onPick={({ agent: id, ...next }) =>
+                onPick={({ agent: id, ...next }) => {
+                  const name =
+                    (id === agent ? findModel(models, next.model)?.name : undefined) ??
+                    (next.model === null
+                      ? agents.find((entry) => entry.id === id)?.name
+                      : undefined);
                   remember({
                     agent: id,
                     prepared: true,
+                    carried: false,
                     ...(id !== agent && { picked: undefined }),
-                    pickedModel: { agent: id, ...next },
-                  })
+                    pickedModel: { agent: id, ...next, ...(name && { name }) },
+                  });
+                }}
+                onPickMode={(mode) =>
+                  agent && remember({ picked: { agent, mode }, carriedMode: false })
                 }
-                onPickMode={(mode) => agent && remember({ picked: { agent, mode } })}
                 ultracode={ultracode}
                 toggleUltracode={() => setUltraMachine(ultracode ? null : machine)}
                 disabled={starting}
@@ -432,6 +460,11 @@ export function NewSessionView() {
               />
             )}
           </div>
+          {live && switchedNote && (
+            <p role="status" className="px-3 text-right text-small text-muted wrap-anywhere">
+              {switchedNote}
+            </p>
+          )}
           {live && <Agents compact />}
         </div>
       </div>

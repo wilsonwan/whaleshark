@@ -65,7 +65,7 @@ export function Writes({
   readVersion?: () => number;
   accept?: (item: Item) => void;
 }) {
-  const { forge, current, view, work, reads } = useForge();
+  const { forge, current, view, work, reads, scoped } = useForge();
   const [login, setLogin] = useState("");
   const [problem, setProblem] = useState("");
   const [form, setForm] = useState<Form>();
@@ -331,7 +331,7 @@ export function Writes({
     });
   const failedJobs = run?.canRerun && run.result === "failed";
   useLayoutEffect(() =>
-    pull
+    pull || scoped
       ? undefined
       : registerWrites(
           disabled || question

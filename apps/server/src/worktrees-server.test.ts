@@ -365,6 +365,7 @@ describe("settings.update with the worktree settings", () => {
     allowPortForwardStreams: true,
     agentSettingsAccess: "default",
     agentAnswerScope: "started",
+    agentPreferences: {},
     newSessionAgent: null,
     branchNaming: "prefix",
     branchInstructions: "",

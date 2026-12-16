@@ -84,14 +84,20 @@ private fun FilterField(
 }
 
 @Composable
-internal fun ForgeFilters(store: ForgeStore, view: Browser, enabled: Boolean, close: () -> Unit) {
-    val tab = view.tab
-    var filter by remember { mutableStateOf(view.list.filter) }
+internal fun ForgeFilters(
+    tab: ForgeTab,
+    initial: ForgeFilter,
+    choices: ForgeChoices?,
+    enabled: Boolean,
+    close: () -> Unit,
+    status: @Composable () -> Unit = {},
+    apply: (ForgeFilter) -> Unit,
+) {
+    var filter by remember { mutableStateOf(initial) }
     var number by remember { mutableStateOf(filter.pullRequest?.toString().orEmpty()) }
     val valid =
         runCatching { filter.json(tab) }.isSuccess &&
             (number.isEmpty() || number.toIntOrNull() != null)
-    val choices = view.choices
     val people = choices?.assignable?.items.orEmpty().map { it.login }
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
@@ -120,7 +126,7 @@ internal fun ForgeFilters(store: ForgeStore, view: Browser, enabled: Boolean, cl
                 }
                 FilterField("Actor", filter.actor) { filter = filter.copy(actor = it) }
             } else {
-                ForgeStatus(store, view, Part.CHOICES, enabled)
+                status()
                 Options(
                     "State",
                     listOf("open", "closed", "all") + if (pulls) listOf("merged") else emptyList(),
@@ -223,7 +229,7 @@ internal fun ForgeFilters(store: ForgeStore, view: Browser, enabled: Boolean, cl
             Spacer(Modifier.weight(1f))
             Action("Cancel", "cancel-filters", onClick = close)
             Action("Apply", "apply-filters", enabled = valid && enabled, look = Look.FILLED) {
-                store.filter(filter)
+                apply(filter)
                 close()
             }
         }

@@ -1,0 +1,585 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.wilsonwan.whaleshark.forge.Browser
+import io.github.wilsonwan.whaleshark.forge.ForgeStore
+import io.github.wilsonwan.whaleshark.forge.PullTab
+import io.github.wilsonwan.whaleshark.protocol.ForgeCheck
+import io.github.wilsonwan.whaleshark.protocol.ForgePull
+import io.github.wilsonwan.whaleshark.protocol.PullDetail
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+/** One line of the status card of a pull request: where it stands, in plain words. */
+internal data class PullStatusLine(val state: ForgeState, val title: String, val detail: String)
+
+/** Where the checks of [pull] stand. */
+internal fun checksLine(pull: PullDetail): PullStatusLine {
+    val checks = pull.checks
+    val failed = checks.filter { it.state == "failed" }
+    val pending = checks.count { it.state == "pending" }
+    val total = checks.size
+    return when {
+        total == 0 ->
+            PullStatusLine(checkState("skipped"), "No checks", "Nothing runs on this branch")
+        failed.isNotEmpty() ->
+            PullStatusLine(
+                checkState("failed"),
+                if (total == 1) "The check failed" else "${failed.size} of $total checks failed",
+                failed.joinToString { it.name },
+            )
+        pending > 0 ->
+            PullStatusLine(
+                ForgeState(LineIcons.clock, "", ColorTokens.statusWorking),
+                if (pending == 1) "1 check is running" else "$pending checks are running",
+                "${checks.count { it.state == "passed" }} of $total passed so far",
+            )
+        else ->
+            PullStatusLine(
+                checkState("passed"),
+                if (total == 1) "The check passed" else "All $total checks passed",
+                checks.count { it.state == "skipped" }.let { if (it > 0) "$it skipped" else "" },
+            )
+    }
+}
+
+/** Where the review of [pull] stands for [login]. */
+internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
+    val approvals =
+        pull.reviews.filter { it.state == "approved" }.mapNotNull { it.author?.login }.distinct()
+    val asked = login != null && pull.requestedReviewers.any { it.login == login }
+    val approved =
+        if (approvals.isEmpty()) "No one has approved yet"
+        else "Approved by ${approvals.joinToString()}"
+    return when {
+        asked ->
+            PullStatusLine(
+                ForgeState(LineIcons.needsYou, "", ColorTokens.statusApprBadgeFg),
+                "Your review is requested",
+                approved,
+            )
+        pull.summary.review == "changes-requested" ->
+            PullStatusLine(
+                ForgeState(LineIcons.triangleAlert, "", ColorTokens.statusApprBadgeFg),
+                "Changes were asked for",
+                approved,
+            )
+        pull.summary.review == "approved" ->
+            PullStatusLine(checkState("passed"), "Approved", approved)
+        pull.summary.review == "required" ->
+            PullStatusLine(
+                ForgeState(LineIcons.circleDot, "", ColorTokens.statusApprBadgeFg),
+                "A review is needed",
+                pull.requestedReviewers
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { "Waiting for ${it.joinToString { p -> p.login }}" } ?: approved,
+            )
+        else -> PullStatusLine(ForgeState(LineIcons.circle, "", null), "No review needed", approved)
+    }
+}
+
+/** Whether [pull] can be merged, and if not, what stands in the way. */
+internal fun mergeLine(pull: PullDetail): PullStatusLine {
+    val summary = pull.summary
+    val base = summary.base
+    val blocked = ForgeState(LineIcons.lockKeyhole, "", null)
+    return when (summary.state) {
+        "merged" ->
+            PullStatusLine(
+                ForgeState(LineIcons.gitMerge, "", ColorTokens.githubMerged),
+                "Merged",
+                "Into $base",
+            )
+        "closed" ->
+            PullStatusLine(
+                ForgeState(LineIcons.circleX, "", ColorTokens.githubClosed),
+                "Closed",
+                "Not merged",
+            )
+        "draft" ->
+            PullStatusLine(
+                ForgeState(LineIcons.pencil, "", null),
+                "Still a draft",
+                "Mark it ready before merging",
+            )
+        else ->
+            when (summary.mergeable) {
+                "clean" ->
+                    PullStatusLine(
+                        ForgeState(LineIcons.gitMerge, "", ColorTokens.statusDone),
+                        "Ready to merge",
+                        "Nothing stands in the way",
+                    )
+                "conflicting" ->
+                    PullStatusLine(
+                        ForgeState(LineIcons.triangleAlert, "", ColorTokens.statusError),
+                        "Conflicts with $base",
+                        "Resolve the conflicts first",
+                    )
+                "behind" ->
+                    PullStatusLine(
+                        blocked,
+                        "Behind $base",
+                        "Bring in the latest changes from $base",
+                    )
+                "unstable" ->
+                    PullStatusLine(blocked, "Checks are not all passing", "It can still be merged")
+                "blocked" -> {
+                    val needs =
+                        listOfNotNull(
+                            "an approval".takeIf { summary.review != "approved" },
+                            "passing checks".takeIf { summary.checks.summary != "passed" },
+                        )
+                    PullStatusLine(
+                        blocked,
+                        "Merging is blocked",
+                        if (needs.isEmpty()) "A rule of the repository stops it"
+                        else "Needs ${needs.joinToString(" and ")}",
+                    )
+                }
+                else ->
+                    PullStatusLine(
+                        ForgeState(LineIcons.clock, "", null),
+                        "Checking whether it can merge",
+                        "Try again in a moment",
+                    )
+            }
+    }
+}
+
+/** The title block of a pull request: title, state, author, age, branches and size. */
+@Composable
+internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val state = pullPill(pull)
+    Column(modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp)) {
+        Text(
+            remember(pull.title) { revealHidden(pull.title.forgePlain()) },
+            inlineContent = marks,
+            fontSize = 21.sp,
+            lineHeight = 27.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            Modifier.padding(top = 11.dp),
+            Arrangement.spacedBy(7.dp),
+            Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.clip(CircleShape)
+                    .background(colors.surfaceContainerHighest)
+                    .padding(start = 8.dp, top = 4.dp, end = 10.dp, bottom = 4.dp),
+                Arrangement.spacedBy(5.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(
+                    state.icon,
+                    contentDescription = null,
+                    Modifier.size(15.dp),
+                    tint = state.tint(),
+                )
+                Text(
+                    state.words,
+                    color = state.tint(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            val author = pull.author?.login ?: "ghost"
+            PersonMark(author)
+            Text(
+                author.forgePlain().oneLine(),
+                Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
+            )
+            Text("· ${ago(pull.updatedAt, now)}", color = colors.onSurfaceVariant, fontSize = 14.sp)
+        }
+        Row(
+            Modifier.padding(top = 11.dp),
+            Arrangement.spacedBy(7.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                LineIcons.gitBranch,
+                contentDescription = null,
+                Modifier.size(15.dp),
+                tint = colors.onSurfaceVariant,
+            )
+            Text(
+                remember(pull.head, pull.base) { branches(pull.head, pull.base) },
+                Modifier.weight(1f),
+                inlineContent = marks,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariant,
+                fontSize = 13.sp,
+            )
+            Text(
+                "+${pull.additions}",
+                color = LocalWhalesharkColors.current[ColorTokens.statusDone],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "−${pull.deletions}",
+                color = LocalWhalesharkColors.current[ColorTokens.statusError],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+private fun branches(head: String, base: String) = buildAnnotatedString {
+    val code = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp)
+    withStyle(code) { append(revealHidden(head.forgePlain())) }
+    append(" into ")
+    withStyle(code) { append(revealHidden(base.forgePlain())) }
+}
+
+private fun pullPill(pull: ForgePull) =
+    when (pull.state) {
+        "merged" -> ForgeState(LineIcons.gitMerge, "Merged", ColorTokens.githubMerged)
+        "closed" -> ForgeState(LineIcons.circleX, "Closed", ColorTokens.githubClosed)
+        "draft" -> ForgeState(LineIcons.pencil, "Draft", null)
+        else -> ForgeState(LineIcons.gitPullRequest, "Open", ColorTokens.githubOpen)
+    }
+
+/** The tabs of a pull request, with an underline under the chosen one. */
+@Composable
+internal fun PullTabs(
+    selected: PullTab,
+    activity: Int,
+    files: Long,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    choose: (PullTab) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().background(colors.surfaceBright)) {
+        Row(Modifier.padding(start = 20.dp, end = 20.dp), Arrangement.spacedBy(22.dp)) {
+            for (tab in PullTab.entries) {
+                val count =
+                    when (tab) {
+                        PullTab.Overview -> null
+                        PullTab.Activity -> activity.toLong()
+                        PullTab.Files -> files
+                    }
+                val on = tab == selected
+                val line = colors.primary
+                Row(
+                    Modifier.heightIn(min = 48.dp)
+                        .drawBehind {
+                            if (on) {
+                                val height = 2.5.dp.toPx()
+                                drawRect(
+                                    line,
+                                    Offset(0f, size.height - height),
+                                    Size(size.width, height),
+                                )
+                            }
+                        }
+                        .clickable(enabled = enabled, role = Role.Tab) { choose(tab) }
+                        .semantics { this.selected = on }
+                        .testTag("pull-$tab")
+                        .padding(top = 10.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        tab.name,
+                        color = if (on) colors.onSurface else colors.onSurfaceVariant,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (count != null && count > 0)
+                        Text(" $count", color = colors.onSurfaceVariant, fontSize = 12.5.sp)
+                }
+            }
+        }
+        HorizontalDivider()
+    }
+}
+
+/** A rounded card of lines, as the status card of a pull request. */
+@Composable
+internal fun ForgeCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier
+            .padding(vertical = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        content()
+    }
+}
+
+/** A line of a [ForgeCard]: a mark, two lines of words, and a chevron when it opens something. */
+@Composable
+internal fun CardLine(
+    line: PullStatusLine,
+    tag: String,
+    modifier: Modifier = Modifier,
+    open: Boolean? = null,
+    divided: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (divided) HorizontalDivider()
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .padding(horizontal = 15.dp, vertical = 12.dp)
+            .testTag(tag),
+        Arrangement.spacedBy(13.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(
+            line.state.icon,
+            contentDescription = null,
+            Modifier.size(22.dp),
+            tint = line.state.tint(),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                remember(line.title) { revealHidden(line.title.forgePlain()) },
+                inlineContent = marks,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            if (line.detail.isNotEmpty())
+                Text(
+                    remember(line.detail) { revealHidden(line.detail.forgePlain().oneLine()) },
+                    Modifier.padding(top = 2.dp),
+                    inlineContent = marks,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp,
+                )
+        }
+        if (onClick != null)
+            Icon(
+                if (open == null) LineIcons.chevronRight else LineIcons.chevronDown,
+                contentDescription = null,
+                Modifier.size(18.dp).rotate(if (open == true) 180f else 0f),
+                tint = colors.onSurfaceVariant,
+            )
+    }
+}
+
+/** A check inside the opened checks line: its mark and name, opening its run. */
+@Composable
+internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: (() -> Unit)?) {
+    val state = checkState(check.state)
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(enabled = enabled, onClick = open)
+            )
+            .padding(start = 18.dp, end = 16.dp, top = 7.dp, bottom = 7.dp)
+            .testTag(tag),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(state.icon, contentDescription = null, Modifier.size(17.dp), tint = state.tint())
+        Text(
+            remember(check.name) { revealHidden(check.name.forgePlain().oneLine()) },
+            Modifier.weight(1f),
+            inlineContent = marks,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontSize = 14.sp,
+        )
+        Text(state.words, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+    }
+}
+
+@Composable
+internal fun PullHeading(text: String, modifier: Modifier = Modifier) =
+    Text(
+        text,
+        modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 6.dp).semantics {
+            heading()
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+    )
+
+/** Lets a part of a padded list reach [by] further on both sides. */
+internal fun Modifier.bleed(by: androidx.compose.ui.unit.Dp) = layout { measurable, constraints ->
+    val extra = (by * 2).roundToPx()
+    val width =
+        if (constraints.hasBoundedWidth) constraints.maxWidth + extra else constraints.maxWidth
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.constrainWidth(placeable.width - extra), placeable.height) {
+        placeable.place(-by.roundToPx(), 0)
+    }
+}
+
+/**
+ * The Overview of a pull request: one card for checks, review and merging, then the way to fix a
+ * failing check. [fix] fills Start a session with the words given and never sends them.
+ */
+internal fun LazyListScope.overviewItems(
+    store: ForgeStore,
+    view: Browser,
+    pull: PullDetail,
+    enabled: Boolean,
+    folded: MutableMap<String, Boolean>,
+    fix: (String) -> Unit,
+) {
+    val sorted =
+        pull.checks.sortedBy { if (it.state == "failed") 0 else if (it.state == "passed") 2 else 1 }
+    val failed = sorted.filter { it.state == "failed" }
+    item(key = "status-card", contentType = "card") {
+        val open = folded["checks"] ?: false
+        val passedOpen = folded["passed"] ?: false
+        ForgeCard(Modifier.bleed(4.dp)) {
+            CardLine(
+                checksLine(pull),
+                "status-checks",
+                open = open,
+                onClick = if (sorted.isEmpty()) null else ({ folded["checks"] = !open }),
+            )
+            if (open) {
+                sorted.forEachIndexed { i, check ->
+                    if (check.state != "passed" || passedOpen) {
+                        val inApp = check.run != null && check.job != null
+                        CheckRow(
+                            check,
+                            if (inApp) "check-$i" else "check-url-$i",
+                            enabled || !inApp,
+                            if (inApp) ({ store.check(check) }) else githubOpener(check.url),
+                        )
+                    }
+                }
+                val first = failed.firstOrNull { it.run != null && it.job != null }
+                if (first != null)
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Action(
+                            "Open the run",
+                            "check-open",
+                            Modifier.weight(1f),
+                            enabled = enabled,
+                            look = Look.TONAL,
+                        ) {
+                            store.check(first)
+                        }
+                    }
+                val passed = sorted.count { it.state == "passed" }
+                if (passed > 0)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clickable { folded["passed"] = !passedOpen }
+                            .padding(start = 18.dp, end = 16.dp, top = 7.dp, bottom = 10.dp)
+                            .testTag("checks-passed"),
+                        Arrangement.spacedBy(12.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        val state = checkState("passed")
+                        Icon(
+                            state.icon,
+                            contentDescription = null,
+                            Modifier.size(17.dp),
+                            tint = state.tint(),
+                        )
+                        Text(
+                            "$passed passed",
+                            Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                        )
+                        Text(
+                            if (passedOpen) "Hide" else "Show",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                if (pull.truncated)
+                    Text(
+                        "Showing ${pull.checks.size} checks. More on GitHub.",
+                        Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
+            }
+            CardLine(reviewLine(pull, view.login), "status-review", divided = true) {
+                store.section(PullTab.Activity)
+            }
+            CardLine(mergeLine(pull), "status-merge", divided = true)
+        }
+    }
+    if (failed.isNotEmpty() && pull.summary.state in setOf("open", "draft"))
+        item(key = "status-fix", contentType = "card") {
+            ForgeCard(Modifier.bleed(4.dp)) {
+                CardLine(
+                    PullStatusLine(
+                        ForgeState(LineIcons.wrench, "", ColorTokens.statusWorking),
+                        if (failed.size == 1) "Fix the failing check" else "Fix the failing checks",
+                        "Opens a new session with the prompt filled in",
+                    ),
+                    "forge-fix",
+                ) {
+                    fix(
+                        "Fix the failing " +
+                            (if (failed.size == 1) "check" else "checks") +
+                            " of this pull request: ${failed.joinToString { it.name }}."
+                    )
+                }
+            }
+        }
+}

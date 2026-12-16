@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
@@ -68,16 +69,20 @@ internal fun RoundAction(
     active: Boolean = false,
     state: String? = null,
     shape: Shape = CircleShape,
+    focus: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier) {
         Surface(
             onClick,
-            Modifier.size(touchTarget).testTag(tag).semantics {
-                contentDescription = label
-                if (state != null) stateDescription = state
-            },
+            Modifier.size(touchTarget)
+                .then(if (focus == null) Modifier else Modifier.focusRequester(focus).focusable())
+                .testTag(tag)
+                .semantics {
+                    contentDescription = label
+                    if (state != null) stateDescription = state
+                },
             enabled,
             shape,
             if (active) colors.primaryContainer else colors.surfaceContainerHighest,
@@ -139,6 +144,7 @@ internal fun Header(
     search: HeaderSearch? = null,
     leading: (@Composable () -> Unit)? = null,
     detail: (@Composable () -> Unit)? = null,
+    menuFocus: FocusRequester? = null,
 ) {
     Row(
         Modifier.fillMaxWidth()
@@ -171,7 +177,8 @@ internal fun Header(
         }
         HeaderActions(
             actions,
-            if (menu.isEmpty()) null else ({ shape -> HeaderMenu(title.orEmpty(), menu, shape) }),
+            if (menu.isEmpty()) null
+            else ({ shape -> HeaderMenu(title.orEmpty(), menu, shape, menuFocus) }),
         )
     }
 }
@@ -181,6 +188,8 @@ internal class MenuEntry(
     val label: String,
     val icon: ImageVector,
     val divided: Boolean = false,
+    val enabled: Boolean = true,
+    val tag: String = "menu-$label",
     val act: () -> Unit,
 )
 
@@ -225,16 +234,27 @@ internal fun MenuItem(
     )
 
 @Composable
-private fun HeaderMenu(title: String, menu: List<MenuEntry>, shape: Shape) {
+private fun HeaderMenu(
+    title: String,
+    menu: List<MenuEntry>,
+    shape: Shape,
+    focus: FocusRequester?,
+) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box {
-        RoundAction(LineIcons.ellipsisVertical, "Menu", "menu-$title", shape = shape) {
+        RoundAction(
+            LineIcons.ellipsisVertical,
+            "Menu",
+            "menu-$title",
+            shape = shape,
+            focus = focus,
+        ) {
             open = true
         }
         RoundMenu(open, { open = false }) {
             for (entry in menu) {
                 if (entry.divided) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                MenuItem(entry.label, entry.icon, "menu-${entry.label}") {
+                MenuItem(entry.label, entry.icon, entry.tag, enabled = entry.enabled) {
                     open = false
                     entry.act()
                 }
@@ -330,10 +350,11 @@ internal fun Page(
     actions: List<HeaderAction> = emptyList(),
     search: HeaderSearch? = null,
     detail: (@Composable () -> Unit)? = null,
+    menuFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
-        Header(title, back, menu, icon, actions, search, detail = detail)
+        Header(title, back, menu, icon, actions, search, detail = detail, menuFocus = menuFocus)
         Panel(content = content)
     }
 }

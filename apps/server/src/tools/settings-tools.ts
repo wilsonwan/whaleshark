@@ -11,6 +11,12 @@ import {
   maxBranchPrefixBytes,
   maxModeIdLength,
   maxModelIdLength,
+  maxModelNameLength,
+  addedModelSchema,
+  agentIdSchema,
+  agentPreferenceSchema,
+  maxAddedModels,
+  maxPreferredModels,
   maxPathLength,
   maxThinkingLevelIdLength,
   modelIdSchema,
@@ -75,6 +81,8 @@ const readInput = z.preprocess(
   }),
 );
 
+const toolModelId = modelIdSchema.meta({ maxLength: maxModelIdLength });
+
 const values = z
   .strictObject({
     ...settingsUpdateParamsSchema.shape,
@@ -105,6 +113,28 @@ const values = z
         }),
       )
       .max(200)
+      .optional(),
+    agentPreferences: z
+      .record(
+        agentIdSchema,
+        agentPreferenceSchema.extend({
+          hidden: z.array(toolModelId).max(maxPreferredModels).optional(),
+          order: z.array(toolModelId).max(maxPreferredModels).optional(),
+          added: z
+            .array(
+              addedModelSchema.extend({
+                id: toolModelId,
+                name: addedModelSchema.shape.name
+                  .unwrap()
+                  .meta({ maxLength: maxModelNameLength })
+                  .optional(),
+              }),
+            )
+            .max(maxAddedModels)
+            .optional(),
+          startWith: toolModelId.nullable().optional(),
+        }),
+      )
       .optional(),
     agentSettingsAccess: settingsUpdateParamsSchema.shape.agentSettingsAccess
       .unwrap()

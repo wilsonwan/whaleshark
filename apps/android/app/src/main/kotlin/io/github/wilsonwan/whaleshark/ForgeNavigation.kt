@@ -15,6 +15,9 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
     private val positions = mutableMapOf<ForgeTab, Pair<Long, LazyListState>>()
     var focus by mutableStateOf<String?>(null)
 
+    /** Whether the store just opened should start a new issue once it can. */
+    var creating by mutableStateOf(false)
+
     fun position(tab: ForgeTab, revision: Long): LazyListState {
         val old = positions[tab]
         if (old?.first == revision) return old.second
@@ -49,6 +52,7 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
     }
 
     fun close() {
+        creating = false
         store?.close()
         store = null
         positions.clear()
@@ -78,7 +82,8 @@ internal class IssueProposal(
         replace = null
     }
 
-    fun prepare() {
+    /** Fills Start a session with the item, after [lead] when given. Never sends it. */
+    fun prepare(lead: String? = null) {
         if (replace != null || Part.START in store.state.value.busy) return
         val original = drafts[key]
         val edit = drafts.editVersion(key)
@@ -105,7 +110,8 @@ internal class IssueProposal(
             return warning == null
         }
         if (!allowed()) return
-        store.prepare { text ->
+        store.prepare { quoted ->
+            val text = if (lead == null) quoted else "$lead\n\n$quoted"
             fun insert() {
                 replace = null
                 if (!allowed()) return

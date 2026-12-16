@@ -56,6 +56,22 @@ export function NotificationsPage() {
             )}
           />
         ))}
+        <SettingsRow
+          name="Automation failed"
+          description={
+            <span className="whitespace-normal">
+              A run of an automation failed. Choosing the notification opens its run history.
+            </span>
+          }
+          control={(id) => (
+            <Switch
+              aria-labelledby={id}
+              disabled={!supported}
+              checked={preferences.automation !== "off"}
+              onCheckedChange={(on) => settings.change({ automation: on ? "sound" : "off" })}
+            />
+          )}
+        />
         {badgeSupported && (
           <SettingsRow
             name="Count sessions that need you on the app's icon"

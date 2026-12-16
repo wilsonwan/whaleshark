@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
 import { deferred } from "../test/agents";
-import { head, repositoryOf, startOpen } from "../test/git";
+import { head, repositoryOf, startPullRequest } from "../test/git";
 import { session } from "../test/sessions";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
@@ -21,7 +21,7 @@ const linked = (fields: Partial<LinkedPullRequest> = {}) => ({
   ...fields,
 });
 const start = (repo: MockRepositoryInit = {}, options: Partial<MockGitOptions> = {}) =>
-  startOpen({ repositories: { s1: repositoryOf(repo) }, options });
+  startPullRequest({ repositories: { s1: repositoryOf(repo) }, options });
 const calls = (git: MockGitSource, action: string) => git.calls.filter((c) => c.action === action);
 const focus = () => {
   window.dispatchEvent(new Event("focus"));
@@ -70,11 +70,11 @@ test.each(["signed-out", "unavailable"] as const)(
   },
 );
 
-test("an unsupported remote needs no account or publish action", async () => {
+test("a repository with no GitHub remote, or none at all, needs no account or publish action", async () => {
   const { git } = await start({ destination: null });
   expect(
     section().getByText(
-      "This repository's remote is not on GitHub, so it cannot be published from here.",
+      "This repository has no remote on GitHub, so a pull request cannot be published from here.",
     ),
   ).toBeTruthy();
   expect(publish()).toBeNull();
@@ -428,7 +428,7 @@ test.each([
   });
   const forge = screen.getByRole("region", { name: "Forge" });
   expect(forge.textContent).toContain(matched ? "Update the sidebar " + number : "Could not match");
-  expect(forge.textContent?.includes("Start session")).toBe(matched);
+  expect(forge.textContent?.includes("Work on this")).toBe(matched);
 });
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });

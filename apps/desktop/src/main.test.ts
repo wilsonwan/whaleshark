@@ -64,6 +64,7 @@ vi.mock("electron", () => ({
       openWindow(options);
     }
     on = windowEvents.on.bind(windowEvents);
+    once = windowEvents.once.bind(windowEvents);
     isDestroyed = () => false;
     webContents = contents;
     loadFile = loadFile;
@@ -72,6 +73,7 @@ vi.mock("electron", () => ({
   dialog: { showMessageBox },
   nativeTheme: {},
   net: {},
+  powerMonitor: { on: vi.fn(), off: vi.fn() },
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
   session: {},
   protocol: { registerSchemesAsPrivileged: vi.fn() },

@@ -1,0 +1,85 @@
+import type { SessionSource } from "../sessions/data";
+import type { Project } from "../sessions/model";
+import { failed, type Outcome } from "../sessions/project-actions";
+import type { filterFor } from "./Filters";
+import type { Reply } from "./source";
+
+export type Page = Reply<"issues" | "runs" | "pullRequests">;
+export type ListFilter = NonNullable<ReturnType<typeof filterFor>>;
+
+/** At most this many forge lists are read at once, across the Forge page and the sidebar count. */
+export const concurrentReads = 4;
+/** An answer younger than this is used again instead of being read anew. */
+export const reuseAnswersMs = 60_000;
+/** After GitHub refuses for its limit, the connection is not asked again for this long. */
+export const limitPauseMs = 60_000;
+
+const limitReached =
+  "GitHub's rate limit for this sign-in is used up. Nothing more is asked for a minute.";
+const answers = new Map<string, { at: number; outcome: Promise<Outcome<Page>> }>();
+const limited = new Map<string, number>();
+const waiting: (() => void)[] = [];
+let running = 0;
+
+export function forgetForgeAnswers() {
+  answers.clear();
+  limited.clear();
+}
+
+async function inTurn<T>(work: () => Promise<T>) {
+  if (running >= concurrentReads) await new Promise<void>((resolve) => waiting.push(resolve));
+  running++;
+  try {
+    return await work();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+/**
+  One page of a project's list, shared by everything that asks for the same page within a
+  minute. `wanted` is asked again when the read's turn comes; once false, nothing is sent.
+*/
+export function readProjectPage(
+  source: SessionSource,
+  project: Project,
+  filter: ListFilter,
+  {
+    cursor = null,
+    refresh = false,
+    wanted = () => true,
+  }: {
+    cursor?: string | null;
+    refresh?: boolean;
+    wanted?: () => boolean;
+  } = {},
+): Promise<Outcome<Page>> {
+  if (Date.now() < (limited.get(project.machine) ?? 0))
+    return Promise.resolve(failed(limitReached, "forge_rate_limited"));
+  const key = JSON.stringify([project.machine, project.id, filter.tab, filter.value, cursor]);
+  const kept = answers.get(key);
+  if (!refresh && kept && Date.now() - kept.at < reuseAnswersMs) return kept.outcome;
+  const outcome = inTurn(async (): Promise<Outcome<Page>> => {
+    if (!wanted()) return failed("Not read.", "cancelled");
+    const forge = source.forge(project.id);
+    const params = { limit: 30, ...(cursor && { cursor }), ...(refresh && { refresh: true }) };
+    const result =
+      filter.tab === "runs"
+        ? await forge.runs({ ...params, filter: filter.value })
+        : filter.tab === "issues"
+          ? await forge.issues({ ...params, filter: filter.value })
+          : await forge.pullRequests({ ...params, filter: filter.value });
+    if (!result.ok && result.failure.code === "forge_rate_limited")
+      limited.set(project.machine, Date.now() + limitPauseMs);
+    return result;
+  });
+  answers.set(key, { at: Date.now(), outcome });
+  void outcome.then((result) => {
+    const entry = answers.get(key);
+    if (entry?.outcome !== outcome) return;
+    if (!result.ok && result.failure.code === "cancelled") answers.delete(key);
+    else entry.at = Date.now();
+  });
+  return outcome;
+}

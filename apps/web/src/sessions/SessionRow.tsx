@@ -1,14 +1,12 @@
+import { maxTitleLength } from "@whaleshark/protocol";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
+import { pullRequestDescription, pullRequestIcons } from "./PullRequestChip";
 import {
   Check,
   CircleAlert,
   CirclePlay,
   Circle,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestDraft,
-  GitPullRequestClosed,
   Square,
   CircleDot,
   CircleCheck,
@@ -202,25 +200,6 @@ function TitleLine({
       <StateDisplay session={session} waiting={waiting} />
     </span>
   );
-}
-
-type Summary = NonNullable<Session["pullRequest"]>;
-const pullRequestIcons = {
-  open: GitPullRequest,
-  draft: GitPullRequestDraft,
-  merged: GitMerge,
-  closed: GitPullRequestClosed,
-};
-function pullRequestDescription({ number, state, checks, failed, pending, watch }: Summary) {
-  const status = {
-    none: "no checks",
-    pending: `${pending} ${pending === 1 ? "check" : "checks"} pending`,
-    failed: `${failed} ${failed === 1 ? "check" : "checks"} failed`,
-    passed: "checks passed",
-  };
-  const suffix =
-    watch?.state === "on" ? ", watched" : watch?.state === "paused" ? ", watch paused" : "";
-  return `pull request ${number}, ${state}, ${status[checks]}${suffix}`;
 }
 
 function Details({ session, branch, time }: { session: Session; branch?: string; time: string }) {
@@ -472,6 +451,7 @@ export function RenamingRow({
           ref={field}
           aria-label="Session title"
           defaultValue={session.title}
+          maxLength={maxTitleLength}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();

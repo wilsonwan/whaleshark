@@ -46,6 +46,9 @@ data class ForgeCheck(
     val url: String?,
     val run: String?,
     val job: String?,
+    val result: String? = null,
+    val startedAt: Long? = null,
+    val completedAt: Long? = null,
 )
 
 data class PullViewer(val canEdit: Boolean, val canMerge: Boolean, val canReview: Boolean)
@@ -115,6 +118,9 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                     c.address(),
                     c.optional("run") { _, _ -> c.identifier("run", 40) },
                     c.optional("job") { _, _ -> c.identifier("job", 40) },
+                    c.nullable("result") { _, _ -> c.forgeResult("result") },
+                    c.nullable("startedAt") { _, _ -> c.count("startedAt") },
+                    c.nullable("completedAt") { _, _ -> c.count("completedAt") },
                 )
             },
             checks.boolean("truncated"),
@@ -327,34 +333,54 @@ data class LogPage(
 
 data class LogMatches(val matches: List<Long>, val more: Boolean)
 
+data class LogEnd(val lines: List<LogLine>, val total: Long)
+
+private fun readLogLine(l: Fields) =
+    LogLine(
+        l.positive("line"),
+        l.orNull("time", ::readCount),
+        l.bounded("text", 2000).also {
+            if (it.any { c -> c != '\t' && c.isISOControl() })
+                invalid(l.at("text"), "control character")
+        },
+        l.boolean("cut"),
+    )
+
+private fun logLinesJson(lines: List<LogLine>) = buildJsonArray {
+    for (l in lines) addJsonObject {
+        put("line", l.line)
+        put("time", l.time)
+        put("text", l.text)
+        put("cut", l.cut)
+    }
+}
+
+internal fun readLogEndResult(f: Fields): LogEnd {
+    val end =
+        LogEnd(
+            f.list("lines", max = ProtocolLimits.MAX_FORGE_LOG_END_LINES, read = ::readLogLine),
+            f.count("total"),
+        )
+    val json = buildJsonObject {
+        put("lines", logLinesJson(end.lines))
+        put("total", end.total)
+    }
+    if (json.toString().toByteArray().size > ProtocolLimits.MAX_FORGE_LOG_END_BYTES)
+        invalid(f.path, "log end too large")
+    return end
+}
+
 internal fun readLogResult(f: Fields): LogPage {
     val page =
         LogPage(
-            f.list("lines", max = 2000) { l ->
-                LogLine(
-                    l.positive("line"),
-                    l.orNull("time", ::readCount),
-                    l.bounded("text", 2000).also {
-                        if (it.any { c -> c != '\t' && c.isISOControl() })
-                            invalid(l.at("text"), "control character")
-                    },
-                    l.boolean("cut"),
-                )
-            },
+            f.list("lines", max = 2000, read = ::readLogLine),
             f.count("total"),
             f.count("dropped"),
             f.boolean("complete"),
             f.boolean("more"),
         )
     val json = buildJsonObject {
-        putJsonArray("lines") {
-            for (l in page.lines) addJsonObject {
-                put("line", l.line)
-                put("time", l.time)
-                put("text", l.text)
-                put("cut", l.cut)
-            }
-        }
+        put("lines", logLinesJson(page.lines))
         put("total", page.total)
         put("dropped", page.dropped)
         put("complete", page.complete)

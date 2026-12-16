@@ -147,13 +147,12 @@ class PullWatchScreenTest : ShellFixture() {
         supply(fake)
         openSavedMachine()
         settle()
-        tap("place-FORGE")
-        awaitTag("forge-project-p")
-        tap("forge-project-p")
+        openForgeProject("p")
         settle()
         tap("forge-row-42")
         settle()
         awaitTag("forge-title")
+        if (ids.isNotEmpty()) tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
         return fake
     }
 
@@ -342,7 +341,8 @@ class PullWatchScreenTest : ShellFixture() {
             android.provider.Settings.System.putString(resolver, setting, "12")
             compose.activityRule.scenario.recreate()
             settle()
-            awaitTag("watch-s")
+            awaitTag("forge-detail")
+            tag("forge-detail").performScrollToNode(hasTestTag("watch-s"))
             assertEquals("Paused: GitHub's rate limit is used up until 2:05 PM.", note())
         } finally {
             android.provider.Settings.System.putString(resolver, setting, previous)

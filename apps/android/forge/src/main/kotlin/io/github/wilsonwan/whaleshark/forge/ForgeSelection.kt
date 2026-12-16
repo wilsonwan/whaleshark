@@ -3,16 +3,15 @@ package io.github.wilsonwan.whaleshark.forge
 import io.github.wilsonwan.whaleshark.protocol.*
 
 enum class PullTab {
-    Conversation,
-    Commits,
-    Checks,
+    Overview,
+    Activity,
     Files,
 }
 
 data class Selection(
     val redirected: Boolean = false,
     val pull: PullDetail? = null,
-    val section: PullTab = PullTab.Conversation,
+    val section: PullTab = PullTab.Overview,
     val files: ChangedFiles? = null,
     val path: String? = null,
     val diff: ForgeDiff? = null,

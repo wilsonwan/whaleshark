@@ -24,11 +24,22 @@ function openWith(change: MockRepositoryInit) {
 const loaded = () => screen.findByRole("button", { name: "Fetch" });
 
 describe("where the view is", () => {
+  test("no scroll area takes a share of the pane as its own maximum height", async () => {
+    await startOpen();
+    await loaded();
+    const percent = /(^|\s)max-h-\[\d+%\]/;
+    const scrollers = [...tools().querySelectorAll<HTMLElement>("*")].filter((element) =>
+      element.firstElementChild?.className.toString().includes("max-h-[inherit]"),
+    );
+    expect(scrollers.length).toBeGreaterThan(0);
+    expect(scrollers.filter((element) => percent.test(element.className))).toEqual([]);
+  });
+
   test("the tools pane has a Git tab, chosen", async () => {
     startGit();
     await showGitTab();
     expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getAllByRole("tab")).toHaveLength(4);
+    expect(screen.getAllByRole("tab")).toHaveLength(7);
   });
 
   test("with no session open it says to open one, and reads nothing", async () => {

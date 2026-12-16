@@ -61,6 +61,7 @@ import {
   openPalette,
   openSettings,
 } from "../shell/overlays";
+import { openHelp } from "../help/dialogs";
 import { matchesShortcut } from "./shortcuts";
 
 export interface Command {
@@ -122,6 +123,28 @@ export const commands: readonly Command[] = [
     words: ["settings", "version", "updates", "releases"],
     available: always,
     run: () => openSettings("about"),
+  },
+  {
+    id: "help.shortcuts",
+    title: "Show keyboard shortcuts",
+    words: ["help", "keys", "hotkeys", "cheat sheet"],
+    shortcut: "Ctrl+/",
+    available: always,
+    run: () => openHelp("shortcuts"),
+  },
+  {
+    id: "help.notes",
+    title: "What's new",
+    words: ["help", "release notes", "changelog", "version"],
+    available: always,
+    run: () => openHelp("notes"),
+  },
+  {
+    id: "help.report",
+    title: "Report a problem",
+    words: ["help", "bug", "issue", "feedback"],
+    available: always,
+    run: () => openHelp("report"),
   },
   {
     id: "update.check",
@@ -278,6 +301,13 @@ export const commands: readonly Command[] = [
     words: ["session", "connection", "computer", "move"],
     available: () => openedSession() !== null,
     run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
+  },
+  {
+    id: "session.changes",
+    title: "Show changes",
+    words: ["session", "diff", "edits", "files"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("changes"),
   },
   {
     id: "session.subagents",
@@ -590,7 +620,8 @@ export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Com
   return command?.press ? { ...command, run: command.press } : command;
 }
 
-function holdsWords(text: string, query: string): boolean {
+/** True when every word typed appears in the text, ignoring case. */
+export function holdsWords(text: string, query: string): boolean {
   const haystack = text.toLowerCase();
   return query
     .toLowerCase()

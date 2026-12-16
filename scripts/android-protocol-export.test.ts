@@ -149,6 +149,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxStreamControlBody: 2048,
     maxStreamDataBody: 16388,
     maxForgeLogBytes: 1024 * 1024,
+    maxForgeLogEndBytes: 32 * 1024,
+    maxForgeLogEndLines: 40,
     maxGitDiffLines: 20_000,
     maxGitDiffLineLength: 10_000,
   });

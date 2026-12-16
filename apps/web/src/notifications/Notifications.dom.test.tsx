@@ -847,3 +847,26 @@ test("the page changes the running watcher and the next launch without starting 
   send(next.fake, failed);
   expect(next.part.show).toHaveBeenCalledOnce();
 });
+
+test("a failed automation run is shown, and a click opens its run history", async () => {
+  const { part, click, fake } = await page();
+  const schedule = "a".repeat(22);
+  const automation: Notification = {
+    id: "auto",
+    schedule,
+    cause: "automation-failed",
+    request: null,
+    at: 1,
+  };
+  send(fake, automation);
+  const automationKey = "local/schedule:" + schedule;
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key: automationKey,
+    title: "An automation",
+    body: "Automation failed · This computer",
+    silent: false,
+    urgency: "low",
+  });
+  act(() => click(automationKey));
+  expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
+});

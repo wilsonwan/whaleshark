@@ -137,6 +137,7 @@ describe("settings.update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -160,6 +161,7 @@ describe("settings.update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

@@ -4,7 +4,7 @@ import { forgeChangedFileSchema, forgeFileDiffSchema, forgeFilePathSchema } from
 import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
+import { forgeResultSchema, pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
 import { byteLength, codePointsUpTo } from "./worktrees.ts";
 
 const repository = pullRequestMethods["pullRequests.get"].result.shape.repository.unwrap();
@@ -68,6 +68,7 @@ const issueSummary = relatedIssue.extend({
   url: pullRequestSchema.shape.url,
   stateReason: z.enum(["completed", "not-planned", "duplicate", "reopened"]).nullable(),
   subIssues: z.object({ total: safeCount(), completed: safeCount() }).nullable(),
+  startedSessions: z.array(entityIdSchema).max(10).optional(),
 });
 const issue = issueSummary.extend({
   ...detail,
@@ -89,6 +90,7 @@ const pullSummary = pullRequestSchema.omit({ linkedBy: true, checkedAt: true }).
   deletions: safeCount(),
   changedFiles: safeCount(),
   sessions: z.array(entityIdSchema).max(10),
+  fromFork: z.boolean().optional(),
 });
 const commit = z.object({
   id: pullRequestSchema.shape.headCommit,
@@ -193,9 +195,7 @@ const runFilter = z
   .refine(({ branch, pullRequest }) => branch === undefined || pullRequest === undefined);
 const progress = {
   status: z.enum(["queued", "waiting", "running", "completed"]),
-  result: z
-    .enum(["passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral"])
-    .nullable(),
+  result: forgeResultSchema.nullable(),
   startedAt: safeCount().nullable(),
 };
 const task = {
@@ -346,6 +346,8 @@ const logLine = z.object({
 });
 export type ForgeLogLine = z.output<typeof logLine>;
 export const maxForgeLogBytes = 1024 * 1024;
+export const maxForgeLogEndLines = 40;
+export const maxForgeLogEndBytes = 32 * 1024;
 
 export const forgeMethods = {
   "forge.lineComment": write(
@@ -538,6 +540,12 @@ export const forgeMethods = {
         more: z.boolean(),
       })
       .refine((page) => byteLength(JSON.stringify(page)) <= maxForgeLogBytes),
+  },
+  "forge.logEnd": {
+    params: z.object({ target, job: logJob }),
+    result: z
+      .object({ lines: z.array(logLine).max(maxForgeLogEndLines), total: safeCount() })
+      .refine((end) => byteLength(JSON.stringify(end)) <= maxForgeLogEndBytes),
   },
   "forge.logSearch": {
     params: z.object({

@@ -76,6 +76,7 @@ describe("client connection", () => {
           "audio-attachments",
           "favorites",
           "read-aloud",
+          "automation-notifications",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

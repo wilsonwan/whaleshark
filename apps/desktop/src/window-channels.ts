@@ -7,4 +7,5 @@ export const windowChannels = {
   close: "window:close",
   isMaximised: "window:is-maximised",
   maximisedChanged: "window:maximised-changed",
+  screenLocked: "window:screen-locked",
 } as const;

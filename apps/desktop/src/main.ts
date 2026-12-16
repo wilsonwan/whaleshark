@@ -1,3 +1,4 @@
+import { logsFolderName } from "@whaleshark/server-release";
 import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
@@ -16,10 +17,12 @@ import {
   Notification,
   ipcMain,
   net,
+  powerMonitor,
   screen,
   shell,
   systemPreferences,
 } from "electron";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +34,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installBrowserBridge,
+  installLogsBridge,
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
@@ -51,7 +55,7 @@ import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions, guardNavigation } from "./window";
 import { restartDevExitCode } from "./window-channels";
-import { installWindowControls } from "./window-controls";
+import { installWindowControls, reportScreenLock } from "./window-controls";
 
 registerPageScheme();
 const smoke = process.argv.includes("--smoke");
@@ -255,6 +259,7 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
+  window.once("closed", reportScreenLock(window, powerMonitor));
   installWindowControls(ipcMain, window, () => {
     if (smoke) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
@@ -284,6 +289,12 @@ async function openWindow() {
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  if (platform.localServer)
+    installLogsBridge(ipcMain, window, async () => {
+      const folder = join(dataDir, logsFolderName);
+      await mkdir(folder, { recursive: true });
+      return shell.openPath(folder);
+    });
   app.on(
     "before-quit",
     installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {

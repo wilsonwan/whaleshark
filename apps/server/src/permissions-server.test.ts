@@ -245,6 +245,7 @@ describe("settings", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -281,6 +282,7 @@ describe("settings", () => {
             allowPortForwardStreams: true,
             agentSettingsAccess: "default",
             agentAnswerScope: "started",
+            agentPreferences: {},
           },
         }),
       ]);
@@ -308,6 +310,7 @@ describe("settings", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
   });
 
@@ -396,6 +399,7 @@ describe("migration 6", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
     expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(

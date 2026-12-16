@@ -61,7 +61,7 @@ describe("the commands in the registry", () => {
     expect(git().map((command) => command.available())).toEqual(Array(9).fill(false));
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox"), "git");
-    expect(await screen.findByText("No matches")).toBeTruthy();
+    expect(await screen.findByText("No matches for “git”")).toBeTruthy();
     await user.keyboard("{Escape}");
     await openSession("s1");
     expect(git().map((command) => command.available())).toEqual([

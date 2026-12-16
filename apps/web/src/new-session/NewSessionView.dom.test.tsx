@@ -156,7 +156,7 @@ describe("opening the New session view", () => {
     await user.keyboard("{Control>}k{/Control}");
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     await user.type(within(dialog).getByRole("combobox"), "new session");
-    await user.click(await within(dialog).findByRole("option", { name: /New session/ }));
+    await user.click(await within(dialog).findByRole("option", { name: /^New session(?! in)/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(newSessionView()).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(field()));

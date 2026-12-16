@@ -85,6 +85,7 @@ describe("settings window", () => {
       "Dictation",
       "Word list",
       "Read aloud",
+      "Voice conversation",
       "Projects",
       "Worktrees",
       "Connections",
@@ -114,6 +115,7 @@ describe("settings window", () => {
     expect(
       within(pages)
         .getAllByRole("button")
+        .filter((button) => !button.closest('[aria-label^="Settings on "]'))
         .map((page) => page.textContent),
     ).toEqual([title]);
   });

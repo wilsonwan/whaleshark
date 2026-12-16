@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
@@ -42,6 +43,8 @@ import {
   type SessionState,
   type Subagent,
   type WorktreeState,
+  planStepSchema,
+  maxPlanSteps,
 } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -97,6 +100,7 @@ import {
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
+import { boundedPlan } from "./plan.ts";
 import {
   closed,
   systemSessionClock,
@@ -187,6 +191,8 @@ function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: Sessi
 export const idleCloseMs = 15 * 60_000;
 
 export const modeSwitchMs = 10_000;
+
+const reportedPlanSchema = z.array(planStepSchema).max(maxPlanSteps);
 
 /** The shortest time between two changes of a session's context figure. */
 export const contextIntervalMs = 2000;
@@ -892,6 +898,7 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });
@@ -2547,6 +2554,7 @@ export class Sessions implements ToolSessions {
         ultracode: undefined,
         fast: undefined,
         context: null,
+        plan: undefined,
         limit: undefined,
         continueAt: null,
         continueCount: 0,
@@ -2960,6 +2968,8 @@ export class Sessions implements ToolSessions {
       }
       case "context":
         return this.#reportContext(live, event.used, event.limit);
+      case "plan":
+        return this.#reportPlan(live, event.steps);
       case "commands": {
         if (live.closeAfterTurn) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
@@ -4002,6 +4012,16 @@ export class Sessions implements ToolSessions {
     live.unwrittenContext = { figure, timer };
   }
 
+  #reportPlan(live: Live, steps: unknown): void {
+    const read = reportedPlanSchema.safeParse(Array.isArray(steps) ? boundedPlan(steps) : steps);
+    if (!read.success) return this.#drop(live, "a plan that cannot be read");
+    const plan = read.data;
+    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return;
+    inTransaction(this.#options.db, () => this.#store.setPlan(live.record.id, plan));
+    live.record = { ...live.record, plan };
+    this.#put(live);
+  }
+
   #writeContext(live: Live): void {
     const held = live.unwrittenContext;
     if (held === undefined) return;
@@ -4709,6 +4729,7 @@ function session(
       ...(record.agent === "claudecode" && record.fast && { fast: true }),
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
+      ...(record.plan && { plan: [...record.plan] }),
       request:
         oldest === undefined
           ? null

@@ -11,6 +11,7 @@ import {
   type ToolStatus,
 } from "@whaleshark/protocol";
 import { cutString, fitContent } from "./item-size.ts";
+import { todoWritePlan } from "./plan.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
@@ -412,6 +413,10 @@ export class ClaudeCodeMapping {
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
     if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
+    if (block.name === "TodoWrite") {
+      const plan = todoWritePlan(input);
+      if (plan) this.#sink.report(plan);
+    }
   }
 
   #user(message: Fields, nested = false): void {
@@ -444,11 +449,21 @@ export class ClaudeCodeMapping {
     if (call.finished) return;
     const failed = block.is_error === true;
     const text = resultText(block.content);
-    const applied = applyResult(call, text, failed ? undefined : structured);
+    // Claude Code answers a tool stopped by an interrupt with its own text about a rejection,
+    // which is not the tool's output.
+    const stopped = failed && this.#interrupted && !this.#refused.has(id);
+    const applied = stopped
+      ? { tool: call.tool, mismatch: false }
+      : applyResult(call, text, failed ? undefined : structured);
     call.tool = fitTool(applied.tool);
     call.finished = true;
     const refused = failed && this.#refused.has(id);
-    this.#finishTool(id, call, refused ? "declined" : failed ? "failed" : "done", text);
+    this.#finishTool(
+      id,
+      call,
+      stopped ? "cancelled" : refused ? "declined" : failed ? "failed" : "done",
+      text,
+    );
     if (applied.mismatch) {
       this.#sink.drop(`a structured result of ${call.name} that does not match its schema`);
     }

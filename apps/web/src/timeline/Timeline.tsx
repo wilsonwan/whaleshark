@@ -1,9 +1,10 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession } from "../read-aloud/context";
 import { ReadingFollower } from "../read-aloud/follow";
+import { useModelList } from "../new-session/models";
 import { composerOf } from "../composer/focus";
 import { sessionDraft } from "../composer/drafts";
-import { readerRows } from "./reader";
+import { readerRows, turnNames } from "./reader";
 import { ReaderControls, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
 import { FileActivity, EditCards } from "./EditCards";
@@ -87,7 +88,12 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (selected && canQuote) quote(selected.text, false);
   }
   const active = session.state === "working" || session.state === "needs-you";
-  const rows = useMemo(() => readerRows(items, reader.mode, active), [items, reader.mode, active]);
+  const { list: models } = useModelList(source, session.agent, false);
+  const names = useMemo(() => turnNames(models), [models]);
+  const rows = useMemo(
+    () => readerRows(items, reader.mode, active, names),
+    [items, reader.mode, active, names],
+  );
   const working = session.state === "working" || session.hold !== null;
   const empty = loaded && items.length === 0 && !view.loadingOlder;
 
@@ -128,6 +134,8 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     setFollowingShown(next);
     setNewestAtStop(next ? null : newestRef.current);
   }, []);
+
+  const leaveEnd = useCallback(() => follow({ kind: "user-away" }), [follow]);
 
   const entries = () => content.current?.querySelectorAll<HTMLElement>(":scope > [data-seq]") ?? [];
 
@@ -465,7 +473,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
-      <ReadingFollower scroller={scroller} session={session.id} />
+      <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
       {followingShown ? null : (
         <button
           type="button"

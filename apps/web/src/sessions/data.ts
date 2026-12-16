@@ -7,6 +7,7 @@ import type {
   KnownEvent,
   MachineIcon,
   NewSessionAgent,
+  AgentPreferences,
   Notification,
   PriceRow,
   Params,
@@ -56,6 +57,7 @@ export interface MachineSettings {
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
+  agentPreferences?: AgentPreferences;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -83,6 +85,7 @@ export type SettingsChange =
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { newSessionAgent: NewSessionAgent | null }
+  | { agentPreferences: AgentPreferences }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }
@@ -306,6 +309,8 @@ export interface Model {
   fast?: boolean;
   /** It takes recordings. */
   audio?: boolean;
+  /** A person added it by id on this connection. */
+  added?: boolean;
   /** From the least thinking to the most. */
   levels: readonly ThinkingLevel[];
 }

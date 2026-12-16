@@ -54,6 +54,7 @@ describe("the defaults", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -96,6 +97,7 @@ describe("an update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -125,6 +127,7 @@ describe("an update", () => {
           allowPortForwardStreams: true,
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
+          agentPreferences: {},
         },
       },
     ]);
@@ -156,6 +159,7 @@ describe("an update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -206,6 +210,7 @@ describe("an update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
     });
     expect(next.logs).toEqual([]);
   });

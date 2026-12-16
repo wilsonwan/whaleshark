@@ -162,6 +162,13 @@ export function machineDescription(machine: import("../sessions/data").SourceMac
   );
 }
 
+/** Where a row's connection is: its name, and its state while it is not connected. */
+export function machinePlace(machine: import("../sessions/data").SourceMachine) {
+  return directorySummary(machine).tone === "connected"
+    ? "On " + inSentence(machine.name)
+    : machineDescription(machine);
+}
+
 const severity = [
   "needs-person",
   "incompatible",

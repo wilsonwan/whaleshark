@@ -52,10 +52,10 @@ function sentence(text: string): string {
 }
 
 /**
- * What a reply says, a stretch for each paragraph, heading, table row and, unless skipped, code
+ * What a reply says, a stretch for each paragraph, heading and, unless skipped, table row and code
  * block, in the order the message shows them.
  */
-export function spokenUnits(markdown: string, skipCode: boolean): SpokenUnit[] {
+export function spokenUnits(markdown: string, skipCode: boolean, skipTables = false): SpokenUnit[] {
   const units: SpokenUnit[] = [];
   let leaf = 0;
   const say = (text: string) => {
@@ -79,14 +79,16 @@ export function spokenUnits(markdown: string, skipCode: boolean): SpokenUnit[] {
           break;
         case "table":
           for (const row of [block.head, ...block.rows])
-            say(
-              sentence(
-                row
-                  .map((cell) => plainWords(inlineText(cell)))
-                  .filter(Boolean)
-                  .join(", "),
-              ),
-            );
+            if (skipTables) say("");
+            else
+              say(
+                sentence(
+                  row
+                    .map((cell) => plainWords(inlineText(cell)))
+                    .filter(Boolean)
+                    .join(", "),
+                ),
+              );
           break;
         case "code":
           say(skipCode ? "" : sentence(block.text.replace(/[^\p{L}\p{N}'.,\s]+/gu, " ")));

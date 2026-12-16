@@ -1165,6 +1165,32 @@ describe("the queue, models, compaction and the session's new fields", () => {
     message = "The server's own text.",
   ) => fake.reply({ outcome: "error", code, message });
 
+  test("a session's plan comes from the directory, a state not known reading as to do", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [
+        machine("forge", 1),
+        sessionEntity("s1", 2, {
+          plan: [
+            { text: "Read the code", state: "done" },
+            { text: "Wait for review", state: "blocked" },
+          ],
+        }),
+        sessionEntity("s2", 3),
+      ],
+    });
+    await flush();
+    const [first, second] = source.getState()!.sessions;
+    expect(first!.plan).toEqual([
+      { text: "Read the code", state: "done" },
+      { text: "Wait for review", state: "todo" },
+    ]);
+    expect(second).not.toHaveProperty("plan");
+  });
+
   test("a session's queue, model, thinking level and context come from the directory", async () => {
     const { fake, source } = await connected();
     fake.subscribed(1, {

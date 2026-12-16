@@ -41,7 +41,8 @@ const maxHeldSamples = 30 * dictationSampleRate;
 const maxInFlight = 10;
 const tooSlow = "The connection is too slow for dictation";
 
-function encode(samples: Int16Array) {
+/** Base64 of little-endian 16-bit samples, as `dictation.audio` takes them. */
+export function encodePcm(samples: Int16Array) {
   const bytes = new Uint8Array(samples.length * 2);
   const view = new DataView(bytes.buffer);
   samples.forEach((value, index) => view.setInt16(index * 2, value, true));
@@ -149,7 +150,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
       const chunk = held.shift()!;
       samples -= chunk.length;
       inFlight++;
-      void source.audio({ dictation, seq: seq++, pcm: encode(chunk) }).then(
+      void source.audio({ dictation, seq: seq++, pcm: encodePcm(chunk) }).then(
         (reply) => {
           inFlight--;
           if (!reply.ok) requestFailed(reply.failure);

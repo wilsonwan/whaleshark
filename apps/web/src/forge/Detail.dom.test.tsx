@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { draftFor, newSessionKey } from "../composer/drafts";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
@@ -11,6 +11,9 @@ import { createMockForgeSource } from "./mock-source";
 import { forgeActions } from "./navigation";
 import type { Reply } from "./source";
 import { appendFiles } from "./Files";
+import { showEverythingInForge, workOnThis } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -440,7 +443,7 @@ test("a new head invalidates outstanding proposal text", async () => {
   const held = deferred<Outcome<Reply<"startText">>>();
   vi.spyOn(forge, "startText").mockReturnValueOnce(held.promise);
   await open("101");
-  await click(button("Start session"));
+  await workOnThis();
   const next = value(await forge.pullRequest({ number: 101 }));
   next.pullRequest.headCommit = "b".repeat(40);
   vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(ok(next));
@@ -550,7 +553,7 @@ test.each(["files", "diff", "comments", "comment", "proposal"] as const)(
         swap();
         return ok({ text: "wrong proposal" });
       });
-      await click(button("Start session"));
+      await workOnThis();
       expect(draftFor(newSessionKey, "local").read().text).toBe("");
       expect(send).not.toHaveBeenCalled();
     } else if (kind === "comments") {
@@ -586,7 +589,7 @@ test.each(["repository", "number", "head"] as const)(
     const files = vi.spyOn(forge, "changedFiles"),
       start = vi.spyOn(forge, "startText");
     await tab("Files changed");
-    await click(button("Start session"));
+    await workOnThis();
     expect(files).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     expect(content()).toContain("repository or item changed");
@@ -684,14 +687,14 @@ test.each(["repository", "number", "run"] as const)(
     }
     await click(button("Refresh"));
     expect(content()).toContain("Could not match");
-    expect(content()).not.toContain("Start session");
+    expect(content()).not.toContain("Work on this");
   },
 );
 test("a head change closes a proposal confirmation and releases its guard", async () => {
   const { forge } = setup();
   await open("101");
   draftFor(newSessionKey, "local").update({ text: "mine" });
-  await click(button("Start session"));
+  await workOnThis();
   expect(screen.getByRole("dialog")).toBeTruthy();
   const next = value(await forge.pullRequest({ number: 101 }));
   next.pullRequest.headCommit = "changed";
@@ -753,7 +756,7 @@ test("a changed head clears the preparation warning", async () => {
   const { forge } = setup();
   await open("101");
   draftFor(newSessionKey, "local").update({ taking: "edit" });
-  await click(button("Start session"));
+  await workOnThis();
   expect(content()).toContain("Finish editing");
   const changed = value(await forge.pullRequest({ number: 101 }));
   changed.pullRequest.headCommit = "different";
@@ -769,7 +772,7 @@ test("a repository mismatch stays pinned across a second refresh", async () => {
   await click(button("Refresh"));
   await click(button("Refresh"));
   expect(content()).toContain("Could not match");
-  expect(content()).not.toContain("Start session");
+  expect(content()).not.toContain("Work on this");
 });
 test("a completed file refresh clears a selection removed during the traversal", async () => {
   const { forge } = setup();

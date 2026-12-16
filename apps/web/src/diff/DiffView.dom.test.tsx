@@ -54,6 +54,14 @@ describe("the diff view", () => {
     expect(rows(container)).toHaveLength(7);
   });
 
+  test("a hunk whose place in the file is not known has no header and no line numbers", () => {
+    const { container } = render(
+      <DiffView path="a.zorb" hunks={[hunk(0, 0, [" same", "-old", "+new"])]} />,
+    );
+    expect(screen.queryByText(/^@@/)).toBeNull();
+    expect(rows(container).map(gutter)).toEqual([" ", "−", "+"]);
+  });
+
   test("numbers context and added lines from the new side, and removed lines from the old", () => {
     const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
     expect(rows(container).map(gutter)).toEqual([

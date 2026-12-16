@@ -49,6 +49,9 @@ open class WhalesharkApp : Application() {
     internal val start by lazy { StartSetting(scope, this) }
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
+    internal val forge by lazy {
+        ForgeOverview(scope, getSharedPreferences("forge", MODE_PRIVATE))
+    }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
     internal val updates by lazy { createUpdates(scope) }
 

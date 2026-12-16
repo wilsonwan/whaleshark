@@ -100,7 +100,7 @@ describe("the default permission mode, under Sessions", () => {
     expect(mode(group).hasAttribute("disabled")).toBe(true);
     expect(
       within(group).getAllByText("Update the server on this server to change this setting."),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 });
 

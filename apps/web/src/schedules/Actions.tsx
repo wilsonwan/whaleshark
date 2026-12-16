@@ -4,15 +4,18 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
-import { Editor, ScriptText } from "./Editor";
+import { Editor, ScriptText, type Draft } from "./Editor";
+import { TemplateGrid } from "./Templates";
 import { changes, type Definition } from "./form";
 import { Target } from "./Links";
 import { ScheduleError, type Row, type Schedules } from "./source";
 export type Action =
-  | { kind: "new" }
+  | { kind: "new"; draft?: Draft }
+  | { kind: "templates" }
   | { kind: "edit" | "review" | "delete"; row: Row; name: string };
 const titles = {
   new: "New automation",
+  templates: "Start from a template",
   edit: "Edit automation",
   review: "Review script",
   delete: "Delete automation",
@@ -24,6 +27,7 @@ export function Actions({
   unavailable,
   machine,
   close,
+  start,
   focus,
 }: {
   store: Schedules;
@@ -31,12 +35,13 @@ export function Actions({
   unavailable: boolean;
   machine: string;
   close: () => void;
+  start: (draft: Draft) => void;
   focus: () => HTMLElement | null;
 }) {
   const { kind } = action;
   const { rows, pending } = store.snapshot();
-  const current = kind === "new" ? undefined : rows.get(action.row.id);
-  const [base, setBase] = useState(kind === "new" ? undefined : action.row);
+  const current = "row" in action ? rows.get(action.row.id) : undefined;
+  const [base, setBase] = useState("row" in action ? action.row : undefined);
   const [version, reload] = useState(0);
   const [loaded, set] = useState<{ row: Row; schedule: Schedule; version: number }>();
   const [error, report] = useState("");
@@ -47,7 +52,7 @@ export function Actions({
   const changed = base !== current;
   const busy = unavailable || pending.has(current?.id ?? "");
   useEffect(() => {
-    if (!row || kind === "delete") return;
+    if (!row || kind === "delete" || kind === "templates") return;
     const controller = new AbortController();
     fail(false);
     void store.get(row, controller.signal).then(
@@ -98,14 +103,16 @@ export function Actions({
     <Dialog
       open
       title={titles[kind]}
-      size="large"
+      size={kind === "new" || kind === "edit" || kind === "templates" ? "wide" : "large"}
       finalFocus={focus}
       onOpenChange={(open) => {
         if (!open) close();
       }}
     >
       {unavailable && <p role="status">Automations are unavailable. Saving is disabled.</p>}
-      {kind !== "new" && !current && !unavailable ? (
+      {kind === "templates" ? (
+        <TemplateGrid choose={start} />
+      ) : kind !== "new" && !current && !unavailable ? (
         <p role="alert">This automation was removed.</p>
       ) : (
         <>
@@ -133,7 +140,9 @@ export function Actions({
             <Editor
               key={version}
               original={schedule}
+              draft={action.kind === "new" ? action.draft : undefined}
               disabled={busy}
+              cancel={close}
               save={(value) => void send(value)}
             />
           ) : !schedule ? (

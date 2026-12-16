@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { repeatText } from "./timing";
+import { dayText, repeatText, whenText } from "./timing";
 
 test.each([
   [15, "Every 15 minutes"],
@@ -36,4 +36,12 @@ test("several times are in order, and only another time zone is named", () => {
   };
   expect(repeatText(time, "Asia/Kolkata")).toBe("Weekdays at 07:00 and 19:00");
   expect(repeatText(time, "Europe/London")).toBe("Weekdays at 07:00 and 19:00 (Asia/Calcutta)");
+});
+
+test("a once time reads as its date, and coming runs as their weekday", () => {
+  const now = new Date(2026, 11, 14, 10, 0).getTime();
+  const thursday = new Date(2026, 11, 17, 14, 0).getTime();
+  expect(whenText({ kind: "once", at: thursday }, now)).toBe("Once, Thu 17 Dec 14:00");
+  expect(dayText(thursday, now)).toBe("Thu 14:00");
+  expect(dayText(new Date(2026, 11, 24, 9, 5).getTime(), now)).toBe("Thu 24 Dec 09:05");
 });

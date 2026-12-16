@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
+import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { archivedEntity, flush, liveSource, restart, result, sessionEntity } from "../test/server";
 import { hour, minute, project, session } from "../test/sessions";
@@ -45,7 +46,7 @@ function highlighted() {
 }
 
 describe("sessions in the palette", () => {
-  test("show only while the field has text, above the commands", async () => {
+  test("show only while the field has text, below the commands", async () => {
     const { user } = start([session("a", { title: "Settings copy" })]);
     const dialog = await openPalette(user);
     expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
@@ -56,10 +57,10 @@ describe("sessions in the palette", () => {
       groups.map(
         (group) =>
           group.getAttribute("aria-labelledby") &&
-          within(group).getAllByText(/^(Sessions|Commands)$/)[0]!.textContent,
+          within(group).getAllByText(/^(Sessions|Commands|Settings)$/)[0]!.textContent,
       ),
-    ).toEqual(["Sessions", "Commands"]);
-    await waitFor(() => expect(highlighted()).toBe("Settings copy"));
+    ).toEqual(["Commands", "Sessions", "Settings"]);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.clear(within(dialog).getByRole("combobox"));
     expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
     expect(groupLabels(dialog)).toEqual(["Commands"]);
@@ -82,7 +83,7 @@ describe("sessions in the palette", () => {
     expect(sessionOptions(dialog)).toEqual([]);
   });
 
-  test("include snoozed and archived sessions with their badge, newest first, at most 10", async () => {
+  test("include snoozed and archived sessions with their badge, newest first, five until all 10 are asked for", async () => {
     const many = Array.from({ length: 12 }, (_, index) =>
       session(`s${index}`, { title: `Task ${index}`, lastActivity: T0 - index * minute }),
     );
@@ -91,6 +92,11 @@ describe("sessions in the palette", () => {
     const { user } = start(many);
     const dialog = await openPalette(user);
     await user.keyboard("task");
+    expect(sessionOptions(dialog)).toEqual([
+      ...Array.from({ length: 5 }, (_, i) => `Task ${i}`),
+      "Show all 10",
+    ]);
+    await user.click(within(dialog).getByRole("option", { name: "Show all 10" }));
     expect(sessionOptions(dialog)).toEqual(Array.from({ length: 10 }, (_, i) => `Task ${i}`));
     const options = within(within(dialog).getByRole("group", { name: "Sessions" })).getAllByRole(
       "option",
@@ -102,16 +108,16 @@ describe("sessions in the palette", () => {
   });
 
   test("Enter opens the highlighted session and closes the palette", async () => {
-    const { user } = start([session("a", { title: "Open me", unread: true })]);
+    const { user } = start([session("a", { title: "Zebra notes", unread: true })]);
     await openPalette(user);
-    await user.keyboard("open me");
-    await waitFor(() => expect(highlighted()).toBe("Open me"));
+    await user.keyboard("zebra");
+    await waitFor(() => expect(highlighted()).toBe("Zebra notes"));
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const main = screen.getByRole("main", { name: "Main" });
-    expect(within(main).getByText("Open me")).toBeTruthy();
+    expect(within(main).getByText("Zebra notes")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /^Open me,/ }).getAttribute("aria-label"),
+      screen.getByRole("button", { name: /^Zebra notes,/ }).getAttribute("aria-label"),
     ).not.toContain("unread");
   });
 
@@ -130,10 +136,10 @@ describe("sessions in the palette", () => {
     const { user } = start([session("a", { title: "Something" })]);
     const dialog = await openPalette(user);
     await user.keyboard("zzz");
-    expect(within(dialog).getByText("No matches")).toBeTruthy();
+    expect(within(dialog).getByText("No matches for “zzz”")).toBeTruthy();
     await user.clear(within(dialog).getByRole("combobox"));
     await user.keyboard("something");
-    expect(within(dialog).queryByText("No matches")).toBeNull();
+    expect(within(dialog).queryByText(/No matches/)).toBeNull();
   });
 });
 
@@ -169,7 +175,8 @@ describe("archived sessions from the server in the palette", () => {
     await user.keyboard("reconnect");
     expect(sessionOptions(dialog)).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
     await act(async () => held.release());
-    await waitFor(() => expect(sessionOptions(dialog)).toHaveLength(10));
+    await waitFor(() => expect(sessionOptions(dialog)).toHaveLength(6));
+    await user.click(within(dialog).getByRole("option", { name: "Show all 10" }));
     expect(sessionOptions(dialog)).toEqual([
       "Reconnect n0",
       "Reconnect a0",
@@ -198,7 +205,7 @@ describe("archived sessions from the server in the palette", () => {
     await user.keyboard("{ArrowDown}");
     expect(highlighted()).toBe("Reconnect n1");
     await act(async () => held.release());
-    await waitFor(() => expect(document.querySelectorAll("[role=option]")).toHaveLength(10));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Show all 10" })).toBeTruthy());
     expect(highlighted()).toBe("Reconnect n1");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -317,9 +324,18 @@ describe("archived sessions from the server in the palette", () => {
     const dialog = await openPalette(user);
     await user.keyboard("old work");
     await waitFor(() => expect(sessionOptions(dialog)).toEqual(["Old work"]));
-    await user.keyboard("{Enter}");
+    await user.click(within(dialog).getByRole("option", { name: /Old work/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const main = screen.getByRole("main", { name: "Main" });
     expect(within(main).getByText("Old work")).toBeTruthy();
   });
+});
+
+test("a session's connection shows by name, with its state only while it is not connected", async () => {
+  const { user } = renderApp({ workspace: createWorkspace({}) });
+  const dialog = await openPalette(user);
+  await user.keyboard("OpenAPI");
+  const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
+  expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, Connected");
+  expect(option.querySelector(".sr-only")?.textContent).toBe(", On build-linux, Connected");
 });

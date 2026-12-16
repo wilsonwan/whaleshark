@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  agentPreferencesSchema,
+  type AgentPreferences,
   branchNamingSchema,
   type BranchNamingChoice,
   machineIcons,
@@ -63,6 +65,7 @@ export type SettingsValues = {
   allowPortForwardStreams?: boolean;
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
+  agentPreferences?: AgentPreferences;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -92,6 +95,8 @@ export const settingsUpdateParamsSchema = z
     allowPortForwardStreams: z.boolean().optional(),
     agentSettingsAccess: agentSettingsAccessSchema.optional(),
     agentAnswerScope: agentAnswerScopeSchema.optional(),
+    /** Replaces the preferences of every agent. */
+    agentPreferences: agentPreferencesSchema.optional(),
   })
   .refine(
     (params) =>
@@ -114,7 +119,8 @@ export const settingsUpdateParamsSchema = z
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.agentSettingsAccess !== undefined ||
-      params.agentAnswerScope !== undefined,
+      params.agentAnswerScope !== undefined ||
+      params.agentPreferences !== undefined,
     "expected at least one setting",
   );
 

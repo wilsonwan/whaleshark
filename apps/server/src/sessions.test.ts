@@ -4645,6 +4645,44 @@ describe("compacting a session", () => {
   });
 });
 
+describe("the plan", () => {
+  const plan = (...states: ("todo" | "doing" | "done")[]) => ({
+    type: "plan" as const,
+    steps: states.map((state, index) => ({ text: `Step ${index + 1}`, state })),
+  });
+
+  test("each plan replaces the one before in the directory, and a repeat changes nothing", async () => {
+    const { running, report, directory } = setup();
+    const id = await running();
+    const changes = sessionChanges(directory, id);
+    expect(directory.get("session", id)?.data).not.toHaveProperty("plan");
+    report(plan("doing", "todo"));
+    report(plan("doing", "todo"));
+    report(plan("done", "doing"));
+    expect(changes.map((change) => change.plan)).toEqual([
+      plan("doing", "todo").steps,
+      plan("done", "doing").steps,
+    ]);
+  });
+
+  test("a plan that cannot be read is dropped and logged", async () => {
+    const { running, report, directory, dropped } = setup();
+    const id = await running();
+    report({ type: "plan", steps: [{ text: "", state: "todo" }] } as AdapterEvent);
+    expect(directory.get("session", id)?.data).not.toHaveProperty("plan");
+    expect(dropped(id)).toEqual([`Dropped an event of session ${id}: a plan that cannot be read`]);
+  });
+
+  test("the plan survives a restart", async () => {
+    const first = setup();
+    const id = await first.running();
+    first.report(plan("done", "doing"));
+    first.report({ type: "turn-ended", outcome: "done" });
+    const next = setup({ db: first.db });
+    expect(next.directory.get("session", id)?.data.plan).toEqual(plan("done", "doing").steps);
+  });
+});
+
 describe("the context figure", () => {
   const figure = (used: number, limit = 200_000) => ({ type: "context" as const, used, limit });
 

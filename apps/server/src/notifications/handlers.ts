@@ -6,6 +6,8 @@ import { observeNotifications, type NotificationSender } from "./notifications.t
 
 type Listener = (data: EventData<"notifications.sent">) => void;
 
+const automationFeature = "automation-notifications";
+
 export function notificationHandlers(
   directory: Directory,
   clock: SessionClock,
@@ -21,10 +23,14 @@ export function notificationHandlers(
   const snapshot = observeNotifications(directory, clock, sender, log);
   return {
     "notifications.subscribe": (_, call) => {
-      const listener: Listener = (data) => call.sendEvent("notifications.sent", data);
+      const automations = !!call.features?.includes(automationFeature);
+      const listener: Listener = (data) => {
+        if (automations || data.notification.schedule === undefined)
+          call.sendEvent("notifications.sent", data);
+      };
       listeners.add(listener);
       call.subscribe("notifications", () => listeners.delete(listener));
-      return snapshot();
+      return snapshot(automations);
     },
   };
 }

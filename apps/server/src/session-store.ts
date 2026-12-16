@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
@@ -13,8 +14,11 @@ import {
   maxPageBytes,
   maxPageItems,
   permissionModeSchema,
+  planStepSchema,
+  maxPlanSteps,
   worktreeStateSchema,
   type PermissionMode,
+  type PlanStep,
   type SessionContext,
   type SessionState,
   type WorktreeBase,
@@ -55,6 +59,8 @@ export interface SessionRecord {
   /** Null whenever `model` is. */
   thinkingLevel: string | null;
   context: SessionContext | null;
+  /** Absent until the agent reports a plan. */
+  plan?: readonly PlanStep[];
   titleByUser: boolean;
   unread: Unread;
   pinnedAt: number | null;
@@ -182,7 +188,7 @@ export function folderOwner(db: DatabaseSync, id: string) {
 }
 
 const sessionColumns =
-  "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at, continue_at, continue_count";
+  "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, plan, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at, continue_at, continue_count";
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
@@ -201,6 +207,18 @@ const worktreeColumns =
 
 function nullableNumber(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
+}
+
+const storedPlanSchema = z.array(planStepSchema).max(maxPlanSteps);
+
+function storedPlan(value: unknown): { plan?: readonly PlanStep[] } {
+  if (typeof value !== "string") return {};
+  try {
+    const plan = storedPlanSchema.safeParse(JSON.parse(value));
+    return plan.success ? { plan: plan.data } : {};
+  } catch {
+    return {};
+  }
 }
 
 function storedUnread(by: unknown, seq: unknown): Unread {
@@ -236,6 +254,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
       row.context_used === null || row.context_limit === null
         ? null
         : { used: Number(row.context_used), limit: Number(row.context_limit) },
+    ...storedPlan(row.plan),
     titleByUser: Number(row.title_by_user) === 1,
     unread: storedUnread(row.unread_by, row.unread_seq),
     pinnedAt: nullableNumber(row.pinned_at),
@@ -331,6 +350,7 @@ export class SessionStore {
   #setMode: StatementSync;
   #setModel: StatementSync;
   #setContext: StatementSync;
+  #setPlan: StatementSync;
   #insertItem: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
@@ -372,6 +392,7 @@ export class SessionStore {
     this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
+    this.#setPlan = db.prepare("UPDATE sessions SET plan = ? WHERE id = ?");
     this.#setContext = db.prepare(
       "UPDATE sessions SET context_used = ?, context_limit = ? WHERE id = ?",
     );
@@ -554,6 +575,18 @@ export class SessionStore {
     );
   }
 
+  setForgeItem(
+    session: string,
+    item: { kind: "issue" | "pullRequest"; number: number },
+    created: number,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO session_forge_items (session_id, kind, number, created) VALUES (?, ?, ?, ?)",
+      )
+      .run(session, item.kind, item.number, created);
+  }
+
   updateSession(session: SessionRecord): void {
     const { unread } = session;
     this.#updateSession.run(
@@ -725,6 +758,10 @@ export class SessionStore {
     this.#setModel.run(model, thinkingLevel, sessionId);
   }
 
+  setPlan(sessionId: string, plan: readonly PlanStep[]): void {
+    this.#setPlan.run(JSON.stringify(plan), sessionId);
+  }
+
   setContext(sessionId: string, context: SessionContext): void {
     this.#setContext.run(context.used, context.limit, sessionId);
   }
@@ -878,7 +915,7 @@ export class SessionStore {
     this.db
       .prepare(`UPDATE sessions SET agent = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
-      context_limit = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0
+      context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0
       WHERE id = ?`)
       .run(agent, mode, seq, seq, session);
   }
