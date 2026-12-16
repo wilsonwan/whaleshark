@@ -1812,15 +1812,42 @@ describe("variables inherited from whatever started the server", () => {
 });
 
 describe("changes against the base branch", () => {
-  test("lists what differs from where the branch left the default branch, and diffs it", async () => {
+  test("an origin/HEAD that names a missing branch falls back to origin/main, and no shared history is said plainly", async () => {
     const { work } = remoteWithClone();
     const harness = open(work);
+    const listed = () => harness.reader.baseFiles({ target: { project: harness.project } });
+    git(env, work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone");
+    expect((await listed()).base).toBe("origin/main");
+    git(env, work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main");
+    expect((await listed()).base).toBe("origin/main");
+    git(env, work, "checkout", "-q", "--orphan", "other");
+    commitAll(env, work, "unrelated");
+    const unrelated = await failure(listed());
+    expect(unrelated.message).toBe("This branch shares no history with origin/main.");
+    const diffed = await failure(harness.diff("a.txt", "base" as Side));
+    expect(diffed.message).toBe("This branch shares no history with origin/main.");
+  });
+
+  test("a repository with no remote names no base", async () => {
+    write(repo, "a.txt", "one\n");
+    commitAll(env, repo);
+    const harness = open();
     expect(await harness.reader.baseFiles({ target: { project: harness.project } })).toEqual({
       base: null,
       files: [],
       more: false,
     });
     expect((await failure(harness.diff("a.txt", "base" as Side))).code).toBe(errorCode.notFound);
+  });
+
+  test("lists what differs from where the branch left the default branch, and diffs it", async () => {
+    const { work } = remoteWithClone();
+    const harness = open(work);
+    expect(await harness.reader.baseFiles({ target: { project: harness.project } })).toEqual({
+      base: "origin/main",
+      files: [],
+      more: false,
+    });
     git(env, work, "remote", "set-head", "origin", "main");
     git(env, work, "checkout", "-q", "-b", "topic");
     write(work, "a.txt", "one\ntwo\n");
