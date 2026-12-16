@@ -643,7 +643,7 @@ test("row titles, summaries, linked sessions and workflows reveal hidden charact
   const marks = '[data-hidden-character="U+200B"]';
   await command("pullRequests");
   expect(row(100).querySelector(marks)).toBeTruthy();
-  expect(button(/Linked to a session/).querySelector(marks)).toBeTruthy();
+  expect(button(/^Session: /).querySelector(marks)).toBeTruthy();
   expect(row(100).parentElement?.querySelectorAll(marks)).toHaveLength(2);
   expect(region().querySelector("strong")).toBeNull();
   await command("runs");

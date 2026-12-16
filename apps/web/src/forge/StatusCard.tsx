@@ -6,12 +6,12 @@ import {
   CircleDashed,
   CircleDot,
   CircleX,
-  Diamond,
   GitMerge,
 } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
+import { states } from "../sessions/SessionRow";
 import { agoText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
@@ -21,6 +21,7 @@ import { listFor } from "./navigation";
 import { useForge } from "./reads";
 import { date, resultTone } from "./Rows";
 
+const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
 
 function duration(check: Check) {
@@ -253,7 +254,7 @@ function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
         ) : changes ? (
           <CircleX aria-hidden className={checkTones.failed} />
         ) : (
-          <Diamond aria-hidden className="text-appr-badge-fg" />
+          <NeedsYou aria-hidden className="text-appr-badge-fg" />
         )
       }
       title={title}

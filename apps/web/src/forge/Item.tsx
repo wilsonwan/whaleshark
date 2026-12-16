@@ -357,12 +357,20 @@ function Issue({
   const { edit, disabled } = useContext(ItemEdits);
   function related(row: ForgeIssue["subIssueItems"][number]) {
     return (
-      <Button
+      <button
+        type="button"
         key={row.number}
+        className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
         onClick={() => showView({ ...view, redirected: undefined, item: String(row.number) })}
       >
-        <Revealed controls text={"#" + row.number + " " + row.title + " · " + row.state} />
-      </Button>
+        <span className="min-w-0 truncate">
+          <Revealed controls text={"#" + row.number + " " + row.title} />
+        </span>
+        <span className="ml-auto shrink-0 text-meta text-muted">
+          <span className="sr-only"> · </span>
+          {row.state}
+        </span>
+      </button>
     );
   }
   return (

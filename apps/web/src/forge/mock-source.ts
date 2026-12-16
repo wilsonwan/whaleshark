@@ -601,6 +601,8 @@ export function createMockForgeSource(
                 run: String(n + 901),
                 job: job.id,
                 url: null,
+                startedAt: epoch,
+                completedAt: row.checks.summary === "pending" ? null : epoch + 184000,
               },
             ],
             truncated: false,

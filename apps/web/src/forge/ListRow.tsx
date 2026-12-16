@@ -3,11 +3,11 @@ import {
   CircleDashed,
   CircleDot,
   CircleX,
-  Diamond,
   MessageSquare,
   SquareTerminal,
 } from "lucide-react";
 import { ProjectIcon } from "../projects/ProjectIcon";
+import { states } from "../sessions/SessionRow";
 import type { Project } from "../sessions/model";
 import type { Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
@@ -105,7 +105,7 @@ const cellIcons = {
   failed: CircleX,
   "changes-requested": CircleX,
   pending: CircleDot,
-  you: Diamond,
+  you: states["needs-you"][0],
 } as const;
 const cellColumns = ["@3xl:col-start-3", "@3xl:col-start-4", "@3xl:col-start-5"];
 const rowGrid =
@@ -217,7 +217,7 @@ export function GroupHeading({
   columns,
 }: {
   title: string;
-  count: number;
+  count: string;
   columns: boolean;
 }) {
   return (
@@ -277,7 +277,7 @@ export function RowList({
           <GroupHeading
             key={"group:" + group.title}
             title={group.title}
-            count={group.items.length}
+            count={group.count ?? String(group.items.length)}
             columns={tab === "pullRequests"}
           />
         ),
@@ -316,7 +316,7 @@ function RowSession({ id }: { id: string }) {
     <button
       type="button"
       disabled={!session}
-      title={session ? title : "Linked to a session"}
+      title={session ? "Session: " + title : "Session not available here"}
       className={
         "grid size-7 shrink-0 place-items-center rounded-md hover:bg-hover disabled:opacity-50 " +
         linkColors.open
@@ -327,12 +327,12 @@ function RowSession({ id }: { id: string }) {
     >
       <SquareTerminal aria-hidden className="size-4" />
       <span className="sr-only">
-        Linked to a session
-        {session && (
+        {session ? (
           <>
-            {" · "}
-            <Revealed controls text={title} />
+            Session: <Revealed controls text={title} />
           </>
+        ) : (
+          "Session not available here"
         )}
       </span>
     </button>
