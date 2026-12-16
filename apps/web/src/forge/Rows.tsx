@@ -121,7 +121,7 @@ function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
         </span>
         {session && (
           <span className="shrink-0 text-meta text-muted">
-            {machine && <span className="sr-only">on </span>}
+            {machine && <span className="sr-only"> on </span>}
             {machine}
             <span className="sr-only">, {label}</span>
           </span>

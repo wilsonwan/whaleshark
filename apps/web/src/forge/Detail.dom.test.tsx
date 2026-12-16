@@ -832,6 +832,7 @@ test("the details column lists the sessions on an item and what it closes, openi
   await open();
   const sessions = within(region()).getByRole("region", { name: "Sessions on this" });
   expect(within(sessions).getAllByRole("button")).toHaveLength(1);
+  expect(within(sessions).getByRole("button").textContent).toContain("s on ");
   const issues = within(region()).getByRole("region", { name: "Issues" });
   expect(issues.textContent).toContain("There are more.");
   await click(within(issues).getByRole("button", { name: /#1/ }));

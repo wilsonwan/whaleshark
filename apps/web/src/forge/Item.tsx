@@ -244,36 +244,40 @@ export function Item({
             {startable && proposal.controls(claimed === 0)}
             <span ref={setPrimary} className="contents" />
             <MoreActions register={setMore}>
-              {url && (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  referrerPolicy="no-referrer"
-                >
-                  Open on GitHub
-                </a>
-              )}
-              {url && (
-                <Button onClick={() => void navigator.clipboard?.writeText(url)}>Copy link</Button>
-              )}
-              {scoped && (
+              <div className="flex flex-col">
+                {url && (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    referrerPolicy="no-referrer"
+                  >
+                    Open on GitHub
+                  </a>
+                )}
+                {url && (
+                  <Button onClick={() => void navigator.clipboard?.writeText(url)}>
+                    Copy link
+                  </Button>
+                )}
+                {scoped && (
+                  <Button
+                    onClick={() =>
+                      showView({ ...view, origin: view.origin && { ...view.origin, url } })
+                    }
+                  >
+                    Open in Forge
+                  </Button>
+                )}
                 <Button
-                  onClick={() =>
-                    showView({ ...view, origin: view.origin && { ...view.origin, url } })
-                  }
+                  onClick={() => {
+                    refresh();
+                    onRefresh?.();
+                  }}
                 >
-                  Open in Forge
+                  Refresh
                 </Button>
-              )}
-              <Button
-                onClick={() => {
-                  refresh();
-                  onRefresh?.();
-                }}
-              >
-                Refresh
-              </Button>
+              </div>
             </MoreActions>
           </div>
         </div>

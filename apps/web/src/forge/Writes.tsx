@@ -490,7 +490,7 @@ export function Writes({
       {frame(
         <>
           <Slot to="more">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col">
               {forms
                 .filter((f) => !issue || editable(f, issue))
                 .filter((f) => !fieldForms.has(f))

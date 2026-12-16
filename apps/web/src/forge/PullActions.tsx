@@ -293,7 +293,7 @@ export function PullActions({
       {frame(
         <>
           <Slot to="more">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col">
               <Button disabled={disabled} onClick={() => start("pullComment")}>
                 Comment
               </Button>
