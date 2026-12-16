@@ -47,3 +47,27 @@ test("each searchable setting has a unique name, and a search needs every word",
   ]);
   expect(findSettings("   ")).toEqual([]);
 });
+
+test("the command menu finds a single setting and opens its page on that row", async () => {
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  await user.type(palette.getByRole("combobox"), "terminal running");
+  const settings = palette.getByRole("group", { name: "Settings" });
+  await user.click(
+    within(settings).getByRole("option", {
+      name: /Ask before closing a terminal that is running something/,
+    }),
+  );
+  const page = await screen.findByRole("dialog", { name: "General" });
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  await waitFor(() =>
+    expect(
+      page
+        .querySelector(
+          '[data-setting-name="Ask before closing a terminal that is running something"]',
+        )
+        ?.hasAttribute("data-found"),
+    ).toBe(true),
+  );
+});

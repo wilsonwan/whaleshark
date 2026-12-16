@@ -39,6 +39,8 @@ export interface Overlays {
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  /** A single setting the page brings into view and highlights. `at` tells repeated finds apart. */
+  setting?: { name: string; at: number };
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
@@ -61,6 +63,7 @@ const closed: Overlays = {
   focusAddProject: false,
 };
 let opening = 0;
+let finds = 0;
 let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
@@ -145,12 +148,16 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 }
 
 /** Opens settings on a page. Opened from the palette, it closes the palette first. */
-export function openSettings(page: SettingsPage) {
+export function openSettings(page: SettingsPage, setting?: string) {
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, settings: page });
+  publish({
+    ...closed,
+    settings: page,
+    ...(setting !== undefined && { setting: { name: setting, at: ++finds } }),
+  });
 }
 
 export function openWordList(machine: string, project: string | null, route: string | undefined) {

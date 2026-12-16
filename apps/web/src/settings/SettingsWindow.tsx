@@ -9,6 +9,7 @@ import {
   closeSettings,
   focusAfterClose,
   getOverlays,
+  openSettings,
   showSettingsPage,
   useOverlays,
   type SettingsPage,
@@ -88,18 +89,17 @@ export const settingsCategories: readonly Category[] = [
 const pages = settingsCategories.flatMap((category) => category.pages);
 
 export function SettingsWindow() {
-  const { settings } = useOverlays();
+  const { settings, setting } = useOverlays();
   const source = useSource();
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [found, setFound] = useState<{ name: string; at: number } | null>(null);
   useEffect(() => {
-    if (!found) return;
-    return revealSetting(content.current, found.name);
-  }, [found, page.id]);
+    if (!setting) return;
+    return revealSetting(() => content.current, setting.name);
+  }, [setting]);
   const onScope = useRef(false);
   useLayoutEffect(() => {
     if (popup.current?.contains(document.activeElement)) return;
@@ -120,13 +120,7 @@ export function SettingsWindow() {
       finalFocus={focusAfterClose}
       className="settings-layer flex-row overflow-hidden"
     >
-      <SettingsSidebar
-        page={page.id}
-        find={(item) => {
-          showSettingsPage(item.page);
-          setFound({ name: item.name, at: Date.now() });
-        }}
-      />
+      <SettingsSidebar page={page.id} find={(item) => openSettings(item.page, item.name)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-3  pr-2.5 pl-5.5">
           <DialogTitle className="min-w-0 flex-1 truncate text-title">{page.title}</DialogTitle>

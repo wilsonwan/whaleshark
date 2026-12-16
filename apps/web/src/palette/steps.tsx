@@ -1,4 +1,4 @@
-import { Clock, Monitor, Moon, Sun } from "lucide-react";
+import { Clock, Monitor, Moon, Settings, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -10,7 +10,8 @@ import { newSessionKey, selectTarget } from "../new-session/memory";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import type { SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
-import { closePalette } from "../shell/overlays";
+import { closePalette, openSettings } from "../shell/overlays";
+import type { SettingsItem } from "../settings/search";
 import { getAppearance, setAppearance, type Appearance } from "../theme/appearance";
 import type { AutomationName } from "./automations";
 
@@ -95,6 +96,19 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
       .filter((project) => project.machine === machine.id)
       .map((project) => projectChoice(state, project, true)),
   }));
+}
+
+export function settingChoice({ page, name }: SettingsItem): Choice {
+  return {
+    key: `setting:${page}:${name}`,
+    title: name,
+    detail: "Setting",
+    icon: <Settings aria-hidden className={iconClass} strokeWidth={1.75} />,
+    run: () => {
+      openSettings(page, name);
+      closePalette();
+    },
+  };
 }
 
 export function automationChoice(

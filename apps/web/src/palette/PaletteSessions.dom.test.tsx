@@ -57,9 +57,9 @@ describe("sessions in the palette", () => {
       groups.map(
         (group) =>
           group.getAttribute("aria-labelledby") &&
-          within(group).getAllByText(/^(Sessions|Commands)$/)[0]!.textContent,
+          within(group).getAllByText(/^(Sessions|Commands|Settings)$/)[0]!.textContent,
       ),
-    ).toEqual(["Commands", "Sessions"]);
+    ).toEqual(["Commands", "Sessions", "Settings"]);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.clear(within(dialog).getByRole("combobox"));
     expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();

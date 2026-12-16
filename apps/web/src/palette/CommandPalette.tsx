@@ -41,6 +41,7 @@ import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
 import { limitGroups } from "./groups";
+import { findSettings } from "../settings/search";
 import { commandIcon } from "./icons";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
@@ -49,6 +50,7 @@ import {
   connectionChoices,
   projectChoice,
   projectGroups,
+  settingChoice,
   stepCommand,
   stepOf,
   stepTitles,
@@ -394,6 +396,8 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
+      const settings = findSettings(text).map(settingChoice);
+      if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     groups.push(
       ...limitGroups<PaletteItem, PaletteItem>(found, expandedGroups, (group, count) => ({

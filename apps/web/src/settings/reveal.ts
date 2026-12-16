@@ -10,13 +10,13 @@ const waitFrames = 60;
  * Scrolls the row of the named setting into view inside the container and highlights it briefly.
  * Gives a function that stops the search and the highlight.
  */
-export function revealSetting(container: HTMLElement | null, name: string): () => void {
+export function revealSetting(container: () => HTMLElement | null, name: string): () => void {
   let frame = 0;
   let request = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let row: HTMLElement | undefined;
   const look = () => {
-    row = [...(container?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
+    row = [...(container()?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
       (element) => element.getAttribute(settingNameMark) === name,
     );
     if (!row) {
