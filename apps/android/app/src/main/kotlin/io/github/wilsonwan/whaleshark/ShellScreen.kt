@@ -30,6 +30,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.MainScope
 
 @Composable
 internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) {
@@ -233,6 +234,7 @@ internal fun ShellScreen(shell: Shell) {
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
     val app = activity?.application as? WhalesharkApp
+    val forgeOverview = app?.forge ?: retain { ForgeOverview(MainScope(), null) }
     CompositionLocalProvider(
         LocalSessionIcon provides (app?.sessionIcon ?: LocalSessionIcon.current),
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
@@ -666,55 +668,38 @@ internal fun ShellScreen(shell: Shell) {
                                                     side,
                                                 )
                                             route == "${Place.FORGE}" ->
-                                                if (subjected == null)
-                                                    Panes(
-                                                        frame.listWidth,
+                                                key(subjected?.sessions) {
+                                                    ForgeScreen(
+                                                        frame,
+                                                        all,
+                                                        subjected,
+                                                        forgeOverview,
                                                         {
-                                                            TabPage(frame) {
-                                                                Quiet(
-                                                                    LineIcons.anvil,
-                                                                    "Add a connection to see pull requests, issues and runs.",
-                                                                    Modifier.fillMaxHeight(),
-                                                                )
+                                                            if (
+                                                                it.entry.id != subjected?.entry?.id
+                                                            ) {
+                                                                subjected?.sessions?.forge?.close()
+                                                                subject = it.entry.id
                                                             }
+                                                        },
+                                                        back,
+                                                        {
+                                                            place == Place.FORGE &&
+                                                                subjected != null &&
+                                                                shell.machines.value.orEmpty().any {
+                                                                    it.sessions ===
+                                                                        subjected.sessions
+                                                                } &&
+                                                                about?.entry?.id ==
+                                                                    subjected.entry.id
+                                                        },
+                                                        { subjected?.let { compose(it) } },
+                                                        { id ->
+                                                            subjected?.let { openSession(it, id) }
                                                         },
                                                         side,
                                                     )
-                                                else
-                                                    key(subjected.sessions) {
-                                                        ForgeScreen(
-                                                            frame,
-                                                            subjected,
-                                                            back,
-                                                            {
-                                                                place == Place.FORGE &&
-                                                                    shell.machines.value
-                                                                        .orEmpty()
-                                                                        .any {
-                                                                            it.sessions ===
-                                                                                subjected.sessions
-                                                                        } &&
-                                                                    about?.entry?.id ==
-                                                                        subjected.entry.id
-                                                            },
-                                                            { compose(subjected) },
-                                                            { openSession(subjected, it) },
-                                                            {
-                                                                ConnectionChip(
-                                                                    all,
-                                                                    subjected,
-                                                                    Modifier.padding(
-                                                                        start = 16.dp,
-                                                                        top = 8.dp,
-                                                                        end = 16.dp,
-                                                                    ),
-                                                                ) {
-                                                                    subject = it
-                                                                }
-                                                            },
-                                                            side,
-                                                        )
-                                                    }
+                                                }
                                             route == "notification-setup" -> {
                                                 if (watch?.setup?.shown == false)
                                                     SideEffect {

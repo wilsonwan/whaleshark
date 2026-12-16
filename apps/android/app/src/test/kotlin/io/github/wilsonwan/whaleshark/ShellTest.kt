@@ -214,6 +214,73 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
 
     internal fun dismissSheet(title: String) = compose.dismissSheet(title)
 
+    internal fun openForgeProject(id: String) {
+        tap("place-FORGE")
+        awaitTag("forge-choose")
+        tap("forge-choose")
+        awaitTag("forge-project-$id")
+        tap("forge-project-$id")
+        compose.waitForIdle()
+    }
+
+    /** Lets the fake connection and the screen answer each other twice over. */
+    internal fun TestScope.flush() {
+        repeat(2) {
+            compose.waitForIdle()
+            testScheduler.runCurrent()
+        }
+        compose.waitForIdle()
+    }
+
+    /** Waits for [name], letting the fake connection answer whatever the screen asks on the way. */
+    internal fun TestScope.loaded(name: String) {
+        repeat(8) {
+            if (compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty()) return
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+        }
+        awaitTag(name)
+    }
+
+    /**
+     * Does the item operation [name], from the bar or the page, or else from the item menu. On the
+     * forge list, refresh and create are the list's own refresh action and New issue button.
+     */
+    internal fun op(name: String) {
+        if (compose.onAllNodesWithTag(name).fetchSemanticsNodes().isEmpty()) {
+            val pages = listOf("Pull request", "Issue", "Run", "Changes", "Log", "New issue")
+            val menu =
+                compose.onAllNodes(
+                    SemanticsMatcher("item menu") { node ->
+                        val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+                        tag != null &&
+                            pages.any { tag == "menu-$it" || tag.startsWith("menu-$it #") }
+                    }
+                )
+            if (menu.fetchSemanticsNodes().isEmpty()) {
+                when (name) {
+                    "forge-refresh" -> {
+                        val actions =
+                            tag("forge-rows")
+                                .fetchSemanticsNode()
+                                .config[SemanticsActions.CustomActions]
+                        compose.runOnUiThread { actions.single { it.label == "Refresh" }.action() }
+                    }
+                    "write-CREATE" -> tap("forge-new")
+                    else -> tag(name).assertExists()
+                }
+                return
+            }
+            menu.onFirst().performClick()
+            awaitTag(name)
+        }
+        val node = tag(name)
+        try {
+            node.performScrollTo()
+        } catch (_: AssertionError) {}
+        node.performClick()
+    }
+
     internal fun more(id: String) = compose.more(id)
 
     internal fun systemBack() {

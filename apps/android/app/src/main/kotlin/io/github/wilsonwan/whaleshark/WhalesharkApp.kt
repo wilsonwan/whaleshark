@@ -45,6 +45,9 @@ open class WhalesharkApp : Application() {
     internal lateinit var phone: PhoneSettings
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
+    internal val forge by lazy {
+        ForgeOverview(scope, getSharedPreferences("forge", MODE_PRIVATE))
+    }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
 
     private fun lockChanged(settings: LockSettings) {

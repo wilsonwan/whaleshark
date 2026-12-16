@@ -34,28 +34,6 @@ internal fun LazyListScope.commitItems(pull: PullDetail) {
     }
 }
 
-internal fun LazyListScope.checkItems(store: ForgeStore, pull: PullDetail, enabled: Boolean) {
-    item {
-        with(pull.summary.checks.counts) {
-            ForgeQuiet("$passed passed · $failed failed · $pending pending · $skipped skipped")
-        }
-        if (pull.truncated) ForgeQuiet("Showing ${pull.checks.size} checks. More on GitHub.")
-    }
-    itemsIndexed(pull.checks.sortedBy { it.state != "failed" }) { i, c ->
-        val inApp = c.run != null && c.job != null
-        val open = if (inApp) ({ store.check(c) }) else githubOpener(c.url)
-        ForgeLine(
-            checkState(c.state),
-            fileLabel(c.name),
-            null,
-            Modifier.testTag(if (inApp) "check-$i" else "check-url-$i"),
-            enabled = enabled || !inApp,
-            clickLabel = if (inApp) "Open run and job" else "Open on GitHub",
-            onClick = open,
-        )
-    }
-}
-
 internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: Boolean) {
     val files = view.selection.files
     itemsIndexed(files?.items.orEmpty()) { i, file ->

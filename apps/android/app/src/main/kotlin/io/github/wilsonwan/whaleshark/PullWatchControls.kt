@@ -13,7 +13,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -58,14 +60,16 @@ private fun WatchControl(
     tag: String,
     watch: WatchSummary?,
     enabled: Boolean,
+    card: Boolean = false,
     change: () -> Unit,
 ) {
     val context = LocalContext.current
     val note = watch?.description(machine) { DateFormat.getTimeFormat(context).format(Date(it)) }
     val allowed = enabled && watch.known
+    if (card) HorizontalDivider()
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = if (card) 60.dp else 48.dp)
             .testTag(tag)
             .onPreviewKeyEvent {
                 if (it.key != Key.Spacebar) false
@@ -84,12 +88,31 @@ private fun WatchControl(
                 contentDescription = label
                 liveRegion = LiveRegionMode.Polite
                 if (note != null) stateDescription = note
-            },
-        verticalAlignment = Alignment.CenterVertically,
+            }
+            .then(if (card) Modifier.padding(horizontal = 15.dp, vertical = 12.dp) else Modifier),
+        if (card) Arrangement.spacedBy(13.dp) else Arrangement.Start,
+        Alignment.CenterVertically,
     ) {
+        if (card)
+            Icon(
+                LineIcons.bell,
+                contentDescription = null,
+                Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
-            Text(label)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
+            if (card) {
+                Text("Watch this pull request", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    note ?: "Tells you here when its checks or reviews change",
+                    Modifier.padding(top = 2.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
+            } else {
+                Text(label)
+                if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
+            }
         }
         Switch(watch.checked, onCheckedChange = null, enabled = allowed)
     }
@@ -180,6 +203,7 @@ internal fun PullWatchRows(
     view: Browser,
     pull: ForgePull,
     interactive: Boolean,
+    card: Boolean = false,
 ) {
     val directory by machine.link.directory.snapshot.collectAsState()
     val repository = view.repository ?: return
@@ -231,6 +255,7 @@ internal fun PullWatchRows(
                 "watch-$id",
                 watch,
                 interactive && store.ready(view) && matches && target != null && !actions.busy(id),
+                card,
             ) {
                 if (target != null && matches)
                     actions.change(

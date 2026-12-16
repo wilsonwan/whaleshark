@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun Announcement(text: String) {
@@ -30,7 +31,7 @@ internal fun Announcement(text: String) {
     )
 }
 
-private fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
+internal fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
 
 @Composable
 internal fun WatchForeground(
@@ -83,7 +84,6 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     val place = store.place(view)
     val busy = place != null && pending.any { it.conflicts(place) }
     val enabled = store.ready(view) && !busy
-    var returnTo by remember(store, place, view.version) { mutableStateOf<String?>(null) }
     if (view.leaving)
         AlertDialog(
             onDismissRequest = { store.answerLeave(false) },
@@ -97,45 +97,17 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             dismissButton = { Action("Stay", "stay") { store.answerLeave(false) } },
         )
     val modal = view.form != null || view.question != null || view.full
-    if (view.form == null && place != null && ForgeOperation.entries.any(view::offers)) {
-        @Composable
-        fun Control(action: ForgeOperation, child: Int? = null) {
-            val tag = if (child == null) "write-$action" else "write-remove-$child"
-            val focus = remember(tag) { FocusRequester() }
-            if (!modal && returnTo == tag)
-                LaunchedEffect(tag) {
-                    withFrameNanos {}
-                    if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
-                    returnTo = null
-                }
-            Box(Modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
-                Action(
-                    if (child == null) action.label else "Remove #$child",
-                    tag,
-                    enabled = enabled,
-                ) {
-                    store.begin(action, view, child)
-                    if (action.question || action.draft) returnTo = tag
-                }
+    if (view.form == null && view.item == null && place != null) {
+        val controls = view.controls()
+        if (controls.isNotEmpty())
+            Row(
+                Modifier.horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                for (control in controls) ForgeControlButton(store, view, control, enabled, modal)
             }
-        }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            Arrangement.spacedBy(8.dp),
-            Alignment.CenterVertically,
-        ) {
-            if (view.anchor != null) Control(ForgeOperation.LINE)
-            for (action in ForgeOperation.entries.filter(view::offers)) {
-                if (action == ForgeOperation.REMOVE) {
-                    for (child in view.detail?.subIssueItems.orEmpty()) Control(
-                        action,
-                        child.number,
-                    )
-                } else Control(action)
-            }
-            Revealed(place.destination.label().forgePlain())
-        }
     }
     @Composable
     fun Status() {
@@ -764,3 +736,174 @@ private fun Choices(
 
 internal fun Anchor.label() =
     "$path · $side · " + (startLine?.let { "lines $it–$line" } ?: "line $line")
+
+/** An operation a person can start on the open item, or on one of its sub-issues. */
+internal class ForgeControl(val action: ForgeOperation, val child: Int? = null) {
+    val tag: String
+        get() = if (child == null) "write-$action" else "write-remove-$child"
+
+    val label: String
+        get() = if (child == null) action.label else "Remove #$child"
+}
+
+internal fun Browser.controls(): List<ForgeControl> = buildList {
+    if (anchor != null) add(ForgeControl(ForgeOperation.LINE))
+    for (action in ForgeOperation.entries.filter(::offers)) {
+        if (action == ForgeOperation.REMOVE)
+            for (child in detail?.subIssueItems.orEmpty()) add(ForgeControl(action, child.number))
+        else add(ForgeControl(action))
+    }
+}
+
+/**
+ * The one or two operations that sit in the bar under an item: a quiet one first, then the one that
+ * fits the state best.
+ */
+internal fun Browser.mainControls(controls: List<ForgeControl>): List<ForgeControl> {
+    fun find(action: ForgeOperation) = controls.find { it.action == action && it.child == null }
+    val pull = selection.pull
+    return when {
+        selection.runId != null || tab == ForgeTab.RUNS ->
+            listOfNotNull(
+                find(ForgeOperation.ALL).takeIf { find(ForgeOperation.FAILED) != null },
+                find(ForgeOperation.FAILED)
+                    ?: find(ForgeOperation.CANCEL)
+                    ?: find(ForgeOperation.ALL),
+            )
+        tab == ForgeTab.PULLS -> {
+            val summary = pull?.summary
+            val asked = login != null && pull?.requestedReviewers?.any { it.login == login } == true
+            val main =
+                when {
+                    asked -> find(ForgeOperation.REVIEW)
+                    summary?.state == "open" && summary.mergeable == "clean" ->
+                        find(ForgeOperation.MERGE)
+                    summary?.state == "draft" && summary.author?.login == login ->
+                        find(ForgeOperation.READY)
+                    else -> null
+                }
+            listOfNotNull(find(ForgeOperation.COMMENT), main)
+        }
+        else -> listOfNotNull(find(ForgeOperation.COMMENT))
+    }
+}
+
+/** What a button in the bar says, shorter than the menu. */
+internal val ForgeControl.barLabel
+    get() =
+        when (action) {
+            ForgeOperation.READY -> "Mark ready"
+            ForgeOperation.FAILED -> "Rerun failed"
+            ForgeOperation.ALL -> "Rerun all"
+            else -> label
+        }
+
+internal val ForgeOperation.icon
+    get() =
+        when (this) {
+            ForgeOperation.CREATE,
+            ForgeOperation.ADD -> LineIcons.plus
+            ForgeOperation.EDIT -> LineIcons.pencil
+            ForgeOperation.COMMENT,
+            ForgeOperation.LINE,
+            ForgeOperation.REPLY -> LineIcons.messagesSquare
+            ForgeOperation.CLOSE -> LineIcons.circleX
+            ForgeOperation.REOPEN -> LineIcons.circleDot
+            ForgeOperation.LABELS -> LineIcons.pin
+            ForgeOperation.ASSIGNEES -> LineIcons.circleCheck
+            ForgeOperation.MILESTONE -> LineIcons.calendarClock
+            ForgeOperation.REMOVE -> LineIcons.x
+            ForgeOperation.ALL,
+            ForgeOperation.FAILED -> LineIcons.refreshCw
+            ForgeOperation.CANCEL -> LineIcons.square
+            ForgeOperation.REVIEW -> LineIcons.circleCheck
+            ForgeOperation.RESOLVE,
+            ForgeOperation.READY -> LineIcons.check
+            ForgeOperation.UNRESOLVE -> LineIcons.circleDot
+            ForgeOperation.DRAFT -> LineIcons.file
+            ForgeOperation.UPDATE -> LineIcons.gitBranch
+            ForgeOperation.MERGE -> LineIcons.gitMerge
+            ForgeOperation.ENABLE -> LineIcons.zap
+            ForgeOperation.DISABLE -> LineIcons.x
+        }
+
+/** Whether operations on [view] can start now: it is ready and nothing is being sent there. */
+@Composable
+internal fun forgeReady(store: ForgeStore, view: Browser): Boolean {
+    val pending by store.work.pending.collectAsState()
+    val place = store.place(view)
+    return store.ready(view) && (place == null || pending.none { it.conflicts(place) })
+}
+
+@Composable
+private fun ForgeControlButton(
+    store: ForgeStore,
+    view: Browser,
+    control: ForgeControl,
+    enabled: Boolean,
+    modal: Boolean,
+    modifier: Modifier = Modifier,
+    look: Look = Look.OUTLINED,
+) {
+    var returning by remember(store, view.version, control.tag) { mutableStateOf(false) }
+    val focus = remember(control.tag) { FocusRequester() }
+    if (!modal && returning)
+        LaunchedEffect(control.tag) {
+            withFrameNanos {}
+            if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
+            returning = false
+        }
+    Box(modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
+        Action(
+            control.barLabel,
+            control.tag,
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = enabled,
+            look = look,
+        ) {
+            store.begin(control.action, view, control.child)
+            if (control.action.question || control.action.draft) returning = true
+        }
+    }
+}
+
+/** The bar under an open item: Start session when [start] is given, then the main operations. */
+@Composable
+internal fun ForgeBar(
+    store: ForgeStore,
+    view: Browser,
+    main: List<ForgeControl>,
+    start: (() -> Unit)?,
+    startEnabled: Boolean,
+) {
+    if (main.isEmpty() && start == null) return
+    val enabled = forgeReady(store, view)
+    val modal = view.form != null || view.question != null || view.full
+    HorizontalDivider()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        main.forEachIndexed { i, control ->
+            ForgeControlButton(
+                store,
+                view,
+                control,
+                enabled,
+                modal,
+                Modifier.weight(1f),
+                if (i > 0 && i == main.lastIndex && start == null) Look.FILLED else Look.TONAL,
+            )
+        }
+        if (start != null)
+            Action(
+                "Start session",
+                "forge-start",
+                Modifier.weight(1f).heightIn(min = 48.dp),
+                enabled = startEnabled,
+                look = Look.FILLED,
+                onClick = start,
+            )
+    }
+}

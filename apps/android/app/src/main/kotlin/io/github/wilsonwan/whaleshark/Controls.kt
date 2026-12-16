@@ -33,6 +33,7 @@ private const val DISABLED_ALPHA = 0.38f
 internal enum class Look {
     OUTLINED,
     FILLED,
+    TONAL,
     DANGER,
 }
 
@@ -68,12 +69,26 @@ internal fun Action(
         when (look) {
             Look.OUTLINED -> colors.onSurface
             Look.FILLED -> colors.onPrimary
+            Look.TONAL -> colors.onSurface
             Look.DANGER -> colors.error
         }
     val edge = if (look == Look.DANGER) colors.error else colors.outline
     val sized = modifier.padding(vertical = 2.dp).sizeIn(touchTarget, touchTarget).testTag(tag)
     if (look == Look.FILLED)
         Button(onClick, sized, enabled, contentPadding = buttonPadding, content = content)
+    else if (look == Look.TONAL)
+        Button(
+            onClick,
+            sized,
+            enabled,
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = colors.surfaceContainerHighest,
+                    contentColor = color,
+                ),
+            contentPadding = buttonPadding,
+            content = content,
+        )
     else
         OutlinedButton(
             onClick,
@@ -329,7 +344,10 @@ internal fun ChoiceChip(
 
 internal class Segment(val text: String, val tag: String, val icon: ImageVector? = null)
 
-/** A few choices in one bar that fills the width, of which one holds; [quiet] draws no bar. */
+/**
+ * A few choices in one bar that fills the width, of which one holds; [quiet] draws no bar. With
+ * [fit] a longer word gets a wider part, so that each fits on one line in a narrow bar.
+ */
 @Composable
 internal fun Segments(
     segments: List<Segment>,
@@ -337,6 +355,7 @@ internal fun Segments(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     quiet: Boolean = false,
+    fit: Boolean = false,
     choose: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -355,7 +374,7 @@ internal fun Segments(
         segments.forEachIndexed { index, segment ->
             val holds = index == selected
             Surface(
-                Modifier.weight(1f)
+                Modifier.weight(if (fit) segment.text.length + 6f else 1f)
                     .fillMaxHeight()
                     .heightIn(min = touchTarget)
                     .clip(CircleShape)

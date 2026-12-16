@@ -99,7 +99,7 @@ class ForgeStoreTest {
             assertFalse(eligible())
             val before = store.watchGuard(view, "s")
             store.section(PullTab.Files)
-            store.section(PullTab.Conversation)
+            store.section(PullTab.Overview)
             flush()
             assertFalse(before())
             val old = store.watchGuard(view, "s")
@@ -1003,7 +1003,7 @@ class ForgeStoreTest {
             assertNull(view.selection.path)
             assertNull(view.selection.diff)
             assertEquals(1, calls("fileDiff").size)
-            store.section(PullTab.Checks)
+            store.section(PullTab.Activity)
             store.check(view.selection.pull!!.checks.single())
             flush()
             store.openLog("2001")
@@ -1100,7 +1100,7 @@ class ForgeStoreTest {
     fun enteringDiffOrRunCancelsStartEvenAfterBack() = runTest {
         for (file in listOf(true, false)) for (back in listOf(true, false)) with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
-            store.section(if (file) PullTab.Files else PullTab.Checks)
+            store.section(if (file) PullTab.Files else PullTab.Activity)
             flush()
             val held = fake.hold("forge.startText")
             var opened = 0
@@ -1187,7 +1187,7 @@ class ForgeStoreTest {
             assertNull(view.selection.diff)
             assertNotNull(view.errors[Part.DIFF])
             store.back()
-            store.section(PullTab.Checks)
+            store.section(PullTab.Activity)
             val check = view.selection.pull!!.checks.single()
             store.check(check.copy(job = "2002"))
             flush()

@@ -235,7 +235,7 @@ class IssueProposalTest {
         val store = machine.forge.store!!
         form.edit("keep")
         for (file in listOf(true, false)) {
-            store.section(if (file) PullTab.Files else PullTab.Checks)
+            store.section(if (file) PullTab.Files else PullTab.Activity)
             testScheduler.runCurrent()
             val proposal = IssueProposal(machine, store, { true }) { opened++ }
             proposal.prepare()
