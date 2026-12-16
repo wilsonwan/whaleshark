@@ -710,6 +710,30 @@ class ForgeScreenTest : ShellFixture() {
         marked("line-1", output, "output⟨U+0009⟩")
     }
 
+    @Test
+    fun allProjectsOffersMoreForEachProjectThatHasMore() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        tap("forge-choose")
+        awaitTag("forge-project-all")
+        tap("forge-project-all")
+        flush()
+        repeat(4) { fake.forge.enqueue("pullRequests", page.changed { put("next", "later") }) }
+        op("forge-refresh")
+        flush()
+        loaded("forge-rows")
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more-p"))
+        tag("forge-more-p").assertTextContains("Demo", substring = true)
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more-a/b"))
+        tag("forge-more-a/b").assertTextContains("Other", substring = true)
+        val before = fake.params("forge.pullRequests").size
+        tap("forge-more-a/b")
+        flush()
+        val calls = fake.params("forge.pullRequests")
+        assertEquals(before + 1, calls.size)
+        assertEquals(JsonPrimitive("later"), calls.last()["cursor"])
+    }
+
     private fun TestScope.issues(detail: Boolean = true) {
         tap("forge-ISSUES")
         flush()

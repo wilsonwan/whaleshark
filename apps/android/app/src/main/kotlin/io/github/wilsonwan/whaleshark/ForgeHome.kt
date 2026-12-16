@@ -399,32 +399,34 @@ private fun ForgeRows(
                     overview.load(listOf(s), fresh = true)
                 }
             }
-            if (single)
-                for (s in shown) {
-                    val read = overview.read(s) ?: continue
-                    item(key = "foot-${s.machine}\u0000${s.project}", contentType = "foot") {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                            Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (read.unreadable > 0) ForgeQuiet("${read.unreadable} unreadable")
-                            if (read.capped)
-                                ForgeQuiet(
-                                    "Only the first 1,000 results are available. Narrow the search to see others."
-                                )
-                            if (read.next != null)
-                                Action(
-                                    "Load more",
-                                    "forge-more",
-                                    Modifier.fillMaxWidth(),
-                                    enabled = !overview.loading(s),
-                                    look = Look.TONAL,
-                                ) {
-                                    overview.more(s)
-                                }
-                        }
+            for (s in shown) {
+                val read = overview.read(s) ?: continue
+                if (read.unreadable == 0L && !read.capped && read.next == null) continue
+                val from = if (single) "" else "${s.projectName.forgePlain().oneLine()}: "
+                item(key = "foot-${s.machine}\u0000${s.project}", contentType = "foot") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                        Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (read.unreadable > 0) ForgeQuiet("$from${read.unreadable} unreadable")
+                        if (read.capped)
+                            ForgeQuiet(
+                                "${from}Only the first 1,000 results are available. Narrow the search to see others."
+                            )
+                        if (read.next != null)
+                            Action(
+                                if (single) "Load more"
+                                else "Load more from ${s.projectName.forgePlain().oneLine()}",
+                                if (single) "forge-more" else "forge-more-${s.project}",
+                                Modifier.fillMaxWidth(),
+                                enabled = !overview.loading(s),
+                                look = Look.TONAL,
+                            ) {
+                                overview.more(s)
+                            }
                     }
                 }
+            }
             item(key = "end", contentType = "end") { Spacer(Modifier.height(12.dp)) }
         }
     }
