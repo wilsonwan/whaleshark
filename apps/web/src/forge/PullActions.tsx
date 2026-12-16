@@ -310,9 +310,11 @@ export function PullActions({
                   </Button>
                 </Slot>
               ) : (
-                <Button disabled={disabled} onClick={() => start("review")}>
-                  Review
-                </Button>
+                unmerged && (
+                  <Button disabled={disabled} onClick={() => start("review")}>
+                    Review
+                  </Button>
+                )
               )}
               {active && (
                 <Button

@@ -84,15 +84,18 @@ export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
     <>
       {"requestedReviewers" in row && (
         <DetailSection title="Reviewers" edit={pencil("reviewers", "Edit reviewers")}>
-          {row.requestedReviewers.map((r) => (
-            <Person key={r.login} login={r.login} note="Waiting" />
-          ))}
+          {(row.state === "open" || row.state === "draft") &&
+            row.requestedReviewers.map((r) => (
+              <Person key={r.login} login={r.login} note="Waiting" />
+            ))}
           {[...latest]
             .filter(([login]) => !row.requestedReviewers.some((r) => r.login === login))
             .map(([login, note]) => (
               <Person key={login} login={login} note={note} />
             ))}
-          {!row.requestedReviewers.length && !latest.size && none}
+          {!(row.state === "open" || row.state === "draft" ? row.requestedReviewers.length : 0) &&
+            !latest.size &&
+            none}
         </DetailSection>
       )}
       <DetailSection title="Assigned to" edit={pencil("assignees", "Assignees")}>

@@ -32,7 +32,8 @@ export function Slot({ to, children }: { to: "primary" | "more"; children: React
     claim(true);
     return () => claim(false);
   }, [claim, claimed]);
-  return target ? createPortal(children, target) : children;
+  if (!slots) return children;
+  return target ? createPortal(children, target) : null;
 }
 
 export type EditField = "reviewers" | "assignees" | "labels" | "milestone" | "subIssue";

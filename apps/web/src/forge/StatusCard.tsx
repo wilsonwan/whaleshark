@@ -163,7 +163,9 @@ function Checks({
     ? `${failed} of ${total} checks failed`
     : pending
       ? `${pending} of ${total} checks running`
-      : `All ${total} checks passed`;
+      : total === 1
+        ? "1 check passed"
+        : `All ${total} checks passed`;
   const Icon = failed ? CircleX : pending ? CircleDot : CircleCheck;
   const tone = failed ? checkTones.failed : pending ? checkTones.pending : checkTones.passed;
   return (
