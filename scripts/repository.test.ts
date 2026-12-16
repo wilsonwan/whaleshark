@@ -135,6 +135,7 @@ test("the release age, build approvals and Vite pair cannot drift", () => {
       "electron-winstaller": false,
       koffi: false,
       "node-pty": false,
+      "onnxruntime-node": false,
       ssh2: false,
     },
     overrides: { vite: "core@1" },

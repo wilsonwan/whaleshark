@@ -38,6 +38,11 @@ interface Part extends ArchivePart {
   stop: () => void;
   stopNotifications?: () => void;
 }
+function sameFields<T extends object>(a: T, b: T) {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
 function listen<T>(listeners: Set<T>) {
   return (listener: T) => {
     listeners.add(listener);
@@ -115,7 +120,7 @@ export function mergedSource(
         tooOld: false,
         machine: null,
       };
-      return {
+      const machine: SourceMachine = {
         id,
         name,
         ...(icon && { icon }),
@@ -126,6 +131,8 @@ export function mergedSource(
         settings: data?.settings ?? null,
         archivedCount: data?.archivedCount ?? null,
       };
+      const previous = before?.machines.find((row) => row.id === id);
+      return previous && sameFields(previous, machine) ? previous : machine;
     });
     const projects = [];
     const sessions = [];
