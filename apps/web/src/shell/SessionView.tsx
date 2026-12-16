@@ -5,6 +5,7 @@ import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer } from "../composer/Composer";
 import { useReadAloud } from "../read-aloud/context";
 import { PlayerBar } from "../read-aloud/PlayerBar";
+import { useConversationSession } from "../conversation/VoiceConversation";
 import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -121,6 +122,7 @@ function Subagents({ session }: { session: Session }) {
 }
 
 function Conversation({ session }: { session: Session }) {
+  const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
   const source = useSource();
@@ -144,7 +146,7 @@ function Conversation({ session }: { session: Session }) {
           <Fragment key={session.id}>
             <WorktreeNotice session={session} />
             <CopyNotice session={session.id} />
-            <PlayerBar session={session.id} />
+            {conversing ? null : <PlayerBar session={session.id} />}
             <Composer session={session} onSent={() => timeline.current?.followEnd()} />
             <AgentLine session={session} />
           </Fragment>

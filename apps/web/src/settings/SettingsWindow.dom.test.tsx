@@ -85,6 +85,7 @@ describe("settings window", () => {
       "Dictation",
       "Word list",
       "Read aloud",
+      "Voice conversation",
       "Projects",
       "Worktrees",
       "Connections",

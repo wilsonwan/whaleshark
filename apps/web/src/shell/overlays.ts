@@ -19,6 +19,7 @@ export type SettingsPage =
   | "about"
   | "dictation"
   | "read-aloud"
+  | "conversation"
   | "sessions"
   | "word-list"
   | "mcp"

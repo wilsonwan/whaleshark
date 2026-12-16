@@ -241,6 +241,7 @@ export function createConversation(options: ConversationOptions) {
 
   async function say(units: readonly SpokenUnit[], after: Phase, item?: string) {
     const token = ++speaking;
+    if (!units.length) return set({ phase: after === "listening" ? restingPhase() : after });
     set({ phase: "speaking" });
     const said = await mouth.say(units, item);
     if (token !== speaking || state.ended) return;

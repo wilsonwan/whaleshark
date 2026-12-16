@@ -310,4 +310,13 @@ describe("a voice conversation", () => {
     await settle();
     expect(conversation.state()).toMatchObject({ ended: true, note: "No microphone found." });
   });
+
+  test("an answer with nothing to read goes straight back to listening", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "```\nok\n```", item: "a1" }, outcome: "done" });
+    expect(t.said).toEqual([]);
+    expect(t.phase()).toBe("listening");
+  });
 });
