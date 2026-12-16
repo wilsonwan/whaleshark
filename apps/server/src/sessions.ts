@@ -898,6 +898,7 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });

@@ -135,6 +135,35 @@ function related(value: unknown) {
   return { number: number(data.number), title: text(data.title, 300), state: state(data.state) };
 }
 
+function pullState(data: Node): "open" | "draft" | "merged" | "closed" {
+  if (data.state === "MERGED") return "merged";
+  return state(data.state) === "closed" ? "closed" : flag(data.isDraft) ? "draft" : "open";
+}
+
+export function closingIssues(value: unknown, repository: ForgeRepository) {
+  if (value == null) return {};
+  const all = nodes(value, 10);
+  return {
+    closesIssues: all.filter((data) => sameRepository(repository, data.repository)).map(related),
+    closesIssuesMore: count(record(value).totalCount) > all.length,
+  };
+}
+
+export function closingPullRequests(value: unknown, repository: ForgeRepository) {
+  if (value == null) return {};
+  const all = nodes(value, 10);
+  return {
+    closedBy: all
+      .filter((data) => sameRepository(repository, data.repository))
+      .map((data) => ({
+        number: number(data.number),
+        title: text(data.title, 300),
+        state: pullState(data),
+      })),
+    closedByMore: count(record(value).totalCount) > all.length,
+  };
+}
+
 export function startFields(repo: ForgeRepository, data: Node) {
   const issue = data.__typename === "Issue";
   const merged = data.state === "MERGED";
@@ -297,6 +326,7 @@ function pullFields(data: Node, scrub?: (value: string) => string) {
     review,
     mergeable,
     autoMerge: data.autoMergeRequest !== null,
+    ...(typeof data.isCrossRepository === "boolean" && { fromFork: data.isCrossRepository }),
     additions: count(data.additions),
     deletions: count(data.deletions),
     changedFiles: count(data.changedFiles),

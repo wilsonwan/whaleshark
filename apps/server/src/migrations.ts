@@ -541,6 +541,21 @@ export const migrations: readonly Migration[] = [
       db.exec(`ALTER TABLE sessions ADD COLUMN plan TEXT;`);
     },
   },
+  {
+    number: 31,
+    name: "keep the forge item a session was started from",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_forge_items (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          created INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX session_forge_items_item ON session_forge_items (kind, number);
+      `);
+    },
+  },
 ];
 
 /**

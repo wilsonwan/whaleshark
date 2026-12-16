@@ -377,6 +377,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "schedules.runNow": noSessions,
     "forge.log": noProjects,
     "forge.logSearch": noProjects,
+    "forge.logEnd": noProjects,
   };
 };
 

@@ -4200,6 +4200,25 @@ const forgeExamples = {
       },
     ],
   },
+  "forge.logEnd": {
+    params: [{ target: forgeSession, job: "2001" }],
+    result: [
+      {
+        lines: [
+          { line: 412, time: 1765451101000, text: "FAIL src/upload/queue.test.ts", cut: false },
+          { line: 413, time: null, text: "expected 3 requests, got 4", cut: false },
+          {
+            line: 420,
+            time: 1765451102000,
+            text: "##[error]Process completed with exit code 1.",
+            cut: false,
+          },
+        ],
+        total: 431,
+      },
+      { lines: [], total: 0 },
+    ],
+  },
   "forge.logSearch": {
     params: [{ target: forgeSession, job: "2001", text: "failed" }],
     result: [{ matches: [1], more: false }],
