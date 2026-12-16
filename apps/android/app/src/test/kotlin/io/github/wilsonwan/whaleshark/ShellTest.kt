@@ -50,6 +50,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    override fun onCreate() {
+        super.onCreate()
+        runBlocking { lock.load() }
+    }
+
     fun restartWith(previous: ScriptedApp) {
         attachBaseContext(previous.baseContext)
         sessions = previous.sessions

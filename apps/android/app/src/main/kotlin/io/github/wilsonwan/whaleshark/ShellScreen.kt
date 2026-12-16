@@ -817,6 +817,7 @@ private fun SettingsPage(
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
         "mcp" -> McpPage(machine, machines, pick, back)
         "about" -> AboutPage(machines, back)
+        "lock" -> AppLockScreen(back)
         "add",
         "scan" ->
             MachineForm(

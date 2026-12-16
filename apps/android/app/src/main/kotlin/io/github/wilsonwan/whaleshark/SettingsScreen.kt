@@ -65,6 +65,13 @@ internal val settingsEntries =
         ),
         SettingsEntry("mcp", "MCP servers", "Work", LineIcons.wrench, "tools servers"),
         SettingsEntry("key", "Phone key", "This phone", LineIcons.keyRound, "ssh public key copy"),
+        SettingsEntry(
+            "lock",
+            "App lock",
+            "This phone",
+            LineIcons.lockKeyhole,
+            "lock unlock fingerprint screen lock hide titles privacy",
+        ),
         SettingsEntry("about", "About", "This phone", LineIcons.info, "version server protocol"),
         SettingsEntry(
             "connections",
