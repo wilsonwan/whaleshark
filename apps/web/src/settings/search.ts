@@ -1,0 +1,58 @@
+import type { SettingsPage } from "../shell/overlays";
+
+/** A single setting that Settings search finds, by the name its row shows. */
+export interface SettingsItem {
+  page: SettingsPage;
+  name: string;
+  /** Other words people may search it by. */
+  terms?: string;
+}
+
+export const settingsItems: readonly SettingsItem[] = [
+  { page: "general", name: "Colour mode", terms: "color theme light dark appearance" },
+  { page: "general", name: "UI scale", terms: "zoom size" },
+  { page: "general", name: "Font" },
+  { page: "general", name: "Message text", terms: "size" },
+  { page: "general", name: "Code font", terms: "monospace" },
+  { page: "general", name: "Code size" },
+  { page: "general", name: "Group sessions by", terms: "sidebar" },
+  { page: "general", name: "Icon in session lists", terms: "sidebar" },
+  { page: "notifications", name: "Approval", terms: "alert" },
+  { page: "notifications", name: "Question", terms: "alert" },
+  { page: "notifications", name: "Finished", terms: "alert done" },
+  { page: "notifications", name: "Failed", terms: "alert error" },
+  { page: "notifications", name: "Count sessions that need you on the app's icon", terms: "badge" },
+  { page: "notifications", name: "Test notification" },
+  { page: "projects", name: "Default project trust", terms: "trust" },
+  { page: "worktrees", name: "Worktree folder" },
+  { page: "worktrees", name: "Fetch before creating a worktree" },
+  { page: "worktrees", name: "Branch names" },
+  { page: "worktrees", name: "Branch name prefix" },
+  { page: "worktrees", name: "Branch name instructions" },
+  { page: "worktrees", name: "Worktree cleanup", terms: "clean up" },
+  { page: "worktrees", name: "Propose worktrees not used for", terms: "idle days" },
+  { page: "worktrees", name: "Remove merged worktrees automatically" },
+  { page: "connections", name: "Allow port forwarding from Windows" },
+  { page: "agents", name: "Agent and model", terms: "default new sessions thinking level" },
+  { page: "sessions", name: "Default permission mode", terms: "mode" },
+  { page: "sessions", name: "Continue after the limit resets", terms: "usage" },
+  { page: "sessions", name: "Snooze until the limit resets", terms: "usage" },
+  { page: "agent-tools", name: "Maximum nesting depth", terms: "subagent" },
+  { page: "agent-tools", name: "Maximum running at once per session", terms: "subagent" },
+  { page: "agent-tools", name: "Stop after this many failed starts in a row", terms: "subagent" },
+  { page: "agent-tools", name: "Let agents propose changes to protected settings" },
+  { page: "agent-tools", name: "Let agents answer ordinary questions from other sessions" },
+  { page: "about", name: "App version", terms: "version update" },
+  { page: "about", name: "Open logs folder", terms: "log" },
+  { page: "about", name: "Copy details for a bug report", terms: "report issue system" },
+];
+
+/** The items whose name or other words hold every word of the query, in their listed order. */
+export function findSettings(query: string): SettingsItem[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  return settingsItems.filter((item) => {
+    const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}

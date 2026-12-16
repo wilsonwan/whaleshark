@@ -2,7 +2,9 @@ import { Search } from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { findSettings, type SettingsItem } from "./search";
+import { revealSetting } from "./reveal";
 import {
   closeSettings,
   focusAfterClose,
@@ -92,6 +94,12 @@ export function SettingsWindow() {
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [found, setFound] = useState<{ name: string; at: number } | null>(null);
+  useEffect(() => {
+    if (!found) return;
+    return revealSetting(content.current, found.name);
+  }, [found, page.id]);
   const onScope = useRef(false);
   useLayoutEffect(() => {
     if (popup.current?.contains(document.activeElement)) return;
@@ -112,13 +120,20 @@ export function SettingsWindow() {
       finalFocus={focusAfterClose}
       className="settings-layer flex-row overflow-hidden"
     >
-      <SettingsSidebar page={page.id} />
+      <SettingsSidebar
+        page={page.id}
+        find={(item) => {
+          showSettingsPage(item.page);
+          setFound({ name: item.name, at: Date.now() });
+        }}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-3  pr-2.5 pl-5.5">
           <DialogTitle className="min-w-0 flex-1 truncate text-title">{page.title}</DialogTitle>
           <DialogCloseButton />
         </div>
         <div
+          ref={content}
           key={page.id === "connections" ? page.id : source.routeKey}
           className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
           onFocus={({ currentTarget, target }) => {
@@ -132,15 +147,24 @@ export function SettingsWindow() {
   );
 }
 
-function SettingsSidebar({ page }: { page: SettingsPage }) {
+function SettingsSidebar({
+  page,
+  find,
+}: {
+  page: SettingsPage;
+  find: (item: SettingsItem) => void;
+}) {
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
+  const items = findSettings(query);
   const categories = settingsCategories
     .map((category) => ({
       ...category,
       pages: category.pages.filter((entry) => {
         const text = [category.title, entry.title, searchTerms[entry.id]].join(" ").toLowerCase();
-        return terms.every((term) => text.includes(term));
+        return (
+          terms.every((term) => text.includes(term)) || items.some((item) => item.page === entry.id)
+        );
       }),
     }))
     .filter((category) => category.pages.length);
@@ -165,8 +189,11 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
               event.stopPropagation();
               setQuery("");
             }
-            if (event.key === "Enter" && categories[0]?.pages[0])
-              showSettingsPage(categories[0].pages[0].id);
+            if (event.key !== "Enter") return;
+            const page = categories[0]?.pages[0];
+            const item = items.find((entry) => entry.page === page?.id);
+            if (item) find(item);
+            else if (page) showSettingsPage(page.id);
           }}
         />
       </label>
@@ -198,6 +225,22 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
                   >
                     <span className="min-w-0 truncate">{entry.title}</span>
                   </Button>
+                  {items.some((item) => item.page === entry.id) && (
+                    <ul aria-label={`Settings on ${entry.title}`} className="flex flex-col">
+                      {items
+                        .filter((item) => item.page === entry.id)
+                        .map((item) => (
+                          <li key={item.name}>
+                            <Button
+                              onClick={() => find(item)}
+                              className="flex min-h-7 w-full items-center rounded-md py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                            >
+                              {item.name}
+                            </Button>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
                 </li>
               ))}
             </ul>
