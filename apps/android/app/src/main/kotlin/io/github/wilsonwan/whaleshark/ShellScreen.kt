@@ -298,6 +298,12 @@ internal fun ShellScreen(shell: Shell) {
                         if (!wide) session = null
                         composing = true
                     }
+                    if (activity != null)
+                        TakeShared(
+                            (activity.application as WhalesharkApp).sharing,
+                            starting,
+                            ::compose,
+                        )
                     val sources = all.map { key(it.entry.id) { it.source() } }
                     val half = this.maxWidth / 2 - railWidth()
                     val frame =
@@ -430,6 +436,8 @@ internal fun ShellScreen(shell: Shell) {
                                 ),
                                 opening = pending != null,
                                 notice = {
+                                    if (activity != null)
+                                        SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)
                                         NotificationLine(activity) { event ->
                                             refusal = event

@@ -19,7 +19,7 @@ private const val STOPPED = 4
 private const val REFUSAL = 5
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
-private const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
+internal const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
 internal data class NoticeDestination(val machine: String, val session: String) {
@@ -62,12 +62,6 @@ class NoticeDismissed : BroadcastReceiver() {
         (context.applicationContext as WhalesharkApp).watch.notices.dismiss(intent.identifier)
     }
 }
-
-internal data class Ongoing(
-    val count: Int,
-    val names: List<String>,
-    val reconnecting: String? = null,
-)
 
 internal class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -181,15 +175,11 @@ internal class Notices(private val context: Context) {
                 Intent(context, WatchService::class.java).setAction("stop").setIdentifier(run),
                 FLAGS,
             )
-        val title =
-            info.reconnecting?.let { "Reconnecting to " + noticeText(it, 200) }
-                ?: "Watching ${info.count} sessions"
         return privateBuilder(BACKGROUND, "Watching sessions")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentTitle(title)
-            .setContentText(noticeText(info.names.joinToString(", ") { it.take(402) }, 200))
-            .setContentIntent(tap())
+            .live(info)
+            .setContentIntent(tap(info.lead?.target))
             .addAction(0, "Stop watching", stop)
             .build()
     }

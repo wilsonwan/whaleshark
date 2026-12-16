@@ -43,6 +43,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
     internal lateinit var phone: PhoneSettings
+    internal val sharing by lazy { Sharing(this, scope) }
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -96,6 +97,7 @@ open class WhalesharkApp : Application() {
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
         scope.launch { shell.load() }
+        Shortcuts(this).follow(scope, shell.machines)
         sessionIcon = SessionIconSetting(scope, this)
         scope.launch { sessionIcon.load() }
     }

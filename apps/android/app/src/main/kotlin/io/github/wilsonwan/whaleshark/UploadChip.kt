@@ -34,6 +34,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
     private val localName = source?.name
     private val localSize = source?.size
     private val localKind = if (source?.image == true) AttachmentKind.IMAGE else AttachmentKind.FILE
+    val shared = source?.takeIf { it.shared }
     private var job: Job? = null
     val ready
         get() = (state as? ChipState.Ready)?.attachment

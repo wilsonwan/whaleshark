@@ -75,7 +75,8 @@ internal class WatchOwner(
     private var allowed = notices.allowed
     private var timer: Job? = null
     private var lastUpdate = 0L
-    private var info = Ongoing(0, emptyList())
+    private var info = Ongoing()
+    private val seen = mutableSetOf<NoticeDestination>()
     var flags by mutableStateOf<WatchFlags?>(null)
         private set
 
@@ -284,12 +285,26 @@ internal class WatchOwner(
         scope.launch(io) { files.await().save(records) }
     }
 
-    private fun describe(held: List<Link>) =
-        Ongoing(
-            held.sumOf { it.watch.sessions.size },
+    private fun describe(held: List<Link>): Ongoing {
+        val sessions =
+            held
+                .flatMap {
+                    it.stream.directory.snapshot.value.live(
+                        it.id,
+                        it.connection.name,
+                        it.watch.sessions,
+                    )
+                }
+                .leading()
+        val running = sessions.map { it.target }
+        seen += running
+        return Ongoing(
+            sessions,
+            (seen - running.toSet()).size,
             held.map { it.connection.name },
             held.firstOrNull { it.watch.outage != null }?.connection?.name,
         )
+    }
 
     private var checking = false
     private var again = false
@@ -374,6 +389,7 @@ internal class WatchOwner(
         starting = false
         if (running) return
         runId = UUID.randomUUID().toString()
+        seen.clear()
         info = describe(links.values.filter { it.watch.held })
         try {
             promote(notices.ongoing(info, runId))
