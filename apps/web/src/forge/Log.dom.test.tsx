@@ -13,7 +13,7 @@ import { createMockForgeSource } from "./mock-source";
 import { forgeActions } from "./navigation";
 import type { Reply } from "./source";
 import { extendLog } from "./log-range";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -41,7 +41,7 @@ const region = () => screen.getByRole("region", { name: "Forge" });
 const content = () => region().textContent!;
 const click = async (name: string) =>
   act(async () => {
-    fireEvent.click(within(region()).getByRole("button", { name }));
+    fireEvent.click(actionButton(region(), name));
   });
 const input = () => within(region()).getByLabelText("Search the log");
 const change = (value: string) => fireEvent.change(input(), { target: { value } });
@@ -98,7 +98,7 @@ test("unfinished runs, jobs in source order, exact omissions, hidden fields, no 
   expect(within(region()).getByLabelText("running")).toBeTruthy();
   expect(content().indexOf("Build")).toBeLessThan(content().indexOf("Failed"));
   for (const details of region().querySelectorAll("details")) {
-    expect(details.open).toBe(false);
+    expect(details.open).toBe(details.textContent!.includes("failed"));
     details.open = true;
   }
   expect(

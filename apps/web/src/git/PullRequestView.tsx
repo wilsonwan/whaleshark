@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { SessionPull } from "../forge/SessionPull";
 import type { Session } from "../sessions/model";
 import { Button } from "../ui/Button";
@@ -8,7 +8,7 @@ import { NoticeLine, useAcknowledgedPublish } from "./GitView";
 import { gitStoreFor } from "./holder";
 import type { Moment } from "./model";
 import { PublishForm } from "./PublishForm";
-import { PullRequestSection } from "./PullRequestSection";
+import { PullRequestSection, PullRequestUpdates } from "./PullRequestSection";
 import { useGitConnection, useGitSource } from "./source";
 
 export function PullRequestView({ session, branch }: { session: Session; branch?: string }) {
@@ -19,6 +19,7 @@ export function PullRequestView({ session, branch }: { session: Session; branch?
   const connected = useGitConnection() !== null;
   useEffect(() => store.attach(), [store]);
   useEffect(focusPendingRequest);
+  const [forgeShown, setForgeShown] = useState(false);
   const { status } = snapshot;
   const last =
     status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
@@ -29,6 +30,8 @@ export function PullRequestView({ session, branch }: { session: Session; branch?
     connected: connected && status.kind === "shown",
     running: snapshot.running !== null,
   };
+  const linked = snapshot.reading?.pullRequest?.number;
+  const inForge = forgeShown && linked !== undefined && session.pullRequest?.number === linked;
   return (
     <ScrollArea className="flex-1">
       {connected && status.kind === "loading" ? (
@@ -53,9 +56,25 @@ export function PullRequestView({ session, branch }: { session: Session; branch?
             snapshot={snapshot}
             repository={repository}
             moment={moment}
+            inForge={inForge}
           />
           <NoticeLine snapshot={snapshot} />
-          {!snapshot.form && <SessionPull session={session} />}
+          {!snapshot.form && (
+            <SessionPull
+              session={session}
+              onShown={setForgeShown}
+              onRefresh={() => store.readPullRequest("force")}
+              extras={
+                <PullRequestUpdates
+                  session={session}
+                  store={store}
+                  snapshot={snapshot}
+                  repository={repository}
+                  moment={moment}
+                />
+              }
+            />
+          )}
           {snapshot.form ? (
             <PublishForm
               store={store}

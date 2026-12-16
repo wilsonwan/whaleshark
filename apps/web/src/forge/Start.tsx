@@ -125,6 +125,11 @@ export function useProposal(verify?: Verify, pull?: Pull) {
           draft.update({
             text,
             issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
+            from: {
+              project,
+              kind: view.tab === "issues" ? "issue" : "pullRequest",
+              number: Number(view.item),
+            },
             spans: [],
             copied: undefined,
             dictation: undefined,
@@ -142,11 +147,11 @@ export function useProposal(verify?: Verify, pull?: Pull) {
   }
   return {
     start: prepare.busy || replace ? undefined : () => start(),
-    controls: (
+    controls: (primary = true) => (
       <>
         <Menu
           trigger={
-            <Button variant="primary" disabled={prepare.busy || !!replace}>
+            <Button variant={primary ? "primary" : "default"} disabled={prepare.busy || !!replace}>
               {prepare.busy ? "Preparing…" : "Work on this"}
               <ChevronDown aria-hidden className="ml-1 inline size-4 align-[-3px]" />
             </Button>

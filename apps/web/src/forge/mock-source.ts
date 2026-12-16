@@ -601,6 +601,8 @@ export function createMockForgeSource(
                 run: String(n + 901),
                 job: job.id,
                 url: null,
+                startedAt: epoch,
+                completedAt: row.checks.summary === "pending" ? null : epoch + 184000,
               },
             ],
             truncated: false,
@@ -707,6 +709,18 @@ export function createMockForgeSource(
         more: start + lines.length <= 50000,
       });
     },
+    logEnd: ({ job: id }) => {
+      if (id !== job.id) return missing();
+      return ok({
+        lines: Array.from({ length: 4 }, (_, i) => ({
+          line: 49997 + i,
+          text: i === 3 ? "Error: the build failed" : logLine(49997 + i),
+          time: null,
+          cut: false,
+        })),
+        total: 50000,
+      });
+    },
     logSearch: ({ job: id, text }) => {
       if (id !== job.id) return missing();
       const matches = [];
@@ -780,6 +794,7 @@ export function createMockForgeSource(
     runs: checked("runs"),
     run: checked("run"),
     log: checked("log"),
+    logEnd: checked("logEnd"),
     logSearch: checked("logSearch"),
   };
 }

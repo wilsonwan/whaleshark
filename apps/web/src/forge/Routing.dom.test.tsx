@@ -105,7 +105,7 @@ test("the fixed project survives machine filtering, archived links use their own
   expect(there.bind).toHaveBeenCalledWith(raw);
   expect(here.bind).not.toHaveBeenCalled();
   await tick();
-  const link = within(region()).getByRole("button", { name: /Linked to a session.*Archived/ });
+  const link = within(region()).getByRole("button", { name: /Archived/ });
   expect(link.textContent).toContain(forgeId);
   await act(async () =>
     machines.set([

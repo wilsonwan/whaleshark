@@ -130,6 +130,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
   const failures: { project: Project; failure: Failure }[] = [];
   let reading = 0;
   let more = false;
+  let total = 0;
   for (const p of projects) {
     const result = results[p.id];
     if (!result || result.state === "reading") {
@@ -150,6 +151,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
     if (seen.has(repository)) continue;
     seen.set(repository, p);
     if (result.page.next) more = true;
+    total += result.page.total;
     for (const row of result.rows) rows.push({ row, project: p, repository });
   }
   rows.sort((a, b) => sortKey(b.row, fields.sort) - sortKey(a.row, fields.sort));
@@ -220,6 +222,7 @@ export function AllList({ view, projects }: { view: ForgeView; projects: Project
           tab,
           show,
           people,
+          settled ? total : undefined,
         )}
       />
       {reading > 0 && rows.length === 0 && <p role="status">{readingText(tab)}</p>}

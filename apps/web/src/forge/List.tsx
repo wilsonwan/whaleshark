@@ -221,6 +221,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             tab,
             show,
             people,
+            page?.total,
           )}
         />
       )}

@@ -70,8 +70,15 @@ const issueSummary = relatedIssue.extend({
   subIssues: z.object({ total: safeCount(), completed: safeCount() }).nullable(),
   startedSessions: z.array(entityIdSchema).max(10).optional(),
 });
+const closingPull = z.object({
+  number,
+  title: pullRequestSchema.shape.title,
+  state: pullRequestSchema.shape.state,
+});
 const issue = issueSummary.extend({
   ...detail,
+  closedBy: z.array(closingPull).max(10).optional(),
+  closedByMore: z.boolean().optional(),
   parent: relatedIssue.nullable(),
   subIssueItems: z.array(relatedIssue).max(50),
   subIssuesMore: z.boolean(),
@@ -120,6 +127,8 @@ const thread = z.object({
 const mergeMethod = z.enum(["merge", "squash", "rebase"]);
 const pullRequest = pullSummary.extend({
   ...detail,
+  closesIssues: z.array(relatedIssue).max(10).optional(),
+  closesIssuesMore: z.boolean().optional(),
   checks,
   commits: z.array(commit).max(100),
   commitsTotal: safeCount(),

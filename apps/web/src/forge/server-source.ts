@@ -10,7 +10,10 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     params: Params<M>,
     writing = false,
   ): Promise<Outcome<Result<M>>> {
-    const timeoutMs = method === "forge.log" || method === "forge.logSearch" ? 135000 : 45000;
+    const timeoutMs =
+      method === "forge.log" || method === "forge.logEnd" || method === "forge.logSearch"
+        ? 135000
+        : 45000;
     if (writing && !methods[method].params.safeParse(params).success)
       return failed("The request is invalid.", errorCode.invalidParams);
     const reply = await server.request(method, params, { timeoutMs });
@@ -63,6 +66,7 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     runs: (p) => request("forge.runs", { ...p, target }),
     run: (p) => request("forge.run", { ...p, target }),
     log: (p) => request("forge.log", { ...p, target }),
+    logEnd: (p) => request("forge.logEnd", { ...p, target }),
     logSearch: (p) => request("forge.logSearch", { ...p, target }),
   };
 }

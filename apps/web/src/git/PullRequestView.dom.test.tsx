@@ -1,3 +1,4 @@
+import { actionButton } from "../test/forge";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { commandById } from "../commands/registry";
@@ -46,7 +47,7 @@ test("a linked pull request shows its Forge view with the same actions, outside 
   await showPullRequestTab();
   const forge = await screen.findByRole("region", { name: "Pull request #100 on GitHub" });
   expect(await within(forge).findByRole("button", { name: /Work on this/ })).toBeTruthy();
-  expect(within(forge).getByRole("button", { name: "Convert to draft" })).toBeTruthy();
+  expect(actionButton(forge, "Convert to draft")).toBeTruthy();
   expect(within(forge).queryByRole("button", { name: "Show list" })).toBeNull();
   expect(forgeActions()).toBeUndefined();
   expect(writeActions()).toBeUndefined();
