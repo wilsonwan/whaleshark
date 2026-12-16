@@ -7,15 +7,7 @@ import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CornerDownLeft,
-  FileText,
-  Search,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
 import {
@@ -48,6 +40,7 @@ import { DialogFrame } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { useAutomationNames } from "./automations";
 import { limitGroups } from "./groups";
+import { commandIcon } from "./icons";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
 import {
   appearanceChoices,
@@ -147,7 +140,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
     const step = stepOf(item.command);
     return (
       <>
-        <CornerDownLeft aria-hidden className={iconClass} strokeWidth={1.75} />
+        {commandIcon(item.command.id, iconClass)}
         <span className="min-w-0 flex-1 truncate">{item.command.title}</span>
         {item.command.shortcut ? <KeyHint>{item.command.shortcut}</KeyHint> : null}
         {step ? <ChevronRight aria-hidden className={iconClass} strokeWidth={1.75} /> : null}
@@ -279,7 +272,7 @@ export function CommandPalette() {
   const automations = useAutomationNames(
     palette && !fileMode && (step === "automation" || (searching && text !== "")),
   );
-  const files = useFileMatches(palette, fileMode, query);
+  const files = useFileMatches(palette, fileMode, fileMode ? query : "");
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();
   }, [palette, fileMode]);
@@ -579,7 +572,6 @@ export function CommandPalette() {
         <div className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-3.5 py-2 text-small text-muted">
           <Hint keys="↑↓">Navigate</Hint>
           <Hint keys="↵">{step ? "Choose" : "Run"}</Hint>
-          {step ? <Hint keys="⌫">Back</Hint> : null}
           <Hint keys="Esc">{step ? "Back" : "Close"}</Hint>
         </div>
       </Autocomplete.Root>

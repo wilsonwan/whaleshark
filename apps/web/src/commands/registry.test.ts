@@ -9,7 +9,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open projects", undefined],
   ["Open worktree settings", undefined],
   ["Open about", undefined],
-  ["Keyboard shortcuts", "Ctrl+/"],
+  ["Show keyboard shortcuts", "Ctrl+/"],
   ["What's new", undefined],
   ["Report a problem", undefined],
   ["Check for updates", undefined],

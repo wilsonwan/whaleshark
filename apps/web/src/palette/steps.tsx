@@ -64,12 +64,16 @@ function machineName(state: SourceState | undefined, id: string) {
   return state?.machines.find((machine) => machine.id === id)?.name ?? id;
 }
 
-export function projectChoice(state: SourceState | undefined, project: Project): Choice {
+export function projectChoice(
+  state: SourceState | undefined,
+  project: Project,
+  grouped = false,
+): Choice {
   const several = (state?.machines.length ?? 0) > 1;
   return {
     key: `project:${project.machine}:${project.id}`,
     title: project.name,
-    detail: several ? machineName(state, project.machine) : "New session",
+    detail: grouped ? undefined : several ? machineName(state, project.machine) : "New session",
     icon: <ProjectIcon project={project.id} name={project.name} />,
     run: () => {
       selectTarget(project.machine, project.id);
@@ -84,12 +88,12 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
   const projects = state?.projects ?? [];
   const machines = state?.machines ?? [];
   if (machines.length < 2)
-    return [{ value: "Projects", choices: projects.map((p) => projectChoice(state, p)) }];
+    return [{ value: "Projects", choices: projects.map((p) => projectChoice(state, p, true)) }];
   return machines.map((machine) => ({
     value: machine.name,
     choices: projects
       .filter((project) => project.machine === machine.id)
-      .map((project) => projectChoice(state, project)),
+      .map((project) => projectChoice(state, project, true)),
   }));
 }
 

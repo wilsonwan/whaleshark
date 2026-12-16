@@ -126,7 +126,7 @@ export const commands: readonly Command[] = [
   },
   {
     id: "help.shortcuts",
-    title: "Keyboard shortcuts",
+    title: "Show keyboard shortcuts",
     words: ["help", "keys", "hotkeys", "cheat sheet"],
     shortcut: "Ctrl+/",
     available: always,

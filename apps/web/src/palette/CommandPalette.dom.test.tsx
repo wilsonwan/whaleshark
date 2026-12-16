@@ -56,7 +56,7 @@ describe("command palette", () => {
       "Open projects",
       "Open worktree settings",
       "Open about",
-      "Keyboard shortcuts",
+      "Show keyboard shortcuts",
       "What's new",
       "Report a problem",
       "Add project",
