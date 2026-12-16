@@ -333,6 +333,9 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
               aria-label="Automations"
               className="min-w-0 flex-[1_1_18rem] overflow-y-auto"
             >
+              {rows.size === 0 && (
+                <p className="px-2.5 py-2 text-muted">No automations on this connection yet.</p>
+              )}
               {[...rows.values()].map((row) => (
                 <ScheduleRow
                   key={generation + row.id}

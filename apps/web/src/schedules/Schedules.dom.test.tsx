@@ -852,3 +852,10 @@ test("rows say near dates in words and keep the full date and time on hover", as
     aheadText(row.data.nextDueAt, now),
   );
 });
+test("a connection without automations says so", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  await user.click(button("Automations"));
+  const list = await screen.findByRole("region", { name: "Automations" });
+  expect(list.textContent).toBe("No automations on this connection yet.");
+});
