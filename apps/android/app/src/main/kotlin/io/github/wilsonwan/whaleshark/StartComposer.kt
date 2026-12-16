@@ -112,6 +112,7 @@ internal fun StartComposer(
             form.unavailable -> "Choose a model and thinking level that the agent offers."
             !choices.choice.offeredBy(connection?.let { sessions.models.offered(it, agent.id) }) ->
                 "Waiting for the model list."
+            form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
             warning != null -> warning
             problem != null -> problem
             !draft.sendable -> "Enter a message."
@@ -152,6 +153,7 @@ internal fun StartComposer(
                 Chip("Use the agent's default", "reset-model") {
                     form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
                 }
+            WaitingLines(form, connection != null && read != null, agent)
             for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
             problem?.let { MessageLine(it) }
             warning?.let { MessageLine(it) }

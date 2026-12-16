@@ -42,6 +42,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
+    internal val sharing by lazy { Sharing(this, scope) }
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

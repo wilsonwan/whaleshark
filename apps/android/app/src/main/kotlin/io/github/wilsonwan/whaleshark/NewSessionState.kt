@@ -51,6 +51,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             else SuggestionTarget(FileTarget.Project(project), agentId, epoch)
         }
 
+    val waiting = WaitingFiles(input)
     private var projectId by mutableStateOf<String?>(null)
     private var agentId by mutableStateOf<String?>(null)
     private var chosenMode by mutableStateOf<PermissionMode?>(null)
@@ -172,7 +173,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val own = input.draft.text
         edit(typed.text)
         other.edit(own)
-        if (typed.chips.isNotEmpty())
+        waiting.add(other.waiting.release(), other.waiting.problems)
+        other.waiting.clear()
+        if (other.input.draft.chips.isNotEmpty())
             input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
     }
 

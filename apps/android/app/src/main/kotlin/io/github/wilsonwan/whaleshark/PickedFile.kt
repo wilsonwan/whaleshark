@@ -25,6 +25,8 @@ internal class PickedFile(
     val image: Boolean,
     private val cleanup: () -> Unit = {},
     private val verify: () -> Boolean = { true },
+    /** From another app's share, which can be read again after it was given up. */
+    val shared: Boolean = false,
     private val source: () -> InputStream,
 ) {
     fun open(retry: Boolean = false): InputStream {
@@ -35,7 +37,11 @@ internal class PickedFile(
     fun release() = cleanup()
 }
 
-internal class Selection(uris: List<Uri>, private val photo: Boolean) {
+internal class Selection(
+    uris: List<Uri>,
+    private val photo: Boolean,
+    private val shared: Boolean = false,
+) {
     private val excess = uris.size > ProtocolLimits.MAX_MESSAGE_ATTACHMENTS
     private val picks =
         uris.take(ProtocolLimits.MAX_MESSAGE_ATTACHMENTS).map {
@@ -105,6 +111,7 @@ internal class Selection(uris: List<Uri>, private val photo: Boolean) {
                             it.getLong(index) == size
                     } == true
                 },
+                shared = shared,
             ) {
                 checkNotNull(resolver.openInputStream(uri))
             }
