@@ -23,7 +23,7 @@ import {
   type GitStatusEntry,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { GitReader } from "./git.ts";
+import { GitReader, maxDiffAnswerBytes } from "./git.ts";
 import { gitOptions, gitRunner, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import {
@@ -984,6 +984,41 @@ describe("diff of a file", () => {
         side === "staged" ? 4 : 1,
       );
     }
+  });
+
+  test("an answer stops before its JSON passes 8 MiB, and the files left out are answered when asked again", async () => {
+    const names = Array.from(
+      { length: 12 },
+      (_, index) => `big${String(index).padStart(2, "0")}.txt`,
+    );
+    for (const name of names) write(repo, name, "x\n");
+    commitAll(env, repo);
+    const line = "a".repeat(500) + "\n";
+    for (const name of names) write(repo, name, "x\n" + line.repeat(1900));
+    const scene = open();
+    const ask = (paths: string[]) =>
+      scene.reader.diff({
+        target: { project: scene.project },
+        path: paths[0]!,
+        side: "unstaged",
+        more: paths.slice(1).map((path) => ({ path })),
+      });
+    const answer = await ask(names);
+    methods["git.diff"].result.parse(answer);
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(maxDiffAnswerBytes);
+    const more = answer.more ?? [];
+    expect(more.length).toBeGreaterThan(0);
+    expect(more.length).toBeLessThan(names.length - 1);
+    expect(more.map((file) => ("diff" in file ? file.diff.path : null))).toEqual(
+      names.slice(1, 1 + more.length),
+    );
+    const left = names.slice(1 + more.length);
+    const again = await ask(left);
+    expect([
+      again.diff.path,
+      ...(again.more ?? []).map((file) => ("diff" in file ? file.diff.path : null)),
+    ]).toEqual(left);
+    expect(again).toMatchObject({ added: 1900, removed: 0 });
   });
 
   test("a request names at most 31 more files", () => {
