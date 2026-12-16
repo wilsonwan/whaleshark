@@ -267,7 +267,10 @@ export function PullActions({
   const next =
     !!checks.login && p.requestedReviewers.some((r) => r.login === checks.login)
       ? "review"
-      : merge && (p.mergeable === "clean" || p.mergeable === "unstable")
+      : merge &&
+          (p.mergeable === "clean" || p.mergeable === "unstable") &&
+          p.checks.summary !== "failed" &&
+          p.review !== "changes-requested"
         ? "merge"
         : null;
   const close = () =>

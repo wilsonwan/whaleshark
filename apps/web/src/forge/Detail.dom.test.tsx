@@ -867,3 +867,12 @@ test.each([true, false])(
     else expect(excerpt).toBeNull();
   },
 );
+test("Merge is the filled step only when nothing failed or asked for changes", async () => {
+  setup();
+  await open("102");
+  expect(within(region()).getByRole("button", { name: "Merge" }).className).toContain(
+    "bg-btn-primary",
+  );
+  await act(async () => showView({ ...currentView(getHistory()), item: "101" } as never));
+  expect(actionButton(region(), "Merge").className).not.toContain("bg-btn-primary");
+});
