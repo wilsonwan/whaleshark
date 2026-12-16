@@ -11,6 +11,7 @@ import { forgetAllProjectsAnswers } from "./AllList";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { ForgeSource } from "./source";
+import { showEverythingInForge } from "../test/forge";
 
 afterEach(() => {
   forgetAllProjectsAnswers();
@@ -112,6 +113,33 @@ test("reads at most four projects at once and reuses an answer younger than a mi
   while (pending.length) await act(async () => pending.shift()!());
   await settle();
   expect(reads).toHaveBeenCalledOnce();
+});
+
+test("a queued read given up by a list that went away is read anew for the list that came back", async () => {
+  const ids = ["a", "b", "c", "d", "e"];
+  const pending: (() => void)[] = [];
+  const slow = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      {
+        pullRequests: async (p: Parameters<ForgeSource["pullRequests"]>[0]) => {
+          await new Promise<void>((resolve) => pending.push(resolve));
+          return createMockForgeSource(id).pullRequests(p);
+        },
+      },
+    ]),
+  );
+  showEverythingInForge();
+  setup(ids, slow);
+  await act(async () => showView(allView));
+  await act(async () => showView({ ...allView, tab: "issues" }));
+  await act(async () => showView(allView));
+  while (pending.length) {
+    await act(async () => pending.shift()!());
+    await settle();
+  }
+  expect(region().textContent).not.toContain("Not read.");
+  expect(within(region()).getAllByRole("button", { name: /· e$/ }).length).toBeGreaterThan(0);
 });
 
 test("a signed-out connection shows once with Copy command and Check again", async () => {
