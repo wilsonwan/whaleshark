@@ -78,15 +78,33 @@ sealed interface EntityData {
 
     /**
      * [defaultPermissionMode] is an open string. [displayName] is null or empty while the machine
-     * goes by its host name.
+     * goes by its host name. Every other nullable value is null when an older server sends none,
+     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder],
+     * which is also null for the default folder.
      */
     data class Settings(
         val defaultPermissionMode: String,
         val defaultProjectTrust: ProjectTrust,
         val displayName: String? = null,
+        val knowsNewSessionAgent: Boolean = false,
+        val newSessionAgent: NewSessionAgent? = null,
+        val worktreeFolder: String? = null,
+        val branchPrefix: String? = null,
+        val branchNaming: BranchNaming? = null,
+        val branchInstructions: String? = null,
+        val continueAfterLimit: Boolean? = null,
+        val snoozeUntilLimit: Boolean? = null,
+        val worktreeSweep: Boolean? = null,
+        val worktreeIdleDays: Int? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
+    }
+
+    /** The machine's MCP servers, in the server's order. */
+    data class Mcp(val servers: List<McpServer>) : EntityData {
+        override val kind: String
+            get() = "mcp"
     }
 }
 
@@ -176,8 +194,35 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data.optional("displayName") { value, path ->
                             readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
                         },
+                    knowsNewSessionAgent = "newSessionAgent" in data.json,
+                    newSessionAgent = data.nullable("newSessionAgent", ::readNewSessionAgent),
+                    worktreeFolder =
+                        data.nullable("worktreeFolder") { value, path ->
+                            readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    branchPrefix =
+                        data.optional("branchPrefix") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    branchNaming = data.optional("branchNaming", ::readBranchNaming),
+                    branchInstructions =
+                        data.optional("branchInstructions") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
+                    snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
+                    worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
+                    worktreeIdleDays =
+                        data.optional("worktreeIdleDays") { value, path ->
+                            readCount(value, path)
+                                .also {
+                                    if (it !in 1..365) invalid(path, "expected 1 to 365 days")
+                                }
+                                .toInt()
+                        },
                 )
             },
+        "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },
     )
 
 internal fun readProject(data: Fields) =

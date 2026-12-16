@@ -232,8 +232,11 @@ internal fun ShellScreen(shell: Shell) {
     val usage = retain { UsageState() }
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
-    val icon = activity?.let { (it.application as WhalesharkApp).sessionIcon }
-    CompositionLocalProvider(LocalSessionIcon provides (icon ?: LocalSessionIcon.current)) {
+    val app = activity?.application as? WhalesharkApp
+    CompositionLocalProvider(
+        LocalSessionIcon provides (app?.sessionIcon ?: LocalSessionIcon.current),
+        LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
+    ) {
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -296,7 +299,7 @@ internal fun ShellScreen(shell: Shell) {
                         composing = true
                     }
                     val sources = all.map { key(it.entry.id) { it.source() } }
-                    val half = this.maxWidth / 2 - railWidth
+                    val half = this.maxWidth / 2 - railWidth()
                     val frame =
                         Frame(
                             place,
@@ -437,10 +440,28 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val inSettings = pages.firstOrNull() == "settings"
+                    fun openArchive() {
+                        go(Place.SESSIONS)
+                        sources
+                            .filter { it.sessions != null }
+                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
+                            ?.sessions
+                            ?.archives
+                            ?.open()
+                    }
                     val settingsList: @Composable () -> Unit = {
-                        SettingsScreen(page, { pages = emptyList() }) { next ->
+                        SettingsScreen(page, about, { pages = emptyList() }) { next ->
                             refusal = null
-                            show("settings", next)
+                            when (next) {
+                                "connections" -> sheet.open = true
+                                "projects",
+                                "agents" -> show(next)
+                                "archived" -> {
+                                    pages = emptyList()
+                                    openArchive()
+                                }
+                                else -> show("settings", next)
+                            }
                         }
                     }
                     val listOutside = wide && (place == Place.SESSIONS || inSettings)
@@ -492,6 +513,7 @@ internal fun ShellScreen(shell: Shell) {
                                 back.takeIf { !wide || !inSettings },
                                 back,
                                 choose,
+                                { subject = it },
                                 connect,
                                 { identified = it },
                                 { pages = pages + it },
@@ -528,13 +550,7 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                     {
                                         sheet.open = false
-                                        go(Place.SESSIONS)
-                                        sources
-                                            .filter { it.sessions != null }
-                                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
-                                            ?.sessions
-                                            ?.archives
-                                            ?.open()
+                                        openArchive()
                                     },
                                     ::fix,
                                 ),
@@ -777,6 +793,7 @@ private fun SettingsPage(
     back: (() -> Unit)?,
     leave: () -> Unit,
     choose: @Composable () -> Unit,
+    pick: (String) -> Unit,
     connect: (MachineEntry) -> Unit,
     identify: (String) -> Unit,
     open: (String) -> Unit,
@@ -787,6 +804,11 @@ private fun SettingsPage(
     when (page) {
         "notifications" -> notifications()
         "key" -> PhoneKeyScreen(shell.keys, back)
+        "appearance" -> AppearancePage(back)
+        "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
+        "worktrees" -> WorktreesPage(machine, machines, pick, back)
+        "mcp" -> McpPage(machine, machines, pick, back)
+        "about" -> AboutPage(machines, back)
         "add",
         "scan" ->
             MachineForm(

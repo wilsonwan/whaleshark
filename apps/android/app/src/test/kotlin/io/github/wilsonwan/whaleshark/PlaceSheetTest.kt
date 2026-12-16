@@ -107,6 +107,15 @@ class PlaceSheetTest : ShellFixture() {
     }
 
     @Test
+    fun thePhonesFetchSettingDecidesTheFirstTry() = runTest {
+        compose.runOnIdle { app.phone.fetchBeforeWorktree(false) }
+        val fake = openBox(bases(byDefault = true))
+        tap("start")
+        testScheduler.runCurrent()
+        assertEquals(remote("main", fetch = false), fake.startedFrom())
+    }
+
+    @Test
     fun aFolderOutsideARepositoryStartsThereAndSaysWhy() = runTest {
         val fake = openBox(null)
         tag("start").assertIsEnabled()

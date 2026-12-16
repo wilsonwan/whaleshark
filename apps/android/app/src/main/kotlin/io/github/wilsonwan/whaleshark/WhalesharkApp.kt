@@ -42,6 +42,7 @@ open class WhalesharkApp : Application() {
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
+    internal lateinit var phone: PhoneSettings
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -62,17 +63,20 @@ open class WhalesharkApp : Application() {
         project: MutableStateFlow<String?>,
     ) =
         MachineSessions(
-            ConnectionLink(connection),
-            connection.entry.name,
-            scope,
-            project,
-            machineId = connection.entry.id,
-            drafts = drafts,
-        )
+                ConnectionLink(connection),
+                connection.entry.name,
+                scope,
+                project,
+                machineId = connection.entry.id,
+                drafts = drafts,
+            )
+            .also { sessions -> sessions.fetchFirst = { phone.fetchBeforeWorktree } }
 
     override fun onCreate() {
         super.onCreate()
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
+        phone = PhoneSettings(scope, this)
+        scope.launch { phone.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =

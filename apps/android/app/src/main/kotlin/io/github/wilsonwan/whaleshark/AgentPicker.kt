@@ -63,6 +63,8 @@ internal class AgentChoices(
     val stars: Stars? = null,
     val chooseFavorite: (FavoriteModel) -> Unit = {},
     val switching: AgentSwitching? = null,
+    val ultracode: Boolean = true,
+    val chosen: Boolean = true,
 ) {
     val read
         get() =

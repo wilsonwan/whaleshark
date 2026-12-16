@@ -149,10 +149,19 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             agentId = lastAgent
             resetModel()
             chosenMode = null
+            if (lastAgent == null)
+                preset()?.let {
+                    agentId = it.agent
+                    chosen = ModelChoice(it.model, it.thinkingLevel, it.fast)
+                }
         }
         machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
     }
+
+    private fun preset() =
+        (directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings)
+            ?.newSessionAgent
 
     private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
 

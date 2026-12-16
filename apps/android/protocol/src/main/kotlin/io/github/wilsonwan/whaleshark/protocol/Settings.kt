@@ -1,0 +1,143 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
+data class NewSessionAgent(
+    val agent: String,
+    val model: String? = null,
+    val thinkingLevel: String? = null,
+    val fast: Boolean = false,
+)
+
+enum class BranchNaming(val wire: String) {
+    PREFIX("prefix"),
+    SEMANTIC("semantic"),
+    CUSTOM("custom"),
+}
+
+enum class McpStatus(val wire: String) {
+    OK("ok"),
+    NEEDS_SECRET("needs-secret"),
+    NEEDS_SIGN_IN("needs-sign-in"),
+}
+
+/**
+ * [target] is the command for a local server and the address for a remote one. A status this
+ * version does not know is null.
+ */
+data class McpServer(
+    val id: String,
+    val name: String,
+    val enabled: Boolean,
+    val status: McpStatus?,
+    val remote: Boolean,
+    val target: String,
+)
+
+/** Each value that is not null is changed; [clearNewSessionAgent] clears that setting. */
+data class SettingsChange(
+    val defaultPermissionMode: PermissionMode? = null,
+    val defaultProjectTrust: ProjectTrust? = null,
+    val newSessionAgent: NewSessionAgent? = null,
+    val clearNewSessionAgent: Boolean = false,
+    val branchPrefix: String? = null,
+    val branchNaming: BranchNaming? = null,
+    val branchInstructions: String? = null,
+    val continueAfterLimit: Boolean? = null,
+    val snoozeUntilLimit: Boolean? = null,
+    val worktreeSweep: Boolean? = null,
+    val worktreeIdleDays: Int? = null,
+) {
+    internal fun json(): JsonObject = buildJsonObject {
+        defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
+        defaultProjectTrust?.let { put("defaultProjectTrust", it.wire) }
+        if (clearNewSessionAgent) put("newSessionAgent", JsonNull)
+        newSessionAgent?.let {
+            put(
+                "newSessionAgent",
+                buildJsonObject {
+                    put("agent", it.agent)
+                    put("model", it.model)
+                    put("thinkingLevel", it.model?.let { _ -> it.thinkingLevel })
+                    put("fast", it.model != null && it.fast)
+                },
+            )
+        }
+        branchPrefix?.let { put("branchPrefix", it) }
+        branchNaming?.let { put("branchNaming", it.wire) }
+        branchInstructions?.let { put("branchInstructions", it) }
+        continueAfterLimit?.let { put("continueAfterLimit", it) }
+        snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
+        worktreeSweep?.let { put("worktreeSweep", it) }
+        worktreeIdleDays?.let { put("worktreeIdleDays", it) }
+    }
+}
+
+/** Fails when [change] changes nothing or holds a value the server would refuse. */
+fun changeSettings(change: SettingsChange): SessionCall<Unit> {
+    val params = change.json()
+    require(params.isNotEmpty()) { "expected at least one setting" }
+    require(!(change.clearNewSessionAgent && change.newSessionAgent != null))
+    change.worktreeIdleDays?.let { require(it in 1..365) }
+    change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
+    return SessionCall(SessionMethods.updateSettings, params)
+}
+
+/** Turns an MCP server on or off for every agent and project that has no switch of its own. */
+fun enableMcpServer(id: String, enabled: Boolean) =
+    SessionCall(
+        SessionMethods.updateMcpServer,
+        buildJsonObject {
+            require(mcpId.matches(id))
+            put("id", id)
+            put("enabled", enabled)
+        },
+    )
+
+private val mcpId = Regex("[A-Za-z0-9_-]{1,64}")
+
+internal fun readBoolean(value: JsonElement, path: String): Boolean {
+    if (value !is JsonPrimitive || value.isString || value.content !in setOf("true", "false"))
+        invalid(path, "expected a boolean")
+    return value.content == "true"
+}
+
+internal fun readNewSessionAgent(value: JsonElement, path: String): NewSessionAgent {
+    val data = Fields(readObject(value, path), path)
+    val agent = data.string("agent")
+    if (!agentId.matches(agent) || agent.length > Limits.MAX_AGENT_ID_LENGTH)
+        invalid(data.at("agent"), "invalid agent id")
+    return NewSessionAgent(
+        agent,
+        data.nullable("model", ::readModelId),
+        data.nullable("thinkingLevel", ::readLevelId),
+        data.boolean("fast"),
+    )
+}
+
+internal fun readBranchNaming(value: JsonElement, path: String): BranchNaming? {
+    val wire = readText(value, path, Limits.MAX_MODE_ID_LENGTH)
+    return BranchNaming.entries.find { it.wire == wire }
+}
+
+internal fun readMcpServer(data: Fields): McpServer {
+    val id = data.string("id")
+    if (!mcpId.matches(id)) invalid(data.at("id"), "invalid id")
+    val transport = data.fields("transport")
+    val remote = transport.string("kind") == "http"
+    return McpServer(
+        id = id,
+        name = data.text("name", 32),
+        enabled = data.boolean("enabled"),
+        status = data.string("status").let { wire -> McpStatus.entries.find { it.wire == wire } },
+        remote = remote,
+        target = if (remote) transport.text("url", 2048) else transport.text("command", 1024),
+    )
+}

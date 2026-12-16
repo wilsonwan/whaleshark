@@ -30,10 +30,11 @@ class SessionIconTest : ShellFixture() {
         testScheduler.runCurrent()
         awaitTag("session-s1")
         compose.onNodeWithTag("project-icon", useUnmergedTree = true).assertExists()
-        openSettings("icon")
+        openSettings("appearance")
         tag("session-icon-PROJECT").assertIsSelected()
         tap("session-icon-AGENT")
         compose.waitUntil(10000) { app.sessionIcon.value == SessionIcon.AGENT }
+        tap("back")
         tap("back")
         compose.onNodeWithTag("project-icon", useUnmergedTree = true).assertDoesNotExist()
         compose.waitUntil(10000) {

@@ -111,6 +111,68 @@ class FakeMachine(
             }
         }
 
+        /** The machine's settings as a current server sends them, with [values] on top. */
+        fun settings(vararg values: Pair<String, JsonElement>) = buildJsonObject {
+            put("id", "machine")
+            put("seq", 3)
+            put("kind", "settings")
+            put(
+                "data",
+                JsonObject(
+                    buildJsonObject {
+                        put("defaultPermissionMode", "ask")
+                        put("defaultProjectTrust", "ask")
+                        put("newSessionAgent", JsonNull)
+                        put("worktreeFolder", JsonNull)
+                        put("branchPrefix", "ws/")
+                        put("branchNaming", "prefix")
+                        put("branchInstructions", "")
+                        put("continueAfterLimit", false)
+                        put("snoozeUntilLimit", false)
+                        put("worktreeSweep", false)
+                        put("worktreeIdleDays", 30)
+                    } + values
+                ),
+            )
+        }
+
+        /** [servers] are pairs of name and whether it is on; the first is remote. */
+        fun mcp(vararg servers: Pair<String, Boolean>) = buildJsonObject {
+            put("id", "machine")
+            put("seq", 4)
+            put("kind", "mcp")
+            putJsonObject("data") {
+                putJsonArray("servers") {
+                    servers.forEachIndexed { index, (name, on) ->
+                        addJsonObject {
+                            put("id", "m$index")
+                            put("name", name)
+                            put("enabled", on)
+                            put("status", if (index == 1) "needs-secret" else "ok")
+                            put("createdAt", 1)
+                            put("updatedAt", 1)
+                            putJsonObject("transport") {
+                                if (index == 0) {
+                                    put("kind", "http")
+                                    put("url", "https://tools.example/mcp")
+                                    putJsonObject("headers") {}
+                                    put("auth", "none")
+                                    putJsonArray("secretHeaders") {}
+                                } else {
+                                    put("kind", "command")
+                                    put("command", name)
+                                    putJsonArray("args") {}
+                                    putJsonObject("env") {}
+                                    putJsonArray("secretEnv") {}
+                                }
+                            }
+                        }
+                    }
+                }
+                putJsonArray("switches") {}
+            }
+        }
+
         private fun defaultAgents() = buildJsonObject {
             putJsonArray("agents") {
                 addJsonObject {
@@ -568,7 +630,32 @@ class FakeMachine(
                     }
                 )
             }
-            "settings.update" -> return ok()
+            "settings.update" -> {
+                val key = EntityKey("settings", "machine")
+                val stored = entries[key] ?: return ok()
+                val data = stored.getValue("data").jsonObject
+                change(stored.updated { put("data", JsonObject(data + params)) })
+                return ok()
+            }
+            "mcp.update" -> {
+                val key = EntityKey("mcp", "machine")
+                val stored = entries[key] ?: return refused("unknown_method")
+                val data = stored.getValue("data").jsonObject
+                val servers = data.getValue("servers").jsonArray.map { it.jsonObject }
+                if (servers.none { it["id"] == params["id"] }) return refused("not_found")
+                val next = servers.map { server ->
+                    if (server["id"] != params["id"]) server
+                    else JsonObject(server + params.filterKeys { it != "id" })
+                }
+                change(
+                    stored.updated {
+                        put("data", JsonObject(data + ("servers" to JsonArray(next))))
+                    }
+                )
+                return ok(
+                    buildJsonObject { put("server", next.first { it["id"] == params["id"] }) }
+                )
+            }
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {

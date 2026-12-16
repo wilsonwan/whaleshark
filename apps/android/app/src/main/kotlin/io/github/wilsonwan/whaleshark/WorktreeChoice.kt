@@ -20,7 +20,7 @@ internal class WorktreeChoice(private val machine: MachineSessions) {
     private var read by mutableStateOf<SessionResult<Bases>?>(null)
     private var chosen by mutableStateOf<Boolean?>(null)
     private var picked by mutableStateOf<Base?>(null)
-    private var fetch by mutableStateOf(true)
+    private var fetch by mutableStateOf(machine.fetchFirst())
 
     val bases
         get() = (read as? SessionResult.Success)?.value
@@ -63,7 +63,7 @@ internal class WorktreeChoice(private val machine: MachineSessions) {
             chosen = null
             picked = null
         }
-        fetch = true
+        fetch = machine.fetchFirst()
         val asked = Source(connection, project)
         source = asked
         machine.scope.launch {
@@ -81,12 +81,12 @@ internal class WorktreeChoice(private val machine: MachineSessions) {
 
     fun choose(worktree: Boolean) {
         chosen = worktree
-        fetch = true
+        fetch = machine.fetchFirst()
     }
 
     fun choose(base: Base) {
         picked = base
-        fetch = true
+        fetch = machine.fetchFirst()
     }
 
     /** Takes the remote branch as it was last fetched. */
