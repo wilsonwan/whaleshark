@@ -1,0 +1,232 @@
+import { useState, useSyncExternalStore } from "react";
+import { downloadPercent, formatSize } from "../dictation/display";
+import { useMachines } from "../machines/context";
+import { changeChoice, deviceVoice, speeds, useReadAloudChoice } from "../read-aloud/choice";
+import { usePlayerState, useReadAloud } from "../read-aloud/context";
+import { useDeviceVoices } from "../read-aloud/device";
+import { speedLabel } from "../read-aloud/PlayerBar";
+import { unavailableLines, type ReadAloudSource, type ReadAloudStatus } from "../read-aloud/source";
+import type { Outcome } from "../sessions/project-actions";
+import { Button } from "../ui/Button";
+import { Revealed } from "../ui/Revealed";
+import { Select, type SelectItem } from "../ui/Select";
+import { Switch } from "../ui/Switch";
+import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+
+export const sampleText =
+  "Here is how replies will sound. The build passed, and two tests were slow.";
+const sampleTarget = { session: "", item: "sample" };
+const speedItems = speeds.map((speed) => ({ value: String(speed), label: speedLabel(speed) }));
+const never = () => () => {};
+const unknown = () => undefined;
+
+function useStatus(source: ReadAloudSource | undefined): ReadAloudStatus | undefined {
+  return useSyncExternalStore(
+    source?.subscribe ?? never,
+    source?.status ?? unknown,
+    source?.status ?? unknown,
+  );
+}
+
+export function ReadAloudPage() {
+  const tools = useReadAloud();
+  const { machines } = useMachines();
+  const choice = useReadAloudChoice();
+  const deviceVoices = useDeviceVoices();
+  const player = usePlayerState();
+  const connections = machines
+    .filter((machine) => machine.active)
+    .toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
+  const fromItems: SelectItem<string>[] = [
+    ...connections.map((machine) => ({
+      value: machine.id,
+      label: machine.kind === "local" ? "This computer's model" : `${machine.name}'s model`,
+      ...(machine.kind === "local" && { note: machine.name }),
+    })),
+    ...(deviceVoices.length ? [{ value: deviceVoice, label: "This device's voice" }] : []),
+  ];
+  const from = fromItems.some((item) => item.value === choice.from)
+    ? choice.from
+    : fromItems[0]?.value;
+  const source = from && from !== deviceVoice ? tools?.sourceFor(from) : undefined;
+  const status = useStatus(source);
+  const state = status?.status === "available" ? status.state : undefined;
+  const voiceItems: SelectItem<string>[] =
+    from === deviceVoice
+      ? deviceVoices.map((voice) => ({
+          value: voice.voiceURI,
+          label: voice.name,
+          note: voice.lang,
+        }))
+      : (state?.voices.map((voice) => ({
+          value: voice.id,
+          label: voice.name,
+          note: voice.language,
+        })) ?? []);
+  const voice =
+    (from === deviceVoice ? choice.deviceVoice : choice.modelVoice) ?? voiceItems[0]?.value ?? null;
+  const ready =
+    from === deviceVoice ? deviceVoices.length > 0 : state?.model.download.state === "ready";
+  const sampling = player?.target?.item === sampleTarget.item;
+  const playing = sampling && player?.status !== "idle";
+
+  return (
+    <SettingsPageBody>
+      <p className="text-muted">
+        Replies are read aloud with the voice chosen here, in this app. Text is read only by the
+        connection or device chosen.
+      </p>
+      <SettingsGroup title="Voice">
+        <SettingsRow
+          name="Voice from"
+          description={
+            fromItems.length === 0 ? "No connection or voice of this device is available." : null
+          }
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              items={fromItems}
+              value={from ?? null}
+              disabled={!fromItems.length}
+              onValueChange={(value) => changeChoice({ from: value })}
+              className="w-64"
+            />
+          )}
+        />
+        {source && <ModelRow source={source} status={status} />}
+        <SettingsRow
+          name="Voice"
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              items={voiceItems}
+              value={voice}
+              disabled={!voiceItems.length}
+              onValueChange={(value) =>
+                changeChoice(from === deviceVoice ? { deviceVoice: value } : { modelVoice: value })
+              }
+              className="w-64"
+            />
+          )}
+        />
+        <SettingsRow
+          name="Speed"
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              items={speedItems}
+              value={String(choice.speed)}
+              onValueChange={(value) => changeChoice({ speed: Number(value) })}
+              className="w-24"
+            />
+          )}
+        />
+        <SettingsRow
+          name="Skip code blocks"
+          description="Code blocks are passed over. Code inside a sentence is still read."
+          control={(id) => (
+            <Switch
+              aria-labelledby={id}
+              checked={choice.skipCode}
+              onCheckedChange={(skipCode) => changeChoice({ skipCode })}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Sample"
+          failure={sampling && player?.status === "idle" ? player.failure : null}
+          control={() => (
+            <Button
+              disabled={!tools || !from || (!ready && !playing)}
+              onClick={() => {
+                if (!tools || !from) return;
+                if (playing) return tools.player.stop();
+                tools.player.play({
+                  target: sampleTarget,
+                  units: [{ text: sampleText, leaf: 0 }],
+                  from,
+                  voice,
+                  speed: choice.speed,
+                });
+              }}
+            >
+              {playing ? "Stop" : "Play a sample"}
+            </Button>
+          )}
+        />
+      </SettingsGroup>
+    </SettingsPageBody>
+  );
+}
+
+function ModelRow({
+  source,
+  status,
+}: {
+  source: ReadAloudSource;
+  status: ReadAloudStatus | undefined;
+}) {
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function run(action: () => Promise<Outcome<void>>) {
+    setFailure(null);
+    setBusy(true);
+    const outcome = await action();
+    setBusy(false);
+    if (!outcome.ok) setFailure(outcome.failure.message);
+  }
+  if (!status || status.status !== "available")
+    return (
+      <SettingsRow
+        name="Model"
+        description={
+          unavailableLines[status?.status === "unavailable" ? status.reason : "subscribing"]
+        }
+        control={() => null}
+      />
+    );
+  const { model, engine } = status.state;
+  const { download } = model;
+  const facts = `${model.name} · ${formatSize(model.bytes)} · ${model.licence}`;
+  const line =
+    download.state === "downloading"
+      ? `Downloading, ${downloadPercent(download.received, download.total)}%`
+      : download.state === "ready"
+        ? engine.state === "failed"
+          ? `Downloaded. The voice failed: ${engine.message}`
+          : "Downloaded. It runs on this connection, and unloads when idle."
+        : download.state === "failed"
+          ? `The download failed: ${download.message}`
+          : "Not downloaded";
+  return (
+    <SettingsRow
+      name="Model"
+      description={
+        <>
+          <span className="block">
+            <Revealed text={facts} />
+          </span>
+          <span className="block">
+            <Revealed text={line} />
+          </span>
+        </>
+      }
+      failure={failure}
+      control={() =>
+        download.state === "downloading" ? (
+          <Button disabled={busy} onClick={() => void run(() => source.cancelDownload())}>
+            Cancel
+          </Button>
+        ) : download.state === "ready" ? (
+          <Button disabled={busy} onClick={() => void run(() => source.deleteModel())}>
+            Remove
+          </Button>
+        ) : (
+          <Button disabled={busy} onClick={() => void run(() => source.download())}>
+            {download.state === "failed" ? "Try again" : "Download"}
+          </Button>
+        )
+      }
+    />
+  );
+}

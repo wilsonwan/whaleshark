@@ -70,6 +70,7 @@ const supported: AgentCapabilities = {
   commands: true,
   images: true,
   files: true,
+  audio: false,
 };
 
 export function openCodeAdapter({

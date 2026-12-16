@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -43,12 +44,23 @@ open class WhalesharkApp : Application() {
     internal lateinit var watch: WatchOwner
     internal lateinit var sessionIcon: SessionIconSetting
     internal lateinit var phone: PhoneSettings
+    internal lateinit var reading: ReadingSettings
+    internal lateinit var voice: VoiceSettings
+    internal val start by lazy { StartSetting(scope, this) }
     internal val sharing by lazy { Sharing(this, scope) }
     internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
     internal val forge by lazy {
         ForgeOverview(scope, getSharedPreferences("forge", MODE_PRIVATE))
     }
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
+    internal val updates by lazy { createUpdates(scope) }
+
+    internal open fun createUpdates(scope: CoroutineScope) =
+        Updates(this, scope, BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+
+    internal fun lookForUpdates() {
+        scope.launch { updates.start() }
+    }
 
     private fun lockChanged(settings: LockSettings) {
         if (settings.enabled) watch.notices.forgetShown()
@@ -83,13 +95,20 @@ open class WhalesharkApp : Application() {
                 machineId = connection.entry.id,
                 drafts = drafts,
             )
-            .also { sessions -> sessions.fetchFirst = { phone.fetchBeforeWorktree } }
+            .also { sessions ->
+                sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.dictationEngine = { voice.engine(connection.entry.id) }
+            }
 
     override fun onCreate() {
         super.onCreate()
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
         phone = PhoneSettings(scope, this)
         scope.launch { phone.load() }
+        reading = ReadingSettings(scope, this)
+        voice = VoiceSettings(scope, this)
+        scope.launch { voice.load() }
+        scope.launch { reading.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =
@@ -108,7 +127,10 @@ open class WhalesharkApp : Application() {
             }
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
-        scope.launch { shell.load() }
+        scope.launch {
+            shell.load()
+            start.load { !shell.machines.value.isNullOrEmpty() }
+        }
         scope.launch { lock.load() }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
         widgets.follow(shell.machines)
@@ -159,6 +181,11 @@ internal class Shell(
 
     val keys
         get() = engine.phoneKeys
+
+    fun network() = engine.network()
+
+    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog) =
+        engine.check(entry, address, log)
 
     private val known
         get() = engine.knownHosts

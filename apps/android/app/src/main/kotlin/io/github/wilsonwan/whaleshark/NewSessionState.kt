@@ -256,9 +256,12 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         observePlaces()
     }
 
-    private fun readyAgent(list: List<Agent>) =
-        list.find { it.id == agentId && it.state == AgentState.READY }
-            ?: list.firstOrNull { it.state == AgentState.READY }
+    private fun readyAgent(list: List<Agent>): Agent? {
+        val preferences = machine.agentPreferences.current
+        return list.find {
+            it.id == agentId && it.state == AgentState.READY && !preferences.off(it.id)
+        } ?: list.firstOrNull { it.state == AgentState.READY && !preferences.off(it.id) }
+    }
 
     fun updateAgents(list: List<Agent>) {
         val agent = readyAgent(list)
@@ -285,6 +288,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (agentId != id) {
             chosenMode = null
             resetModel()
+            machine.agentPreferences.current?.get(id)?.startWith?.let {
+                chosen = ModelChoice(it)
+            }
         }
         agentId = id
         input.validate()

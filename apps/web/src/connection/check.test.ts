@@ -1,0 +1,176 @@
+import { expect, test, vi } from "vite-plus/test";
+import type { MachineState } from "../desktop/server";
+import type { DesktopMachines, MachineSummary, StepResult } from "../machines/interface";
+import { createMachinesStore } from "../machines/store";
+import { attemptResults, checkLog, runCheck, stepsFor, type Step } from "./check";
+
+const at = { socket: "", machine: "0123456789ab" };
+const failedState: MachineState = {
+  state: "unavailable",
+  message: "secret text",
+  connectedBefore: false,
+  ...at,
+};
+const ssh: MachineSummary = {
+  id: "0123456789ab",
+  name: "harbor",
+  kind: "ssh",
+  active: true,
+  host: "harbor.example",
+  port: 2222,
+  user: "ada",
+  identityFile: "~/.ssh/key",
+  state: failedState,
+};
+
+function fakeStore(
+  machine: MachineSummary,
+  answers: Partial<Record<string, StepResult>>,
+  after: MachineState,
+) {
+  let rows = [machine];
+  const listeners = new Set<(list: MachineSummary[]) => void>();
+  const retry = vi.fn(() => {
+    for (const state of [{ state: "connecting", ...at } as MachineState, after]) {
+      rows = [{ ...machine, state }];
+      for (const listener of listeners) listener(rows);
+    }
+  });
+  const desktop = {
+    storeProblem: async () => null,
+    list: async () => rows,
+    onChange: (listener: (list: MachineSummary[]) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    retry,
+    connect: vi.fn(),
+    check: vi.fn(
+      async (_id: string, step: string) =>
+        answers[step] ?? { outcome: "passed", detail: `${step} ok` },
+    ),
+  } as unknown as DesktopMachines;
+  const store = createMachinesStore(desktop);
+  store.start();
+  return { store, retry };
+}
+
+const outcomes = (steps: Step[]) => steps.map((step) => [step.id, step.state.outcome]);
+
+test("an SSH check runs the steps on this computer in turn, and stops at the first that fails", async () => {
+  const { store, retry } = fakeStore(
+    ssh,
+    { port: { outcome: "failed", detail: "No answer.", advice: "Check it is on." } },
+    failedState,
+  );
+  await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
+  const updates: Step[][] = [];
+  const steps = await runCheck(
+    store,
+    ssh,
+    (next) => updates.push(next),
+    new AbortController().signal,
+  );
+  expect(outcomes(steps)).toEqual([
+    ["ssh", "passed"],
+    ["address", "passed"],
+    ["port", "failed"],
+    ["sign-in", "not-checked"],
+    ["server", "not-checked"],
+    ["running", "not-checked"],
+    ["versions", "not-checked"],
+  ]);
+  expect(updates[0]![0]!.state.outcome).toBe("checking");
+  expect(retry).not.toHaveBeenCalled();
+});
+
+test("past the network, one attempt to connect tells which step fails", async () => {
+  const after: MachineState = { state: "not-running", connectedBefore: false, ...at };
+  const { store, retry } = fakeStore(ssh, {}, after);
+  await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
+  const steps = await runCheck(store, ssh, () => {}, new AbortController().signal);
+  expect(retry).toHaveBeenCalledWith(ssh.id);
+  expect(outcomes(steps).slice(3)).toEqual([
+    ["sign-in", "passed"],
+    ["server", "passed"],
+    ["running", "failed"],
+    ["versions", "not-checked"],
+  ]);
+});
+
+test("each state says which step fails and what to do", () => {
+  const name = { kind: "ssh" as const, name: "harbor" };
+  expect(
+    attemptResults({ state: "needs-person", reason: "auth", message: "m", ...at }, name),
+  ).toEqual({
+    "sign-in": expect.objectContaining({
+      outcome: "failed",
+      detail: "harbor needs you to sign in.",
+    }),
+  });
+  expect(
+    attemptResults({ state: "not-installed", reason: "missing", ...at }, name).server,
+  ).toMatchObject({
+    outcome: "failed",
+    advice: "Install the server there, then try again.",
+  });
+  expect(
+    attemptResults(
+      {
+        state: "incompatible",
+        server: { name: "s", version: "1" },
+        serverProtocol: 1,
+        appProtocol: 2,
+        ...at,
+      },
+      name,
+    ).versions,
+  ).toMatchObject({ outcome: "failed", advice: "Update the server." });
+  expect(attemptResults(failedState, { kind: "local", name: "desk" })).toEqual({
+    running: expect.objectContaining({ outcome: "failed" }),
+  });
+  expect(stepsFor({ ...ssh, kind: "local" }).map((step) => step.id)).toEqual([
+    "server",
+    "running",
+    "versions",
+  ]);
+});
+
+test("the log holds the steps, the host and the port, and no message, user or key", () => {
+  const steps = stepsFor(ssh).map((step, index) =>
+    index === 3
+      ? {
+          ...step,
+          state: attemptResults(failedState, ssh)["sign-in"]!,
+        }
+      : { ...step, state: { outcome: "passed" as const, detail: "fine" } },
+  );
+  const log = checkLog(ssh, steps, "1.2.3", new Date(0), failedState);
+  expect(log).toContain("Connection: SSH to harbor.example port 2222");
+  expect(log).toContain("App: 1.2.3");
+  expect(log).toContain("Sign in to harbor: FAILED.");
+  expect(log).not.toContain("secret text");
+  expect(log).not.toContain("ada");
+  expect(log).not.toContain(".ssh");
+});
+
+test("a connection that is up is not tried again", async () => {
+  const up: MachineState = {
+    state: "connected",
+    connection: 1,
+    server: { name: "whaleshark-server", version: "0.7.0" },
+    protocol: 1,
+    features: [],
+    ...at,
+  };
+  const { store, retry } = fakeStore({ ...ssh, state: up }, {}, up);
+  await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
+  const steps = await runCheck(
+    store,
+    { ...ssh, state: up },
+    () => {},
+    new AbortController().signal,
+  );
+  expect(retry).not.toHaveBeenCalled();
+  expect(steps.every((step) => step.state.outcome === "passed")).toBe(true);
+});

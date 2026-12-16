@@ -45,6 +45,8 @@ export const agentCapabilitiesSchema = z.object({
   steer: z.boolean(),
   images: z.boolean().default(false),
   files: z.boolean().default(false),
+  /** Whether it takes recordings with every model. A model may take them where its agent does not. */
+  audio: z.boolean().default(false),
 });
 
 export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
@@ -125,6 +127,8 @@ export const agentModelSchema = z
     /** Whether the agent runs it when no model is chosen. */
     default: z.boolean(),
     fast: z.boolean().optional(),
+    /** Whether it takes recordings, attachments of the kind `audio`. Absent means it does not. */
+    audio: z.boolean().optional(),
     thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
     defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
   })

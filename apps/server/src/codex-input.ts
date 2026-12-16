@@ -61,15 +61,17 @@ export async function codexInput(
   text: string,
   attachments: readonly AdapterAttachment[],
   paths: ReadonlyMap<string, string>,
-  images: boolean | undefined,
+  model: { images: boolean | undefined; audio: boolean } | undefined,
 ): Promise<Fields[]> {
   const name = /^\/([^\s]+)/u.exec(text)?.[1];
   const path = name === undefined ? undefined : paths.get(name);
   const lines = [path === undefined ? text : "$" + text.slice(1)];
   const blocks: Fields[] = [];
   for (const attachment of attachments) {
-    if (attachment.kind === "image" && images === false)
+    if (attachment.kind === "image" && model?.images === false)
       throw new Error(`The selected Codex model cannot read the image ${attachment.name}`);
+    if (attachment.kind === "audio" && model?.audio !== true)
+      throw new Error(`The selected Codex model cannot hear the recording ${attachment.name}`);
     try {
       if (!isAbsolute(attachment.path) || !(await stat(attachment.path)).isFile())
         throw new Error();
@@ -78,6 +80,8 @@ export async function codexInput(
       throw new Error(`Whaleshark could not read the attachment ${attachment.name}`);
     }
     if (attachment.kind === "file") lines.push(`Attached file: ${attachment.path}`);
+    else if (attachment.kind === "audio")
+      blocks.push({ type: "localAudio", path: attachment.path });
     else blocks.push({ type: "localImage", path: attachment.path });
   }
   const written = lines.filter((line) => line !== "").join("\n");

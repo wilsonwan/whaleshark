@@ -101,6 +101,13 @@ class ModelRulesTest {
     }
 
     @Test
+    fun aModelAddedByAPersonIsMarked() {
+        assertEquals(true, read(model.with("added", JsonPrimitive(true))).single().added)
+        assertEquals(false, read(model).single().added)
+        broken { read(model.with("added", "yes")) }
+    }
+
+    @Test
     fun fastModeIsReadAndSentOnlyWithAModel() {
         assertEquals(true, read(model.with("fast", JsonPrimitive(true))).single().fast)
         assertEquals(false, read(JsonObject(model - "fast")).single().fast)

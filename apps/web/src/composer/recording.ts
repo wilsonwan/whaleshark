@@ -1,0 +1,225 @@
+import {
+  maxAudioBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+} from "@whaleshark/protocol";
+import { begin } from "../update/current";
+import { loadMicrophone, type Microphone } from "../dictation/microphone";
+import { microphoneFailure } from "../dictation/record";
+import type { DictationSource } from "../dictation/source";
+import { sampleRateHz } from "../dictation/pcm";
+import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
+import type { SessionSource } from "../sessions/data";
+import { appFailures } from "../sessions/project-actions";
+import { sizeText } from "./attachments";
+import type { SpeechTarget } from "../dictation/place";
+import { activeRecording, dictate, micBusy } from "./dictate";
+import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
+
+export const recordingName = "Recording.wav";
+const wavHeaderBytes = 44;
+const maxSamples = Math.floor((maxAudioBytes - wavHeaderBytes) / 2);
+const levelBars = 24;
+
+function refusal(chips: readonly Chip[], size: number) {
+  if (chips.length >= maxMessageAttachments)
+    return `A message takes at most ${maxMessageAttachments} attachments.`;
+  if (size + chips.reduce((sum, chip) => sum + chip.file.size, 0) > maxMessageAttachmentBytes)
+    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
+  return null;
+}
+
+async function upload(
+  source: SessionSource,
+  draft: Draft,
+  chip: Extract<Chip, { state: "uploading" }>,
+  clip: Clip,
+) {
+  const machine = machineOf(source.getConnection());
+  const outcome = await source.uploadRecording(recordingName, clip.wav, chip.controller.signal);
+  if (chip.controller.signal.aborted) return;
+  if (!outcome.ok || machineOf(source.getConnection()) !== machine) {
+    const message = outcome.ok ? appFailures.connection_lost : outcome.failure.message;
+    draft.finish(chip, { state: "failed", file: chip.file, message, clip });
+    return;
+  }
+  draft.finish(chip, { state: "ready", file: outcome.value, clip });
+}
+
+function attach(source: SessionSource, draft: Draft, samples: readonly Int16Array[]) {
+  const wav = encodeWav(samples);
+  const reason = refusal(draft.read().chips, wav.length);
+  if (reason) {
+    draft.update({ dictation: { kind: "error", message: reason } });
+    return;
+  }
+  const finished = begin("upload");
+  if (!finished) return;
+  const clip: Clip = { durationMs: durationOf(samples), levels: levelsOf(samples, levelBars), wav };
+  const chip = {
+    state: "uploading",
+    file: { name: recordingName, size: wav.length, kind: "audio" },
+    controller: new AbortController(),
+    clip,
+  } as const;
+  draft.update({ chips: [...draft.read().chips, chip], failure: null });
+  void upload(source, draft, chip, clip).finally(finished);
+}
+
+/**
+ * Records from the microphone into the draft, to send as it is. Stopping attaches the recording;
+ * nothing goes anywhere until the message is sent.
+ */
+export function recordClip(draft: Draft, voice: DictationSource, sessions: SessionSource) {
+  const { taking, dictation } = draft.read();
+  if (taking || micBusy(dictation)) return;
+  const begun = begin("dictation");
+  if (!begun) return;
+  const finished: () => void = begun;
+  const abort = new AbortController();
+  const samples: Int16Array[] = [];
+  let count = 0;
+  let release: (() => Promise<void>) | undefined;
+  let phase: "starting" | "recording" | "stopping" | "closed" = "starting";
+
+  const ours = () => {
+    const current = draft.read().dictation;
+    return current?.kind === "recording" && current.stop === stop;
+  };
+
+  function close(failure?: string) {
+    if (phase === "closed") return;
+    phase = "closed";
+    abort.abort();
+    finished();
+    if (ours() || failure)
+      draft.update({
+        dictation: failure ? { kind: "error", message: failure } : undefined,
+      });
+  }
+
+  function chunk(pcm: Int16Array) {
+    if (phase !== "recording" && phase !== "stopping") return;
+    const room = maxSamples - count;
+    if (room <= 0) return;
+    const kept = pcm.length > room ? pcm.slice(0, room) : pcm.slice();
+    samples.push(kept);
+    count += kept.length;
+    if (count >= maxSamples) stop();
+  }
+
+  function stop() {
+    if (phase === "starting") return cancel();
+    if (phase !== "recording") return;
+    phase = "stopping";
+    const drain = release?.() ?? Promise.resolve();
+    void drain
+      .catch(() => {})
+      .then(() => {
+        if (phase !== "stopping") return;
+        const kept = [...samples];
+        close();
+        if (count) attach(sessions, draft, kept);
+      });
+  }
+
+  function cancel() {
+    if (phase === "closed") return;
+    const releasing = release;
+    close();
+    void releasing?.().catch(() => {});
+  }
+
+  draft.update({ dictation: { kind: "recording", since: Date.now(), stop, cancel } });
+  void voice.microphone
+    .start(loadMicrophone(), chunk, () => stop(), abort.signal)
+    .then(
+      (stopMicrophone) => {
+        if (phase === "closed") {
+          void stopMicrophone().catch(() => {});
+          return;
+        }
+        release = stopMicrophone;
+        phase = "recording";
+      },
+      async (error: unknown) => {
+        if (phase === "closed") return;
+        close(await microphoneFailure(voice, error));
+      },
+    );
+}
+
+/** The samples of a recording: its clip's, or the stored file's, read from the server. */
+export async function samplesOf(source: SessionSource, chip: Chip): Promise<Int16Array | null> {
+  if (chip.clip) return decodeWav(chip.clip.wav);
+  if (chip.state !== "ready") return null;
+  const outcome = await source.readRecording(chip.file.id);
+  return outcome.ok ? decodeWav(outcome.value) : null;
+}
+
+const replayChunk = sampleRateHz / 10;
+const replayEveryMs = 25;
+
+/**
+ * A microphone that plays the samples, four times as fast as they were spoken, and calls `ended`
+ * once all of them are out.
+ */
+export function replayMicrophone(samples: Int16Array, ended: () => void): Microphone {
+  return {
+    inputs: async () => [],
+    watchInputs: () => () => {},
+    async start(_device, chunk, _unplugged, signal) {
+      let at = 0;
+      const next = () => {
+        if (signal.aborted || at >= samples.length) return;
+        chunk(samples.slice(at, at + replayChunk));
+        at += replayChunk;
+        if (at >= samples.length) ended();
+      };
+      const timer = setInterval(next, replayEveryMs);
+      signal.addEventListener("abort", () => clearInterval(timer));
+      return async () => {
+        clearInterval(timer);
+        if (at < samples.length && !signal.aborted) chunk(samples.slice(at));
+        at = samples.length;
+      };
+    },
+  };
+}
+
+/** Ends what the microphone does for the draft: a recording to send as it is, or a dictation. */
+export function stopRecording(draft: Draft, how: "finish" | "cancel") {
+  const bar = draft.read().dictation;
+  if (bar?.kind === "recording") return how === "finish" ? bar.stop() : bar.cancel();
+  const recording = activeRecording(draft)?.recording;
+  if (how === "finish") recording?.finish();
+  else recording?.cancel();
+}
+
+/**
+ * Dictates the recording of the chip into the draft's text, at its end, where `target` says, and
+ * removes the chip once its text is in.
+ */
+export async function turnIntoText(
+  draft: Draft,
+  chip: Chip,
+  sessions: SessionSource,
+  home: DictationSource,
+  target: SpeechTarget,
+  id: string,
+  field: HTMLTextAreaElement,
+  newSession?: { project: string | null; agent: string | null },
+) {
+  const samples = await samplesOf(sessions, chip);
+  if (!samples) {
+    draft.update({ failure: "The recording could not be read." });
+    return;
+  }
+  if (!draft.read().chips.includes(chip)) return;
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+  dictate(draft, target, home, sessions, id, field, newSession, {
+    microphone: replayMicrophone(samples, () => activeRecording(draft)?.recording.finish()),
+    transcribed: () => draft.remove(chip),
+  });
+}

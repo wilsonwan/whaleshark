@@ -43,6 +43,13 @@ internal val settingsEntries =
             "theme colour color mode light dark system icon session lists project agent",
         ),
         SettingsEntry(
+            "dictation",
+            "Dictation",
+            "App",
+            LineIcons.mic,
+            "voice speech microphone cloud model key clean up",
+        ),
+        SettingsEntry(
             "notifications",
             "Notifications",
             "App",
@@ -241,6 +248,7 @@ internal fun ConnectionPage(
             }
             NavRow("Name and icon", "identify", LineIcons.pencil, onClick = identify)
             NavRow("Connection settings", "configure", LineIcons.settings) { open("edit") }
+            NavRow("Connection help", "check-connection", LineIcons.circleHelp) { open("help") }
             if (panel != null && !offersServer)
                 NavRow("Server", "server", LineIcons.terminal) { open("server") }
         }

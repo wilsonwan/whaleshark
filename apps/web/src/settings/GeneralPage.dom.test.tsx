@@ -23,3 +23,22 @@ test("General holds Appearance and Sidebar, and nothing kept on a machine", asyn
   expect(pressed()).toEqual(["Agent"]);
   expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
 });
+
+test("Appearance sets the size of message text and of code, and the code font", async () => {
+  const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "General" });
+  const choose = async (name: string, option: string) => {
+    await user.click(within(dialog).getByRole("combobox", { name }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  };
+  await choose("Message text", "Large (112%)");
+  await choose("Code size", "Small (90%)");
+  await choose("Code font", "JetBrains Mono");
+  const { messageSize, codeSize, codeFont } = document.documentElement.dataset;
+  expect({ messageSize, codeSize, codeFont }).toEqual({
+    messageSize: "large",
+    codeSize: "small",
+    codeFont: "jetbrains-mono",
+  });
+});

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
+import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { cx } from "../ui/classes";
 import {
   outcomeLabels,
@@ -116,6 +117,9 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
       )}
+      {item.kind === "agent" && !item.streaming && item.text && (
+        <ReadAloudButton item={item.id} text={item.text} />
+      )}
       {quote && item.text && (
         <button
           type="button"
@@ -139,7 +143,11 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
 
 function AgentMessageView({ item, now }: { item: AgentMessage; now: number }) {
   return (
-    <article aria-label={item.author} className="group flex min-w-0 flex-col gap-1">
+    <article
+      aria-label={item.author}
+      data-item={item.id}
+      className="group flex min-w-0 flex-col gap-1"
+    >
       <div data-body data-quote-body>
         <Markdown text={item.text} streaming={item.streaming} />
       </div>
@@ -185,6 +193,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   full = false,
   reasoning = false,
   tight = false,
+  target = false,
   now,
 }: {
   item: TimelineItem;
@@ -193,6 +202,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   reasoning?: boolean;
   /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
+  /** Marked as the place the person asked to go to. */
+  target?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
@@ -249,7 +260,15 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
   }
   return (
-    <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
+    <div
+      data-seq={item.seq}
+      data-target={target ? "" : undefined}
+      className={cx(
+        "min-w-0 rounded-lg outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
+        tight && "-mt-[12px]",
+        target && "outline-accent-border",
+      )}
+    >
       {content}
     </div>
   );

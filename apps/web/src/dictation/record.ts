@@ -6,7 +6,7 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import { appFailures, type Failure } from "../sessions/project-actions";
-import { loadMicrophone } from "./microphone";
+import { loadMicrophone, type Microphone } from "./microphone";
 import type { DictationEvent, DictationSource } from "./source";
 
 export interface Recording {
@@ -18,7 +18,8 @@ export type SetupCode = typeof errorCode.cloudConsentNeeded | typeof errorCode.c
 
 interface Capture {
   machine: string;
-  params: Params<"dictation.begin">;
+  microphone?: Microphone;
+  params: Params<"dictation.begin"> | Promise<Params<"dictation.begin">>;
   started: (model: string) => void;
   text: (piece: number, text: string, revised: boolean) => void;
   preview: (committed: string, tentative: string) => void;
@@ -45,6 +46,19 @@ function encode(samples: Int16Array) {
   const view = new DataView(bytes.buffer);
   samples.forEach((value, index) => view.setInt16(index * 2, value, true));
   return btoa(String.fromCharCode(...bytes));
+}
+
+/** What to tell the person when the microphone could not start. */
+export async function microphoneFailure(
+  source: Pick<DictationSource, "microphoneDenied">,
+  error: unknown,
+): Promise<string> {
+  const name = error instanceof DOMException || error instanceof Error ? error.name : "";
+  if (source.microphoneDenied && (await source.microphoneDenied().catch(() => false)))
+    return "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone.";
+  if (name === "NotAllowedError" || name === "SecurityError") return blocked;
+  if (name === "NotFoundError") return "No microphone found.";
+  return stopped;
 }
 
 export const busyMessage = (machine: string) => `Dictation is in use on ${machine}`;
@@ -191,7 +205,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
 
   async function start() {
     try {
-      const release = await source.microphone.start(
+      const release = await (capture.microphone ?? source.microphone).start(
         loadMicrophone(),
         chunk,
         () => finish(stopped),
@@ -203,23 +217,17 @@ export function record(source: DictationSource, capture: Capture): Recording {
       }
       stop = release;
     } catch (error) {
-      const name = error instanceof DOMException || error instanceof Error ? error.name : "";
       if (abort.signal.aborted) return;
-      if (source.microphoneDenied && (await source.microphoneDenied().catch(() => false)))
-        end(
-          "error",
-          "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone.",
-        );
-      else if (name === "NotAllowedError" || name === "SecurityError") end("error", blocked);
-      else if (name === "NotFoundError") end("error", "No microphone found.");
-      else end("error", stopped);
+      end("error", await microphoneFailure(source, error));
       return;
     }
+    const params = await capture.params;
+    if (abort.signal.aborted) return;
     let earlyEnd: DictationEvent | undefined;
     const reply = await source.begin((event) => {
       if (!remote && event.name === "dictation.ended") earlyEnd = event;
       else onEvent(event);
-    }, capture.params);
+    }, params);
     if (phase === "closed") {
       if (reply.ok && !earlyEnd) void source.cancel(reply.value.dictation);
       return;

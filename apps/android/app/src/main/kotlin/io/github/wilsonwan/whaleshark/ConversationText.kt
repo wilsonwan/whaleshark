@@ -19,7 +19,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -103,9 +102,8 @@ internal fun Wrapped(text: String) {
         Column(Modifier.padding(12.dp)) {
             for (piece in remember(text) { wrappedChunks(text) }) Text(
                 remember(piece) { revealHidden(piece) },
-                fontFamily = FontFamily.Monospace,
                 inlineContent = marks,
-                style = MaterialTheme.typography.bodyMedium,
+                style = codeStyle(MaterialTheme.typography.bodyMedium),
             )
         }
     }
@@ -118,9 +116,8 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
     fun piece(value: String) {
         Text(
             remember(value, reveal) { if (reveal) revealHidden(value) else AnnotatedString(value) },
-            fontFamily = FontFamily.Monospace,
             softWrap = false,
-            style = MaterialTheme.typography.bodySmall,
+            style = codeStyle(),
             inlineContent = marks,
         )
     }

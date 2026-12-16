@@ -235,6 +235,7 @@ describe("the machines bridge", () => {
       choose: vi.fn(),
       chosen: vi.fn(() => "local"),
       describe: vi.fn(async () => ({ error: "x" })),
+      check: vi.fn(async () => ({ outcome: "passed" as const, detail: "ok" })),
       storeProblem: vi.fn(() => null),
     } satisfies Machines;
     installMachinesBridge(ipc, window, machines);
@@ -260,6 +261,11 @@ describe("the machines bridge", () => {
     expect(send(machinesChannels.remove, own, "x")).toMatchObject({ ok: true });
     expect(send(machinesChannels.chosen, own)).toBe("local");
     expect(await send(machinesChannels.describe, own, "x")).toEqual({ error: "x" });
+    expect(await send(machinesChannels.check, own, "x", "port")).toEqual({
+      outcome: "passed",
+      detail: "ok",
+    });
+    expect(machines.check).toHaveBeenCalledWith("x", "port");
     expect(send(machinesChannels.storeProblem, own)).toBeNull();
     send(machinesChannels.connect, own, "a");
     send(machinesChannels.disconnect, own, "b");
@@ -288,6 +294,7 @@ describe("the machines bridge", () => {
       machinesChannels.remove,
       machinesChannels.chosen,
       machinesChannels.describe,
+      machinesChannels.check,
       machinesChannels.storeProblem,
       machinesChannels.connect,
       machinesChannels.disconnect,

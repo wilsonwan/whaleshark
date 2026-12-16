@@ -1,7 +1,16 @@
 import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
 import { AgentMark } from "../agent-line/AgentMark";
-import { Check, ChevronDown, ChevronRight, Search, Shield, Star, Zap } from "lucide-react";
+import {
+  AudioLines,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Search,
+  Shield,
+  Star,
+  Zap,
+} from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -15,6 +24,7 @@ import {
   defaultMark,
   defaultModel,
   findModel,
+  hearsMark,
   levelItems,
   modelItems,
   modelProviders,
@@ -234,6 +244,7 @@ export function ComposerPicker({
     const selected = agent?.id === item.agent && selectedModel === item.model;
     const runsUnchosen = agent?.id === item.agent && defaultModel(models)?.id === item.model;
     const saved = isFavorite(favorites, item);
+    const hears = owner === agent && !!findModel(models, toChoice(item.model))?.audio;
     const available =
       owner &&
       canRun(owner) &&
@@ -272,6 +283,11 @@ export function ComposerPicker({
             )}
             {runsUnchosen && <span className="shrink-0">{defaultMark}</span>}
           </span>
+          {hears && (
+            <span role="img" aria-label={hearsMark} title={hearsMark} className="text-muted">
+              <AudioLines aria-hidden className="size-3.5" />
+            </span>
+          )}
           {selected && <Check className="size-4" />}
         </button>
         {item.model && (

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -388,6 +389,73 @@ class DirectoryTest {
                 """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask","worktreeIdleDays":0}""",
             )
         )
+    }
+
+    @Test
+    fun readsAgentPreferencesAndChangesThemWhole() {
+        fun settings(preferences: String) =
+            read(
+                entity(
+                    "settings",
+                    """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask",
+                    "agentPreferences":$preferences}""",
+                )
+            )
+        val read =
+            settings(
+                    """{"codex":{"off":true,"hidden":["a"],"order":["b","a"],
+                    "added":[{"id":"x/y","name":"Mine"},{"id":"z"}],"startWith":"b"},
+                    "claudecode":{}}"""
+                )
+                .getOrThrow()
+                .single()
+                .data as EntityData.Settings
+        val codex =
+            AgentPreference(
+                off = true,
+                hidden = listOf("a"),
+                order = listOf("b", "a"),
+                added = listOf(AddedModel("x/y", "Mine"), AddedModel("z")),
+                startWith = "b",
+            )
+        assertEquals(
+            mapOf("codex" to codex, "claudecode" to AgentPreference()),
+            read.agentPreferences,
+        )
+        assertTrue(settings("""{"Codex":{}}""").isFailure)
+        assertTrue(settings("""{"codex":{"added":[{"id":"z"},{"id":"z"}]}}""").isFailure)
+        assertTrue(settings("""{"codex":{"hidden":["a b"]}}""").isFailure)
+        val params =
+            changeSettings(
+                    SettingsChange(
+                        agentPreferences =
+                            mapOf("codex" to codex, "claudecode" to AgentPreference())
+                    )
+                )
+                .params
+        assertEquals(
+            """{"agentPreferences":{"codex":{"off":true,"hidden":["a"],"order":["b","a"],""" +
+                """"added":[{"id":"x/y","name":"Mine"},{"id":"z"}],"startWith":"b"}}}""",
+            params.toString(),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            changeSettings(
+                SettingsChange(
+                    agentPreferences =
+                        mapOf("codex" to AgentPreference(added = List(21) { AddedModel("m$it") }))
+                )
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            changeSettings(
+                SettingsChange(
+                    agentPreferences =
+                        (1..40).associate {
+                            "a$it" to AgentPreference(hidden = List(100) { "model-number-$it" })
+                        }
+                )
+            )
+        }
     }
 
     @Test

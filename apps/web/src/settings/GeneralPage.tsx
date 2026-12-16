@@ -6,11 +6,16 @@ import {
 import { rowIconItems, setRowIcon, useRowIcon } from "../sessions/row-icon";
 import { Monitor, Moon, Sun } from "lucide-react";
 import {
+  codeFontLabels,
+  codeFonts,
   fontPresetLabels,
   fontPresets,
   modeLabels,
   modes,
   setAppearance,
+  textSizeLabels,
+  textSizePercent,
+  textSizes,
   uiScaleLabels,
   uiScales,
   useAppearance,
@@ -18,6 +23,7 @@ import {
 } from "../theme/appearance";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
+import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
@@ -34,6 +40,12 @@ const scaleItems = uiScales.map((scale) => ({
   value: scale,
   label: `${uiScaleLabels[scale]} (${scalePercent[scale]}%)`,
 }));
+
+const sizeItems = textSizes.map((size) => ({
+  value: size,
+  label: `${textSizeLabels[size]} (${textSizePercent[size]}%)`,
+}));
+const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
 
 export function GeneralPage() {
   const appearance = useAppearance();
@@ -56,7 +68,7 @@ export function GeneralPage() {
         />
         <SettingsRow
           name="Font"
-          description="The typeface for the interface and for code."
+          description="The typeface for the interface, and for code unless a code font is chosen."
           control={(id) => (
             <Select
               aria-labelledby={id}
@@ -80,8 +92,47 @@ export function GeneralPage() {
             />
           )}
         />
+        <SettingsRow
+          name="Message text"
+          description="The size of the text of messages and of the message box."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={sizeItems}
+              value={appearance.messageSize}
+              onValueChange={(messageSize) => setAppearance({ messageSize })}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Code size"
+          description="The size of code in messages, diffs, files and terminals."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={sizeItems}
+              value={appearance.codeSize}
+              onValueChange={(codeSize) => setAppearance({ codeSize })}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Code font"
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={codeFontItems}
+              value={appearance.codeFont}
+              onValueChange={(codeFont) => setAppearance({ codeFont })}
+            />
+          )}
+        />
       </SettingsGroup>
       <SettingsGroup title="Sidebar">
+        <SidebarEntriesSetting />
         <SettingsRow
           name="Group sessions by"
           description="Organize the sidebar below pinned sessions."

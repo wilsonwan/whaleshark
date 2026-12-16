@@ -3,6 +3,8 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer } from "../composer/Composer";
+import { useReadAloud } from "../read-aloud/context";
+import { PlayerBar } from "../read-aloud/PlayerBar";
 import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -125,6 +127,8 @@ function Conversation({ session }: { session: Session }) {
   useListAgentsWhenShown(source, session.id);
   useMarkSeen(source, session);
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
+  const readAloud = useReadAloud();
+  useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
       {session.schedule && <StartedBySchedule id={session.schedule} />}
@@ -140,6 +144,7 @@ function Conversation({ session }: { session: Session }) {
           <Fragment key={session.id}>
             <WorktreeNotice session={session} />
             <CopyNotice session={session.id} />
+            <PlayerBar session={session.id} />
             <Composer session={session} onSent={() => timeline.current?.followEnd()} />
             <AgentLine session={session} />
           </Fragment>

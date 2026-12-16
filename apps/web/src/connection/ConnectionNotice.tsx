@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { ConnectionHelp } from "./ConnectionHelp";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
@@ -26,11 +27,15 @@ function Retry({
     if (inactive) store.desktop.connect(id);
     else store.desktop.retry(id);
   };
+  const [checking, setChecking] = useState(false);
+  const canCheck = !!store && !store.sample && machines.some((machine) => machine.id === id);
   return (
-    <div>
+    <div className="flex flex-wrap gap-2">
       <Button variant={connect ? "primary" : "default"} onClick={retry}>
         {connect ? "Connect" : label}
       </Button>
+      {canCheck && <Button onClick={() => setChecking(true)}>Check the connection</Button>}
+      {checking && <ConnectionHelp machine={id} open onOpenChange={setChecking} />}
     </div>
   );
 }

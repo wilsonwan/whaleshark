@@ -21,9 +21,13 @@ export function sizeText(bytes: number) {
 export function blockedBy(chips: readonly Chip[], chosen?: AgentCapabilities) {
   if (chips.some((chip) => chip.state === "uploading")) return "Waiting for uploads";
   if (chips.some((chip) => chip.state === "failed")) return "Remove the attachments that failed";
+  if (chosen && !chosen.audio && chips.some(({ file }) => file.kind === "audio"))
+    return "Turn the recording into text or remove it, or choose a model that hears recordings.";
   if (
     chosen &&
-    chips.some(({ file }) => (file.kind === "image" ? !chosen.images : !chosen.files))
+    chips.some(({ file }) =>
+      file.kind === "image" ? !chosen.images : file.kind === "file" && !chosen.files,
+    )
   ) {
     return "Choose an agent that takes these attachments or remove them.";
   }

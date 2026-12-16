@@ -53,6 +53,7 @@ class ScriptedApp : WhalesharkApp() {
     override fun onCreate() {
         super.onCreate()
         runBlocking { lock.load() }
+        start.finish()
     }
 
     fun restartWith(previous: ScriptedApp) {
@@ -60,6 +61,11 @@ class ScriptedApp : WhalesharkApp() {
         sessions = previous.sessions
         onCreate()
     }
+
+    var latestRelease: () -> String = { throw java.io.IOException("offline") }
+
+    override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =
+        Updates(this, scope, "1.0.0", { latestRelease() })
 
     var watchWall: Long? = null
     var watchStarts = 0
@@ -108,6 +114,7 @@ class ScriptedApp : WhalesharkApp() {
     val offered = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 1 }).blob)
     val received = CompletableDeferred<String?>()
     lateinit var engine: Machines
+    var unreachable: UnreachableKind? = null
 
     override fun createMachines(prompts: PromptQueue): Machines {
         val sealer =
@@ -148,7 +155,15 @@ class ScriptedApp : WhalesharkApp() {
             if (trusts(offered)) SshConnectResult.Connected(remote)
             else SshConnectResult.HostKeyRefused
         }
-        engine = Machines(this, prompts, sealer, client)
+        val probe =
+            object : AddressProbe {
+                override suspend fun find(host: String) = unreachable.takeIf {
+                    it == UnreachableKind.Dns
+                }
+
+                override suspend fun reach(address: Address) = unreachable
+            }
+        engine = Machines(this, prompts, sealer, client, probe)
         return engine
     }
 }

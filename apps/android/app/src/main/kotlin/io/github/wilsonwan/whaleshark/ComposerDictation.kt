@@ -129,7 +129,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             if (status == "downloading") request.pending = false
             else if (!request.pending || status == null || status == "ready") downloading = null
         }
-        if (state.provider != "local" || selected()?.download?.state == "ready") offered = null
+        if (selected()?.download?.state == "ready") offered = null
     }
 
     private fun selected() = settings?.let { s -> s.models.find { it.id == s.model } }
@@ -209,19 +209,25 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             if (!eligible(owner, connection) || !visible()) return@launch
             val state = settings ?: return@launch
             val place = owner.live(connection) ?: return@launch
+            val engine =
+                dictationEngine(
+                    machine.dictationEngine(),
+                    state,
+                    "dictation-engines" in connection.features,
+                )
+            val local = (engine ?: state.provider) == LOCAL_ENGINE
             when {
                 state.dictating -> owner.failure = busyMessage
-                state.provider == "local" && selected() == null ->
-                    owner.failure = "No dictation model is available."
-                state.provider == "local" && selected()?.download?.state != "ready" ->
-                    offered = owner
-                state.provider == "local" && state.engineFailure != null ->
+                local && selected() == null -> owner.failure = "No dictation model is available."
+                local && selected()?.download?.state != "ready" -> offered = owner
+                local && state.engineFailure != null ->
                     owner.failure =
                         state.engineFailure.orEmpty().dictationMessage().ifBlank {
                             "Dictation failed."
                         }
                 else -> {
-                    val attempt = Attempt(owner, connection, place.agent, state.provider)
+                    val attempt =
+                        Attempt(owner, connection, place.agent, engine ?: state.provider, engine)
                     active = attempt
                     attempt.start(microphone, place.project, state.cleanUp != null)
                 }
@@ -270,6 +276,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private val connection: Connected,
         private val agent: String?,
         provider: String,
+        engine: String?,
     ) {
         private var expected = owner.draft
         private val insertion =
@@ -317,6 +324,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 event = ::receive,
                 closed = ::ended,
                 cancelling = { if (source === connection) cancelled = it to owner },
+                engine = engine,
             )
 
         fun valid() = owner.place != null && owner.draft === expected && !owner.reserved
@@ -365,7 +373,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 connection !== machine.connection -> owner.failure = lost
                 code == "dictation_busy" -> owner.failure = busyMessage
                 code == "cloud_consent_needed" || code == "cloud_key_missing" ->
-                    owner.failure = "$code. Finish cloud dictation setup on desktop."
+                    owner.failure = "Finish cloud dictation setup in Settings, Dictation."
                 code == "model_missing" && settings?.provider == "local" && selected() != null ->
                     offered = owner
                 message != null -> owner.failure = message.dictationMessage()

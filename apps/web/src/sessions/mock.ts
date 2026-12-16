@@ -220,6 +220,14 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
       ],
     },
     { id: "sample-small", name: "Sample small", description: null, isDefault: false, levels: [] },
+    {
+      id: "sample-ear",
+      name: "Sample listener",
+      description: "A sample model that hears recordings",
+      isDefault: false,
+      audio: true,
+      levels: [],
+    },
   ],
 };
 
@@ -266,6 +274,7 @@ export const sampleAgents: readonly Agent[] = [
       commands: true,
       images: true,
       files: true,
+      audio: false,
       limits: true,
       limitStop: true,
       spendReset: true,
@@ -510,6 +519,15 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const capabilitiesOf = (session: Session): AgentCapabilities =>
     agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
+
+  const takenBy = (session: Session): AgentCapabilities => {
+    const capabilities = capabilitiesOf(session);
+    const models = sampleModels[session.agent] ?? [];
+    const model = models.find((item) =>
+      session.model === null ? item.isDefault : item.id === session.model,
+    );
+    return { ...capabilities, audio: capabilities.audio || !!model?.audio };
+  };
 
   const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
 
@@ -860,7 +878,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!entry) return noSuchSession(session);
     if (entry.worktree && entry.worktree.state !== "ready")
       return refusal("The session’s worktree is unavailable.", "worktree_" + entry.worktree.state);
-    const checked = uploads.check(ids, capabilitiesOf(entry));
+    const checked = uploads.check(ids, takenBy(entry));
     if (!checked.ok) return Promise.resolve(checked);
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
@@ -1521,6 +1539,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     listCommands,
     findFiles,
     upload: uploads.upload,
+    uploadRecording: uploads.uploadRecording,
+    readRecording: uploads.readRecording,
     send,
     queue: readQueue,
     unqueue,

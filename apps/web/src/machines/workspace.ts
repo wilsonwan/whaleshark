@@ -3,6 +3,8 @@ import type { Desktop } from "../desktop/desktop";
 import { unavailableServer, type MachineState } from "../desktop/server";
 import { retireCloudRequests } from "../dictation/cloud-actions";
 import { createDictationServerSource } from "../dictation/server-source";
+import { createMockReadAloud } from "../read-aloud/mock";
+import { createReadAloudServerSource, type ReadAloudSource } from "../read-aloud/source";
 import { chooseDictationSource } from "../dictation/choose";
 import { createMockDictationSource, intervalTicker } from "../dictation/mock-source";
 import type { DictationSource } from "../dictation/source";
@@ -30,6 +32,7 @@ export interface Tools {
   files: FilesSource;
   terminals: TerminalSource;
   dictation: DictationSource;
+  readAloud: ReadAloudSource;
 }
 
 function sampleConnection(id: string, name: string): MachineState {
@@ -173,6 +176,7 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
     terminals,
     files: createMockFilesSource(folder),
     dictation: createMockDictationSource({ ticker: intervalTicker(400) }),
+    readAloud: createMockReadAloud(),
   };
 }
 
@@ -190,6 +194,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
   return {
     terminals: tools.terminals,
     dictation: tools.dictation,
+    readAloud: tools.readAloud,
     git: {
       ...git,
       machine: () => machine,
@@ -246,6 +251,7 @@ export function createWorkspace(desktop: Desktop) {
     const dictation = chooseDictationSource({ ...desktop, server }, () => {
       throw Error("No server");
     });
+    const readAloud = createReadAloudServerSource(server);
     tools.set(
       id,
       bindTools(
@@ -253,6 +259,7 @@ export function createWorkspace(desktop: Desktop) {
         {
           git,
           dictation,
+          readAloud,
           files: createFilesServerSource(server),
           terminals: createTerminalServerSource(server),
         },
@@ -264,6 +271,7 @@ export function createWorkspace(desktop: Desktop) {
       close();
       git.close();
       dictation.close?.();
+      readAloud.close?.();
       retireCloudRequests(dictation);
       tools.delete(id);
     };
@@ -276,6 +284,7 @@ export function createWorkspace(desktop: Desktop) {
     files: createFilesServerSource(offline),
     terminals: createTerminalServerSource(offline),
     dictation: createDictationServerSource(offline),
+    readAloud: createReadAloudServerSource(offline),
   };
   return {
     store,
@@ -286,6 +295,7 @@ export function createWorkspace(desktop: Desktop) {
       merged.close();
       fallback.git.close();
       fallback.dictation.close();
+      fallback.readAloud.close?.();
       retireCloudRequests(fallback.dictation);
       tools.clear();
     },

@@ -25,6 +25,7 @@ export * from "./projects.ts";
 export * from "./clones.ts";
 export * from "./pull-requests.ts";
 export * from "./reader.ts";
+export * from "./read-aloud.ts";
 export * from "./server-version.ts";
 export * from "./sessions.ts";
 export * from "./schedules.ts";

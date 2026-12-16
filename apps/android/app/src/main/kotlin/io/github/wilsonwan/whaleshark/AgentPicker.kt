@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -66,13 +67,24 @@ internal class AgentChoices(
     val switching: AgentSwitching? = null,
     val ultracode: Boolean = true,
     val chosen: Boolean = true,
+    /** Null while the connection keeps none. */
+    val preferences: Map<String, AgentPreference>? = null,
 ) {
+    /** The agents a picker lists: those not turned off, and the one in use. */
+    val offered
+        get() = offeredAgents(agents, preferences, agentId)
+
     val read
         get() =
             if (connection == null || agent == null) null else lists.current(connection, agent.id)
 
     val models
-        get() = (read as? SessionResult.Success)?.value.orEmpty()
+        get() =
+            pickerModels(
+                (read as? SessionResult.Success)?.value.orEmpty(),
+                agent?.let { preferences?.get(it.id) },
+                choice.model,
+            )
 
     val offers
         get() = agent?.offers().orEmpty()

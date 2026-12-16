@@ -46,6 +46,7 @@ export function piAdapter(
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     async title(options) {

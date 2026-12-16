@@ -10,7 +10,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -126,7 +125,7 @@ internal fun DiffText(
         for (piece in pieces) Text(
             piece,
             color = colors[foreground],
-            fontFamily = FontFamily.Monospace,
+            style = codeStyle(LocalTextStyle.current),
             softWrap = false,
             inlineContent = marks,
         )

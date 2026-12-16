@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -59,6 +61,12 @@ internal fun AgentsScreen(
         return
     }
     val result = connection?.let { agents?.current(it) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = (result as? SessionResult.Success)?.value?.find { it.id == opened }
+    if (page != null && sessions != null) {
+        AgentPage(sessions, page, connection) { opened = null }
+        return
+    }
     Page(
         "Agents",
         back,
@@ -93,7 +101,16 @@ internal fun AgentsScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     if (failure != null) item { MessageLine(failure) }
-                    items(result.value) { agent -> AgentRow(agent, connection, setups) }
+                    items(result.value) { agent ->
+                        AgentRow(
+                            agent,
+                            connection,
+                            setups,
+                            sessions.agentPreferences.current.off(agent.id),
+                        ) {
+                            opened = agent.id
+                        }
+                    }
                 }
             }
         }
@@ -101,7 +118,13 @@ internal fun AgentsScreen(
 }
 
 @Composable
-private fun AgentRow(agent: Agent, connection: Connected, setups: AgentSetups) {
+private fun AgentRow(
+    agent: Agent,
+    connection: Connected,
+    setups: AgentSetups,
+    off: Boolean,
+    open: () -> Unit,
+) {
     val name = agent.displayName.marked()
     val status = agent.state.status()
     val version = agent.version?.oneLine()
@@ -113,7 +136,14 @@ private fun AgentRow(agent: Agent, connection: Connected, setups: AgentSetups) {
             AgentIcon(agent.id, size = 24.dp)
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            AgentFacts(agent, name, status, version)
+            AgentFacts(agent, name, status, version, open)
+            if (off)
+                Text(
+                    "Turned off",
+                    Modifier.testTag("agent-off-${agent.id}"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             agent.message?.let {
                 Text(
                     it.oneLine(),
@@ -127,12 +157,27 @@ private fun AgentRow(agent: Agent, connection: Connected, setups: AgentSetups) {
 }
 
 @Composable
-private fun AgentFacts(agent: Agent, name: String, status: Status, version: String?) {
+private fun AgentFacts(
+    agent: Agent,
+    name: String,
+    status: Status,
+    version: String?,
+    open: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.testTag("agent-${agent.id}").clearAndSetSemantics {
-            contentDescription = listOfNotNull(name, status.words, version).joinToString(", ")
-        }
+        Modifier.fillMaxWidth()
+            .heightIn(min = touchTarget)
+            .clickable(onClickLabel = "Open", role = Role.Button, onClick = open)
+            .testTag("agent-${agent.id}")
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull(name, status.words, version).joinToString(", ")
+                role = Role.Button
+                onClick("Open") {
+                    open()
+                    true
+                }
+            }
     ) {
         Text(
             name,

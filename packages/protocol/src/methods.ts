@@ -3,6 +3,7 @@ import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
+import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { mcpMethods } from "./mcp.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
@@ -14,7 +15,12 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
-import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
+import {
+  attachmentsReadParamsSchema,
+  attachmentsReadResultSchema,
+  attachmentsUploadParamsSchema,
+  attachmentsUploadResultSchema,
+} from "./attachments.ts";
 import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
@@ -201,6 +207,7 @@ export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
   ...favoritesMethods,
+  ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
@@ -428,6 +435,14 @@ export const methods = {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
   },
+  /**
+   * Gives the bytes of a stored recording, for playing it. Fails with `not_found` for an id that
+   * names no recording, or one whose file was removed. Only with the feature `audio-attachments`.
+   */
+  "attachments.read": {
+    params: attachmentsReadParamsSchema,
+    result: attachmentsReadResultSchema,
+  },
   ...scheduleMethods,
 } as const satisfies Record<string, MethodSpec>;
 
@@ -461,6 +476,7 @@ export const events = {
   "dictation.wordListChanged": { data: dictationWordListChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },
+  ...readAloudEvents,
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
   "dictation.text": { data: dictationTextSchema },
   "dictation.revised": { data: dictationTextSchema },

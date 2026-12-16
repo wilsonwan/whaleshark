@@ -6,6 +6,7 @@ import type {
   AgentState,
   Answer,
   AttachmentKind,
+  AudioMediaType,
   ImageMediaType,
   OfferedMode,
   PermissionMode,
@@ -47,6 +48,11 @@ export interface AgentAdapter {
     mode: PermissionMode,
   ) => { mode: PermissionMode; text: string } | undefined;
   readonly capabilities: AgentCapabilities;
+  /**
+   * Some of its models take recordings, those its model list marks with `audio`. The server then
+   * takes a message with a recording, and the adapter refuses it for a model that does not.
+   */
+  readonly modelAudio?: boolean;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
   /** The same for a branch's name. `instructions` say what to write about the text. */
@@ -275,8 +281,8 @@ export interface AdapterAttachment {
   kind: AttachmentKind;
   /** For people and for the agent: it holds no `/` and no control character. */
   name: string;
-  /** For an image, its media type, read from its bytes. For a file, `null`. */
-  mediaType: ImageMediaType | null;
+  /** For an image or a recording, its media type, read from its bytes. For a file, `null`. */
+  mediaType: ImageMediaType | AudioMediaType | null;
   /** In bytes. */
   size: number;
   /** The absolute path of its stored file. */
@@ -375,3 +381,11 @@ export type AdapterEvent =
 
 /** Per-window observation order before coalescing. Omit for immediate reports. */
 export type ReportedLimits = Limits & { observations?: ReadonlyMap<string, number> };
+
+/** What an adapter's agent takes with a message: recordings also where only some of its models do. */
+export function takenKinds(adapter: Pick<AgentAdapter, "capabilities" | "modelAudio">) {
+  return {
+    ...adapter.capabilities,
+    audio: adapter.capabilities.audio || adapter.modelAudio === true,
+  };
+}

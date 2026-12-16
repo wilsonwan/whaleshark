@@ -12,6 +12,7 @@ import type {
 } from "./source";
 
 const dictationFeature = "dictation";
+const enginesFeature = "dictation-engines";
 
 export const resubscribeMs = 5000;
 
@@ -26,7 +27,7 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
-  let connection: { id: number; machine: string } | undefined;
+  let connection: { id: number; machine: string; engines: boolean } | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
   type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
   const opening = new Set<{ ended?: Ending }>();
@@ -56,7 +57,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       if (asked !== subscription) return;
       if (outcome.outcome === "result" && outcome.connection === on.id) {
         if (!eventSinceSubscribe) {
-          publish({ status: "available", state: outcome.result });
+          publish({ status: "available", state: outcome.result, engines: on.engines });
         }
         return;
       }
@@ -73,7 +74,11 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     if (next.state === "connected" && next.features.includes(dictationFeature)) {
       if (next.connection === connection?.id && next.machine === connection.machine) return;
       active = undefined;
-      connection = { id: next.connection, machine: next.machine };
+      connection = {
+        id: next.connection,
+        machine: next.machine,
+        engines: next.features.includes(enginesFeature),
+      };
       publish(unavailable("subscribing"));
       subscribe();
       return;
@@ -116,7 +121,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     }
     if (event.name !== "dictation.changed") return;
     eventSinceSubscribe = true;
-    publish({ status: "available", state: event.data });
+    publish({ status: "available", state: event.data, engines: connection.engines });
   }
 
   const stopStates = server.onStateChange((next) => {

@@ -20,7 +20,12 @@ export type UnavailableReason =
   | "unreadable";
 
 export type DictationStatus =
-  | { status: "available"; state: MachineDictation }
+  | {
+      status: "available";
+      state: MachineDictation;
+      /** Whether `dictation.begin` takes an engine and terms, as from a newer server. */
+      engines?: boolean;
+    }
   | { status: "unavailable"; reason: UnavailableReason };
 
 export type DictationEvent = Extract<
@@ -108,6 +113,9 @@ export function useDictationSource(): DictationSource {
 }
 
 export function useDictation(): DictationStatus {
-  const source = useDictationSource();
+  return useDictationOf(useDictationSource());
+}
+
+export function useDictationOf(source: DictationSource): DictationStatus {
   return useSyncExternalStore(source.subscribe, source.state, source.state);
 }

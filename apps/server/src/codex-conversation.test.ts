@@ -14,6 +14,8 @@ import { jsonBytes } from "./item-size.ts";
 import { TestClock } from "./test-sessions.ts";
 import { codexStandIn, codexStandInVersion } from "./test-setups.ts";
 
+const hearing = { images: true, audio: true };
+
 const roots: string[] = [];
 function folder() {
   const root = mkdtempSync(join(tmpdir(), "cx-"));
@@ -74,7 +76,13 @@ describe("model list", () => {
         thinkingLevels: [],
       },
       images: false,
+      audio: false,
       effort: "other",
+    });
+    expect(readModel({ model: "ear", inputModalities: ["text", "image", "audio"] })).toMatchObject({
+      listed: { id: "ear", audio: true },
+      images: true,
+      audio: true,
     });
   });
   test("bounds pages, names, descriptions and the largest visible list", async () => {
@@ -200,15 +208,35 @@ describe("skill inputs", () => {
   });
   test("only an initial whole command changes and a mention survives", async () => {
     const { paths } = skills([skill]);
-    expect(await codexInput("/review  @file", [], paths, true)).toEqual([
+    expect(await codexInput("/review  @file", [], paths, hearing)).toEqual([
       { type: "text", text: "$review  @file", text_elements: [] },
       { type: "skill", name: "review", path: skill.path },
     ]);
     for (const text of ["/reviewed  @file", " /review", "other /review", "/other"])
-      expect(await codexInput(text, [], paths, true)).toEqual([
+      expect(await codexInput(text, [], paths, hearing)).toEqual([
         { type: "text", text, text_elements: [] },
       ]);
   });
+});
+
+test("a recording goes as local audio, only to a model whose list says it hears", async () => {
+  const path = join(folder(), "recording");
+  writeFileSync(path, "RIFF");
+  const recording: AdapterAttachment = {
+    kind: "audio",
+    name: "Recording.wav",
+    size: 4,
+    mediaType: "audio/wav",
+    path,
+  };
+  expect(await codexInput("Listen", [recording], new Map(), hearing)).toEqual([
+    { type: "text", text: "Listen", text_elements: [] },
+    { type: "localAudio", path },
+  ]);
+  for (const model of [undefined, { images: true, audio: false }])
+    await expect(codexInput("", [recording], new Map(), model)).rejects.toThrow(
+      "The selected Codex model cannot hear the recording Recording.wav",
+    );
 });
 
 test("images are paths only, with no empty text block, and unavailable attachments are errors", async () => {
@@ -221,14 +249,14 @@ test("images are paths only, with no empty text block, and unavailable attachmen
     path,
   };
   const input = (attachments: AdapterAttachment[], images = true) =>
-    codexInput("", attachments, new Map(), images);
+    codexInput("", attachments, new Map(), { images, audio: false });
   await expect(input([image])).rejects.toThrow(image.name);
   await expect(input([{ ...image, kind: "file" }])).rejects.toThrow(image.name);
   await expect(input([{ ...image, path: "relative" }])).rejects.toThrow(image.name);
   writeFileSync(path, "png");
   await expect(input([image], false)).rejects.toThrow(image.name);
   expect(await input([image])).toEqual([{ type: "localImage", path }]);
-  const largest = await codexInput("\0".repeat(100000), Array(10).fill(image), new Map(), true);
+  const largest = await codexInput("\0".repeat(100000), Array(10).fill(image), new Map(), hearing);
   expect(largest).toHaveLength(11);
   expect(jsonBytes({ method: "turn/steer", params: { input: largest } })).toBeLessThan(
     maxCodexLine,

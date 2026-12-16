@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import type { ModelList } from "../new-session/models";
 import type { Model } from "../sessions/data";
-import { chosenModel, levelItems, modelItems, modelProviders } from "./choices";
+import { chosenModel, hearsMark, levelItems, modelItems, modelProviders } from "./choices";
 
 const model = (id: string, fields: Partial<Model> = {}): Model => ({
   id,
@@ -87,4 +87,10 @@ test("only Claude Code's id for its own default counts as no choice", () => {
   expect(chosenModel("claudecode", "opus")).toBe("opus");
   expect(chosenModel("codex", "default")).toBe("default");
   expect(chosenModel("claudecode", null)).toBeNull();
+});
+
+test("a model that hears recordings carries the mark, and the others none", () => {
+  const items = modelItems(list(model("a", { isDefault: true, audio: true }), model("b")), null);
+  expect(items.map((item) => item.mark?.label)).toEqual([hearsMark, undefined]);
+  expect(hearsMark).toBe("Hears recordings");
 });

@@ -153,6 +153,12 @@ export const commands: readonly Command[] = [
     run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
   },
   {
+    id: "bots.open",
+    title: "Open bots",
+    available: always,
+    run: () => showView({ kind: "coming-soon", feature: "bots" }),
+  },
+  {
     id: "session.new",
     title: "New session",
     words: ["start", "create", "chat", "task", "agent"],
@@ -265,6 +271,20 @@ export const commands: readonly Command[] = [
     available: moveAvailable,
     run: moveOpened,
     focusAfter: () => null,
+  },
+  {
+    id: "session.continueIn",
+    title: "Continue in…",
+    words: ["session", "connection", "computer", "move"],
+    available: () => openedSession() !== null,
+    run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
+  },
+  {
+    id: "session.subagents",
+    title: "Show subagents",
+    words: ["session", "agents", "tasks"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("subagents"),
   },
   {
     id: "session.stop",

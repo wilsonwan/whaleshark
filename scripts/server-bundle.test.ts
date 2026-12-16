@@ -115,6 +115,7 @@ describe("the modules only tests use", () => {
     "dictation/engine-test-support.ts",
     "fake-agent.ts",
     "dictation/fake-backend.ts",
+    "read-aloud/fake-voice.ts",
     "claude-code-stand-in.ts",
     "claude-code-stand-in-scripts.ts",
     "codex-stand-in.ts",
@@ -141,6 +142,7 @@ describe("the modules only tests use", () => {
   const entries: BuiltFile[] = [
     { fileName: "main.js", type: "chunk", isEntry: true, moduleIds: [`${src}/main.ts`] },
     { fileName: "engine-program.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "voice-program.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "pi-extension.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
@@ -198,6 +200,8 @@ describe("the built server", () => {
     expect(names.every((name) => name.endsWith(".js"))).toBe(true);
     const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
     expect(code).toContain("The fake speech backend is not part of the server bundle");
+    expect(names).toContain("voice-program.js");
+    expect(code).toContain("The fake voice is not part of the server bundle");
     expect(code).not.toContain("fake-1.0.0");
     expect(code).not.toContain("scripted stand-in");
   });
@@ -299,6 +303,8 @@ describe("the kept packages", () => {
       "koffi",
       "@koromix/koffi-linux-arm64",
       "@transcribe-cpp/linux-arm64-cpu-vulkan",
+      "onnxruntime-node",
+      "onnxruntime-common",
       "node-pty",
       "@xterm/headless",
       "@xterm/addon-serialize",
@@ -473,11 +479,19 @@ describe("building the whole bundle", () => {
       "@xterm",
       "koffi",
       "node-pty",
+      "onnxruntime-common",
+      "onnxruntime-node",
       "transcribe-cpp",
     ]);
     expect(readdirSync(join(outDir, "node_modules", "node-pty", "prebuilds"))).toEqual([
       "linux-x64",
     ]);
+    expect(readdirSync(join(outDir, "node_modules", "onnxruntime-node", "bin", "napi-v6"))).toEqual(
+      ["linux"],
+    );
+    expect(
+      readdirSync(join(outDir, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux")),
+    ).toEqual(["x64"]);
   }, 60_000);
 
   test("a bundle over the size limit fails and leaves the old output and no temporary folder", async () => {

@@ -1,0 +1,84 @@
+import { localMachine } from "../desktop/server";
+import { unavailableLines } from "../dictation/display";
+import {
+  chooseSpeechMachine,
+  speechMachine,
+  useSpeechChoices,
+  useSpeechMachines,
+  useSpeechStatuses,
+  type SpeechMachine,
+} from "../dictation/place";
+import type { DictationStatus } from "../dictation/source";
+import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { useSource } from "../sessions/data";
+import { RadioGroup } from "../ui/RadioGroup";
+import { SettingsGroup } from "./SettingsGroup";
+
+function stateLine(status: DictationStatus): string {
+  if (status.status === "available") return status.engines ? "Connected" : "Needs a newer server";
+  switch (status.reason) {
+    case "not-connected":
+      return "Not connected";
+    case "no-dictation":
+      return "No dictation. Update its server.";
+    default:
+      return unavailableLines[status.reason];
+  }
+}
+
+/** The connections dictation can run on, the one it runs on, and the one whose settings the page shows. */
+export function useSpeechPlace() {
+  const machines = useSpeechMachines();
+  const statuses = useSpeechStatuses(machines);
+  const choices = useSpeechChoices();
+  const runsOn = speechMachine(choices, machines);
+  const scope = useSource().machineId ?? localMachine;
+  const shown = machines.find((machine) => machine.id === (runsOn ?? scope)) ?? machines[0];
+  return { machines, statuses, runsOn, shown };
+}
+
+/** Chooses the connection this app runs dictation on. */
+export function SpeechMachineGroup({
+  machines,
+  statuses,
+  runsOn,
+}: {
+  machines: readonly SpeechMachine[];
+  statuses: readonly DictationStatus[];
+  runsOn: string | null;
+}) {
+  return (
+    <SettingsGroup
+      title="Run dictation on"
+      note={
+        runsOn === null ? (
+          <p className="px-1 text-small text-muted">
+            Until you choose, each session uses its own connection.
+          </p>
+        ) : null
+      }
+    >
+      <RadioGroup
+        aria-label="Run dictation on"
+        className="gap-0 py-0.5 [&>label]:w-full [&>label]:px-3.5 [&>label]:py-1.5"
+        value={runsOn}
+        onValueChange={chooseSpeechMachine}
+        options={machines.map((machine, index) => {
+          const status = statuses[index]!;
+          return {
+            value: machine.id,
+            disabled: status.status === "available" && !status.engines,
+            label: (
+              <span className="flex min-w-0 items-center gap-2">
+                <ConnectionIcon machine={machine.id} />
+                <span className="truncate font-medium">{machine.name}</span>
+                {machine.local && <span className="text-muted">This computer</span>}
+              </span>
+            ),
+            description: stateLine(status),
+          };
+        })}
+      />
+    </SettingsGroup>
+  );
+}

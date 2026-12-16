@@ -361,7 +361,7 @@ function file(name: string, size: number, image = false): AdapterAttachment {
   };
 }
 const input = (text: string, attachments: AdapterAttachment[]) =>
-  acpInput(hooks, true, "id", () => 10, text, attachments);
+  acpInput(hooks, { image: true }, "id", () => 10, text, attachments);
 
 test("mixed and attachment-only prompts preserve order, escaping, and exact sizes", async () => {
   const photo = file("pic", 2, true);
@@ -378,7 +378,7 @@ test("mixed and attachment-only prompts preserve order, escaping, and exact size
     link,
   ]);
   expect((await input("", [attachment])).prompt).toEqual([link]);
-  await expect(acpInput(hooks, false, "id", () => 1, "", [photo])).rejects.toThrow(
+  await expect(acpInput(hooks, { image: false }, "id", () => 1, "", [photo])).rejects.toThrow(
     /ACP test agent/,
   );
   for (const text of ["/plan", "  /UNSAFE  now", "/Model\nother"])

@@ -320,7 +320,6 @@ test.each([
   ["agents", "Agents"],
   ["mcp", "MCP Servers"],
   ["word-list", "Word list"],
-  ["dictation", "Dictation"],
 ] as const)("the %s page has one choice of connection", async (name, title) => {
   await start();
   const dialog = await page(name, title);
@@ -329,6 +328,14 @@ test.each([
   expect(section).toBe(
     name === "connections" ? dialog.getByRole("region", { name: "Access" }) : null,
   );
+});
+
+test("the dictation page chooses where dictation runs instead of which connection it applies to", async () => {
+  await start();
+  const dialog = await page("dictation", "Dictation");
+  expect(screen.queryAllByRole("combobox", { name: "Applies to" })).toHaveLength(0);
+  expect(dialog.getAllByRole("radio").length).toBeGreaterThan(1);
+  expect(dialog.getByRole("radiogroup", { name: "Run dictation on" })).toBeTruthy();
 });
 
 test("Worktrees names a connection that is off once", async () => {

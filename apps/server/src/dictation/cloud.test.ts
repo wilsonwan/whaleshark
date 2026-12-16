@@ -430,3 +430,38 @@ test.each([false, true])(
     expect(session.pieces()).toEqual([sent, sent]);
   },
 );
+
+test("an engine on begin replaces the setting for that dictation alone, and never falls back", async () => {
+  const { client, allow, setKey, dictation, server } = await world((request, response) => {
+    request.resume();
+    response.writeHead(500).end("{}");
+  }, true);
+  allow();
+  setKey();
+  const local = begin(client, undefined, undefined, { engine: "local" });
+  expect(local.result.model).toBe("small");
+  local.send(speech(1000));
+  local.finish();
+  await local.untilEnded();
+  expect(local.pieces()).toEqual(["piece 1: 1000 ms"]);
+  expect(server.requests).toBe(0);
+
+  dictation.configure({ provider: "local" });
+  const cloud = begin(client, undefined, undefined, { engine: provider });
+  expect(cloud.result.model).toBe("cloud.custom");
+  cloud.send(speech(1000));
+  cloud.finish();
+  expect(await cloud.untilEnded()).toMatchObject({ reason: "failed" });
+  expect(cloud.pieces()).toEqual([]);
+  expect(server.requests).toBe(1);
+  expect(dictation.state().cloud).toMatchObject({ provider: "local", cloudFallback: true });
+});
+
+test("an engine on begin still needs consent and a key on this server", async () => {
+  const { client, allow, dictation } = await world(() => {});
+  dictation.configure({ provider: "local" });
+  const call = () => client.call("dictation.begin", { engine: provider }).error?.code;
+  expect(call()).toBe("cloud_consent_needed");
+  allow();
+  expect(call()).toBe("cloud_key_missing");
+});

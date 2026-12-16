@@ -1,6 +1,8 @@
 export interface ModelFile {
   repository: string;
   file: string;
+  /** Its path in the repository, when that is not `file`. */
+  path?: string;
   revision: string;
   bytes: number;
   /** 64 lowercase hex characters. */
@@ -132,5 +134,5 @@ export const modelList: ModelList = {
 };
 
 export function modelFileUrl(file: ModelFile): string {
-  return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.file}`;
+  return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.path ?? file.file}`;
 }

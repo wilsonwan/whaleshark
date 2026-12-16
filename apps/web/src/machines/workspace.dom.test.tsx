@@ -38,6 +38,7 @@ import {
   result,
   sessionEntity,
 } from "../test/server";
+import { chooseSpeechMachine } from "../dictation/place";
 import { createWorkspace } from "./workspace";
 
 const row = (key: string) =>
@@ -51,6 +52,7 @@ async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: R
 }
 
 test("a limit to one connection filters the sidebar alone without leaving a conversation or moving its recording", async () => {
+  chooseSpeechMachine(build);
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await machinesConnected(workspace.source, 2);
@@ -220,7 +222,7 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
 });
 
 test.each(["allow", "withdraw"])(
-  "%s finishes on its original provider after leaving Settings",
+  "%s finishes on its original connection after leaving Settings",
   async (action) => {
     const voice = () => createMockDictationSource({ ticker: () => () => {} });
     const a = voice(),
@@ -229,20 +231,14 @@ test.each(["allow", "withdraw"])(
     const { result, rerender } = renderHook((source) => useCloudRequests(source), {
       initialProps: b,
     });
-    const local = vi.spyOn(a, "configure"),
-      remote = vi.spyOn(b, "configure");
+    const configure = [vi.spyOn(a, "configure"), vi.spyOn(b, "configure")];
     const target = "openai";
     const given = action === "allow";
-    const after = given ? target : "local";
     const consent = vi.spyOn(b, "consent").mockReturnValue(answer.promise);
-    let request: Promise<void>;
+    const other = vi.spyOn(a, "consent");
+    let request: Promise<boolean>;
     act(() => {
-      request = result.current.run(
-        "consent",
-        target,
-        () => b.consent({ provider: target, given }),
-        after,
-      );
+      request = result.current.run("consent", target, () => b.consent({ provider: target, given }));
     });
     rerender(a);
     expect(result.current.pending).toBe(false);
@@ -253,22 +249,11 @@ test.each(["allow", "withdraw"])(
       answer.resolve(ok(undefined));
       await request;
     });
-    expect(consent).toHaveBeenCalledWith({ provider: target, given });
-    expect(remote).toHaveBeenCalledWith({ provider: after });
-    remote.mockClear();
-    expect(local).not.toHaveBeenCalled();
     rerender(b);
-    const later = deferred<Outcome<void>>();
-    act(() => {
-      request = result.current.run("consent", target, () => later.promise, "local");
-    });
-    rerender(a);
-    await act(async () => {
-      await b.configure({ provider: "groq" });
-      later.resolve(ok(undefined));
-      await request;
-    });
-    expect(remote).not.toHaveBeenCalledWith({ provider: "local" });
+    expect(result.current.pending).toBe(false);
+    expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: target, given });
+    expect(other).not.toHaveBeenCalled();
+    for (const spy of configure) expect(spy).not.toHaveBeenCalled();
   },
 );
 

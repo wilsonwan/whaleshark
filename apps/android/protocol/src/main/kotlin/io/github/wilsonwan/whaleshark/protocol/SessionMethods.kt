@@ -105,6 +105,9 @@ object SessionMethods {
     val dictationCancel = SessionMethod("dictation.cancel") { Unit }
     val dictationDownload = SessionMethod("dictation.download") { Unit }
     val dictationCancelDownload = SessionMethod("dictation.cancelDownload") { Unit }
+    val dictationConfigure = SessionMethod("dictation.configure") { Unit }
+    val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
+    val dictationConsent = SessionMethod("dictation.consent") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupInput = SessionMethod("agents.setupInput") { Unit }
@@ -228,6 +231,9 @@ object SessionMethods {
                 dictationCancel,
                 dictationDownload,
                 dictationCancelDownload,
+                dictationConfigure,
+                dictationSetKey,
+                dictationConsent,
                 notifications,
                 folders,
                 addProject,
@@ -288,18 +294,25 @@ internal fun entityId(id: String): String {
     return id
 }
 
-fun uploadAttachment(name: String, size: Long, transfer: Int) =
+/** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
+fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
     SessionCall(
         SessionMethods.upload,
         buildJsonObject {
             require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
-            require(size in 0L..Limits.MAX_FILE_BYTES.toLong())
+            require(
+                size in 0L..(if (audio) MAX_RECORDING_BYTES else Limits.MAX_FILE_BYTES.toLong())
+            )
             require(transfer in 1..Limits.MAX_UPLOAD_TRANSFER)
             put("name", name)
             put("size", size)
             put("transfer", transfer)
+            if (audio) put("audio", true)
         },
     )
+
+/** The protocol's limit for a recording sent as it is. */
+const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 

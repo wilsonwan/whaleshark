@@ -43,7 +43,7 @@ internal val trustNames =
     )
 
 @Composable
-private fun Group(title: String, caption: String? = null) {
+internal fun Group(title: String, caption: String? = null) {
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp)) {
         Text(
             title,
@@ -56,7 +56,7 @@ private fun Group(title: String, caption: String? = null) {
 }
 
 @Composable
-private fun Caption(text: String, modifier: Modifier = Modifier) =
+internal fun Caption(text: String, modifier: Modifier = Modifier) =
     Text(
         text,
         modifier,
@@ -65,7 +65,7 @@ private fun Caption(text: String, modifier: Modifier = Modifier) =
     )
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     title: String,
     tag: String,
     checked: Boolean,
@@ -132,6 +132,7 @@ internal fun AppearancePage(back: (() -> Unit)?) {
             ) {
                 icon.choose(SessionIcon.entries[it])
             }
+            ReadingSection()
         }
     }
 }
@@ -346,7 +347,9 @@ private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, clo
     LaunchedEffect(starting, agent, models) {
         if (starting && agent != null && (!agent.models || models != null)) {
             starting = false
-            val model = models?.find { it.default }
+            val model = models?.let {
+                startingModel(it, sessions.agentPreferences.current?.get(agent.id))
+            }
             save(NewSessionAgent(agent.id, model?.id, model?.defaultThinkingLevel))
         }
     }
@@ -390,6 +393,7 @@ private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, clo
             },
             ultracode = false,
             chosen = mine != null,
+            preferences = sessions.agentPreferences.current,
         )
     AgentSheet(
         choices,
@@ -645,6 +649,8 @@ internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?) {
             Group("This phone")
             InfoRow("Whaleshark for Android", "Version ${BuildConfig.VERSION_NAME}", "about-app")
             InfoRow("Protocol", "1", "about-protocol")
+            UpdateSection()
+            StartAgainRow()
             if (machines.isNotEmpty()) Group("Connections")
             for (machine in machines) {
                 val state = machine.state()

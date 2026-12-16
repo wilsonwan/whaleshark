@@ -144,6 +144,7 @@ describe("capabilities", () => {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     });
   });
@@ -171,6 +172,7 @@ describe("capabilities", () => {
       steer: false,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     });
     await send(client, session, "steer");

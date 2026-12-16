@@ -347,3 +347,21 @@ test("a second connection reads committed changes newest first and a failed writ
   expect(read()).toEqual({ project: null, terms: [changed, second], limit: 500 });
   expect(reader.events("dictation.wordListChanged")).toEqual([{ project: null }]);
 });
+
+test("terms passed on begin stand for a project of another server, with this server's personal list", async () => {
+  const { connect, db } = setup({ scripts: [{ name: "words", supported: true }] });
+  project(db);
+  const client = connect();
+  client.call("dictation.addTerm", { project: null, term: "Personal", heardAs: [] });
+  client.call("dictation.addTerm", { project: null, term: "Shared", heardAs: [] });
+  client.call("dictation.addTerm", { project: "p", term: "Ignored", heardAs: [] });
+  const terms = [
+    { term: "Elsewhere", heardAs: [] },
+    { term: "shared", heardAs: [] },
+  ];
+  const recording = begin(client, "p", undefined, { terms });
+  recording.send(speech(1000));
+  recording.finish();
+  await recording.untilEnded();
+  expect(recording.pieces()).toEqual([JSON.stringify(["Elsewhere", "shared", "Personal"])]);
+});

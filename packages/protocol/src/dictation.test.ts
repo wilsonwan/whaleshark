@@ -10,6 +10,7 @@ import {
   maxPieceTextLength,
   maxPreviewTentativeLength,
   pcmSchema,
+  maxBeginTerms,
 } from "./dictation.ts";
 import { eventExamples, methodExamples } from "./examples.ts";
 import { encodeMessage, errorCode } from "./messages.ts";
@@ -247,4 +248,17 @@ test("a revision uses the piece bounds even with maximum escaping", () => {
     { text: "x".repeat(4001) },
   ])
     expect(accepts(schema, { ...data, ...change })).toBe(false);
+});
+
+test("begin takes an engine and one project's terms, both bounded", () => {
+  const begin = methods["dictation.begin"].params;
+  const term = { term: "Whaleshark", heardAs: ["whale shark"] };
+  expect(begin.parse({ engine: "local" })).toEqual({ engine: "local" });
+  expect(begin.parse({ engine: "groq", terms: [term] })).toEqual({ engine: "groq", terms: [term] });
+  expect(accepts(begin, { engine: "cloud" })).toBe(false);
+  expect(accepts(begin, { terms: Array.from({ length: maxBeginTerms }, () => term) })).toBe(true);
+  expect(accepts(begin, { terms: Array.from({ length: maxBeginTerms + 1 }, () => term) })).toBe(
+    false,
+  );
+  expect(accepts(begin, { terms: [{ term: "a", heardAs: ["A"] }] })).toBe(false);
 });

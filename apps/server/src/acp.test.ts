@@ -176,6 +176,7 @@ describe("the adapter's members", () => {
         commands: hooks === copilot,
         images: hooks === antigravity,
         files: false,
+        audio: false,
       });
       expect(adapter.tools).toBeUndefined();
       expect(adapter).not.toHaveProperty("title");
@@ -2102,6 +2103,20 @@ const conversation = (startScript?: string, hooks = conversationHooks) =>
     startScript,
     program: acpStandIn({ capabilities: ["resume", "conversation", "image"] }),
   });
+
+test("the agent takes recordings once a start of it said its prompts take audio", async () => {
+  const run = await openWith(conversationHooks, {
+    program: acpStandIn({ capabilities: ["resume", "conversation", "audio"] }),
+  });
+  expect(run.adapter.capabilities.audio).toBe(false);
+  await run.session.startTurn("hello", []);
+  await turnEnd(run);
+  expect(run.adapter.capabilities.audio).toBe(true);
+  const deaf = await conversation();
+  await deaf.session.startTurn("hello", []);
+  await turnEnd(deaf);
+  expect(deaf.adapter.capabilities.audio).toBe(false);
+});
 
 test("a refused level restores the previous pair before the next prompt", async () => {
   const run = await conversation("refuse-level");

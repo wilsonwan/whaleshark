@@ -10,8 +10,6 @@ import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
 import {
-  Anvil,
-  CalendarClock,
   ChartColumn,
   ArrowLeft,
   ArrowRight,
@@ -36,7 +34,14 @@ import { Badge } from "../ui/Badge";
 import type { DesktopWindow } from "../desktop/desktop";
 import { FirstConnection } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { canGoBack, canGoForward, currentView, useHistory, showView } from "../history/history";
+import {
+  canGoBack,
+  canGoForward,
+  currentView,
+  useHistory,
+  showView,
+  type View,
+} from "../history/history";
 import {
   bottomHeights,
   paneSizes,
@@ -57,13 +62,17 @@ import {
 } from "../sessions/data";
 import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
+import { SessionMenu } from "../sessions/SessionMenu";
 import { canCheck, check, useUpdate } from "../update/current";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { KeyHint } from "../ui/KeyHint";
+import { comingSoon } from "./coming-soon";
+import { ComingSoon } from "./ComingSoon";
 import { ResizeHandle } from "./ResizeHandle";
 import { SessionView } from "./SessionView";
+import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
@@ -325,20 +334,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           onClick={() => runCommand(newSession)}
         />
       </div>
-      <Button
-        className="mx-3 mb-0.5 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
-        onClick={() => runCommand(commandById("forge.open"))}
-      >
-        <Anvil aria-hidden className="size-3.5 stroke-[1.75]" />
-        Forge
-      </Button>
-      <Button
-        className="mx-3 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-small hover:bg-hover"
-        onClick={() => runCommand(commandById("schedules.open"))}
-      >
-        <CalendarClock aria-hidden className="size-3.5 stroke-[1.75]" />
-        Automations
-      </Button>
+      <SidebarNavigation />
       <SessionLists fallbackFocus={() => search.current} />
       <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 px-2">
@@ -391,6 +387,22 @@ function SessionTitle({
       </span>
     </div>
   );
+}
+
+function viewTitle(view: View) {
+  switch (view.kind) {
+    case "forge":
+      return "Forge";
+    case "schedules":
+      return "Automations";
+    case "usage":
+      return "Usage";
+    case "coming-soon":
+      return comingSoon[view.feature].name;
+    case "new":
+    case "session":
+      return "New session";
+  }
 }
 
 function useFocusRescue(
@@ -495,17 +507,10 @@ export function Shell({
                       title={shown.session.title}
                     />
                     <BranchMenu session={shown.session} />
+                    <SessionMenu />
                   </>
                 ) : (
-                  <span className="min-w-0 truncate px-1.5 font-semibold">
-                    {view.kind === "forge"
-                      ? "Forge"
-                      : view.kind === "schedules"
-                        ? "Automations"
-                        : view.kind === "usage"
-                          ? "Usage"
-                          : "New session"}
-                  </span>
+                  <span className="min-w-0 truncate px-1.5 font-semibold">{viewTitle(view)}</span>
                 )}
               </div>
               {instance?.kind === "other" ? (
@@ -527,6 +532,8 @@ export function Shell({
               <SourceProvider source={directory ?? scope}>
                 <UsageWorkspace />
               </SourceProvider>
+            ) : view.kind === "coming-soon" ? (
+              <ComingSoon feature={view.feature} />
             ) : view.kind === "forge" && forge ? (
               <Forge view={view} navigation={forge} />
             ) : view.kind === "schedules" ? (

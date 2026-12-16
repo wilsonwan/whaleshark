@@ -288,9 +288,23 @@ export const wordListMethods = {
   },
 };
 
+/** The most terms a client passes on `dictation.begin`: one project's whole list. */
+export const maxBeginTerms = wordListLimit;
+
 export const dictationBeginParamsSchema = z.object({
+  /** A project of this server, whose word list is used. */
   project: entityIdSchema.optional(),
   agent: agentIdSchema.optional(),
+  /**
+   * Where the speech is turned into text for this dictation, in place of the server's own setting.
+   * Only with the `dictation-engines` feature. `local` is the server's chosen model.
+   */
+  engine: dictationProviderSchema.optional(),
+  /**
+   * The word list of a project on another server, used with this server's personal list. Only with
+   * the `dictation-engines` feature. With it, `project` is ignored for the word list.
+   */
+  terms: z.array(wordListEntrySchema).max(maxBeginTerms).optional(),
 });
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
