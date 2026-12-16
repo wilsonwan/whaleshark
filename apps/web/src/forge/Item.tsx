@@ -79,6 +79,20 @@ export function Item({
   useEffect(() => {
     if (row) setShownNumber(view, row.number);
   }, [view, row]);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scoped) return;
+    const leave = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (page.current?.querySelector("[data-forge-form]")) return;
+      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox']")) return;
+      showListOf(view);
+    };
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [scoped, view]);
   useLayoutEffect(() => {
     if (row && "stateReason" in row) rememberIssue(view.project, row);
   }, [row, view.project]);
@@ -214,7 +228,7 @@ export function Item({
   );
   const slots = useMemo(() => ({ primary, more, claimPrimary }), [primary, more, claimPrimary]);
   return (
-    <div className="@container flex flex-col gap-3">
+    <div ref={page} className="@container flex flex-col gap-3">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
           {!scoped && (

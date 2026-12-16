@@ -1051,3 +1051,21 @@ test("Work on this offers fixing checks and answering reviews only when there ar
   expect(entries()).toContain("Fix the failing checks");
   expect(entries()).toContain("Answer the review comments");
 });
+test("rows are one Tab stop moved through with the arrow keys, and Escape on an item returns to the list", async () => {
+  setup();
+  await command("pullRequests");
+  const rows = () => [...region().querySelectorAll<HTMLElement>("button[data-row]")];
+  expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  act(() => rows()[0]!.focus());
+  fireEvent.keyDown(rows()[0]!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(rows()[1]!.tabIndex).toBe(0);
+  fireEvent.keyDown(rows()[1]!, { key: "End" });
+  expect(document.activeElement).toBe(rows().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(rows()[0]);
+  const list = currentView(getHistory());
+  await click(row(101));
+  await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+  expect(currentView(getHistory())).toBe(list);
+});
