@@ -19,6 +19,7 @@ function readSteps(list: unknown, textField: string): PlanStep[] | null {
   const steps: PlanStep[] = [];
   for (const entry of list) {
     if (!isFields(entry)) return null;
+    if (entry.status === "cancelled") continue;
     const text = entry[textField];
     const state = typeof entry.status === "string" ? states[entry.status] : undefined;
     if (typeof text !== "string" || state === undefined) return null;
@@ -52,7 +53,10 @@ export function codexPlan(params: unknown): AdapterEvent | null {
   return isFields(params) ? planEvent(readSteps(params.plan, "step")) : null;
 }
 
-/** The input of an older Claude Code's TodoWrite call, whose todos carry `content` and `status`. */
+/**
+  The input of an older Claude Code's TodoWrite call or of OpenCode's experimental todowrite call,
+  whose todos carry `content` and `status`. Cancelled todos are left out.
+*/
 export function todoWritePlan(input: unknown): AdapterEvent | null {
   return isFields(input) ? planEvent(readSteps(input.todos, "content")) : null;
 }
