@@ -90,6 +90,11 @@ const toggleCommands: Record<Toggle, string> = {
 
 let pendingFocus: Toggle | null = null;
 
+function closeOverTools() {
+  pendingFocus = "tools";
+  toggleTools();
+}
+
 function RegionToggle({
   region,
   label,
@@ -436,6 +441,14 @@ export function Shell({
     return () => document.removeEventListener("keydown", leave);
   }, [toolsWide]);
   useEffect(() => {
+    if (!toolsOver) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) closeOverTools();
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsOver]);
+  useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
@@ -561,7 +574,7 @@ export function Shell({
               aria-hidden
               data-scrim
               className="absolute inset-0 z-20 bg-backdrop"
-              onClick={toggleTools}
+              onClick={closeOverTools}
             />
           ) : null}
           <div
