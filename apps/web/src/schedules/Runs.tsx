@@ -37,7 +37,17 @@ function RunOutcome({ run }: { run: ScheduleRun }) {
   return <>{ending ?? outcomes[run.outcome]}</>;
 }
 
-export function Runs({ store, row, manual }: { store: Schedules; row: Row; manual?: ScheduleRun }) {
+export function Runs({
+  store,
+  row,
+  name,
+  manual,
+}: {
+  store: Schedules;
+  row: Row;
+  name: string | undefined;
+  manual?: ScheduleRun;
+}) {
   const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
   const [request, load] = useState<{ row?: Row; before?: string }>({});
   const [error, fail] = useState("");
@@ -73,6 +83,15 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
       aria-label="Run history"
       className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-lg bg-surface p-2"
     >
+      <h2 className="truncate px-2 py-1.5 font-medium">
+        Runs
+        {name ? (
+          <span className="text-muted">
+            {" "}
+            · <Revealed text={name} />
+          </span>
+        ) : null}
+      </h2>
       {runs.map((run) => (
         <div
           key={run.id}

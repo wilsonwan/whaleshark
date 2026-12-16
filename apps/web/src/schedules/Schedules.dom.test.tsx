@@ -418,7 +418,9 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
   await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
   await user.click(button("Retry"));
   await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
-  expect(screen.getByRole("region", { name: "Run history" }).textContent).toBe("No runs yet");
+  const history = screen.getByRole("region", { name: "Run history" });
+  expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
+  expect(history.querySelector("p")!.textContent).toBe("No runs yet");
 });
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
