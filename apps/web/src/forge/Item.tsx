@@ -25,7 +25,7 @@ import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { agoText } from "../sessions/time";
 import { IconButton } from "../ui/IconButton";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import {
   DetailSection,
   ItemColumns,
@@ -34,7 +34,7 @@ import {
   ItemTabs,
   MoreActions,
 } from "./ItemFrame";
-import { ClosingDetails, PeopleDetails, StateChip } from "./ItemDetails";
+import { ClosingDetails, PeopleDetails, RelatedRow, StateChip } from "./ItemDetails";
 import { useProposal } from "./Start";
 import { Comments, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
@@ -385,24 +385,14 @@ function Issue({
 }) {
   const { view } = useForge();
   const { edit, disabled } = useContext(ItemEdits);
-  function related(row: ForgeIssue["subIssueItems"][number]) {
-    return (
-      <button
-        type="button"
-        key={row.number}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
-        onClick={() => showView({ ...view, redirected: undefined, item: String(row.number) })}
-      >
-        <span className="min-w-0 truncate">
-          <Revealed controls text={"#" + row.number + " " + row.title} />
-        </span>
-        <span className="ml-auto shrink-0 text-meta text-muted">
-          <span className="sr-only"> · </span>
-          {row.state}
-        </span>
-      </button>
-    );
-  }
+  const related = (row: ForgeIssue["subIssueItems"][number]) => (
+    <RelatedRow
+      key={row.number}
+      item={row}
+      pull={false}
+      onOpen={() => showView({ ...view, redirected: undefined, item: String(row.number) })}
+    />
+  );
   return (
     <ItemTabs
       label="Issue"
@@ -425,14 +415,20 @@ function Issue({
                   {issue.parent && (
                     <DetailSection title="Parent">{related(issue.parent)}</DetailSection>
                   )}
-                  <DetailSection title="Sub-issues">
-                    <div className="flex flex-col items-start gap-1">
+                  <DetailSection
+                    title="Sub-issues"
+                    edit={{
+                      label: "Add sub-issue",
+                      icon: <Plus />,
+                      run: edit?.subIssue,
+                      disabled,
+                    }}
+                  >
+                    <div className="flex flex-col gap-1">
                       {issue.subIssueItems.slice(0, 50).map(related)}
-                      {issue.subIssuesMore && <p>More sub-issues are available.</p>}
-                      {edit?.subIssue && (
-                        <Button disabled={disabled} onClick={edit.subIssue}>
-                          Add sub-issue
-                        </Button>
+                      {!issue.subIssueItems.length && <p className="text-small text-muted">None</p>}
+                      {issue.subIssuesMore && (
+                        <p className="text-small text-muted">More sub-issues are available.</p>
                       )}
                     </div>
                   </DetailSection>

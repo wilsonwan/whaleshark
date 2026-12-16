@@ -141,10 +141,10 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
       <ul className="flex flex-col gap-1">
         {items.map((item) => (
           <li key={item.number}>
-            <button
-              type="button"
-              className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
-              onClick={() =>
+            <RelatedRow
+              item={item}
+              pull={!pull}
+              onOpen={() =>
                 showView({
                   ...view,
                   tab,
@@ -153,18 +153,36 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
                   redirected: undefined,
                 })
               }
-            >
-              <RelatedIcon pull={!pull} state={item.state} />
-              <span className="shrink-0 text-muted">#{item.number}</span>
-              <span className="min-w-0 truncate">
-                <Revealed controls text={item.title} />
-              </span>
-            </button>
+            />
           </li>
         ))}
       </ul>
       {more && <p className="text-small text-muted">There are more.</p>}
     </DetailSection>
+  );
+}
+export function RelatedRow({
+  item,
+  pull,
+  onOpen,
+}: {
+  item: Related;
+  pull: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
+      onClick={onOpen}
+    >
+      <RelatedIcon pull={pull} state={item.state} />
+      <span className="shrink-0 text-muted">#{item.number}</span>{" "}
+      <span className="min-w-0 truncate">
+        <Revealed controls text={item.title} />
+      </span>
+      <span className="sr-only">, {item.state}</span>
+    </button>
   );
 }
 function RelatedIcon({ pull, state }: { pull: boolean; state: string }) {
@@ -187,5 +205,5 @@ function RelatedIcon({ pull, state }: { pull: boolean; state: string }) {
         : state === "closed" && !pull
           ? linkColors.merged
           : linkColors.draft;
-  return <Icon aria-label={state} className={"size-3.5 shrink-0 " + tone} />;
+  return <Icon aria-hidden className={"size-3.5 shrink-0 " + tone} />;
 }

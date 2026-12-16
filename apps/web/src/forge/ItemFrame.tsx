@@ -116,7 +116,7 @@ export function DetailSection({
   children,
 }: {
   title: string;
-  edit?: { label: string; run?: () => void; disabled?: boolean };
+  edit?: { label: string; run?: () => void; disabled?: boolean; icon?: ReactNode };
   children: ReactNode;
 }) {
   return (
@@ -126,7 +126,7 @@ export function DetailSection({
         {edit?.run && (
           <IconButton
             label={edit.label}
-            icon={<Pencil />}
+            icon={edit.icon ?? <Pencil />}
             disabled={edit.disabled}
             onClick={edit.run}
           />

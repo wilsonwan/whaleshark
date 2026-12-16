@@ -902,3 +902,14 @@ test("the review row names who asked for changes from each reviewer's latest rev
   expect(status.textContent).toContain("Changes asked for by ana. Approved by bo");
   expect(status.textContent).not.toContain("No one has approved yet");
 });
+test("sub-issues are rows with their state, and Add sub-issue sits on the heading", async () => {
+  setup();
+  await act(async () =>
+    showView({ kind: "forge", project: "p1", machine: "local", tab: "issues", item: "1" }),
+  );
+  const subIssues = await within(region()).findByRole("region", { name: "Sub-issues" });
+  const heading = within(subIssues).getByRole("heading", { name: /Sub-issues/ });
+  expect(within(heading).getByRole("button", { name: "Add sub-issue" })).toBeTruthy();
+  const rows = within(subIssues).getAllByRole("button", { name: /^#\d+ .*, (open|closed)$/ });
+  expect(rows.map((row) => row.textContent!.split(" ")[0])).toEqual(["#2", "#7"]);
+});
