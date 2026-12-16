@@ -1,6 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { Entity } from "@whaleshark/protocol";
 import { beforeEach, expect, test } from "vite-plus/test";
+import { showView } from "../history/history";
+import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { agent, connectedState, fakeServer, flush, liveSource, result } from "../test/server";
@@ -113,4 +115,20 @@ test("a project added from Getting started closes the dialog and stays on the pa
   expect(getOverlays()).toMatchObject({ addProject: "start", addTab: "clone" });
   showAddedProject("p1", createServerSource(fakeServer().server));
   expect(getOverlays()).toMatchObject({ addProject: null, settings: null });
+});
+
+test("adding a project from Getting started comes back to it with the step done", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const { user } = renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  await page();
+  await user.click(within(section("First project")).getByRole("button", { name: "Open a folder" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add project" });
+  const field = within(dialog).getByLabelText<HTMLInputElement>("Folder");
+  await user.clear(field);
+  await user.type(field, "/home/user");
+  await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("heading", { name: "Getting started" })).toBeTruthy();
+  expect(within(section("First project")).getByText("Done")).toBeTruthy();
 });
