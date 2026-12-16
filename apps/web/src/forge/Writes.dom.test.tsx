@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward } from "../history/history";
 import { createMockSource } from "../sessions/mock";
@@ -14,6 +14,9 @@ import * as overlays from "../shell/overlays";
 import { registerMove } from "../worktrees/move-command";
 import { classifyFailure, projectWork, remember } from "./work";
 import { initial } from "./draft";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const region = () => screen.getByRole("region", { name: "Forge actions" });
 const button = (name: string | RegExp) => within(region()).getByRole("button", { name });

@@ -3,7 +3,7 @@ import { ForgeContext, useRead } from "./reads";
 import * as status from "../connection/status";
 import { forgeActions } from "./navigation";
 import { render, renderHook, act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { draftFor, forgetMachineDrafts, newSessionKey } from "../composer/drafts";
 import { currentView, getHistory, goBack, goForward } from "../history/history";
@@ -20,6 +20,9 @@ import { filterFor } from "./Filters";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply } from "./source";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -338,10 +341,15 @@ test("account retry, rate limiting, server messages and a non-forge remote", asy
     .mockResolvedValueOnce(ok({ state: "unavailable", message: "Missing" }))
     .mockResolvedValueOnce(ok({ state: "signed-out", message: "Not yet" }));
   await command("issues");
-  for (const message of ["Sign in", "Missing", "Not yet"]) {
+  for (const message of [
+    "GitHub is not signed in on",
+    "The GitHub tool (gh) is not installed on",
+    "GitHub is not signed in on",
+  ]) {
     expect(region().textContent).toContain(message);
+    expect(button("Copy command")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(1);
-    await click(button("Try again"));
+    await click(button("Check again"));
   }
   expect(account.mock.calls).toEqual([
     [{ refresh: true }],
@@ -356,7 +364,7 @@ test("account retry, rate limiting, server messages and a non-forge remote", asy
   expect(region().textContent).toContain("**Wait**");
   list.mockResolvedValueOnce(failed("No remote", "not_on_forge"));
   await click(button("Try again"));
-  expect(region().textContent).toContain("No remote");
+  expect(region().textContent).toContain("Only GitHub is supported for now.");
   expect(within(region()).queryByRole("tablist")).toBeNull();
   expect(within(region()).getByLabelText("Project")).toBeTruthy();
 });
@@ -486,7 +494,7 @@ test("the account failure, choices and proposal have independent retries", async
   const account = vi.spyOn(forge, "account");
   await click(button("Filters"));
   expect(row(1)).toBeTruthy();
-  await click(button("Try again"));
+  await click(button("Check again"));
   expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
   expect(lists).toHaveBeenCalledTimes(2);
   for (const kind of ["labels", "milestones", "people"])
@@ -796,7 +804,7 @@ test("a filter change cancels a pending account retry and page restoration", asy
   const account = await forge.account({});
   const held = deferred<Outcome<Reply<"account">>>();
   vi.spyOn(forge, "account").mockReturnValueOnce(held.promise);
-  await click(button("Try again"));
+  await click(button("Check again"));
   list.mockClear();
   await change("Search", "navigation");
   await act(async () => held.resolve(account));

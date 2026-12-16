@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi, afterEach } from "vite-plus/test";
+import { beforeEach, expect, test, vi, afterEach } from "vite-plus/test";
 import { draftFor, newSessionKey } from "../composer/drafts";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMachinesStore } from "../machines/store";
@@ -15,6 +15,9 @@ import { project, session } from "../test/sessions";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const raw = "same/project";
 const remote = sshSummary(forgeId, "Build", connectedState(1, "1", [], forgeId), { selection: 1 });
@@ -91,9 +94,11 @@ const click = async (el: HTMLElement) => {
 };
 const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
 const startButton = () => within(region()).getByText("Start session");
-test("the fixed project survives machine filtering, archived links use their own route and session preference wins", async () => {
+test("the fixed project survives machine filtering, archived links use their own route and the last chosen project wins", async () => {
   const { here, there, machines } = await start();
-  await act(async () => openForge());
+  await act(async () =>
+    showView({ kind: "forge", project: whole, machine: forgeId, tab: "pullRequests" }),
+  );
   expect(there.bind).toHaveBeenCalledWith(raw);
   expect(here.bind).not.toHaveBeenCalled();
   await tick();
@@ -113,7 +118,10 @@ test("the fixed project survives machine filtering, archived links use their own
   await act(async () => machines.set([local, { ...remote, selection: undefined }]));
   await act(async () => showView({ kind: "new" }));
   await act(async () => openForge("issues"));
-  expect(currentView(getHistory())).toMatchObject({ project: whole });
+  expect(currentView(getHistory())).toMatchObject({ project: "local/" + raw });
+  await act(async () =>
+    showView({ kind: "forge", project: whole, machine: forgeId, tab: "issues" }),
+  );
   await click(issue());
   await click(startButton());
   expect(getMemory()).toMatchObject({ machine: forgeId, project: whole });

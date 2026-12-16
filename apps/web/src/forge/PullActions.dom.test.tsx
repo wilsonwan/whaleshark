@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
@@ -9,6 +9,9 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
+import { showEverythingInForge } from "../test/forge";
+
+beforeEach(showEverythingInForge);
 
 const head = "a".repeat(40);
 const moved = "b".repeat(64);

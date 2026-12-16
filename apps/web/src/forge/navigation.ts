@@ -18,6 +18,7 @@ export type ForgeView = {
   tab: Tab;
   item?: string;
   job?: string;
+  all?: "default" | "chosen";
   repository?: string;
   origin?: { session: string; url: string | null };
   redirected?: boolean;
@@ -26,6 +27,9 @@ export type Fields = Record<string, string>;
 export const rowId = (row: Row) => ("id" in row ? row.id : String(row.number));
 export function eligible(state?: SourceState) {
   return state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? [];
+}
+export function allView(tab: Tab, all: "default" | "chosen" = "chosen"): ForgeView {
+  return { kind: "forge", project: "", machine: "", tab, all };
 }
 export function listView(p: Project, tab: Tab): ForgeView {
   return { kind: "forge", project: p.id, machine: p.machine, tab };
@@ -37,8 +41,8 @@ type ProjectMemory = {
 };
 export function createForgeNavigation(directory: SessionSource) {
   const projects = new Map<string, ProjectMemory>();
-  let lastSession: string | undefined;
   let lastForge: string | undefined;
+  let lastAll = false;
   return {
     projectMemory(id: string, current?: () => boolean) {
       let memory = projects.get(id);
@@ -50,27 +54,32 @@ export function createForgeNavigation(directory: SessionSource) {
     },
     record() {
       const view = currentView(getHistory());
-      if (view.kind === "session")
-        lastSession = directory.getState()?.sessions.find((s) => s.id === view.id)?.project;
-      if (view.kind === "forge" && view.project) lastForge = view.project;
+      if (view.kind !== "forge") return;
+      if (view.all === "chosen") {
+        lastAll = true;
+        lastForge = undefined;
+      } else if (view.project && !view.item) {
+        lastAll = false;
+        lastForge = view.project;
+      }
     },
     prune(valid: (id: string) => boolean) {
       for (const id of projects.keys()) if (!valid(id)) projects.delete(id);
-      if (lastSession && !valid(lastSession)) lastSession = undefined;
       if (lastForge && !valid(lastForge)) lastForge = undefined;
     },
     open(tab: Tab = "pullRequests") {
       const active = currentView(getHistory());
-      if (active.kind === "forge" && active.project) {
+      if (active.kind === "forge" && (active.project || active.all)) {
         showView(listFor(active, tab));
         return;
       }
       const options = eligible(directory.getState());
-      const project =
-        options.find((p) => p.id === lastSession) ??
-        options.find((p) => p.id === lastForge) ??
-        options[0];
-      showView(project ? listView(project, tab) : { kind: "forge", project: "", machine: "", tab });
+      const picked = options.find((p) => p.id === lastForge);
+      if (picked) return showView(listView(picked, tab));
+      if (options.length > 1) return showView(allView(tab, lastAll ? "chosen" : "default"));
+      showView(
+        options[0] ? listView(options[0], tab) : { kind: "forge", project: "", machine: "", tab },
+      );
     },
   };
 }
@@ -115,8 +124,8 @@ export const forgeActions = () => actions;
 export const forgeFocus = () => document.querySelector<HTMLElement>("[data-forge] [data-focus]");
 
 export const anchors = new WeakMap<ForgeView, { id: string; pages: number }>();
-export function listFor({ machine, project, tab }: ForgeView, selected = tab): ForgeView {
-  return { kind: "forge", machine, project, tab: selected };
+export function listFor({ machine, project, tab, all }: ForgeView, selected = tab): ForgeView {
+  return { kind: "forge", machine, project, tab: selected, ...(all && { all }) };
 }
 export function repositoryKey({ owner, name }: { owner: string; name: string }) {
   return (owner + "/" + name).toLowerCase();

@@ -18,7 +18,9 @@ import {
   type Row,
 } from "./navigation";
 import { useForge, useRead } from "./reads";
-import { rowName, RowTitle, Summary } from "./Rows";
+import { Empty, readingText, searchText, ShowSelect } from "./ListParts";
+import { ListRowContent, listRowName, RowSessions } from "./ListRow";
+import { defaultFields } from "./show";
 import type { Reply } from "./source";
 
 type Page = Omit<Reply<"issues">, "items"> & { items: Row[]; pages: number };
@@ -41,9 +43,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   const { forge, view, current } = useForge();
 
   const { tab } = view;
-  const [fields, setFields] = useState<Fields>(
-    () => memory[tab] ?? (tab === "runs" ? {} : { state: "open", sort: "updated" }),
-  );
+  const [fields, setFields] = useState<Fields>(() => memory[tab] ?? defaultFields(tab));
   const [page, setPage] = useState<Page & { fields: Fields }>();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -145,9 +145,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
               change(
                 {
                   ...fields,
-                  query: Array.from(e.currentTarget.value.replace(/[\r\n\u0085\u2028\u2029]/gu, ""))
-                    .slice(0, 256)
-                    .join(""),
+                  query: searchText(e.currentTarget.value),
                 },
                 true,
               )
@@ -160,6 +158,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
             }}
           />
         )}
+        <ShowSelect tab={tab} fields={fields} change={change} />
         <Button disabled={!valid} onClick={refresh}>
           Refresh
         </Button>
@@ -195,12 +194,15 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
         className=""
       >
         {page?.items.map((row) => (
-          <li key={rowId(row)} className="rounded-lg px-2 py-1.5 hover:bg-hover">
+          <li
+            key={rowId(row)}
+            className="flex items-start gap-1 rounded-lg px-2 py-1.5 hover:bg-hover"
+          >
             <button
               type="button"
               data-row={rowId(row)}
-              aria-label={rowName(row)}
-              className="block w-full text-left font-medium"
+              aria-label={listRowName(row)}
+              className="block min-w-0 flex-1 text-left"
               onClick={() => {
                 const item = {
                   ...view,
@@ -208,19 +210,18 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
                   repository: repositoryKey(page.repository),
                 };
                 anchors.set(view, { id: item.item, pages: page.pages });
-
                 showView(item);
               }}
             >
-              <RowTitle row={row} />
+              <ListRowContent row={row} />
             </button>
-            <Summary row={row} />
+            {"sessions" in row && <RowSessions ids={row.sessions} />}
           </li>
         ))}
       </ul>
       {page && (
         <>
-          {!page.items.length && <p>No matching items.</p>}
+          {!page.items.length && <Empty tab={tab} fields={fields} change={change} />}
           {page.unreadable > 0 && <p>{page.unreadable} unreadable</p>}
           {page.capped && (
             <p>Only the first 1,000 results are available. Narrow the search to see others.</p>
@@ -232,7 +233,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
           )}
         </>
       )}
-      {load.status}
+      {load.busy && !page ? <p role="status">{readingText(tab)}</p> : load.status}
     </>
   );
 }

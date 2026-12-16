@@ -17,7 +17,9 @@ import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/SearchSelect";
 import { Tabs } from "../ui/Tabs";
+import { AllList } from "./AllList";
 import {
+  allView,
   eligible,
   forgeFocus,
   listView,
@@ -35,6 +37,7 @@ import { Watch } from "../git/Watch";
 import { ReviewBinding, type ReviewWork } from "./review-guard";
 
 let nextRoute = 0;
+const allProjects = "*";
 export function Forge({ view, navigation }: { view: ForgeView; navigation: ForgeNavigation }) {
   const state = useSourceState();
   const visit = viewVisit();
@@ -68,18 +71,19 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
   const options = eligible(state);
   const first = options[0];
   useLayoutEffect(() => {
-    if (!view.project && first && currentView(getHistory()) === view)
+    if (!view.project && !view.all && first && currentView(getHistory()) === view)
       replaceView(listView(first, view.tab));
   }, [view, first]);
 
-  const items = (project && !options.includes(project) ? [project, ...options] : options).map(
-    (p) => ({
+  const items = [
+    ...(options.length > 1 ? [{ value: allProjects, label: "All projects" }] : []),
+    ...(project && !options.includes(project) ? [project, ...options] : options).map((p) => ({
       value: p.id,
       label: p.name,
       detail: p.machine,
       icon: <ProjectIcon project={p.id} name={p.name} />,
-    }),
-  );
+    })),
+  ];
   const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
   const remember = useMemo(
     () => (links?: WatchLinks) => setLast(links ? { source, visit, links } : undefined),
@@ -122,9 +126,10 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
             aria-label="Project"
             icon={project && <ProjectIcon project={project.id} name={project.name} />}
             items={items}
-            value={project?.id ?? null}
+            value={view.all ? allProjects : (project?.id ?? null)}
             placeholder="Choose a project"
             onValueChange={(id) => {
+              if (id === allProjects) return showView(allView(view.tab));
               const p = options.find((row) => row.id === id);
               if (p) showView(listView(p, view.tab));
             }}
@@ -136,7 +141,9 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
           <Revealed controls text={createdNotices.get(view)!} />
         </p>
       )}
-      {!project ? (
+      {view.all ? (
+        <AllList key={visit + "/" + view.tab} view={view} projects={options} />
+      ) : !project ? (
         !items.length && (
           <Button className="m-auto" onClick={() => runCommand(commandById("project.add"))}>
             Add project
