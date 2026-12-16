@@ -915,3 +915,18 @@ test("a run that started a session shows how that session is doing or ended, onc
     expect(section().queryByText(/Manual · Started/)).toBeNull();
   }
 });
+
+test("closing a dialog opened from the New automation menu puts focus back on that button", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+  const { user } = renderApp({ source });
+  await user.click(button("Automations"));
+  await screen.findByRole("button", { name: "Daily project check" });
+  for (const item of ["From a template…", "Blank automation"]) {
+    await user.click(button("New automation"));
+    await user.click(await screen.findByRole("menuitem", { name: item }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
+  }
+});

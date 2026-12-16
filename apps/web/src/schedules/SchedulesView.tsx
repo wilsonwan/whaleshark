@@ -392,6 +392,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const navigation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement>(null);
+  const creator = useRef<HTMLButtonElement>(null);
   function open(value: Action, trigger?: HTMLElement | null) {
     if (value.kind === "delete" && !asksFirst("deleteAutomation")) {
       void remove(value.row);
@@ -475,7 +476,8 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
       .map((row) => row.id),
   );
   const creating = pending.has("") || rows.size >= 100;
-  const start = (draft?: Draft) => open(draft ? { kind: "new", draft } : { kind: "new" });
+  const start = (draft?: Draft, trigger?: HTMLElement | null) =>
+    open(draft ? { kind: "new", draft } : { kind: "new" }, trigger);
   return (
     <>
       <Header>
@@ -483,14 +485,21 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           <Menu
             align="end"
             trigger={
-              <Button variant="primary" disabled={creating} className="whitespace-nowrap">
+              <Button
+                ref={creator}
+                variant="primary"
+                disabled={creating}
+                className="whitespace-nowrap"
+              >
                 New automation
                 <ChevronDown aria-hidden className="ml-1 inline size-3.5" />
               </Button>
             }
           >
-            <MenuItem onClick={() => start()}>Blank automation</MenuItem>
-            <MenuItem onClick={() => open({ kind: "templates" })}>From a template…</MenuItem>
+            <MenuItem onClick={() => start(undefined, creator.current)}>Blank automation</MenuItem>
+            <MenuItem onClick={() => open({ kind: "templates" }, creator.current)}>
+              From a template…
+            </MenuItem>
           </Menu>
         )}
       </Header>
