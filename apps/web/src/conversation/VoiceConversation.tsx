@@ -122,8 +122,12 @@ function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["
   };
 }
 
-function follow(
-  conversation: Conversation,
+/** Tells the conversation of the session's turns and requests. Returns a stop. */
+export function follow(
+  conversation: Pick<
+    Conversation,
+    "end" | "turnStarted" | "turnEnded" | "requestOpened" | "requestClosed"
+  >,
   source: SessionSource,
   id: string,
   onScreenLock: ((listener: () => void) => () => void) | undefined,
@@ -132,15 +136,23 @@ function follow(
   let running = !!find() && agentRunning(find()!);
   let request: string | null = null;
   let closed = false;
+  let turns = 0;
   const check = () => {
     const session = find();
     if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
     const now = agentRunning(session);
-    if (now && !running) conversation.turnStarted();
-    if (!now && running)
+    if (now && !running) {
+      turns++;
+      conversation.turnStarted();
+    }
+    if (!now && running) {
+      const ended = turns;
       void source.fetchTimeline(id).then((page) => {
-        if (!closed) conversation.turnEnded(lastAnswer(page.items));
+        if (closed) return;
+        conversation.turnEnded(lastAnswer(page.items));
+        if (turns !== ended && running) conversation.turnStarted();
       });
+    }
     running = now;
     const open = session.state === "needs-you" ? session.request.id : null;
     if (open === request) return;
