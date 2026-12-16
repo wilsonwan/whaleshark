@@ -1,0 +1,390 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.dictation.Microphone
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.SessionState
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class TalkPhase(val words: String) {
+    LISTENING("Listening"),
+    WRITING("Writing down what you said"),
+    WORKING("The agent is working"),
+    SPEAKING("Reading the answer"),
+}
+
+/** Speaks text aloud on this phone. */
+internal interface Speaker {
+    /** Returns once the text was said, or false when it could not be. */
+    suspend fun say(text: String): Boolean
+
+    fun stop()
+
+    fun close()
+}
+
+internal const val STARTED_LINE = "Working on it. I will read the answer when it is done."
+internal const val STOPPED_LINE = "The turn stopped."
+internal const val FAILED_LINE = "The turn failed. The reason is on screen."
+internal const val REST_ON_SCREEN = "The rest is on screen."
+
+/** About how many characters the first part of an answer holds when only that is read. */
+internal const val FIRST_PART_LENGTH = 300
+
+/** How long a turn runs before the conversation says that it started. */
+private const val LONG_WORK_MS = 4000L
+
+/** How long a sent message may take to start a turn. */
+private const val TURN_START_MS = 20_000L
+
+private val fence = Regex("(?m)^ {0,3}(```|~~~)[\\s\\S]*?(^ {0,3}\\1[^\\n]*$|\\z)")
+private val tableRow = Regex("(?m)^\\s*\\|.*$\\n?")
+private val image = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
+private val link = Regex("\\[([^\\]]+)]\\([^)]*\\)")
+private val address = Regex("https?://\\S+")
+private val marker = Regex("(?m)^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+[.)]\\s+)")
+private val emphasis = Regex("[*_~`]+")
+private val sentence = Regex("(?<=[.!?])\\s+")
+
+/** The words of an answer to read aloud: no code blocks, tables, links or Markdown marks. */
+internal fun spokenAnswer(markdown: String, firstPart: Boolean): String {
+    val words =
+        markdown
+            .replace(fence, "")
+            .replace(tableRow, "")
+            .replace(image, "$1")
+            .replace(link, "$1")
+            .replace(address, "")
+            .replace(marker, "")
+            .replace(emphasis, "")
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+    if (!firstPart || words.length <= FIRST_PART_LENGTH) return words
+    val kept = StringBuilder()
+    for (part in words.split(sentence)) {
+        if (kept.length >= FIRST_PART_LENGTH) break
+        if (kept.isNotEmpty()) kept.append(' ')
+        kept.append(part)
+    }
+    return if (kept.length < words.length) "$kept $REST_ON_SCREEN" else words
+}
+
+/**
+ * Finds where speech starts and ends in 16 kHz audio, in frames of 20 milliseconds. Time is counted
+ * in samples, so the result depends only on the audio.
+ */
+internal class VoiceActivity(private val pauseMs: Int) {
+    private var noise = FIRST_NOISE
+    private var frames = 0
+    private var voicedMs = 0
+    private var silentMs = 0
+    private var pending = ShortArray(0)
+
+    var speaking = false
+        private set
+
+    /** The level of the last frame, from 0 for silence to 1 for full scale. */
+    var level = 0f
+        private set
+
+    /** Feeds audio in order. Returns true when what was said ended in it. */
+    fun feed(samples: ShortArray): Boolean {
+        val all = pending + samples
+        var at = 0
+        var ended = false
+        while (at + FRAME_SAMPLES <= all.size) {
+            if (frame(all, at)) ended = true
+            at += FRAME_SAMPLES
+        }
+        pending = all.copyOfRange(at, all.size)
+        return ended
+    }
+
+    private fun frame(samples: ShortArray, from: Int): Boolean {
+        var sum = 0.0
+        for (i in from until from + FRAME_SAMPLES) sum += samples[i].toDouble() * samples[i]
+        val value = (Math.sqrt(sum / FRAME_SAMPLES) / 32768).toFloat()
+        level = value
+        if (frames < WARM_UP_FRAMES) {
+            noise = if (frames == 0) value else maxOf(noise, value)
+            frames++
+            return false
+        }
+        val voiced = value > maxOf(QUIETEST_SPEECH, noise * ABOVE_NOISE)
+        noise = if (value < noise) value else noise + (value - noise) * NOISE_RISE
+        if (!speaking) {
+            voicedMs = if (voiced) voicedMs + FRAME_MS else maxOf(0, voicedMs - FRAME_MS)
+            if (voicedMs >= START_MS) {
+                speaking = true
+                silentMs = 0
+                voicedMs = 0
+            }
+            return false
+        }
+        silentMs = if (voiced) 0 else silentMs + FRAME_MS
+        if (silentMs < pauseMs) return false
+        speaking = false
+        silentMs = 0
+        return true
+    }
+
+    private companion object {
+        const val FRAME_MS = 20
+        const val FRAME_SAMPLES = 16_000 * FRAME_MS / 1000
+        const val START_MS = 160
+        const val QUIETEST_SPEECH = 0.012f
+        const val ABOVE_NOISE = 3
+        const val FIRST_NOISE = 0.003f
+        const val NOISE_RISE = 0.002f
+        const val WARM_UP_FRAMES = 15
+    }
+}
+
+/**
+ * A voice conversation in one session: it listens, has what is said written down when the person
+ * pauses, sends it, reads the answer and listens again. Sound goes only to the connection's
+ * dictation, and answers are read with this phone's own voice.
+ */
+internal class VoiceConversation(
+    private val composer: ComposerState,
+    private val connection: Connected,
+    private val microphone: Microphone,
+    private val speaker: Speaker,
+    private val pauseMs: () -> Int,
+    private val firstPart: () -> Boolean,
+) {
+    private val machine = composer.machine
+    private val dictation = machine.dictation
+
+    var phase by mutableStateOf(TalkPhase.LISTENING)
+        private set
+
+    /** What went wrong last, or null. */
+    var note by mutableStateOf<String?>(null)
+        private set
+
+    /** From 0 to 1, while listening. */
+    var level by mutableFloatStateOf(0f)
+        private set
+
+    private var job: Job? = null
+
+    fun start() {
+        job =
+            machine.scope.launch {
+                try {
+                    talk()
+                } finally {
+                    finish()
+                }
+            }
+    }
+
+    fun end() {
+        job?.cancel()
+        finish()
+    }
+
+    private var finished = false
+
+    private fun finish() {
+        if (finished) return
+        finished = true
+        note?.let { composer.failure = it }
+        if (dictation.current(composer) != null) dictation.cancel(composer)
+        speaker.stop()
+        speaker.close()
+        if (composer.conversation === this) composer.conversation = null
+    }
+
+    private suspend fun talk() {
+        while (true) {
+            val session = composer.session() ?: return
+            if (session.running) {
+                phase = TalkPhase.WORKING
+                answer(lastAgentSeq())
+                continue
+            }
+            phase = TalkPhase.LISTENING
+            if (!listen()) return
+            val draft = composer.draft
+            if (!draft.sendable) continue
+            val before = lastAgentSeq()
+            composer.send(connection, draft, session.agent, SendAction.SEND)
+            snapshotFlow { composer.sending }.first { !it }
+            composer.failure?.let {
+                note = it
+                return
+            }
+            phase = TalkPhase.WORKING
+            withTimeoutOrNull(TURN_START_MS) {
+                snapshotFlow { composer.session()?.running == true }.first { it }
+            } ?: continue
+            answer(before)
+        }
+    }
+
+    /** Waits for the running turn to end and reads its answer. */
+    private suspend fun answer(before: Long) {
+        val announce =
+            machine.scope.launch {
+                delay(LONG_WORK_MS)
+                speaker.say(STARTED_LINE)
+            }
+        snapshotFlow { composer.session()?.running }.first { it != true }
+        announce.cancel()
+        speaker.stop()
+        val state = composer.session()?.state
+        phase = TalkPhase.SPEAKING
+        val text =
+            when (state) {
+                SessionState.ERROR -> FAILED_LINE
+                SessionState.STOPPED -> STOPPED_LINE
+                else -> agentText(before)?.let { spokenAnswer(it, firstPart()) }
+            }
+        if (!text.isNullOrBlank() && !speaker.say(text)) note = "This phone could not read aloud."
+    }
+
+    private fun agentItems() =
+        machine.timeline.value
+            ?.takeIf { it.session == composer.id }
+            ?.snapshot
+            ?.value
+            ?.items
+            .orEmpty()
+            .filter { it.content is ItemContent.Agent }
+
+    private fun lastAgentSeq() = agentItems().maxOfOrNull { it.seq } ?: -1
+
+    private fun agentText(after: Long) =
+        agentItems()
+            .filter { it.seq > after }
+            .joinToString("\n\n") { (it.content as ItemContent.Agent).text }
+            .takeIf { it.isNotBlank() }
+
+    /** Has what is said written into the draft. False when the conversation cannot go on. */
+    private suspend fun listen(): Boolean {
+        val activity = VoiceActivity(pauseMs())
+        val heard = CompletableDeferred<Unit>()
+        val listening = Microphone { chunk, failed ->
+            microphone.start(
+                { samples ->
+                    val ended = activity.feed(samples)
+                    level = activity.level
+                    if (ended) heard.complete(Unit)
+                    chunk(samples)
+                },
+                failed,
+            )
+        }
+        composer.failure = null
+        dictation.toggle(composer, connection, listening) { composer.shown }
+        val started =
+            withTimeoutOrNull(TURN_START_MS) {
+                snapshotFlow {
+                    dictation.current(composer) != null ||
+                        (!dictation.locked(composer) && composer.failure != null)
+                }
+                    .first { it }
+            }
+        if (started == null || dictation.current(composer) == null) {
+            note = composer.failure ?: "Dictation could not start."
+            return false
+        }
+        val stopping =
+            machine.scope.launch {
+                heard.await()
+                phase = TalkPhase.WRITING
+                dictation.stop(composer)
+            }
+        snapshotFlow { dictation.current(composer) }.first { it == null }
+        stopping.cancel()
+        level = 0f
+        composer.failure?.let {
+            note = it
+            return false
+        }
+        return true
+    }
+}
+
+/** This phone's own voice, kept to voices that need no network. */
+internal class PhoneSpeaker(context: Context) : Speaker {
+    private val ready = CompletableDeferred<Boolean>()
+    private val waiting = mutableMapOf<String, (Boolean) -> Unit>()
+    private var count = 0
+    private val engine =
+        TextToSpeech(context.applicationContext) { status ->
+            ready.complete(status == TextToSpeech.SUCCESS)
+        }
+
+    init {
+        engine.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String) = Unit
+
+                override fun onDone(utteranceId: String) = settle(utteranceId, true)
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String) = settle(utteranceId, false)
+
+                override fun onError(utteranceId: String, errorCode: Int) =
+                    settle(utteranceId, false)
+
+                override fun onStop(utteranceId: String, interrupted: Boolean) =
+                    settle(utteranceId, true)
+            }
+        )
+    }
+
+    private fun settle(id: String, said: Boolean) {
+        synchronized(waiting) { waiting.remove(id) }?.invoke(said)
+    }
+
+    private fun chooseLocalVoice() {
+        val locale = Locale.getDefault()
+        val voices = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired }
+        val voice =
+            voices.firstOrNull { it.locale == locale }
+                ?: voices.firstOrNull { it.locale.language == locale.language }
+        if (voice != null) engine.voice = voice
+    }
+
+    override suspend fun say(text: String): Boolean {
+        if (!ready.await()) return false
+        chooseLocalVoice()
+        val id = "say-${++count}"
+        return suspendCancellableCoroutine { continuation ->
+            synchronized(waiting) { waiting[id] = { continuation.resume(it) } }
+            continuation.invokeOnCancellation { engine.stop() }
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS)
+                settle(id, false)
+        }
+    }
+
+    override fun stop() {
+        engine.stop()
+    }
+
+    override fun close() {
+        engine.shutdown()
+    }
+}
