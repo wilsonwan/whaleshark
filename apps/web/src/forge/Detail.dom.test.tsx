@@ -819,6 +819,28 @@ test("the header offers the next step, Work on this and the rest under More acti
   fireEvent.keyDown(within(menu).getByRole("button", { name: "Refresh" }), { key: "Escape" });
   expect(more.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(more);
+  const items = () =>
+    [...menu.querySelectorAll<HTMLElement>("button,a[href]")].filter(
+      (item) => !item.closest("[hidden]"),
+    );
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+  });
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(items()[1]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(items().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(document.activeElement).toBe(more);
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+  });
+  expect(document.activeElement).toBe(items().at(-1));
 });
 test("the details column lists the sessions on an item and what it closes, opening each in Forge", async () => {
   const { forge } = setup();

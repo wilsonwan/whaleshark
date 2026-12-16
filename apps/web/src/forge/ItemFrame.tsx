@@ -1,14 +1,16 @@
 import { Ellipsis, Pencil } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { IconButton } from "../ui/IconButton";
 import { Tabs } from "../ui/Tabs";
 import type { ForgeView } from "./navigation";
@@ -45,6 +47,13 @@ export interface ItemEdits {
 }
 export const ItemEdits = createContext<ItemEdits>({});
 
+const moves: Record<string, (all: HTMLElement[], at: number) => number> = {
+  ArrowDown: (all, at) => (at + 1) % all.length,
+  ArrowUp: (all, at) => (at < 0 ? all.length - 1 : (at - 1 + all.length) % all.length),
+  Home: () => 0,
+  End: (all) => all.length - 1,
+};
+
 export function MoreActions({
   register,
   children,
@@ -56,6 +65,65 @@ export function MoreActions({
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const attach = useCallback(
+    (element: HTMLDivElement | null) => {
+      panel.current = element;
+      register(element);
+    },
+    [register],
+  );
+  const items = () =>
+    [...(panel.current?.querySelectorAll<HTMLElement>("button,a[href]") ?? [])].filter(
+      (item) => !item.matches(":disabled") && !item.closest("[hidden]"),
+    );
+  const show = (focus: "first" | "last") => {
+    flushSync(() => setOpen(true));
+    const all = items();
+    (focus === "first" ? all[0] : all.at(-1))?.focus();
+  };
+  const keyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "Escape" && open) {
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+      return;
+    }
+    const move = moves[e.key];
+    if (!move) return;
+    e.preventDefault();
+    if (!open) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp")
+        show(e.key === "ArrowDown" ? "first" : "last");
+      return;
+    }
+    const all = items();
+    if (all.length > 0) all[move(all, all.indexOf(document.activeElement as HTMLElement))]?.focus();
+  });
+  const focusOut = useEffectEvent((e: FocusEvent) => {
+    if (!root.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+  });
+  const chosen = useEffectEvent((e: MouseEvent) => {
+    if (!(e.target as HTMLElement).closest("button,a")) return;
+    setOpen(false);
+    trigger.current?.focus();
+  });
+  useEffect(() => {
+    const element = root.current;
+    const inPanel = panel.current;
+    if (!element || !inPanel) return;
+    const onKey = (e: KeyboardEvent) => keyDown(e);
+    const onOut = (e: FocusEvent) => focusOut(e);
+    const onClick = (e: MouseEvent) => chosen(e);
+    element.addEventListener("keydown", onKey);
+    element.addEventListener("focusout", onOut);
+    inPanel.addEventListener("click", onClick, true);
+    return () => {
+      element.removeEventListener("keydown", onKey);
+      element.removeEventListener("focusout", onOut);
+      inPanel.removeEventListener("click", onClick, true);
+    };
+  }, []);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
@@ -65,31 +133,22 @@ export function MoreActions({
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
   return (
-    <div
-      ref={root}
-      className="relative"
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-          trigger.current?.focus();
-        }
-      }}
-      onBlur={(e) => {
-        if (!root.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
-      }}
-    >
+    <div ref={root} className="relative">
       <IconButton
         ref={trigger}
         label="More actions"
         icon={<Ellipsis />}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen(!open)}
+        onClick={(e) => {
+          if (open) setOpen(false);
+          else if (e.detail === 0) show("first");
+          else setOpen(true);
+        }}
       />
       <div
         id={id}
-        ref={register}
+        ref={attach}
         role="group"
         aria-label="More actions"
         hidden={!open}
@@ -99,12 +158,6 @@ export function MoreActions({
           " [&_a]:flex [&_a]:h-7 [&_a]:items-center [&_a]:rounded-sm [&_a]:px-2 [&_a]:text-small [&_a:hover]:bg-hover" +
           " [&_button]:h-7 [&_button]:w-full [&_button]:justify-start [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-2 [&_button]:font-normal"
         }
-        onClickCapture={(e) => {
-          if ((e.target as HTMLElement).closest("button,a")) {
-            setOpen(false);
-            trigger.current?.focus();
-          }
-        }}
       >
         {children}
       </div>
