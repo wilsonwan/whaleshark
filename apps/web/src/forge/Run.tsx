@@ -1,28 +1,103 @@
 import type { ForgeJob, ForgeRun } from "@whaleshark/protocol";
 import { githubAddress } from "../git/publish";
 import { plainText } from "../git/paths";
+import { useState } from "react";
+import {
+  ChevronDown,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleX,
+  Clock,
+  ExternalLink,
+} from "lucide-react";
 import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Ago, elapsed, resultTone } from "./Rows";
 import { CommitHash } from "./ItemDetails";
 import { Log } from "./Log";
 
-function Task({ value }: { value: ForgeJob | ForgeJob["steps"][number] }) {
-  const took = elapsed(value.startedAt, value.completedAt);
+type Ran = ForgeJob | ForgeJob["steps"][number];
+function StateIcon({ value }: { value: Ran }) {
+  const state = value.result ?? value.status;
+  const [Icon, tone] =
+    value.result === "passed"
+      ? [CircleCheck, resultTone("passed")]
+      : value.result === "failed" || value.result === "timed-out"
+        ? [CircleX, resultTone("failed")]
+        : value.result
+          ? [CircleDashed, "text-muted"]
+          : value.status === "queued"
+            ? [Clock, "text-muted"]
+            : [CircleDot, "text-working"];
+  return <Icon aria-label={state} className={"size-3.5 shrink-0 " + tone} />;
+}
+function JobRow({ job: j, selectJob }: { job: ForgeJob; selectJob: (id: string) => void }) {
+  const failing = j.result === "failed" || j.result === "timed-out";
+  const [open, setOpen] = useState(failing);
+  const url = githubAddress(j.url);
+  const took = elapsed(j.startedAt, j.completedAt);
   return (
-    <>
-      <Revealed controls text={value.name} />
-      <span className="font-normal text-muted">
-        {" · " + (value.result ?? value.status)}
-        {took && " · " + took}
-        {value.startedAt !== null && !took && (
-          <>
-            {" · "}
-            <Ago prefix="started" time={value.startedAt} />
-          </>
+    <li data-job={j.id} className="flex flex-col gap-1.5 px-3 py-2">
+      <div className="flex min-w-0 items-center gap-2 text-small">
+        <StateIcon value={j} />
+        <span className="min-w-0 flex-1 truncate font-medium">
+          <Revealed controls text={j.name} />
+        </span>
+        {took ? (
+          <span className="shrink-0 text-muted">{took}</span>
+        ) : (
+          j.startedAt !== null && (
+            <span className="shrink-0 text-muted">
+              <Ago prefix="started" time={j.startedAt} />
+            </span>
+          )
         )}
-      </span>
-    </>
+        <Button aria-label={"Open log of " + plainText(j.name)} onClick={() => selectJob(j.id)}>
+          Open log
+        </Button>
+        {url && (
+          <a
+            className="shrink-0 text-muted hover:text-primary"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open job on GitHub"
+            title="Open job on GitHub"
+          >
+            <ExternalLink aria-hidden className="size-3.5" />
+          </a>
+        )}
+        {(j.steps.length > 0 || j.stepsMore > 0) && (
+          <IconButton
+            label={open ? "Hide steps" : "Show steps"}
+            icon={<ChevronDown className={open ? "rotate-180" : undefined} />}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          />
+        )}
+      </div>
+      {open && (
+        <ul data-steps="" className="flex flex-col gap-1 pl-5.5">
+          {j.steps.map((step) => {
+            const stepTook = elapsed(step.startedAt, step.completedAt);
+            return (
+              <li key={step.number} className="flex min-w-0 items-center gap-2 text-small">
+                <StateIcon value={step} />
+                <span className="min-w-0 flex-1 truncate">
+                  {step.number}. <Revealed controls text={step.name} />
+                </span>
+                {stepTook && <span className="shrink-0 text-muted">{stepTook}</span>}
+              </li>
+            );
+          })}
+          {j.stepsMore > 0 && (
+            <li className="text-small text-muted">{j.stepsMore} more steps omitted.</li>
+          )}
+        </ul>
+      )}
+    </li>
   );
 }
 export function Run({
@@ -55,52 +130,14 @@ export function Run({
       </p>
 
       {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
-      <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface">
-        {jobs.map((j) => {
-          const url = githubAddress(j.url);
-          return (
-            <section key={j.id} className="action-row px-3 py-2">
-              <details open={j.result === "failed" || j.result === "timed-out"} className="group">
-                <summary
-                  className={
-                    "cursor-pointer text-small font-medium marker:text-muted " +
-                    resultTone(j.result)
-                  }
-                >
-                  <Task value={j} />
-                </summary>
-                <div className="mt-2 flex flex-col gap-1.5 pl-4">
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      className="row-action"
-                      aria-label={"Open log of " + plainText(j.name)}
-                      onClick={() => selectJob(j.id)}
-                    >
-                      Open log
-                    </Button>
-                    {url && (
-                      <a
-                        className="row-action ml-2 underline"
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open job on GitHub
-                      </a>
-                    )}
-                  </div>
-                  {j.steps.map((step) => (
-                    <p key={step.number} className={"text-small " + resultTone(step.result)}>
-                      {step.number}. <Task value={step} />
-                    </p>
-                  ))}
-                  {j.stepsMore > 0 && <p>{j.stepsMore} more steps omitted.</p>}
-                </div>
-              </details>
-            </section>
-          );
-        })}
-      </div>
+      <ul
+        aria-label="Jobs"
+        className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface"
+      >
+        {jobs.map((j) => (
+          <JobRow key={j.id} job={j} selectJob={selectJob} />
+        ))}
+      </ul>
       {job && !selected && (
         <p>
           Job <Revealed controls text={job} /> is not listed in the latest attempt.

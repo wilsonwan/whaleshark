@@ -926,8 +926,9 @@ test("a run shows its short commit, relative times with the exact ones on hover 
       .getByText(/^Updated /)
       .getAttribute("title"),
   ).toMatch(/\d{4}/);
-  const summaries = [...region().querySelectorAll("summary")].map((s) => s.textContent);
-  expect(summaries.some((text) => /· (\d+m \d{2}s|\d+s)$/.test(text ?? ""))).toBe(true);
+  const job = region().querySelector<HTMLElement>("li[data-job]")!;
+  expect(job.textContent).toMatch(/\d+m \d{2}s|\d+s/);
+  expect(job.querySelector("details, summary")).toBeNull();
 });
 test("the Activity count covers its comments, reviews and review threads, and diff line numbers are plain numbers", async () => {
   const { forge } = setup();
