@@ -20,7 +20,7 @@ import { filterFor } from "./Filters";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply } from "./source";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, workOnThis } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -523,7 +523,7 @@ test("refreshing the pull request keeps its conversation and offers an editable 
   await command("refresh");
   expect(detail).toHaveBeenLastCalledWith({ number: 100, refresh: true });
   expect(region().textContent).toContain("Send this now");
-  expect(region().textContent).toContain("Start session");
+  expect(region().textContent).toContain("Work on this");
   expect(commandById("forge.start").available()).toBe(true);
 });
 test("a draft with uploaded files or a changed worktree target stays on its project", async () => {
@@ -553,7 +553,7 @@ test("a draft with uploaded files or a changed worktree target stays on its proj
   });
   await command("start");
   expect(getMemory().project).toBe("p1");
-  expect(getMemory().choice).toBeUndefined();
+  expect(getMemory().choice).toMatchObject({ project: "p1", checked: true, base: null });
 });
 
 test("a delayed pull redirect leaves an unfinished sidebar rename focused", async () => {
@@ -723,7 +723,7 @@ test("remembered text requires confirmation and is rechecked on Replace", async 
   const { forge } = await opened();
   const prepare = vi.spyOn(forge, "startText");
   act(() => remember({ draft: "remembered" }));
-  const startButton = button("Start session");
+  const startButton = button(/Work on this/);
   const start = forgeActions()!.start!;
   await command("start");
   expect(commandById("forge.start").available()).toBe(false);
@@ -735,6 +735,27 @@ test("remembered text requires confirmation and is rechecked on Replace", async 
   expect(getMemory().draft).toBe("updated");
   expect(draft().read().text).toBe("");
   expect(region().textContent).toContain("has changed");
+});
+test("Work on this fills the new session with the chosen request and a worktree on the branch", async () => {
+  const { send } = setup();
+  await command("pullRequests");
+  await click(row(101));
+  await workOnThis("Review this pull request");
+  expect(newSessionView()?.querySelector("textarea")?.value).toMatch(
+    /^Review this pull request and list what should change before it is merged\. Change nothing\.\n\n\S/,
+  );
+  expect(getMemory().choice).toMatchObject({
+    project: "p1",
+    checked: true,
+    base: { kind: "remote", remote: "origin", branch: "topic-101" },
+  });
+  expect(send).not.toHaveBeenCalled();
+  await command("issues");
+  await click(row(1));
+  await workOnThis("Investigate this issue");
+  await click(screen.getByText("Replace"));
+  expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
+  expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
 test("the composer draft itself stops at 16,384 code points", async () => {
   const { forge } = await opened();

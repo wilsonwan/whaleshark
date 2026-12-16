@@ -15,7 +15,7 @@ import { project, session } from "../test/sessions";
 import { openForge } from "./navigation";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, workOnThis } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -93,7 +93,7 @@ const click = async (el: HTMLElement) => {
   });
 };
 const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
-const startButton = () => within(region()).getByText("Start session");
+
 test("the fixed project survives machine filtering, archived links use their own route and the last chosen project wins", async () => {
   const { here, there, machines } = await start();
   await act(async () =>
@@ -123,7 +123,7 @@ test("the fixed project survives machine filtering, archived links use their own
     showView({ kind: "forge", project: whole, machine: forgeId, tab: "issues" }),
   );
   await click(issue());
-  await click(startButton());
+  await workOnThis();
   expect(getMemory()).toMatchObject({ machine: forgeId, project: whole });
   expect(newSessionView()?.querySelector("textarea")?.value).toContain("~~~forge-quote");
   expect(draftFor(newSessionKey, "local").read().text).toBe("");
@@ -135,7 +135,7 @@ test("disconnect, return, route replacement and removal drop pending reads, draf
   vi.spyOn(there.forge, "startText").mockReturnValueOnce(pending.promise);
   await act(async () => openForge("issues"));
   await click(issue());
-  await click(startButton());
+  await workOnThis();
   there.change(0);
   await tick();
   expect(region().textContent).toContain("Reconnecting");
@@ -147,7 +147,7 @@ test("disconnect, return, route replacement and removal drop pending reads, draf
   const draft = draftFor(newSessionKey, forgeId);
   expect(draft.read().text).toBe("");
   draft.update({ text: "keep" });
-  await click(startButton());
+  await workOnThis();
   expect(screen.getByRole("dialog")).toBeTruthy();
   await act(async () => machines.set([local, { ...remote, route: 2 }]));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -182,7 +182,7 @@ test("project removal invalidates Replace before the directory frame", async () 
   await click(issue());
   const draft = draftFor(newSessionKey, forgeId);
   draft.update({ text: "mine" });
-  await click(startButton());
+  await workOnThis();
   const replace = screen.getByText("Replace");
   await act(async () => {
     there.source.remove({ projects: [raw] });
@@ -202,7 +202,7 @@ test.each(["confirmation", "reply"])(
     else draft.update({ text: "mine" });
     await act(async () => openForge("issues"));
     await click(issue());
-    await click(startButton());
+    await workOnThis();
     if (mode === "confirmation") expect(screen.getByRole("dialog")).toBeTruthy();
     await act(async () => {
       there.source.remove({ projects: [raw] });
@@ -238,7 +238,7 @@ test.each(["local", forgeId])(
       remember({ starting: true });
       selectTarget("local");
     });
-    await click(startButton());
+    await workOnThis();
     expect(prepare).not.toHaveBeenCalled();
     expect(region().textContent).toContain("outstanding session");
   },
