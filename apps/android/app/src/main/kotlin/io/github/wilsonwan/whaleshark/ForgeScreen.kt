@@ -7,7 +7,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.testTag
@@ -39,10 +38,9 @@ internal fun ForgeScreen(
     val sessions = machine?.sessions
     val nav = sessions?.forge
     val store = nav?.store
-    var project by rememberSaveable(machine?.entry?.id) { mutableStateOf<String?>(null) }
-    var selected by rememberSaveable(machine?.entry?.id) { mutableStateOf<String?>(null) }
-    var tab by rememberSaveable(machine?.entry?.id) { mutableStateOf(ForgeTab.PULLS.name) }
-    var restoring by remember { mutableStateOf(store == null && selected != null) }
+    val machineId = machine?.entry?.id
+    val kept = machineId?.let(overview::place) ?: ForgePlace()
+    var restoring by remember(machineId) { mutableStateOf(store == null && kept.item != null) }
     val peek = store?.state?.collectAsState()?.value
     val opened =
         machine != null && peek != null && !peek.retired && (peek.item != null || peek.form != null)
@@ -99,17 +97,14 @@ internal fun ForgeScreen(
                 }
         }
         if (store == null) {
-            LaunchedEffect(directory.cursor, online) {
+            val shownNow = active()
+            LaunchedEffect(directory.cursor, online, shownNow) {
                 if (!restoring) return@LaunchedEffect
-                val id = project ?: return@LaunchedEffect
-                if (!online || directory.cursor == null) return@LaunchedEffect
+                val id = kept.project ?: return@LaunchedEffect
+                if (!online || directory.cursor == null || !shownNow) return@LaunchedEffect
                 restoring = false
-                if (active() && directory.projectList(null).projects.any { it.id == id })
-                    nav.open(
-                        id,
-                        ForgeTab.entries.find { it.name == tab } ?: ForgeTab.PULLS,
-                        selected,
-                    )
+                if (directory.projectList(null).projects.any { it.id == id })
+                    nav.open(id, kept.tab, kept.item)
             }
             Panes(frame.listWidth, home, side)
             return@Box
@@ -118,16 +113,14 @@ internal fun ForgeScreen(
         if (view.retired || !store.current()) {
             LaunchedEffect(store) {
                 if (nav.store === store) {
-                    project = null
+                    overview.keep(machine.entry.id, ForgePlace())
                     nav.close()
                 }
             }
             return@Box
         }
         SideEffect {
-            project = store.project
-            selected = view.item
-            tab = view.tab.name
+            overview.keep(machine.entry.id, ForgePlace(store.project, view.item, view.tab))
         }
         if (view.item == null && view.form == null) {
             val ready = forgeReady(store, view)
@@ -144,7 +137,7 @@ internal fun ForgeScreen(
         }
         val enabled = online && Part.ACCOUNT !in view.busy && view.login != null
         val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
-        val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
+        val folded = retain(store, view.item) { mutableStateMapOf<String, Boolean>() }
         val viewed = retain(store) { mutableStateMapOf<String, Boolean>() }
         val diffPosition = retain(store, view.selection.path) { LazyListState() }
         val actions: @Composable () -> Unit = {

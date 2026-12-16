@@ -2,6 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -437,6 +440,137 @@ class ForgeScreenTest : ShellFixture() {
         awaitTag("check-0")
         systemBack()
         loaded("forge-row-42")
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun aFailedCheckShowsItsTimeItsLogEndAndRerunsFromTheCard() = runTest {
+        val fake = browser()
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        val checks = pull.getValue("checks").jsonObject
+        val failing =
+            checks.getValue("items").jsonArray.first().jsonObject.changed {
+                put("name", "test")
+                put("state", "failed")
+                put("result", "failed")
+                put("startedAt", 1_000)
+                put("completedAt", 181_000)
+            }
+        val page = result.changed {
+            put(
+                "pullRequest",
+                pull.changed {
+                    put("checks", checks.changed { put("items", JsonArray(listOf(failing))) })
+                },
+            )
+        }
+        fake.forge.enqueue("pullRequest", page, page, page, page)
+        val run = fake.forge.example("run")
+        val failed = run.changed {
+            put(
+                "run",
+                run.getValue("run").jsonObject.changed {
+                    put("canRerun", true)
+                    put("result", "failed")
+                },
+            )
+        }
+        fake.forge.enqueue("run", failed, failed, failed, failed)
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks").assertTextContains("test, after 3m 00s")
+        assertTrue(fake.params("forge.logEnd").isEmpty())
+        detailTag("status-checks")
+        flush()
+        awaitTag("check-excerpt")
+        tag("check-excerpt").assertTextContains("exit code 1", substring = true)
+        tag("check-0").assertTextContains("3m 00s")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.logEnd").single()["job"])
+        tap("check-log")
+        flush()
+        awaitTag("log-lines")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.log").single()["job"])
+        tap("back")
+        flush()
+        tap("back")
+        flush()
+        awaitTag("check-rerun")
+        tap("check-rerun")
+        flush()
+        compose.onNodeWithText("Rerun request accepted.").assertExists()
+        assertEquals(JsonPrimitive(true), fake.params("forge.rerunRun").single()["failedOnly"])
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theChecksLineSaysWhetherItIsOpen() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Collapse))
+        tap("status-checks")
+        flush()
+        tag("status-checks").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun openChecksAndThreadsStayOpenAfterARefresh() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("status-checks")
+        flush()
+        awaitTag("check-0")
+        op("forge-refresh")
+        flush()
+        loaded("forge-title")
+        tag("check-0").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theFilterSheetStaysOpenWhenTheScreenTurns() = runTest {
+        browser()
+        tap("forge-filters")
+        awaitTag("filter-fields")
+        RuntimeEnvironment.setQualifiers("w1000dp-h599dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("filter-fields")
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun theOpenItemComesBackAfterARestoreOnAnotherTab() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("place-SESSIONS")
+        flush()
+        val machine = shell.machines.value!!.single()
+        checkNotNull(machine.sessions).cancel()
+        val fresh =
+            io.github.wilsonwan.whaleshark.MachineSessions(
+                fake,
+                machine.entry.name,
+                backgroundScope,
+                machine.project,
+                kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+            )
+        shell.machines.value = listOf(machine.copy(sessions = fresh))
+        compose.activityRule.scenario.recreate()
+        flush()
+        tap("place-FORGE")
+        flush()
+        loaded("forge-title")
     }
 
     @Test

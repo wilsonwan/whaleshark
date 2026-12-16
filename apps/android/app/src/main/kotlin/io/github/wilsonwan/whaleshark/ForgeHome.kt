@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
@@ -124,10 +125,11 @@ internal fun ForgeHome(
     }
     val tab = overview.tab
     val filter = overview.filter()
-    LaunchedEffect(reachable, tab, filter) { overview.load(reachable) }
-    var choosing by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
-    var filtering by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(reachable, tab, filter) {
+        overview.load(reachable)
+        onPauseOrDispose {}
+    }
+    val sheet = overview.sheet
     var searching by rememberSaveable(tab) { mutableStateOf(filter.query != null) }
     var typed by rememberSaveable(tab) { mutableStateOf(filter.query.orEmpty()) }
     LaunchedEffect(typed) {
@@ -160,7 +162,7 @@ internal fun ForgeHome(
                     val only = reachable.singleOrNull().takeIf { chosen != null }
                     val machine = machines.find { it.machine.entry.id == only?.machine }
                     if (only != null && machine != null) create(machine.machine, only)
-                    else creating = true
+                    else overview.sheet = ForgeSheet.CREATE
                 }
                 .takeIf { tab == ForgeTab.ISSUES },
             HeaderAction(
@@ -169,7 +171,7 @@ internal fun ForgeHome(
                 "forge-filters",
                 active = filter.copy(query = null) != ForgeFilter(),
             ) {
-                filtering = true
+                overview.sheet = ForgeSheet.FILTER
             },
         ),
         search =
@@ -214,23 +216,24 @@ internal fun ForgeHome(
                 },
                 opens = true,
             ) {
-                choosing = true
+                overview.sheet = ForgeSheet.CHOOSE
             }
         }
         ForgeRows(machines, shown, chosen != null, overview, opened, open)
     }
-    if (choosing)
-        ForgeProjects("Projects", machines, chosen, true, { choosing = false }) { source ->
+    if (sheet == ForgeSheet.CHOOSE)
+        ForgeProjects("Projects", machines, chosen, true, { overview.sheet = null }) { source ->
             overview.choose(source?.let { it.machine to it.project })
         }
-    if (creating)
-        ForgeProjects("New issue in", machines, chosen, false, { creating = false }) { source ->
+    if (sheet == ForgeSheet.CREATE)
+        ForgeProjects("New issue in", machines, chosen, false, { overview.sheet = null }) { source
+            ->
             if (source != null)
                 machines
                     .find { it.machine.entry.id == source.machine }
                     ?.let { create(it.machine, source) }
         }
-    if (filtering)
+    if (sheet == ForgeSheet.FILTER)
         key(tab) {
             val only = shown.singleOrNull().takeIf { chosen != null }
             LaunchedEffect(only) { if (only != null) overview.loadChoices(only) }
@@ -239,7 +242,7 @@ internal fun ForgeHome(
                 filter,
                 only?.let { overview.choices(it) },
                 true,
-                { filtering = false },
+                { overview.sheet = null },
             ) {
                 overview.setFilter(it)
             }
