@@ -112,4 +112,18 @@ class GettingStartedShellTest : ShellFixture() {
         awaitTag("getting-started")
         assertEquals(false, app.start.finished)
     }
+
+    @Test
+    fun aRestoredPageStaysWhereItWasAfterGettingStartedWasReopened() {
+        openSavedMachine()
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
+        tag("start-later").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(false, app.start.backToSessions)
+        openSettings("agents")
+        awaitTag("agents")
+        compose.activityRule.scenario.recreate()
+        awaitTag("agents")
+    }
 }
