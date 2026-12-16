@@ -44,6 +44,8 @@ object ProtocolLimits {
     const val MAX_BASE_NAME_BYTES = 255
     const val MAX_FORGE_COMMENT_LENGTH = 65_503
     const val MAX_FORGE_LOG_BYTES = 1024 * 1024
+    const val MAX_FORGE_LOG_END_BYTES = 32 * 1024
+    const val MAX_FORGE_LOG_END_LINES = 40
     const val MAX_GIT_DIFF_LINES = 20_000
     const val MAX_GIT_DIFF_LINE_LENGTH = 10_000
     const val MAX_ITEM_ID_LENGTH = 100

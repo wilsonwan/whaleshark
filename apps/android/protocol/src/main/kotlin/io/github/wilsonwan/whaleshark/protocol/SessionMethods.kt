@@ -363,6 +363,7 @@ fun startSession(
     fast: Boolean = false,
     worktree: Base? = null,
     ultracode: Boolean = false,
+    from: StartedFrom? = null,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -380,8 +381,18 @@ fun startSession(
             if (mode != null) put("mode", mode.wire)
             if (ultracode) put("ultracode", true)
             if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
+            if (from != null) {
+                require(from.number > 0)
+                putJsonObject("from") {
+                    put("kind", if (from.pull) "pullRequest" else "issue")
+                    put("number", from.number)
+                }
+            }
         },
     )
+
+/** The forge item a session is started from, in the push repository of its project. */
+data class StartedFrom(val pull: Boolean, val number: Int)
 
 internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 

@@ -10,6 +10,9 @@ internal fun Fields.one(key: String, vararg allowed: String) =
         if (it !in allowed) invalid(at(key), "unknown value")
     }
 
+internal fun Fields.forgeResult(key: String) =
+    one(key, "passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral")
+
 internal fun Fields.match(key: String, pattern: Regex) =
     string(key).also {
         if (!pattern.matches(it)) invalid(at(key), "invalid value")
@@ -197,6 +200,7 @@ data class ForgeIssue(
     override val updatedAt: Long,
     val stateReason: String?,
     val subIssues: ForgeProgress?,
+    val startedSessions: List<String> = emptyList(),
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -222,6 +226,7 @@ internal fun readForgeIssue(f: Fields) =
                 f.one("stateReason", "completed", "not-planned", "duplicate", "reopened")
             },
         subIssues = f.orNull("subIssues") { _, _ -> readForgeProgress(f.fields("subIssues")) },
+        startedSessions = f.startedSessions(),
     )
 
 data class ForgeViewer(
@@ -259,6 +264,7 @@ data class ForgeDetail(
     val subIssueItems: List<ForgeRelated>,
     val subIssuesMore: Boolean,
     val viewer: ForgeViewer,
+    val startedSessions: List<String> = emptyList(),
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -292,6 +298,7 @@ internal fun readForgeDetail(f: Fields) =
         subIssueItems = f.list("subIssueItems", max = 50, read = ::readForgeRelated),
         subIssuesMore = f.boolean("subIssuesMore"),
         viewer = readForgeViewer(f.fields("viewer")),
+        startedSessions = f.startedSessions(),
     )
 
 data class ForgeIssueResult(
@@ -356,6 +363,7 @@ data class ForgePull(
     val deletions: Long,
     val changedFiles: Long,
     val sessions: List<String>,
+    val fromFork: Boolean = false,
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -399,11 +407,15 @@ internal fun readForgePull(f: Fields) =
         additions = f.count("additions"),
         deletions = f.count("deletions"),
         changedFiles = f.count("changedFiles"),
-        sessions =
-            f.values("sessions") { value, path ->
-                readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
-            },
+        sessions = f.values("sessions", ::readSessionId),
+        fromFork = f.optional("fromFork") { _, _ -> f.boolean("fromFork") } ?: false,
     )
+
+private fun Fields.startedSessions() =
+    if ("startedSessions" in json) values("startedSessions", ::readSessionId) else emptyList()
+
+private fun readSessionId(value: kotlinx.serialization.json.JsonElement, path: String) =
+    readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
 
 data class ForgeRun(
     val id: String,
@@ -448,19 +460,7 @@ internal fun readForgeRun(f: Fields) =
         pullRequestsMore = f.boolean("pullRequestsMore"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         status = f.one("status", "queued", "waiting", "running", "completed"),
-        result =
-            f.orNull("result") { _, _ ->
-                f.one(
-                    "result",
-                    "passed",
-                    "failed",
-                    "cancelled",
-                    "skipped",
-                    "timed-out",
-                    "needs-action",
-                    "neutral",
-                )
-            },
+        result = f.orNull("result") { _, _ -> f.forgeResult("result") },
         startedAt = f.orNull("startedAt") { _, _ -> f.count("startedAt") },
         createdAt = f.count("createdAt"),
         updatedAt = f.count("updatedAt"),
