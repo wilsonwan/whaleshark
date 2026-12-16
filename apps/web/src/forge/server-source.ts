@@ -68,5 +68,6 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     log: (p) => request("forge.log", { ...p, target }),
     logEnd: (p) => request("forge.logEnd", { ...p, target }),
     logSearch: (p) => request("forge.logSearch", { ...p, target }),
+    markSeen: (p) => request("forge.markSeen", { ...p, target }),
   };
 }

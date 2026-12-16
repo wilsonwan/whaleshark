@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { session } from "../test/sessions";
@@ -120,6 +120,11 @@ test("in a window narrower than 1000 pixels the pane lies over the conversation"
   expect(holder().contains(screen.getByRole("separator", { name: "Resize tools pane" }))).toBe(
     true,
   );
+  const scrim = document.querySelector<HTMLElement>("[data-scrim]")!;
+  expect(scrim).toBeTruthy();
+  await act(async () => fireEvent.click(scrim));
+  expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
+  expect(document.querySelector("[data-scrim]")).toBeNull();
   await act(async () => {
     window.innerWidth = width;
     window.dispatchEvent(new Event("resize"));

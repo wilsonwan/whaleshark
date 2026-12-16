@@ -3,6 +3,7 @@ import { appFailures, failed, ok, type Outcome } from "../sessions/project-actio
 import {
   commit,
   createRepository,
+  baseFilesOf,
   diffOf,
   fetch,
   pull,
@@ -21,6 +22,7 @@ import type {
   PublishFields,
   CommitResult,
   DiffRequest,
+  BaseFiles,
   GitDiff,
   GitSource,
   GitStatus,
@@ -40,6 +42,7 @@ export type GitAction =
   | "publish"
   | "status"
   | "diff"
+  | "baseFiles"
   | "stage"
   | "unstage"
   | "commit"
@@ -56,7 +59,11 @@ export type GitCall =
     }
   | { action: "generate"; session: string; params: Comparison }
   | { action: "publish"; session: string; params: PublishFields }
-  | { action: "status" | "fetch" | "pull" | "push"; session: string; params: Record<string, never> }
+  | {
+      action: "status" | "fetch" | "pull" | "push" | "baseFiles";
+      session: string;
+      params: Record<string, never>;
+    }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string } };
@@ -261,6 +268,10 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     diff: (session, request) =>
       run<GitDiff>({ action: "diff", session, params: request }, (repository) =>
         ok(diffOf(repository, request)),
+      ),
+    baseFiles: (session) =>
+      run<BaseFiles>({ action: "baseFiles", session, params: {} }, (repository) =>
+        ok(baseFilesOf(repository)),
       ),
     stage: (session, change) =>
       run<WriteResult>({ action: "stage", session, params: change }, (repository) => {

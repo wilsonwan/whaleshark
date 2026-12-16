@@ -99,7 +99,7 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.shortcuts",
-    title: "Open keyboard shortcuts",
+    title: "Open keyboard shortcuts in Settings",
     words: ["settings", "keys", "keybindings", "hotkeys"],
     available: always,
     run: () => openSettings("shortcuts"),
@@ -403,14 +403,14 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.mcp",
-    title: "Open MCP Servers",
+    title: "Open MCP servers",
     words: ["workspace", "credentials", "gateway"],
     available: always,
     run: () => openSettings("mcp"),
   },
   {
     id: "settings.agent-tools",
-    title: "Open Agent Tools",
+    title: "Open agent tools",
     words: ["settings", "subagent", "limits"],
     available: always,
     run: () => openSettings("agent-tools"),

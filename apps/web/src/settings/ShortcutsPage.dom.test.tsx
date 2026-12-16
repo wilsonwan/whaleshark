@@ -7,7 +7,7 @@ import { renderApp } from "../test/app";
 test("the shortcuts search keeps the commands whose title or keys match", async () => {
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   act(() => openSettings("shortcuts"));
-  const dialog = within(await screen.findByRole("dialog", { name: "Shortcuts" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Keyboard shortcuts" }));
   const rows = () =>
     dialog
       .queryAllByText(/./, { selector: "[data-setting-name] > div > div > span:first-child" })

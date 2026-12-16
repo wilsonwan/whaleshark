@@ -20,6 +20,7 @@ import { Revealed } from "../ui/Revealed";
 import { date, resultTone, RowIcon } from "./Rows";
 import type { Grouped } from "./groups";
 import { tabs, type Row, type Tab } from "./navigation";
+import { isUnread } from "./seen";
 
 type Pull = ForgePullRequestSummary;
 
@@ -81,13 +82,16 @@ export function pullCells(row: Pull, asked = false) {
   ];
 }
 
-export function listRowName(row: Row, project?: string) {
+const rowUnread = (row: Row, projectId: string) => "unread" in row && isUnread(row, projectId);
+
+export function listRowName(row: Row, project?: string, unread = false) {
   const parts = ["#" + row.number, row.title];
   if ("status" in row) parts.push([row.status, row.result].filter(Boolean).join(" "));
   else parts.push(row.state);
   if ("checks" in row)
     for (const { name, cell } of pullCells(row))
       if (cell) parts.push(name.toLowerCase() + " " + cell.text.toLowerCase());
+  if (unread) parts.push("unread");
   if (project) parts.push(project);
   return parts.join(" · ");
 }
@@ -207,6 +211,9 @@ export function ListRowContent({
     <span className={rowGrid + " items-center"}>
       <RowIcon row={row} className="row-span-2 self-start mt-0.5" />
       <span className="col-start-2 flex min-w-0 items-center gap-1.5 font-medium">
+        {rowUnread(row, project?.id ?? "") && (
+          <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+        )}
         <span className="min-w-0 truncate">
           <Revealed controls text={row.title} />
         </span>
@@ -308,7 +315,11 @@ export function RowList({
               type="button"
               data-row={item.id}
               tabIndex={item.key === tabbable ? 0 : -1}
-              aria-label={listRowName(item.row, showProject ? item.project.name : undefined)}
+              aria-label={listRowName(
+                item.row,
+                showProject ? item.project.name : undefined,
+                rowUnread(item.row, item.project.id),
+              )}
               className="block min-w-0 flex-1 text-left"
               onFocus={() => setActive(item.key)}
               onClick={item.open}

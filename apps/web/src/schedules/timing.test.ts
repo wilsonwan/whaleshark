@@ -43,5 +43,6 @@ test("a once time reads as its date, and coming runs as their weekday", () => {
   const thursday = new Date(2026, 11, 17, 14, 0).getTime();
   expect(whenText({ kind: "once", at: thursday }, now)).toBe("Once, Thu 17 Dec 14:00");
   expect(dayText(thursday, now)).toBe("Thu 14:00");
+  expect(dayText(new Date(2026, 11, 14, 16, 30).getTime(), now)).toBe("16:30");
   expect(dayText(new Date(2026, 11, 24, 9, 5).getTime(), now)).toBe("Thu 24 Dec 09:05");
 });

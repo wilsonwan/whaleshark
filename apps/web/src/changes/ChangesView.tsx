@@ -1,4 +1,12 @@
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, PanelLeft, WrapText } from "lucide-react";
+import {
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Columns2,
+  PanelLeft,
+  Space,
+  WrapText,
+} from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
@@ -8,7 +16,13 @@ import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/mod
 import { PathText } from "../git/PathText";
 import { createQueue, type Queue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
-import { useGitSource, type DiffRequest, type GitDiff, type GitSource } from "../git/source";
+import {
+  useGitSource,
+  type BaseFiles,
+  type DiffRequest,
+  type GitDiff,
+  type GitSource,
+} from "../git/source";
 import { shownHunks } from "../requests/model";
 import type { Session } from "../sessions/model";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
@@ -19,6 +33,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/Select";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
+import { revealed, useReveal, type Reveal } from "./reveal";
 
 interface Shown {
   key: string;
@@ -32,6 +47,8 @@ interface Shown {
 
 interface Look {
   wrap: boolean;
+  split: boolean;
+  ignoreWhitespace: boolean;
   closed: ReadonlySet<string>;
   toggle: (key: string) => void;
 }
@@ -66,6 +83,7 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
   return (
     <section
       id={sectionId(file.key)}
+      data-path={file.fullPath ?? file.path}
       aria-label={plainText(file.path) + (file.note ? ", " + file.note : "")}
       className="min-w-0"
     >
@@ -137,11 +155,11 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
 function ChangeDiffs({
   path,
   changes,
-  wrap,
+  look,
 }: {
   path: string;
   changes: readonly FileChange[];
-  wrap: boolean;
+  look: Pick<Look, "wrap" | "split">;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -156,7 +174,8 @@ function ChangeDiffs({
             path={path}
             hunks={shownHunks(change.hunks)}
             linesOmitted={change.linesOmitted}
-            wrap={wrap}
+            wrap={look.wrap}
+            split={look.split}
           />
         ),
       )}
@@ -167,7 +186,7 @@ function ChangeDiffs({
 function shownFromChanges(
   path: string,
   changes: readonly FileChange[],
-  wrap: boolean,
+  look: Pick<Look, "wrap" | "split">,
   folder: string | null,
 ): Shown {
   const { added, removed } = lineCounts(changes.flatMap((change) => change.hunks ?? []));
@@ -179,7 +198,7 @@ function shownFromChanges(
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
     removed,
-    body: <ChangeDiffs path={path} changes={changes} wrap={wrap} />,
+    body: <ChangeDiffs path={path} changes={changes} look={look} />,
   };
 }
 
@@ -244,7 +263,7 @@ function Recorded({
   if (!timeline.loaded || (wanted && timeline.hasOlder)) return <Status>Reading changes…</Status>;
   const recorded = recordedChanges(timeline.items, range);
   const files = recorded.files.map((file) =>
-    shownFromChanges(file.path, file.changes, look.wrap, folder),
+    shownFromChanges(file.path, file.changes, look, folder),
   );
   const commands = recorded.commandsRan ? (
     <p className="px-3 py-1.5 text-small text-muted">
@@ -288,17 +307,17 @@ type DiffRead =
 
 const diffReadsAtOnce = 8;
 
-function useRowDiff(source: GitSource, session: string, row: FileRow, queue: Queue) {
+function useDiff(
+  source: GitSource,
+  session: string,
+  request: DiffRequest,
+  version: unknown,
+  queue: Queue,
+) {
   const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
-  const staged = row.list === "staged";
-  const request: DiffRequest = {
-    path: row.path,
-    ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
-    side: staged ? "staged" : "unstaged",
-  };
   const asked = JSON.stringify(request);
-  const stamp = JSON.stringify([row.entry, asked, attempt]);
+  const stamp = JSON.stringify([version, asked, attempt]);
   useEffect(() => {
     let live = true;
     const gone = new AbortController();
@@ -327,7 +346,7 @@ function useRowDiff(source: GitSource, session: string, row: FileRow, queue: Que
 
 const noChange = <p className="px-3 py-1 text-small text-muted">No changes here now.</p>;
 
-function contentOf(result: GitDiff, path: string, wrap: boolean) {
+function contentOf(result: GitDiff, path: string, look: Pick<Look, "wrap" | "split">) {
   const content = diffContent(result);
   switch (content.kind) {
     case "lines":
@@ -339,7 +358,8 @@ function contentOf(result: GitDiff, path: string, wrap: boolean) {
             path={plainText(path)}
             hunks={content.hunks}
             linesOmitted={content.linesOmitted}
-            wrap={wrap}
+            wrap={look.wrap}
+            split={look.split}
           />
         ),
       };
@@ -387,12 +407,52 @@ function RowSection({
   look: Look;
   queue: Queue;
 }) {
-  const { read, retry } = useRowDiff(source, session, row, queue);
-  const shown = read.kind === "read" ? contentOf(read.result, row.path, look.wrap) : null;
-  const file: Shown = {
-    key: row.key,
+  const staged = row.list === "staged";
+  const request: DiffRequest = {
     path: row.path,
-    note: row.list === "staged" ? "Staged" : row.entry.kind === "untracked" ? "New" : undefined,
+    ...(staged && row.oldPath !== undefined ? { oldPath: row.oldPath } : {}),
+    side: staged ? "staged" : "unstaged",
+    ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+  };
+  return (
+    <DiffSection
+      source={source}
+      session={session}
+      request={request}
+      version={row.entry}
+      sectionKey={row.key}
+      note={staged ? "Staged" : row.entry.kind === "untracked" ? "New" : undefined}
+      look={look}
+      queue={queue}
+    />
+  );
+}
+
+function DiffSection({
+  source,
+  session,
+  request,
+  version,
+  sectionKey,
+  note,
+  look,
+  queue,
+}: {
+  source: GitSource;
+  session: string;
+  request: DiffRequest;
+  version: unknown;
+  sectionKey: string;
+  note?: string;
+  look: Look;
+  queue: Queue;
+}) {
+  const { read, retry } = useDiff(source, session, request, version, queue);
+  const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
+  const file: Shown = {
+    key: sectionKey,
+    path: request.path,
+    note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
     body:
@@ -467,11 +527,139 @@ function Uncommitted({
   );
 }
 
+type BaseRead =
+  | { kind: "reading" }
+  | { kind: "failed"; message: string }
+  | { kind: "read"; files: BaseFiles };
+
+function AgainstBase({
+  session,
+  look,
+  list,
+  arranged,
+}: {
+  session: Session;
+  look: Look;
+  list: boolean;
+  arranged: Arranged;
+}) {
+  const source = useGitSource();
+  const [queue] = useState(() => createQueue(diffReadsAtOnce));
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ key: string; value: BaseRead }>();
+  const key = session.id + "\n" + attempt;
+  useEffect(() => {
+    let live = true;
+    void source.baseFiles(session.id).then((outcome) => {
+      if (!live) return;
+      setRead({
+        key,
+        value: outcome.ok
+          ? { kind: "read", files: outcome.value }
+          : { kind: "failed", message: outcome.failure.message },
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [source, session.id, key]);
+  const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
+  const files = value.kind === "read" ? value.files.files : [];
+  const keys = files.map((file) => file.path).join("\n");
+  const { setKeys } = arranged;
+  useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
+  if (value.kind === "reading") return <Status>Reading changes…</Status>;
+  if (value.kind === "failed")
+    return <Failure text={value.message} retry={() => setAttempt((n) => n + 1)} />;
+  const { base, more } = value.files;
+  if (base === null)
+    return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
+  if (files.length === 0)
+    return (
+      <p className="px-3 py-2 text-muted">
+        No changes against <PathText text={base} />
+      </p>
+    );
+  const shown: Shown[] = files.map((file) => ({
+    key: file.path,
+    path: file.path,
+    added: null,
+    removed: null,
+    body: null,
+  }));
+  return (
+    <div className="flex min-h-0 flex-1">
+      {list ? <FileList files={shown} /> : null}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <p className="px-3 py-1.5 text-small text-muted">
+          Compared with where this branch left <PathText text={base} />, uncommitted edits and new
+          files included.
+        </p>
+        {files.map((file) => (
+          <DiffSection
+            key={file.path}
+            source={source}
+            session={session.id}
+            request={{
+              path: file.path,
+              side: "base",
+              ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+            }}
+            version={file.change}
+            sectionKey={file.path}
+            note={
+              file.change === "added" ? "New" : file.change === "deleted" ? "Deleted" : undefined
+            }
+            look={look}
+            queue={queue}
+          />
+        ))}
+        {more ? <p className="px-3 py-1.5 text-small text-muted">More files differ.</p> : null}
+      </div>
+    </div>
+  );
+}
+
 const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
-  const [range, setRange] = useState<ChangeRange>("session");
+  const reveal = useReveal();
+  const [range, setRange] = useState<ChangeRange>(reveal?.range ?? "session");
+  const [shownReveal, setShownReveal] = useState<Reveal | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  if (reveal && reveal !== shownReveal) {
+    setShownReveal(reveal);
+    setRange(reveal.range);
+  }
+  useEffect(() => {
+    if (!reveal) return;
+    const find = () =>
+      [...(body.current?.querySelectorAll<HTMLElement>("section[data-path]") ?? [])].find(
+        (section) => section.dataset.path === reveal.path,
+      );
+    const show = () => {
+      const section = find();
+      if (!section) return false;
+      setClosed((now) => {
+        const next = new Set(now);
+        next.delete(decodeURIComponent(section.id.slice("changes-".length)));
+        return next;
+      });
+      section.scrollIntoView?.({ block: "start" });
+      section.querySelector("button")?.focus({ preventScroll: true });
+      revealed(reveal);
+      return true;
+    };
+    if (show()) return;
+    const watcher = new MutationObserver(() => {
+      if (show()) watcher.disconnect();
+    });
+    if (body.current) watcher.observe(body.current, { childList: true, subtree: true });
+    return () => watcher.disconnect();
+  }, [reveal]);
   const [wrap, setWrap] = useState(false);
+  const [split, setSplit] = useState(false);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [list, setList] = useState(true);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const keys = useRef<readonly string[]>([]);
@@ -482,6 +670,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }));
   const look: Look = {
     wrap,
+    split,
+    ignoreWhitespace,
     closed,
     toggle: (key) =>
       setClosed((now) => {
@@ -491,7 +681,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       }),
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={body} className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 py-1.5">
         <div className="w-48 min-w-0">
           <Select
@@ -510,6 +700,20 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           icon={<PanelLeft />}
           pressed={list}
           onPressedChange={setList}
+        />
+        {range === "uncommitted" || range === "base" ? (
+          <IconButton
+            label="Ignore whitespace"
+            icon={<Space />}
+            pressed={ignoreWhitespace}
+            onPressedChange={setIgnoreWhitespace}
+          />
+        ) : null}
+        <IconButton
+          label="Side by side"
+          icon={<Columns2 />}
+          pressed={split}
+          onPressedChange={setSplit}
         />
         <IconButton
           label="Wrap lines"
@@ -538,6 +742,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           arranged={arranged}
           showUncommitted={() => setRange("uncommitted")}
         />
+      ) : range === "base" ? (
+        <AgainstBase session={session} look={look} list={list} arranged={arranged} />
       ) : (
         <Uncommitted
           session={session}

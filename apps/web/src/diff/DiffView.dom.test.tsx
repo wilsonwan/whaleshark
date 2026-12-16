@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
-import { DiffView } from "./DiffView";
+import { DiffView, splitRows } from "./DiffView";
 import type { Hunk } from "./model";
 
 function hunk(oldStart: number, newStart: number, lines: string[]): Hunk {
@@ -346,4 +346,34 @@ describe("line selection", () => {
     expect(onSelectLine).toHaveBeenLastCalledWith({ path, side: "new", startLine: 1, line: 21 });
     expect(screen.queryByRole("button", { name: "Select new line 22" })).toBeNull();
   });
+});
+
+test("side by side pairs removed lines with the added lines after them", () => {
+  const kinds = ["context", "removed", "removed", "added", "context", "added"] as const;
+  expect(splitRows(kinds.map((kind) => ({ kind })))).toEqual([
+    { old: 0, next: 0 },
+    { old: 1, next: 3 },
+    { old: 2, next: undefined },
+    { old: 4, next: 4 },
+    { old: undefined, next: 5 },
+  ]);
+  render(
+    <DiffView
+      path="a.ts"
+      split
+      hunks={[
+        {
+          oldStart: 4,
+          newStart: 4,
+          lines: [
+            { kind: "removed", text: "before" },
+            { kind: "added", text: "after" },
+          ],
+        },
+      ]}
+    />,
+  );
+  const [pair] = document.querySelectorAll("[data-pair]");
+  expect(pair!.children[0]!.textContent).toBe("4−removed before");
+  expect(pair!.children[1]!.textContent).toBe("4+added after");
 });

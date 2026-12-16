@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionSource } from "../sessions/data";
 import type { Project } from "../sessions/model";
-import { readProjectPage } from "./all-reads";
+import { distinctTotal, readProjectPage } from "./all-reads";
 import { filterFor } from "./Filters";
 import type { Row, Tab } from "./navigation";
 import { withShow, type Show } from "./show";
@@ -73,13 +73,10 @@ export function usePeople(
     ).then((answers) => {
       if (!alive) return;
       const needs = new Set<string>();
-      let needsTotal = 0;
+      const needsTotal = distinctTotal(answers.map(({ page }) => page)) ?? 0;
       const me = new Map<string, string>();
       for (const { p, page, login } of answers) {
-        if (page.ok) {
-          needsTotal += page.value.total;
-          for (const row of page.value.items) needs.add(itemKey(p.id, row as Row));
-        }
+        if (page.ok) for (const row of page.value.items) needs.add(itemKey(p.id, row as Row));
         if (login) me.set(p.machine, login);
       }
       setPeople({ needs, me, needsTotal });
@@ -101,12 +98,21 @@ export interface Grouped<T> {
 export const isAsked = (people: People, project: string, row: Row) =>
   people.needs.has(itemKey(project, row));
 
+/** Whether the list asks for less than every open pull request, so the count waiting for me does not apply to it. */
+export function narrowed(filter: ReturnType<typeof filterFor>) {
+  if (!filter) return true;
+  return Object.entries(filter.value ?? {}).some(
+    ([key, value]) => key !== "sort" && !(key === "state" && value === "open"),
+  );
+}
+
 export function groupRows<T extends { row: Row; project: Project }>(
   items: T[],
   tab: Tab,
   show: Show | undefined,
   people: People,
   total?: number,
+  narrow = false,
 ): Grouped<T>[] {
   const partial = total !== undefined && total > items.length;
   const whole = total === undefined ? undefined : String(total);
@@ -131,8 +137,9 @@ export function groupRows<T extends { row: Row; project: Project }>(
     {
       title: "Needs your review",
       items: needs,
-      count:
-        people.needsTotal !== undefined && people.needsTotal > needs.length
+      count: narrow
+        ? some(needs)
+        : people.needsTotal !== undefined && people.needsTotal > needs.length
           ? String(people.needsTotal)
           : undefined,
     },

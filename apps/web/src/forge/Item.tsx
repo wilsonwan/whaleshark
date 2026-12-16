@@ -1,6 +1,7 @@
 import { rememberIssue } from "../sessions/issue-link";
 import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
+import { rememberSeen } from "./seen";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
@@ -76,10 +77,32 @@ export function Item({
   const number = Number(view.item);
   const row = detail?.row;
   const shown = !!row;
-  useEffect(() => onShown?.(shown), [onShown, shown]);
+  useEffect(() => {
+    onShown?.(shown);
+    return () => onShown?.(false);
+  }, [onShown, shown]);
   useEffect(() => {
     if (row) setShownNumber(view, row.number);
   }, [view, row]);
+  const pull = row && "threads" in row ? row : undefined;
+  const marked = useRef("");
+  const markSeen = useEffectEvent(() => {
+    if (!pull || !document.hasFocus()) return;
+    const at = pull.number + "@" + pull.updatedAt;
+    if (marked.current === at) return;
+    marked.current = at;
+    rememberSeen(pull, view.project, pull.updatedAt);
+    void forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt });
+  });
+  const seenNumber = pull?.number;
+  const seenAt = pull?.updatedAt;
+  useEffect(() => {
+    if (seenNumber === undefined || seenAt === undefined) return;
+    markSeen();
+    const see = () => markSeen();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
+  }, [seenNumber, seenAt]);
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (scoped) return;

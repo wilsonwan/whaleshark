@@ -8,6 +8,7 @@ import { createMockForgeSource } from "./mock-source";
 import { reviewCountEveryMs } from "./review-count";
 import type { ForgeSource } from "./source";
 import { folder } from "../sessions/mock-folders";
+import { failed } from "../sessions/project-actions";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,6 +45,7 @@ function setup() {
   };
   const forges = new Map<string, ForgeSource>();
   const reads = vi.fn<(id: string) => void>();
+  const failing = new Set<string>();
   source.forge = (id) => {
     if (!forges.has(id)) forges.set(id, createMockForgeSource(id));
     const forge = forges.get(id)!;
@@ -51,12 +53,14 @@ function setup() {
       ...forge,
       pullRequests: (p) => {
         reads(id);
-        return forge.pullRequests(p);
+        return failing.has(id)
+          ? Promise.resolve(failed("GitHub did not answer.", "forge_failed"))
+          : forge.pullRequests(p);
       },
     };
   };
   renderApp({ source });
-  return { reads, source, setOnline };
+  return { reads, source, setOnline, failing };
 }
 let hidden = false;
 function setHidden(value: boolean) {
@@ -94,4 +98,13 @@ test("the count follows added projects and is not shown while offline", async ()
   expect(entry().getAttribute("aria-description")).not.toBe(before);
   act(() => setOnline(false));
   expect(entry().getAttribute("aria-description")).toBeNull();
+});
+
+test("a failed project read keeps the last whole count", async () => {
+  const { failing } = setup();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(entry().getAttribute("aria-description")).toBe("72 pull requests wait for your review");
+  failing.add("p2");
+  await act(() => vi.advanceTimersByTimeAsync(reviewCountEveryMs));
+  expect(entry().getAttribute("aria-description")).toBe("72 pull requests wait for your review");
 });

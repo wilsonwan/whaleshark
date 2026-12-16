@@ -68,6 +68,9 @@ function Section({
   );
 }
 
+const names = (items: { name: string }[]) =>
+  new Intl.ListFormat(undefined, { type: "conjunction" }).format(items.map((item) => item.name));
+
 /** What a person needs before a first session: a server, an agent that is ready and a project. */
 export function GettingStarted() {
   const root = useSource();
@@ -122,7 +125,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
     <div data-view="start" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 py-8">
         <div className="flex flex-col gap-1 px-1">
-          <h1 className="text-title font-semibold">Getting started</h1>
+          <h1 className="sr-only">Getting started</h1>
           <p className="text-muted">
             Three steps before a first session: a server, an agent that is ready, and a project.
           </p>
@@ -174,7 +177,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
             list.status === "loading"
               ? "Checking…"
               : ready.length
-                ? `${ready.map((agent) => agent.name).join(", ")} ready`
+                ? `${names(ready)} ready`
                 : "No agent is ready yet"
           }
         >
@@ -195,9 +198,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
           done={done.project}
           open={open === "project"}
           onToggle={() => toggle("project")}
-          summary={
-            projects.length ? projects.map((project) => project.name).join(", ") : "None yet"
-          }
+          summary={projects.length ? names(projects) : "None yet"}
         >
           {projects.length > 0 && (
             <ul className="flex flex-col gap-1">

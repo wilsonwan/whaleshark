@@ -194,7 +194,7 @@ test("the last hundred commits and failed checks, safe links and exact ids acros
   expect(marks()).toHaveLength(200);
   await tab("Overview");
   expect(marks()).toHaveLength(1);
-  await click(button("Show"));
+  await click(button("Passed checks"));
   expect(marks()).toHaveLength(2);
   expect(within(region()).getByRole("tabpanel").textContent).toContain("2 passed1 failed");
   expect(content()).toContain("Showing 4 checks");
@@ -204,7 +204,7 @@ test("the last hundred commits and failed checks, safe links and exact ids acros
     within(card)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["", "Open log", "Rerun failed", "Hide"]);
+  ).toEqual(["", "Open log", "Rerun failed", ""]);
   expect(within(card).getByRole("link").getAttribute("href")).toBe("https://ci.example/test");
   expect(run).not.toHaveBeenCalled();
   expect(log).not.toHaveBeenCalled();
@@ -524,7 +524,7 @@ test("checks stop at 100, showing the actual truncated count", async () => {
   await open("101");
   await tab("Overview");
   expect(content()).toContain("Showing 100 checks");
-  await click(button("Show"));
+  await click(button("Passed checks"));
   expect(content()).toContain("check-99");
   expect(content()).not.toContain("check-100");
 });
@@ -819,6 +819,28 @@ test("the header offers the next step, Work on this and the rest under More acti
   fireEvent.keyDown(within(menu).getByRole("button", { name: "Refresh" }), { key: "Escape" });
   expect(more.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(more);
+  const items = () =>
+    [...menu.querySelectorAll<HTMLElement>("button,a[href]")].filter(
+      (item) => !item.closest("[hidden]"),
+    );
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+  });
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(items()[1]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(items().at(-1));
+  fireEvent.keyDown(document.activeElement!, { key: "Home" });
+  expect(document.activeElement).toBe(items()[0]);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(document.activeElement).toBe(more);
+  act(() => {
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+  });
+  expect(document.activeElement).toBe(items().at(-1));
 });
 test("the details column lists the sessions on an item and what it closes, opening each in Forge", async () => {
   const { forge } = setup();
@@ -868,6 +890,42 @@ test.each([true, false])(
     else expect(excerpt).toBeNull();
   },
 );
+test("a log excerpt follows its job when the failed checks change, and passed checks have a fixed toggle", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  const jobs = value(await forge.run({ run: "1001" })).run.jobs.map((j) => j.id);
+  const failedCheck = (name: string, job: string) =>
+    ({ name, state: "failed", url: null, run: "1001", job }) as const;
+  const checksOf = (items: ReturnType<typeof failedCheck>[]) => ({
+    summary: "failed" as const,
+    counts: { failed: items.length, passed: 1, pending: 0, skipped: 0 },
+    truncated: false,
+    items: [...items, { name: "lint", state: "passed" as const, url: null }],
+  });
+  data.pullRequest.checks = checksOf([failedCheck("build", jobs[0]!)]);
+  const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  const held = deferred<Awaited<ReturnType<typeof forge.logEnd>>>();
+  const end = vi.spyOn(forge, "logEnd");
+  await open();
+  expect(within(region()).getByLabelText("End of the log")).toBeTruthy();
+  end.mockReturnValueOnce(held.promise);
+  read.mockResolvedValue(
+    ok({
+      ...data,
+      pullRequest: { ...data.pullRequest, checks: checksOf([failedCheck("test", "other")]) },
+    }),
+  );
+  await act(async () => {
+    fireEvent.keyDown(region(), { key: "F5" });
+  });
+  expect(end).toHaveBeenLastCalledWith({ job: "other" });
+  expect(within(region()).queryByLabelText("End of the log")).toBeNull();
+  const toggle = within(region()).getByRole("button", { name: "Passed checks" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(region()).getByRole("button", { name: "Passed checks" })).toBe(toggle);
+});
 test("Merge is the filled step only when nothing failed or asked for changes", async () => {
   setup();
   await open("102");

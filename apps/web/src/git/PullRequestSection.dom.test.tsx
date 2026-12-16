@@ -464,3 +464,26 @@ test("a stored link never follows a wrong-kind redirect", async () => {
   expect(screen.getByRole("region", { name: "Forge" }).textContent).toContain("Could not match");
   expect(issue).not.toHaveBeenCalled();
 });
+test("the Git card comes back while the connection is down and the Forge item cannot show", async () => {
+  const { sessions } = await start({ pullRequest: linked({ number: 100, url: null }) });
+  await screen.findByRole("region", { name: forgeRegion(100) });
+  vi.spyOn(sessions, "getConnection").mockReturnValue({
+    source: "server",
+    state: { state: "not-running", connectedBefore: true, machine: "local", socket: "" },
+    machine: "local",
+    live: false,
+    tooOld: false,
+  } as ReturnType<typeof sessions.getConnection>);
+  await act(async () =>
+    sessions.put({
+      sessions: [
+        session("s1", {
+          title: "Renamed",
+          pullRequest: summaryOf(linked({ number: 100, url: null })),
+        }),
+      ],
+    }),
+  );
+  expect(screen.queryByRole("region", { name: forgeRegion(100) })).toBeNull();
+  expect(screen.getByRole("region", { name: "Pull request" })).toBeTruthy();
+});

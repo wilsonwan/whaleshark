@@ -24,7 +24,7 @@ describe("settings window", () => {
     await user.keyboard("{Control>},{/Control}");
     const search = await screen.findByRole("searchbox", { name: "Search settings" });
     await user.type(search, "keyboard{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
     await user.type(search, "zzz");
     expect(screen.getByText("No matching settings")).toBeTruthy();
@@ -61,8 +61,8 @@ describe("settings window", () => {
   test("Open keyboard shortcuts opens it on Shortcuts", async () => {
     const { user } = renderApp();
     await openFromPalette(user, "keyboard shortcuts");
-    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
-    expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    expect(pageButton("Keyboard shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
   test("shows the pages under App, Voice, Workspace and Agents, then About alone, with no empty category", async () => {
@@ -81,7 +81,7 @@ describe("settings window", () => {
     ).toEqual([
       "General",
       "Notifications",
-      "Shortcuts",
+      "Keyboard shortcuts",
       "Dictation",
       "Word list",
       "Read aloud",
@@ -91,8 +91,8 @@ describe("settings window", () => {
       "Connections",
       "Agents",
       "Sessions",
-      "MCP Servers",
-      "Agent Tools",
+      "MCP servers",
+      "Agent tools",
       "About",
     ]);
   });
@@ -150,8 +150,8 @@ describe("settings window", () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     await screen.findByRole("dialog", { name: "General" });
-    await user.click(pageButton("Shortcuts"));
-    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    await user.click(pageButton("Keyboard shortcuts"));
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     expect(pageButton("General").getAttribute("aria-current")).toBeNull();
     await user.click(pageButton("General"));
     expect(await screen.findByRole("dialog", { name: "General" })).toBeTruthy();
@@ -161,7 +161,7 @@ describe("settings window", () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     await screen.findByRole("dialog", { name: "General" });
-    await user.click(pageButton("Shortcuts"));
+    await user.click(pageButton("Keyboard shortcuts"));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await user.keyboard("{Control>},{/Control}");
@@ -171,7 +171,7 @@ describe("settings window", () => {
   test("the Shortcuts page lists every command with a shortcut, with its key hint", async () => {
     const { user } = renderApp();
     await openFromPalette(user, "keyboard shortcuts");
-    const dialog = await screen.findByRole("dialog", { name: "Shortcuts" });
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     const group = within(dialog).getByRole("region", { name: "Keyboard shortcuts" });
     const withShortcut = commands.filter((command) => command.shortcut);
     expect(withShortcut.length).toBeGreaterThan(0);

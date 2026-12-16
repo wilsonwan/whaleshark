@@ -106,7 +106,7 @@ test("a change for one connection goes to no other, and the choice stays across 
   await waitFor(() => expect(scopes()[0]).toBe(document.activeElement));
   await user.click(limit());
   expect([updates(a), updates(b)]).toEqual([[], [{ continueAfterLimit: true }]]);
-  await page("agent-tools", "Agent Tools");
+  await page("agent-tools", "Agent tools");
   expect(scopes()[0]!.textContent).toBe("harbor");
 });
 
@@ -115,7 +115,7 @@ test("opening every page and changing the choice writes nothing", async () => {
   for (const [name, title] of [
     ["sessions", "Sessions"],
     ["worktrees", "Worktrees"],
-    ["agent-tools", "Agent Tools"],
+    ["agent-tools", "Agent tools"],
     ["projects", "Projects"],
     ["connections", "Connections"],
   ] as const) {
@@ -276,7 +276,7 @@ test("what belongs to one connection waits for a choice of one", async () => {
 
 test("a page of one connection starts at the local one and does not offer all", async () => {
   const { user } = await start();
-  await page("mcp", "MCP Servers");
+  await page("mcp", "MCP servers");
   expect(scopes()[0]!.textContent).toBe("desk");
   await user.click(scopes()[0]!);
   expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
@@ -314,11 +314,11 @@ test("Agents lists each connection, or the chosen one", async () => {
 test.each([
   ["sessions", "Sessions"],
   ["worktrees", "Worktrees"],
-  ["agent-tools", "Agent Tools"],
+  ["agent-tools", "Agent tools"],
   ["projects", "Projects"],
   ["connections", "Connections"],
   ["agents", "Agents"],
-  ["mcp", "MCP Servers"],
+  ["mcp", "MCP servers"],
   ["word-list", "Word list"],
 ] as const)("the %s page has one choice of connection", async (name, title) => {
   await start();

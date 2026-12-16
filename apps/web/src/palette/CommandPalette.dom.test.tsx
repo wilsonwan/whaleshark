@@ -52,7 +52,7 @@ describe("command palette", () => {
     await openPalette(user);
     expect(titles()).toEqual([
       "Open settings",
-      "Open keyboard shortcuts",
+      "Open keyboard shortcuts in Settings",
       "Open projects",
       "Open worktree settings",
       "Open about",
@@ -72,8 +72,8 @@ describe("command palette", () => {
       "Open dictation settings",
       "Open word list",
       "Open agent settings",
-      "Open MCP Servers",
-      "Open Agent Tools",
+      "Open MCP servers",
+      "Open agent tools",
       "Go to file",
       "Clean up worktrees…",
       "Forge: Open",
@@ -195,7 +195,7 @@ describe("command palette", () => {
     await user.click(trigger);
     await screen.findByRole("dialog", { name: "Command palette" });
     await user.keyboard("open keyboard{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
     );

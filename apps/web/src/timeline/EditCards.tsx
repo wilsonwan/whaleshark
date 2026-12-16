@@ -1,7 +1,10 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, FileDiff } from "lucide-react";
+import { showInChanges } from "../changes/reveal";
+import { plainText } from "../git/paths";
 import { useState } from "react";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
+import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { count } from "../ui/count";
@@ -100,11 +103,16 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
               </div>
             ) : (
               tool.changes.map((change, i) => (
-                <div className="flex gap-2" key={id + ":" + i} title={changeSubject(change)}>
+                <div
+                  className="flex items-center gap-2"
+                  key={id + ":" + i}
+                  title={changeSubject(change)}
+                >
                   <span className="wrap-anywhere">
                     <Revealed text={changeSubject(change, shown)} />
                   </span>
                   <Counts changes={[change]} />
+                  <ShowInChanges path={change.path} />
                 </div>
               ))
             ),
@@ -113,6 +121,17 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
         </div>
       )}
     </article>
+  );
+}
+
+function ShowInChanges({ path }: { path: string }) {
+  return (
+    <IconButton
+      label={"Show " + plainText(path) + " in Changes"}
+      icon={<FileDiff />}
+      className="size-6"
+      onClick={() => showInChanges(path, "session")}
+    />
   );
 }
 
@@ -141,21 +160,24 @@ function FileRow({ changes }: { changes: FileChange[] }) {
   );
   return (
     <div className="border-t border-line">
-      {expandable ? (
-        <button
-          type="button"
-          className={row}
-          aria-expanded={open}
-          title={changeSubject(first)}
-          onClick={() => keep(() => setOpen(!open))}
-        >
-          {content}
-        </button>
-      ) : (
-        <div className={row} title={changeSubject(first)}>
-          {content}
-        </div>
-      )}
+      <div className="flex items-center pr-2 hover:bg-hover">
+        {expandable ? (
+          <button
+            type="button"
+            className={row}
+            aria-expanded={open}
+            title={changeSubject(first)}
+            onClick={() => keep(() => setOpen(!open))}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className={row} title={changeSubject(first)}>
+            {content}
+          </div>
+        )}
+        <ShowInChanges path={first.path} />
+      </div>
       {open &&
         changes.map((change, i) => (
           <div key={i} className="border-t border-line">

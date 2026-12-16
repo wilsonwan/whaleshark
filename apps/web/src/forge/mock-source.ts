@@ -120,6 +120,7 @@ export function createMockForgeSource(
     };
   }
   const changes = new Map<number, Partial<ForgePullRequestSummary>>();
+  const seen = new Map<number, number>();
   const mergeability: Record<number, ForgePullRequestSummary["mergeable"]> = {
     5: "conflicting",
     6: "unknown",
@@ -154,6 +155,9 @@ export function createMockForgeSource(
         ...new Set([...(n === 100 && linked ? [linked] : []), ...(linkedTo?.(n) ?? [])]),
       ].slice(0, 10),
       fromFork: false,
+      unread:
+        (seen.get(n) ?? (n % 5 === 2 ? 0 : Infinity)) <
+        (changes.get(n)?.updatedAt ?? times(n).updatedAt),
     };
   }
   function run(n: number): ForgeRunSummary {
@@ -735,6 +739,11 @@ export function createMockForgeSource(
         total: 50000,
       });
     },
+    markSeen: ({ number, updatedAt }) => {
+      if (!isPullNumber(number)) return missing();
+      seen.set(number, Math.max(seen.get(number) ?? 0, updatedAt));
+      return ok({});
+    },
     logSearch: ({ job: id, text }) => {
       if (id !== job.id) return missing();
       const matches = [];
@@ -810,5 +819,6 @@ export function createMockForgeSource(
     log: checked("log"),
     logEnd: checked("logEnd"),
     logSearch: checked("logSearch"),
+    markSeen: checked("markSeen"),
   };
 }

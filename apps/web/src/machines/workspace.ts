@@ -212,6 +212,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
           : Promise.resolve(failed(appFailures.not_connected)),
       status: (id) => call(id, (key) => git.status(key)),
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
+      baseFiles: (id) => call(id, (key) => git.baseFiles(key)),
       stage: (id, change) => call(id, (key) => git.stage(key, change)),
       unstage: (id, change) => call(id, (key) => git.unstage(key, change)),
       commit: (id, text) => call(id, (key) => git.commit(key, text)),

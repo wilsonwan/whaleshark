@@ -114,16 +114,17 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
 type Line = { line: number; text: string };
 function Excerpt({ job }: { job: string }) {
   const { forge } = useForge();
-  const [lines, setLines] = useState<Line[]>([]);
+  const [read, setRead] = useState<{ job: string; lines: Line[] }>();
   useEffect(() => {
     let live = true;
     void forge.logEnd({ job }).then((result) => {
-      if (live && result.ok) setLines(result.value.lines);
+      if (live && result.ok) setRead({ job, lines: result.value.lines });
     });
     return () => {
       live = false;
     };
   }, [forge, job]);
+  const lines = read?.job === job ? read.lines : [];
   if (!lines.length) return null;
   return (
     <pre
@@ -141,6 +142,9 @@ function Excerpt({ job }: { job: string }) {
     </pre>
   );
 }
+
+const checkKey = (check: ForgePullRequest["checks"]["items"][number], index: number) =>
+  check.job ? "job:" + check.job : "check:" + check.name + ":" + index;
 
 function Checks({
   checks,
@@ -196,7 +200,7 @@ function Checks({
           </p>
           <ul className="flex flex-col gap-1.5">
             {loud.map((check, i) => (
-              <CheckLine key={"loud" + i} check={check} repository={repository} />
+              <CheckLine key={checkKey(check, i)} check={check} repository={repository} />
             ))}
           </ul>
           {quiet.length > 0 && (
@@ -204,14 +208,17 @@ function Checks({
               <p className="flex items-center gap-2 text-small text-muted">
                 <CircleCheck aria-hidden className={"size-3.5 " + checkTones.passed} />
                 <span className="flex-1">{quiet.length} passed or skipped</span>
-                <Button aria-expanded={showPassed} onClick={() => setShowPassed(!showPassed)}>
-                  {showPassed ? "Hide" : "Show"}
-                </Button>
+                <IconButton
+                  label="Passed checks"
+                  aria-expanded={showPassed}
+                  icon={showPassed ? <ChevronUp /> : <ChevronDown />}
+                  onClick={() => setShowPassed(!showPassed)}
+                />
               </p>
               {showPassed && (
                 <ul className="flex flex-col gap-1.5">
                   {quiet.map((check, i) => (
-                    <CheckLine key={"quiet" + i} check={check} repository={repository} />
+                    <CheckLine key={checkKey(check, i)} check={check} repository={repository} />
                   ))}
                 </ul>
               )}
