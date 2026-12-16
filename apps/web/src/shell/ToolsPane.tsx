@@ -17,18 +17,32 @@ import { SubagentsView } from "../subagents/SubagentsView";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { showToolsTab, useToolsTab, type ToolsTab } from "./tools-tab";
 
+type GoneWorktree = "missing" | "removed";
+
 interface ToolsTabEntry {
   value: ToolsTab;
   label: string;
-  panel: (session: Session | null, branch?: string) => ReactNode;
+  panel: (session: Session | null, branch?: string, gone?: GoneWorktree) => ReactNode;
+}
+
+function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
+  return (
+    <div className="m-auto p-4 text-center text-muted">
+      {state === "removed"
+        ? "This session's worktree was removed."
+        : "This session's worktree is gone."}
+    </div>
+  );
 }
 
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
     label: "Git",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <GitView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
@@ -39,8 +53,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "files",
     label: "Files",
-    panel: (session, branch) =>
-      session ? (
+    panel: (session, branch, gone) =>
+      gone ? (
+        <GoneWorktreeNotice state={gone} />
+      ) : session ? (
         <FilesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
@@ -73,7 +89,9 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const book = usePageTabs();
   const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
   const directory = useSourceState();
-  const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
+  const worktree = session ? folderOwner(session, directory?.sessions).worktree : undefined;
+  const branch = worktree?.branch;
+  const gone = worktree?.state === "ready" ? undefined : worktree?.state;
   useGitDirectory(source, session, branch);
   const open = session !== null;
   useLayoutEffect(() => {
@@ -86,7 +104,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const items: TabItem<ToolsTab>[] = toolsTabs.map((entry) => ({
     value: entry.value,
     label: entry.value === "browser" ? <BrowserLabel session={session} /> : entry.label,
-    panel: shown && tab === entry.value ? entry.panel(session, branch) : null,
+    panel: shown && tab === entry.value ? entry.panel(session, branch, gone) : null,
   }));
   if (book)
     for (const page of pages) {
