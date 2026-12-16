@@ -1,3 +1,4 @@
+import { actionButton } from "../test/forge";
 import { gitStoreFor } from "./holder";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
@@ -357,9 +358,7 @@ test("a stale forge reading cannot dispatch and refreshes conflicts on the curre
   expect(screen.getByText("Link changed.")).toBeTruthy();
   expect(read).toHaveBeenLastCalledWith({ number: 100, refresh: true });
   read.mockResolvedValueOnce(failed("Failed to load."));
-  await click(
-    within(screen.getByRole("region", { name: "Forge" })).getByRole("button", { name: "Refresh" }),
-  );
+  await click(actionButton(screen.getByRole("region", { name: "Forge" }), "Refresh"));
   await click(button());
   expect(send).toHaveBeenCalledOnce();
 });
@@ -427,9 +426,7 @@ const gitRefresh = () =>
     }),
   );
 const forgeRefresh = () =>
-  click(
-    within(screen.getByRole("region", { name: "Forge" })).getByRole("button", { name: "Refresh" }),
-  );
+  click(actionButton(screen.getByRole("region", { name: "Forge" }), "Refresh"));
 const forgeSwitch = () => screen.getByRole("switch", { name: name + " for Alpha" });
 const otherRepository = { ...repository, owner: "replacement" };
 const forgeRepository = { forge: "github", owner: "example", name: "p1" } as const;

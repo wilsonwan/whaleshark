@@ -19,3 +19,10 @@ export async function workOnThis(entry?: string | RegExp) {
     fireEvent.click(item);
   });
 }
+
+/** Finds a button in the Forge item, including one inside the closed More actions panel. */
+export function actionButton(root: HTMLElement, name: string | RegExp) {
+  const shown = within(root).queryAllByRole("button", { name });
+  if (shown.length === 1) return shown[0]!;
+  return within(root).getByRole("button", { name, hidden: true });
+}

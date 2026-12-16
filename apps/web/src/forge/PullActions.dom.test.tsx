@@ -9,7 +9,7 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
-import { showEverythingInForge } from "../test/forge";
+import { showEverythingInForge, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
 
@@ -23,7 +23,7 @@ const destination = {
 const actions = () => screen.getByRole("region", { name: "Forge actions" });
 const forgeView = () => screen.getByRole("region", { name: "Forge" });
 const dialog = () => screen.getByRole("dialog");
-const button = (name: string | RegExp) => within(forgeView()).getByRole("button", { name });
+const button = (name: string | RegExp) => actionButton(forgeView(), name);
 const field = (name: string) => within(actions()).getByLabelText<HTMLInputElement>(name);
 const change = (name: string, value: string) =>
   fireEvent.change(field(name), { target: { value } });
@@ -68,7 +68,7 @@ async function open(n = 100) {
   return forge;
 }
 async function files() {
-  await click(within(forgeView()).getByRole("tab", { name: "Files changed" }));
+  await click(within(forgeView()).getByRole("tab", { name: "Files" }));
   await press("README.md");
 }
 async function line() {
@@ -94,6 +94,7 @@ test("pending lines stay local through Back and a session link and post in a sin
   await act(async () => goBack());
   await click(within(dialog()).getByText("Stay"));
   expect(field("Pending comment 1").value).toBe("edited");
+  await click(within(forgeView()).getByRole("tab", { name: "Overview" }));
   await press(/Linked to a session/);
   await click(within(dialog()).getByText("Leave"));
   expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
@@ -295,7 +296,7 @@ test("a background update fixes the reviewed commit until fresh selections are e
 test("comment preview, dismissal, repeated keys and double clicks require one explicit send", async () => {
   const forge = await open();
   const post = vi.spyOn(forge, "addComment");
-  const trigger = button("Comment");
+  const trigger = button("More actions");
   trigger.focus();
   await run("comment");
   const body = "**hello**\u202e <img src='x'> ![](https://example.org/image)";
@@ -406,6 +407,7 @@ test.each(["login", "repository", "item", "thread", "permission", "dismiss", "ed
   "a changed %s during the last check cancels a reply",
   async (mode) => {
     const forge = await open();
+    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
     const post = vi.spyOn(forge, "reply");
     await press("Reply");
     change("Reply", "mine");
@@ -1026,7 +1028,7 @@ test("editing a pending line during an uncertain write does not allow restoring 
 test("switching tabs takes a hidden line out of use without discarding its text", async () => {
   await open();
   await line();
-  await click(within(forgeView()).getByRole("tab", { name: "Conversation" }));
+  await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
   expect(field("Line comment").value).toBe("please keep");
   expect(button("Add single comment").hasAttribute("disabled")).toBe(true);
   expect(within(actions()).queryByText("Comment on selected lines")).toBeNull();

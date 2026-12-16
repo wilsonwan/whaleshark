@@ -1,0 +1,118 @@
+import type { ForgeIssue, ForgePullRequest } from "@whaleshark/protocol";
+import { useContext } from "react";
+import { Revealed } from "../ui/Revealed";
+import { DetailSection, ItemEdits, type EditField } from "./ItemFrame";
+import type { Row } from "./navigation";
+import { RowIcon } from "./Rows";
+
+const stateNames: Record<string, string> = {
+  open: "Open",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+  completed: "Completed",
+  "not-planned": "Not planned",
+  duplicate: "Duplicate",
+  queued: "Queued",
+  running: "Running",
+  waiting: "Waiting",
+  passed: "Passed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+  "timed-out": "Timed out",
+  "needs-action": "Needs action",
+  neutral: "Neutral",
+};
+export function StateChip({ row }: { row: Row }) {
+  const state =
+    "status" in row
+      ? (row.result ?? row.status)
+      : "stateReason" in row && row.state === "closed" && row.stateReason
+        ? row.stateReason
+        : row.state;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 py-0.5 pr-2 pl-1.5 font-medium">
+      <RowIcon row={row} className="size-3.5" />
+      {stateNames[state] ?? state}
+    </span>
+  );
+}
+
+function Person({ login, note }: { login: string; note?: string }) {
+  return (
+    <span className="flex min-w-0 items-center justify-between gap-2 text-small">
+      <span className="min-w-0 truncate">
+        <Revealed controls text={login} />
+      </span>
+      {note && <span className="shrink-0 text-muted">{note}</span>}
+    </span>
+  );
+}
+const none = <span className="text-small text-muted">None</span>;
+const reviewNotes = {
+  approved: "Approved",
+  "changes-requested": "Changes asked",
+  commented: "Commented",
+  dismissed: "Dismissed",
+} as const;
+
+export function PeopleDetails({ row }: { row: ForgeIssue | ForgePullRequest }) {
+  const { edit, disabled } = useContext(ItemEdits);
+  const pencil = (field: EditField, label: string) => ({
+    label,
+    run: edit?.[field],
+    disabled,
+  });
+  const reviewed = "reviews" in row ? row.reviews : [];
+  const latest = new Map<string, string>();
+  for (const r of reviewed) if (r.author) latest.set(r.author.login, reviewNotes[r.state]);
+  return (
+    <>
+      {"requestedReviewers" in row && (
+        <DetailSection title="Reviewers" edit={pencil("reviewers", "Edit reviewers")}>
+          {row.requestedReviewers.map((r) => (
+            <Person key={r.login} login={r.login} note="Waiting" />
+          ))}
+          {[...latest]
+            .filter(([login]) => !row.requestedReviewers.some((r) => r.login === login))
+            .map(([login, note]) => (
+              <Person key={login} login={login} note={note} />
+            ))}
+          {!row.requestedReviewers.length && !latest.size && none}
+        </DetailSection>
+      )}
+      <DetailSection title="Assigned to" edit={pencil("assignees", "Assignees")}>
+        {row.assignees.map((a) => (
+          <Person key={a.login} login={a.login} />
+        ))}
+        {row.assigneesMore && <span className="text-small text-muted">more assignees</span>}
+        {!row.assignees.length && none}
+      </DetailSection>
+      <DetailSection title="Labels" edit={pencil("labels", "Labels")}>
+        <span className="flex flex-wrap gap-1">
+          {row.labels.map((label) => (
+            <span
+              key={label.name}
+              className="max-w-full truncate rounded-full border border-line px-2 text-meta"
+              title={label.description ?? undefined}
+            >
+              <Revealed controls text={label.name} />
+            </span>
+          ))}
+          {row.labelsMore && <span className="text-meta text-muted">more labels</span>}
+          {!row.labels.length && none}
+        </span>
+      </DetailSection>
+      <DetailSection title="Milestone" edit={pencil("milestone", "Milestone")}>
+        {row.milestone ? (
+          <span className="text-small">
+            <Revealed controls text={row.milestone.title} />
+          </span>
+        ) : (
+          none
+        )}
+      </DetailSection>
+    </>
+  );
+}

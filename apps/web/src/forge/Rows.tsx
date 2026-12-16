@@ -115,60 +115,14 @@ function Linked({ id, target }: { id: string; target?: WatchTarget }) {
   );
 }
 export const date = (time: number) => new Date(time).toLocaleString("en-GB");
-export function Summary({ row, target }: { row: Row; target?: WatchTarget }) {
-  if ("workflow" in row)
-    return (
-      <Revealed
-        controls
-        text={[
-          row.workflow,
-          row.branch,
-          row.event,
-          row.actor?.login ?? "ghost",
-          date(row.createdAt),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      />
-    );
-  const labels =
-    row.labels.map((l) => l.name).join(", ") + (row.labelsMore ? " (more labels)" : "");
-  const details =
-    "checks" in row
-      ? [
-          row.head + " → " + row.base,
-          row.review,
-          row.mergeable === "unknown" ? null : row.mergeable,
-        ]
-      : [
-          row.stateReason,
-          row.assignees.length > 0 &&
-            "Assignees " +
-              (row.assignees.map((a) => a.login).join(", ") || "none") +
-              (row.assigneesMore ? " (more assignees)" : ""),
-          row.milestone?.title,
-          row.comments > 0 && row.comments + " comments",
-          row.subIssues &&
-            row.subIssues.completed + "/" + row.subIssues.total + " sub-issues complete",
-        ];
+export function LinkedSessions({ row, target }: { row: Row; target?: WatchTarget }) {
+  if (!("sessions" in row) || !row.sessions.length) return null;
   return (
-    <div className="text-small text-muted">
-      <Revealed
-        controls
-        text={[row.author?.login ?? "ghost", labels, ...details, date(row.updatedAt)]
-          .filter(Boolean)
-          .join(" · ")}
-      />
-      {"checks" in row && (
-        <>
-          {row.additions > 0 && <span className="ml-2 text-diff-add-fg">+{row.additions}</span>}
-          {row.deletions > 0 && <span className="ml-2 text-diff-del-fg">−{row.deletions}</span>}
-        </>
-      )}
-      {"sessions" in row &&
-        row.sessions
-          .slice(0, "threads" in row ? 10 : 1)
-          .map((id) => <Linked key={id} id={id} target={target} />)}
-    </div>
+    <section aria-label="Linked sessions" className="flex flex-col items-start gap-1.5">
+      <h3 className="text-small font-medium text-muted">Linked sessions</h3>
+      {row.sessions.slice(0, "threads" in row ? 10 : 1).map((id) => (
+        <Linked key={id} id={id} target={target} />
+      ))}
+    </section>
   );
 }

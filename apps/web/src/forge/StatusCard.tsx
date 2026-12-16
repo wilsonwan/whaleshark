@@ -1,0 +1,292 @@
+import type { ForgePullRequest } from "@whaleshark/protocol";
+import {
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleX,
+  Diamond,
+  GitMerge,
+} from "lucide-react";
+import { useContext, useState, type ReactNode } from "react";
+import { githubAddress } from "../git/publish";
+import { showView } from "../history/history";
+import { agoText } from "../sessions/time";
+import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
+import { Revealed } from "../ui/Revealed";
+import { ItemEdits } from "./ItemFrame";
+import { listFor } from "./navigation";
+import { useForge } from "./reads";
+import { date, resultTone } from "./Rows";
+
+type Check = ForgePullRequest["checks"]["items"][number];
+
+function duration(check: Check) {
+  if (!check.startedAt || !check.completedAt || check.completedAt < check.startedAt) return null;
+  const seconds = Math.round((check.completedAt - check.startedAt) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
+}
+
+const checkIcons = {
+  passed: CircleCheck,
+  failed: CircleX,
+  pending: CircleDot,
+  skipped: CircleDashed,
+};
+const checkTones = {
+  passed: resultTone("passed"),
+  failed: resultTone("failed"),
+  pending: "text-working",
+  skipped: "text-muted",
+};
+
+function Row({
+  icon,
+  title,
+  detail,
+  after,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail?: ReactNode;
+  after?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2 px-3 py-2.5">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-medium">{title}</h3>
+          {detail && <p className="text-small text-muted">{detail}</p>}
+        </div>
+        {after}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function CheckLine({ check, repository }: { check: Check; repository: string }) {
+  const { view } = useForge();
+  const { rerunFailed, disabled } = useContext(ItemEdits);
+  const Icon = checkIcons[check.state];
+  const href = githubAddress(check.url);
+  const took = duration(check);
+  return (
+    <li className="flex min-w-0 items-center gap-2 text-small">
+      <Icon aria-label={check.state} className={"size-3.5 shrink-0 " + checkTones[check.state]} />
+      <span className="min-w-0 flex-1 truncate">
+        <Revealed controls text={check.name} />
+      </span>
+      {took && <span className="shrink-0 text-muted">{took}</span>}
+      {check.run && check.job ? (
+        <Button
+          aria-label={"Open log of " + check.name}
+          onClick={() =>
+            showView({ ...listFor(view, "runs"), repository, item: check.run, job: check.job })
+          }
+        >
+          Open log
+        </Button>
+      ) : (
+        href && (
+          <a className="shrink-0 underline" href={href} target="_blank" rel="noreferrer">
+            Details
+          </a>
+        )
+      )}
+      {check.state === "failed" && check.run && rerunFailed && (
+        <Button
+          aria-label={"Rerun failed jobs of " + check.name}
+          disabled={disabled}
+          onClick={() => rerunFailed(check.run!)}
+        >
+          Rerun failed
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function Checks({
+  checks,
+  repository,
+}: {
+  checks: ForgePullRequest["checks"];
+  repository: string;
+}) {
+  const { passed, failed, pending, skipped } = checks.counts;
+  const total = passed + failed + pending + skipped;
+  const [open, setOpen] = useState(failed > 0);
+  const [showPassed, setShowPassed] = useState(false);
+  if (!total && !checks.items.length) return null;
+  const items = checks.items.slice(0, 100);
+  const loud = items.filter((c) => c.state === "failed" || c.state === "pending");
+  const quiet = items.filter((c) => c.state === "passed" || c.state === "skipped");
+  const finished = items.every((c) => c.completedAt) && items.length > 0;
+  const last = Math.max(...items.map((c) => c.completedAt ?? 0));
+  const title = failed
+    ? `${failed} of ${total} checks failed`
+    : pending
+      ? `${pending} of ${total} checks running`
+      : `All ${total} checks passed`;
+  const Icon = failed ? CircleX : pending ? CircleDot : CircleCheck;
+  const tone = failed ? checkTones.failed : pending ? checkTones.pending : checkTones.passed;
+  return (
+    <Row
+      icon={<Icon aria-hidden className={tone} />}
+      title={title}
+      detail={
+        finished && last > 0 ? (
+          <span title={date(last)}>Finished {agoText(last, Date.now())}</span>
+        ) : undefined
+      }
+      after={
+        <IconButton
+          label={open ? "Hide checks" : "Show checks"}
+          aria-expanded={open}
+          icon={open ? <ChevronUp /> : <ChevronDown />}
+          onClick={() => setOpen(!open)}
+        />
+      }
+    >
+      {open && (
+        <div className="flex flex-col gap-2 pl-7">
+          <p className="flex gap-2 text-small text-muted">
+            {passed > 0 && <span className={checkTones.passed}>{passed} passed</span>}
+            {failed > 0 && <span className={checkTones.failed}>{failed} failed</span>}
+            {pending > 0 && <span>{pending} pending</span>}
+            {skipped > 0 && <span>{skipped} skipped</span>}
+          </p>
+          <ul className="flex flex-col gap-1.5">
+            {loud.map((check, i) => (
+              <CheckLine key={"loud" + i} check={check} repository={repository} />
+            ))}
+          </ul>
+          {quiet.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <p className="flex items-center gap-2 text-small text-muted">
+                <CircleCheck aria-hidden className={"size-3.5 " + checkTones.passed} />
+                <span className="flex-1">{quiet.length} passed or skipped</span>
+                <Button aria-expanded={showPassed} onClick={() => setShowPassed(!showPassed)}>
+                  {showPassed ? "Hide" : "Show"}
+                </Button>
+              </p>
+              {showPassed && (
+                <ul className="flex flex-col gap-1.5">
+                  {quiet.map((check, i) => (
+                    <CheckLine key={"quiet" + i} check={check} repository={repository} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {checks.truncated && <p>Showing {items.length} checks. More are available.</p>}
+        </div>
+      )}
+    </Row>
+  );
+}
+
+function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
+  if (pull.state === "merged" || pull.state === "closed") return null;
+  const approvers = [
+    ...new Set(
+      pull.reviews.filter((r) => r.state === "approved").map((r) => r.author?.login ?? "ghost"),
+    ),
+  ];
+  const changes = pull.review === "changes-requested";
+  const title = asked
+    ? "Your review is requested"
+    : pull.review === "approved"
+      ? "Approved"
+      : changes
+        ? "Changes requested"
+        : pull.review === "required"
+          ? "Review required"
+          : null;
+  if (!title) return null;
+  return (
+    <Row
+      icon={
+        pull.review === "approved" && !asked ? (
+          <CircleCheck aria-hidden className={checkTones.passed} />
+        ) : changes ? (
+          <CircleX aria-hidden className={checkTones.failed} />
+        ) : (
+          <Diamond aria-hidden className="text-appr-badge-fg" />
+        )
+      }
+      title={title}
+      detail={
+        approvers.length ? (
+          <Revealed controls text={"Approved by " + approvers.join(", ")} />
+        ) : (
+          "No one has approved yet"
+        )
+      }
+    />
+  );
+}
+
+const mergeTexts: Record<ForgePullRequest["mergeable"], [string, string]> = {
+  clean: ["Ready to merge", "Nothing blocks merging"],
+  unstable: ["Ready to merge", "Some checks did not pass, but they are not required"],
+  behind: ["Behind the base branch", "Update the branch before merging"],
+  blocked: ["Merging is blocked", "Needs the required approvals and passing checks"],
+  conflicting: ["Has conflicts", "Resolve the conflicts with the base branch first"],
+  draft: ["Still a draft", "Mark it ready for review before merging"],
+  unknown: ["Checking whether it can merge", "GitHub has not answered yet"],
+};
+
+function Merging({ pull }: { pull: ForgePullRequest }) {
+  if (pull.state === "closed") return null;
+  if (pull.state === "merged")
+    return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
+  const [title, detail] = mergeTexts[pull.mergeable];
+  const ready = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const bad = pull.mergeable === "conflicting";
+  return (
+    <Row
+      icon={
+        ready ? (
+          <CircleCheck aria-hidden className={checkTones.passed} />
+        ) : bad ? (
+          <CircleX aria-hidden className={checkTones.failed} />
+        ) : (
+          <CircleDashed aria-hidden className="text-muted" />
+        )
+      }
+      title={title}
+      detail={pull.autoMerge ? detail + ". Automatic merging is on." : detail}
+    />
+  );
+}
+
+export function StatusCard({
+  pull,
+  repository,
+  login,
+}: {
+  pull: ForgePullRequest;
+  repository: string;
+  login?: string;
+}) {
+  const asked = !!login && pull.requestedReviewers.some((r) => r.login === login);
+  return (
+    <div
+      aria-label="Status"
+      role="group"
+      className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface"
+    >
+      <Checks checks={pull.checks} repository={repository} />
+      <Review pull={pull} asked={asked} />
+      <Merging pull={pull} />
+    </div>
+  );
+}

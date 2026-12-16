@@ -4,7 +4,16 @@ import { Writes } from "./Writes";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
@@ -12,7 +21,19 @@ import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { listFor, registerActions, repositoryKey } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
-import { date, RowTitle, Summary } from "./Rows";
+import { date, LinkedSessions } from "./Rows";
+import { agoText } from "../sessions/time";
+import { IconButton } from "../ui/IconButton";
+import { ArrowLeft } from "lucide-react";
+import {
+  DetailSection,
+  ItemColumns,
+  ItemEdits,
+  ItemSlots,
+  ItemTabs,
+  MoreActions,
+} from "./ItemFrame";
+import { PeopleDetails, StateChip } from "./ItemDetails";
 import { useProposal } from "./Start";
 import { Comments, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
@@ -138,116 +159,202 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
               : undefined,
         }),
   );
+  const linked = detail && row && (
+    <LinkedSessions
+      row={row}
+      target={
+        !scoped && "threads" in row
+          ? {
+              forge: true,
+              identity: forge,
+              verify: async (id) => {
+                const result = await forge.pullRequest({ number, refresh: true });
+                if (!result.ok) return result;
+                const { pullRequest: pull, repository } = result.value;
+                return ok(
+                  repositoryKey(repository) === detail.repository &&
+                    pull.number === row.number &&
+                    (pull.state === "open" || pull.state === "draft") &&
+                    pull.sessions.slice(0, 10).includes(id),
+                );
+              },
+              repository: detail.source.repository,
+              number: row.number,
+              state: row.state,
+              refresh,
+              current: access.current,
+              reading: load.pending,
+            }
+          : undefined
+      }
+    />
+  );
+  const [primary, setPrimary] = useState<HTMLElement | null>(null);
+  const [more, setMore] = useState<HTMLElement | null>(null);
+  const [claimed, setClaimed] = useState(0);
+  const claimPrimary = useCallback(
+    (claim: boolean) => setClaimed((count) => count + (claim ? 1 : -1)),
+    [],
+  );
+  const slots = useMemo(() => ({ primary, more, claimPrimary }), [primary, more, claimPrimary]);
   return (
-    <>
-      <h2 data-focus="" tabIndex={-1} className="text-title font-semibold">
-        {row ? <RowTitle row={row} /> : load.busy ? "Loading…" : "Item unavailable"}
-      </h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={refresh}>Refresh</Button>
-        {!scoped && <Button onClick={() => showView(listFor(view))}>Show list</Button>}
-        {url && (
-          <a
-            className="text-muted underline"
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            referrerPolicy="no-referrer"
-          >
-            Open on GitHub
-          </a>
-        )}
-        {startable && proposal.controls}
-      </div>
-      {load.status}
-      {detail && (
-        <Writes
-          target={detail.source}
-          readVersion={load.version}
-          stale={load.stale}
-          reload={refresh}
-          accept={(source) => {
-            setDetail(
-              (latest) =>
-                latest && {
-                  ...latest,
-                  source,
-                  row:
-                    "run" in source
-                      ? source.run
-                      : "pullRequest" in source
-                        ? source.pullRequest
-                        : source.issue,
-                  verify: verifyItem(forge, source),
-                  revision: latest.revision + 1,
-                },
-            );
-          }}
-        >
-          {row && (
-            <Summary
-              row={row}
-              target={
-                !scoped && "threads" in row
-                  ? {
-                      forge: true,
-                      identity: forge,
-                      verify: async (id) => {
-                        const result = await forge.pullRequest({ number, refresh: true });
-                        if (!result.ok) return result;
-                        const { pullRequest: pull, repository } = result.value;
-                        return ok(
-                          repositoryKey(repository) === detail.repository &&
-                            pull.number === row.number &&
-                            (pull.state === "open" || pull.state === "draft") &&
-                            pull.sessions.slice(0, 10).includes(id),
-                        );
-                      },
-                      repository: detail.source.repository,
-                      number: row.number,
-                      state: row.state,
-                      refresh,
-                      current: access.current,
-                      reading: load.pending,
-                    }
-                  : undefined
-              }
+    <div className="@container flex flex-col gap-3">
+      <header className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-start gap-x-2 gap-y-2">
+          {!scoped && (
+            <IconButton
+              label="Show list"
+              tooltip="Back to the list"
+              icon={<ArrowLeft />}
+              className="mt-0.5"
+              onClick={() => showView(listFor(view))}
             />
           )}
-
-          <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
-            {"jobs" in detail.row ? (
-              <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
-            ) : (
-              <Conversation
-                key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
-                revision={detail.revision}
-              >
-                {"threads" in detail.row ? (
-                  <PullRequest
-                    pull={detail.row}
-                    restart={refresh}
-                    repository={detail.repository}
-                    revision={detail.revision}
-                  />
-                ) : (
-                  <Issue issue={detail.row} restart={refresh} />
-                )}
-              </Conversation>
-            )}
-          </ForgeContext.Provider>
-        </Writes>
+          <div className="min-w-0 flex-1 basis-64">
+            <h2 data-focus="" tabIndex={-1} className="w-fit max-w-full text-title font-semibold">
+              {row ? (
+                <>
+                  <Revealed controls text={row.title} />{" "}
+                  <span className="font-normal text-muted">#{row.number}</span>
+                </>
+              ) : load.busy ? (
+                "Loading…"
+              ) : (
+                "Item unavailable"
+              )}
+            </h2>
+          </div>
+          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+            {startable && proposal.controls(claimed === 0)}
+            <span ref={setPrimary} className="contents" />
+            <MoreActions register={setMore}>
+              {url && (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  referrerPolicy="no-referrer"
+                >
+                  Open on GitHub
+                </a>
+              )}
+              {url && (
+                <Button onClick={() => void navigator.clipboard?.writeText(url)}>Copy link</Button>
+              )}
+              <Button onClick={refresh}>Refresh</Button>
+            </MoreActions>
+          </div>
+        </div>
+        {row && <ItemMeta row={row} />}
+      </header>
+      {load.status}
+      {detail && (
+        <ItemSlots.Provider value={slots}>
+          <Writes
+            target={detail.source}
+            readVersion={load.version}
+            stale={load.stale}
+            reload={refresh}
+            accept={(source) => {
+              setDetail(
+                (latest) =>
+                  latest && {
+                    ...latest,
+                    source,
+                    row:
+                      "run" in source
+                        ? source.run
+                        : "pullRequest" in source
+                          ? source.pullRequest
+                          : source.issue,
+                    verify: verifyItem(forge, source),
+                    revision: latest.revision + 1,
+                  },
+              );
+            }}
+          >
+            <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
+              {"jobs" in detail.row ? (
+                <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
+              ) : (
+                <Conversation
+                  key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
+                  revision={detail.revision}
+                >
+                  {"threads" in detail.row ? (
+                    <PullRequest
+                      pull={detail.row}
+                      restart={refresh}
+                      repository={detail.repository}
+                      revision={detail.revision}
+                      linked={linked}
+                    />
+                  ) : (
+                    <Issue issue={detail.row} restart={refresh} linked={linked} />
+                  )}
+                </Conversation>
+              )}
+            </ForgeContext.Provider>
+          </Writes>
+        </ItemSlots.Provider>
       )}
       {mismatch && (
         <p role="alert">
           Could not match this item to its original repository. The link has not changed.
         </p>
       )}
-    </>
+    </div>
   );
 }
-function Issue({ issue, restart }: { issue: ForgeIssue; restart: () => void }) {
+function ItemMeta({ row }: { row: Detail }) {
+  const time = "workflow" in row ? row.createdAt : row.updatedAt;
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-small text-muted @md:pl-9">
+      <StateChip row={row} />
+      {"workflow" in row ? (
+        <Revealed
+          controls
+          text={[row.workflow, row.branch, row.event, row.actor?.login ?? "ghost"]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+      ) : (
+        <>
+          <span className="font-medium text-primary">
+            <Revealed controls text={row.author?.login ?? "ghost"} />
+          </span>
+          {"threads" in row ? (
+            <>
+              {row.state === "merged" ? "merged" : "wants to merge"}
+              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+                <Revealed controls text={row.head} />
+              </code>
+              into
+              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+                <Revealed controls text={row.base} />
+              </code>
+            </>
+          ) : (
+            "opened this issue"
+          )}
+        </>
+      )}
+      <span aria-hidden>·</span>
+      <span title={date(time)}>{agoText(time, Date.now())}</span>
+    </p>
+  );
+}
+function Issue({
+  issue,
+  restart,
+  linked,
+}: {
+  issue: ForgeIssue;
+  restart: () => void;
+  linked: ReactNode;
+}) {
   const { view } = useForge();
+  const { edit, disabled } = useContext(ItemEdits);
   function related(row: ForgeIssue["subIssueItems"][number]) {
     return (
       <Button
@@ -259,19 +366,50 @@ function Issue({ issue, restart }: { issue: ForgeIssue; restart: () => void }) {
     );
   }
   return (
-    <>
-      <p>Created {date(issue.createdAt)}</p>
-      {issue.parent && <div>Parent {related(issue.parent)}</div>}
-      <Markdown text={issue.body} reveal />
-      {issue.cut && <p>Body cut short.</p>}
-      {issue.subIssueItems.length > 0 && (
-        <div className="flex flex-col items-start gap-1">
-          <h3>Sub-issues</h3>
-          {issue.subIssueItems.slice(0, 50).map(related)}
-        </div>
-      )}
-      {issue.subIssuesMore && <p>More sub-issues are available.</p>}
-      <Comments issue={issue} restart={restart} />
-    </>
+    <ItemTabs
+      label="Issue"
+      tabs={[
+        {
+          value: "Overview",
+          label: "Overview",
+          panel: (
+            <ItemColumns
+              main={
+                <>
+                  <Markdown text={issue.body} reveal />
+                  {issue.cut && <p>Body cut short.</p>}
+                </>
+              }
+              aside={
+                <>
+                  <PeopleDetails row={issue} />
+                  {issue.parent && (
+                    <DetailSection title="Parent">{related(issue.parent)}</DetailSection>
+                  )}
+                  <DetailSection title="Sub-issues">
+                    <div className="flex flex-col items-start gap-1">
+                      {issue.subIssueItems.slice(0, 50).map(related)}
+                      {issue.subIssuesMore && <p>More sub-issues are available.</p>}
+                      {edit?.subIssue && (
+                        <Button disabled={disabled} onClick={edit.subIssue}>
+                          Add sub-issue
+                        </Button>
+                      )}
+                    </div>
+                  </DetailSection>
+                  {linked}
+                </>
+              }
+            />
+          ),
+        },
+        {
+          value: "Activity",
+          label: "Activity",
+          count: issue.comments,
+          panel: <Comments issue={issue} restart={restart} />,
+        },
+      ]}
+    />
   );
 }
