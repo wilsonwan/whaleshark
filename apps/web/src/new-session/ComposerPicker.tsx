@@ -288,7 +288,7 @@ export function ComposerPicker({
             aria-pressed={saved}
             onClick={() => void toggleFavorite(item)}
           >
-            <Star className={saved ? "fill-current text-amber-500" : "text-subtle"} />
+            <Star className={saved ? "fill-current text-highlight-icon" : "text-subtle"} />
           </button>
         )}
       </div>
@@ -325,7 +325,9 @@ export function ComposerPicker({
           <Revealed text={title} />
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
-        {fast && <Zap aria-label="Fast mode" className="size-3.5 fill-current text-amber-500" />}
+        {fast && (
+          <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
+        )}
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
@@ -523,7 +525,7 @@ export function ComposerPicker({
                   aria-pressed={fast}
                   onClick={() => update(level, !fast)}
                 >
-                  <Zap className={fast ? "fill-current text-amber-500" : ""} />
+                  <Zap className={fast ? "fill-current text-highlight-icon" : ""} />
                 </button>
               )}
               {agent && mode && (

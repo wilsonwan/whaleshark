@@ -66,6 +66,7 @@
   --status-appr-border: light-dark(#e9c580, #5c4318);
   --status-appr-badge-bg: light-dark(#fef0d1, #33250d);
   --status-appr-badge-fg: light-dark(#9a5404, #f6b84c);
+  --highlight-icon: light-dark(#b86a00, #f5b544);
   --status-working: light-dark(#1d5bd6, #6ea8ff);
   --status-done: light-dark(#157f4b, #4ade80);
   --status-error: light-dark(#c93535, #f87171);

@@ -281,7 +281,9 @@ function AgentModels({
             })
           }
         >
-          <Star className={cx("size-4", saved ? "fill-current text-amber-500" : "text-subtle")} />
+          <Star
+            className={cx("size-4", saved ? "fill-current text-highlight-icon" : "text-subtle")}
+          />
         </button>
         <Menu
           align="end"
