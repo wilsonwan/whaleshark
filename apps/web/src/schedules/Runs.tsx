@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { agoText } from "../sessions/time";
 import { useSessionReference, useSource } from "../sessions/data";
+import { useMinuteClock } from "../sessions/SessionLists";
 import { SessionLink, whole } from "./Links";
 import { mergeRuns, type Row, type Schedules } from "./source";
 
@@ -27,6 +28,17 @@ const sessionEndings = {
   error: "Error",
   stopped: "Stopped",
 } as const;
+
+function RunTime({ at }: { at: number }) {
+  const now = useMinuteClock();
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return <>Unknown time</>;
+  return (
+    <time dateTime={date.toISOString()} title={when(at)}>
+      {agoText(at, now)}
+    </time>
+  );
+}
 
 function RunOutcome({ run }: { run: ScheduleRun }) {
   const scope = useSource();
@@ -101,10 +113,8 @@ export function Runs({
           }
         >
           <p>
-            <time dateTime={new Date(run.startedAt).toISOString()} title={when(run.startedAt)}>
-              {agoText(run.startedAt, Date.now())}
-            </time>{" "}
-            · {run.manual ? "Manual" : "Scheduled"} · <RunOutcome run={run} />
+            <RunTime at={run.startedAt} /> · {run.manual ? "Manual" : "Scheduled"} ·{" "}
+            <RunOutcome run={run} />
           </p>
           {run.reason && (
             <p>
