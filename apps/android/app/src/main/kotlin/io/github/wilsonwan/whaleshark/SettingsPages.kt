@@ -132,6 +132,15 @@ internal fun AppearancePage(back: (() -> Unit)?) {
             ) {
                 icon.choose(SessionIcon.entries[it])
             }
+            Group("Sessions")
+            SwitchRow(
+                "Full-screen sessions",
+                "full-screen-sessions",
+                phone.fullScreenSessions,
+                "Hide the tab bar while a session is open. The message box then takes the bottom of the screen.",
+            ) {
+                phone.fullScreenSessions(it)
+            }
             ReadingSection()
         }
     }

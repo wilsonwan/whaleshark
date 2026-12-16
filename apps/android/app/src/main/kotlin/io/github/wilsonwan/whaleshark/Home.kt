@@ -188,7 +188,6 @@ internal fun HomePane(
                     view.search = null
                 }
             },
-        places = !composing,
     ) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val room = maxHeight

@@ -103,15 +103,18 @@ class SideSheetTest : ShellFixture() {
     }
 
     @Test
-    fun aConversationHasNeitherTabsNorTheSheet() = runTest {
+    fun aConversationHasNoSheetAndHidesTheTabsWhenFullScreen() = runTest {
         open()
         tap("session-s1")
         testScheduler.runCurrent()
         awaitTag("conversation")
-        tag("places").assertDoesNotExist()
+        tag("places").assertIsDisplayed()
         tag("side-sheet-open").assertDoesNotExist()
         swipe("conversation")
+        swipe("places")
         tag("side-menu").assertDoesNotExist()
+        compose.runOnIdle { app.phone.fullScreenSessions(true) }
+        tag("places").assertDoesNotExist()
         tap("back")
         assertClosed()
     }
