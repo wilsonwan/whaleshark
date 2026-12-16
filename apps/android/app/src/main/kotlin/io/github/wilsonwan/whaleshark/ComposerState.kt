@@ -102,6 +102,9 @@ internal class ComposerState(
     /** The voice conversation running in this session's message box, or null. */
     var conversation by mutableStateOf<VoiceConversation?>(null)
 
+    /** Counts the messages a voice conversation sent, so that the timeline can go to its end. */
+    var spokenSent by mutableIntStateOf(0)
+
     override val shown
         get() = machine.composer === this && machine.selected.value == id
 

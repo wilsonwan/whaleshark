@@ -199,6 +199,14 @@ internal fun Conversation(
                 height = next
             }
     }
+    val spoken = machine.composer?.takeIf { it.id == store.session }?.spokenSent ?: 0
+    LaunchedEffect(spoken) {
+        if (spoken == 0) return@LaunchedEffect
+        if (state.detached) {
+            returning = true
+            store.returnToLatest()
+        } else list.requestScrollToItem(page.end(open))
+    }
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }

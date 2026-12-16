@@ -180,6 +180,7 @@ class VoiceConversationTest {
             fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
         )
         assertEquals(TalkPhase.WORKING, conversation.phase)
+        assertEquals(1, t.composer.spokenSent)
         conversation.end()
         t.run()
         assertNull(t.composer.conversation)
