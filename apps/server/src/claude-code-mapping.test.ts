@@ -692,6 +692,31 @@ describe("tool calls", () => {
     expect(JSON.stringify(run.events)).not.toContain("AAAABBBB");
   });
 
+  test("a TodoWrite call from an older Claude Code reports the whole plan", () => {
+    const run = start();
+    run.feed(
+      assistant("m1", [
+        toolUse("t1", "TodoWrite", {
+          todos: [
+            { content: "Read the code", status: "completed", activeForm: "Reading the code" },
+            { content: "Fix the bug", status: "in_progress", activeForm: "Fixing the bug" },
+            { content: "Run the tests", status: "pending", activeForm: "Running the tests" },
+          ],
+        }),
+      ]),
+    );
+    expect(run.events.filter((event) => event.type === "plan")).toEqual([
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "done" },
+          { text: "Fix the bug", state: "doing" },
+          { text: "Run the tests", state: "todo" },
+        ],
+      },
+    ]);
+  });
+
   test("any other tool is an other tool with its name, a summary, its input as JSON and its result text", () => {
     const run = start();
     const input = { description: "Run the tests", extra: 1 };
@@ -723,6 +748,7 @@ describe("tool calls", () => {
           "running",
         ),
       ),
+      { type: "plan", steps: [] },
       changed(
         "tool/a",
         toolItem(

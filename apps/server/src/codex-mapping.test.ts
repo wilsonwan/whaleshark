@@ -808,12 +808,42 @@ describe("the other items", () => {
     },
   );
 
-  test("a plan's own notifications show nothing", () => {
+  test("a plan's text shows nothing, and each updated plan reports the whole plan", () => {
     const run = start();
     run.note("item/plan/delta", { threadId: thread, turnId: turn, itemId: "p", delta: "step" });
+    run.note("turn/plan/updated", {
+      threadId: thread,
+      turnId: turn,
+      explanation: null,
+      plan: [
+        { step: "Read the code", status: "completed" },
+        { step: "Fix the bug", status: "inProgress" },
+        { step: "Run the tests", status: "pending" },
+      ],
+    });
     run.note("turn/plan/updated", { threadId: thread, turnId: turn, plan: [] });
-    expect(run.events).toEqual([]);
+    expect(run.events).toEqual([
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "done" },
+          { text: "Fix the bug", state: "doing" },
+          { text: "Run the tests", state: "todo" },
+        ],
+      },
+      { type: "plan", steps: [] },
+    ]);
     expect(run.drops).toEqual([]);
+  });
+
+  test("a subagent's plan is not the session's", () => {
+    const run = start();
+    run.note("turn/plan/updated", {
+      threadId: "child",
+      turnId: "t",
+      plan: [{ step: "Child work", status: "pending" }],
+    });
+    expect(run.events).toEqual([]);
   });
 });
 
@@ -1129,7 +1159,6 @@ describe("notifications that are dropped", () => {
     ["thread/started", { thread: { id: thread } }],
     ["turn/started", { threadId: thread, turn: { id: turn } }],
     ["turn/diff/updated", { threadId: thread, turnId: turn, diff: "d" }],
-    ["turn/plan/updated", { threadId: thread, turnId: turn, plan: [] }],
     ["thread/tokenUsage/updated", { threadId: thread, turnId: turn, tokenUsage: {} }],
     ["thread/status/changed", { threadId: thread, status: { type: "idle" } }],
     ["thread/name/updated", { threadId: thread, threadName: "n" }],

@@ -1,15 +1,13 @@
+import type { PlanStep } from "../sessions/model";
 import type { TimelineItem } from "../timeline/model";
-
-export type PlanStepStatus = "pending" | "in_progress" | "completed";
-
-export interface PlanStep {
-  text: string;
-  status: PlanStepStatus;
-}
 
 export type Plan = { kind: "steps"; steps: readonly PlanStep[] } | { kind: "unreadable" };
 
-const stepStatuses: readonly string[] = ["pending", "in_progress", "completed"];
+const stepStates: Readonly<Record<string, PlanStep["state"]>> = {
+  pending: "todo",
+  in_progress: "doing",
+  completed: "done",
+};
 
 function readSteps(input: string): PlanStep[] | null {
   let parsed: unknown;
@@ -25,16 +23,16 @@ function readSteps(input: string): PlanStep[] | null {
   for (const todo of todos as unknown[]) {
     if (typeof todo !== "object" || todo === null) return null;
     const { content, status } = todo as { content?: unknown; status?: unknown };
-    if (typeof content !== "string" || typeof status !== "string") return null;
-    if (!stepStatuses.includes(status)) return null;
-    steps.push({ text: content, status: status as PlanStepStatus });
+    const state = typeof status === "string" ? stepStates[status] : undefined;
+    if (typeof content !== "string" || state === undefined) return null;
+    steps.push({ text: content, state });
   }
   return steps;
 }
 
 /**
-  The to-do list the agent wrote last, read from Claude Code's TodoWrite calls. Null when the
-  conversation holds none.
+  The to-do list the agent wrote last, read from Claude Code's TodoWrite calls, for a server that
+  does not send the session's plan. Null when the conversation holds none.
 */
 export function latestPlan(items: readonly TimelineItem[]): Plan | null {
   for (let index = items.length - 1; index >= 0; index--) {

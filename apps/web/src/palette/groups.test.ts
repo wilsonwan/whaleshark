@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { limitGroups } from "./groups";
+import { limitGroups, sessionGroup } from "./groups";
 
 const more = (group: string, count: number) => `all ${count} ${group}`;
 
@@ -17,4 +17,14 @@ test("a group past the limit shows the first ones and a row for all of them", ()
 test("an expanded group shows every item", () => {
   const groups = [{ value: "Sessions", items: [1, 2, 3, 4, 5, 6] }];
   expect(limitGroups(groups, new Set(["Sessions"]), more)).toEqual(groups);
+});
+
+test("Stop the agent comes last in the session's group, and alone it sends the group down", () => {
+  const ids = (list: { id: string }[]) => list.map((command) => command.id);
+  const all = sessionGroup([{ id: "session.stop" }, { id: "git.commit" }, { id: "settings.open" }]);
+  expect(ids(all.commands)).toEqual(["git.commit", "session.stop"]);
+  expect(all.first).toBe(true);
+  const alone = sessionGroup([{ id: "session.stop" }]);
+  expect(ids(alone.commands)).toEqual(["session.stop"]);
+  expect(alone.first).toBe(false);
 });

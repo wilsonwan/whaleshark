@@ -1202,7 +1202,6 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
 
   describe("what is dropped", () => {
     test.each([
-      "plan",
       "plan_update",
       "plan_removed",
       "available_commands_update",
@@ -1770,4 +1769,46 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     /x/u.test("x");
     expect(heapUsed() - before).toBeLessThan(bound);
   }, 60_000);
+});
+
+describe("the plan", () => {
+  const entry = (content: string, status: string) => ({ content, priority: "medium", status });
+
+  test("each plan update reports the whole plan in the common form", () => {
+    const run = start(acpTest);
+    run.feed(
+      note({
+        sessionUpdate: "plan",
+        entries: [entry("Read the code", "in_progress"), entry("Fix the bug", "pending")],
+      }),
+      note({
+        sessionUpdate: "plan",
+        entries: [entry("Read the code", "completed"), entry("Fix the bug", "in_progress")],
+      }),
+    );
+    expect(run.events).toEqual([
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "doing" },
+          { text: "Fix the bug", state: "todo" },
+        ],
+      },
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "done" },
+          { text: "Fix the bug", state: "doing" },
+        ],
+      },
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a plan with a step it cannot read is dropped", () => {
+    const run = start(acpTest);
+    run.feed(note({ sessionUpdate: "plan", entries: [entry("Read", "blocked")] }));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual(["a plan that cannot be read"]);
+  });
 });

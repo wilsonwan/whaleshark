@@ -32,6 +32,7 @@ import {
   maxOtherStringLength,
 } from "./item-size.ts";
 import { quote } from "./log.ts";
+import { acpPlan } from "./plan.ts";
 
 export interface AcpMappingSink {
   report(event: AdapterEvent): void;
@@ -101,7 +102,6 @@ interface ParsedContent {
 }
 
 const silentTypes = new Set([
-  "plan",
   "plan_update",
   "plan_removed",
   "available_commands_update",
@@ -345,6 +345,10 @@ export class AcpMapping {
         return this.#toolCall(update);
       case "notice":
         return this.#noticeUpdate(update);
+      case "plan": {
+        const plan = acpPlan(update);
+        return plan ? this.#sink.report(plan) : this.#sink.drop("a plan that cannot be read");
+      }
       default:
         if (typeof type === "string" && silentTypes.has(type)) return;
         return this.#sink.drop("an update of an unknown type");

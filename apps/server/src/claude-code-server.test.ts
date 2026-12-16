@@ -203,7 +203,17 @@ describe("a turn", () => {
     expect(states(client, session)).toEqual(["idle"]);
 
     expect(await turn(client, session, "default")).toBe("done");
-    expect(states(client, session)).toEqual(["idle", "working", "done"]);
+    expect(states(client, session)).toEqual(["idle", "working", "working", "done"]);
+    const plans = client.events.flatMap((event) =>
+      event.name === "directory.changed"
+        ? event.data.entities.flatMap((entity) =>
+            entity.kind === "session" && entity.id === session && entity.data.plan
+              ? [entity.data.plan]
+              : [],
+          )
+        : [],
+    );
+    expect(plans.at(-1)).toEqual([{ text: "Read", state: "done" }]);
     const items = await timeline(client, session);
     checkOrder(items);
     expect(kinds(items)).toEqual([

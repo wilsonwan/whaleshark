@@ -14,3 +14,22 @@ export function limitGroups<T, M>(
       : { value, items: [...items.slice(0, limit), more(value, items.length)] },
   );
 }
+
+const sessionCommands = [
+  "session.changes",
+  "session.switchAgent",
+  "git.commit",
+  "git.openPullRequest",
+  "session.stop",
+];
+
+/**
+  The commands for the open session in the order shown, with Stop the agent last. `first` is false
+  when Stop the agent is the only one, so the group goes below the others and is never preselected.
+*/
+export function sessionGroup<T extends { id: string }>(available: readonly T[]) {
+  const commands = sessionCommands.flatMap((id) =>
+    available.filter((command) => command.id === id),
+  );
+  return { commands, first: commands[0]?.id !== "session.stop" };
+}
