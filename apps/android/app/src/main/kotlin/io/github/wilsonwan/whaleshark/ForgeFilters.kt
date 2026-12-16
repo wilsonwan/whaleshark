@@ -95,13 +95,21 @@ internal fun ForgeFilters(
 ) {
     var filter by remember { mutableStateOf(initial) }
     var number by remember { mutableStateOf(filter.pullRequest?.toString().orEmpty()) }
+    var labelSlots by remember { mutableStateOf<List<String?>>(initial.labels.orEmpty()) }
     val valid =
         runCatching { filter.json(tab) }.isSuccess &&
             (number.isEmpty() || number.toIntOrNull() != null)
     val people = choices?.assignable?.items.orEmpty().map { it.login }
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
-    Sheet("Filters", close, tall = true) {
+    val dismiss = {
+        if (filter == initial || !enabled) close()
+        else if (valid) {
+            apply(filter)
+            close()
+        }
+    }
+    Sheet("Filters", dismiss, tall = true) {
         Column(
             Modifier.weight(1f)
                 .verticalScroll(rememberScrollState())
@@ -158,19 +166,19 @@ internal fun ForgeFilters(
                 FilterField("Assignee", filter.assignee, people, more) {
                     filter = filter.copy(assignee = it)
                 }
-                val labels = filter.labels.orEmpty()
-                for (i in 0 until minOf(5, labels.size + 1)) {
+                val slots = labelSlots
+                val shown = if (null in slots) slots.size else minOf(5, slots.size + 1)
+                for (i in 0 until shown) {
                     FilterField(
                         "Label ${i+1}",
-                        labels.getOrNull(i),
+                        slots.getOrNull(i),
                         choices?.labels?.items.orEmpty().map { it.name },
                         choices?.labels?.more == true,
                     ) { name ->
-                        val next = labels.toMutableList()
-                        if (name == null) {
-                            if (i < next.size) next.removeAt(i)
-                        } else if (i == next.size) next.add(name) else next[i] = name
-                        filter = filter.copy(labels = next.ifEmpty { null })
+                        val next = slots.toMutableList()
+                        if (i == next.size) next.add(name) else next[i] = name
+                        labelSlots = next.dropLastWhile { it == null }
+                        filter = filter.copy(labels = next.filterNotNull().ifEmpty { null })
                     }
                 }
                 if (!pulls)
@@ -225,6 +233,7 @@ internal fun ForgeFilters(
             Action("Clear filters", "clear-filters") {
                 filter = ForgeFilter(query = filter.query)
                 number = ""
+                labelSlots = emptyList()
             }
             Spacer(Modifier.weight(1f))
             Action("Cancel", "cancel-filters", onClick = close)

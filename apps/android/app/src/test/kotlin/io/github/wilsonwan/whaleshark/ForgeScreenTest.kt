@@ -774,6 +774,45 @@ class ForgeScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive(true), requested["refresh"])
     }
 
+    @Test
+    fun backOnTheFilterSheetKeepsTheEdits() = runTest {
+        val fake = browser()
+        tap("forge-filters")
+        flush()
+        tag("filter-Sort-created").performScrollTo().performClick()
+        compose.runOnUiThread {
+            val dialog =
+                org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                    as androidx.activity.ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        flush()
+        tag("filter-fields").assertDoesNotExist()
+        assertEquals(
+            JsonPrimitive("created"),
+            fake.params("forge.pullRequests").last().getValue("filter").jsonObject["sort"],
+        )
+    }
+
+    @Test
+    fun clearingTheFirstLabelLeavesTheSecondInItsField() = runTest {
+        val fake = browser()
+        tap("forge-filters")
+        flush()
+        tag("field-Label 1").performScrollTo().performTextReplacement("one")
+        tag("field-Label 2").performScrollTo().performTextReplacement("two")
+        tag("field-Label 1").performScrollTo().performTextClearance()
+        flush()
+        tag("field-Label 1").assert(!hasText("two", substring = true))
+        tag("field-Label 2").assertTextContains("two")
+        tap("apply-filters")
+        flush()
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("two"))),
+            fake.params("forge.pullRequests").last().getValue("filter").jsonObject["labels"],
+        )
+    }
+
     private fun TestScope.issues(detail: Boolean = true) {
         tap("forge-ISSUES")
         flush()
