@@ -98,6 +98,24 @@ class AgentPickerTest : ConversationFixture() {
     }
 
     @Test
+    fun aRefusedThinkingChangePutsTheSliderBack() = runTest {
+        val fake =
+            open(0) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] = fullList
+                change(conversation())
+            }
+        tap("message")
+        tap("model")
+        tag("thinking").assert(state("Think high"))
+        fake.failNext("sessions.setModel", "model_unavailable", "no")
+        level(0)
+        settle()
+        assertEquals(1, fake.params("sessions.setModel").size)
+        tag("thinking").assert(state("Think high"))
+    }
+
+    @Test
     fun aModelChangeKeepsOnlyAnOfferedLevelAndBothWaitForTheReply() = runTest {
         val fake =
             open(0) {
