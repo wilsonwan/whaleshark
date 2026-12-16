@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 
 /** An item open beside or over the list, to mark its row. */
 internal data class ForgeOpened(val machine: String, val project: String, val key: String)
@@ -125,7 +127,11 @@ internal fun ForgeHome(
     }
     val tab = overview.tab
     val filter = overview.filter()
-    LifecycleResumeEffect(reachable, tab, filter) {
+    val works = remember(reachable) { reachable.map { it.sessions.drafts.forge }.distinct() }
+    val written by
+        remember(works) { combine(works.map { it.written }) { it.toList() } }
+            .collectAsState(emptyList())
+    LifecycleResumeEffect(reachable, tab, filter, written) {
         overview.load(reachable)
         onPauseOrDispose {}
     }

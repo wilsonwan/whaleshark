@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class ForgeOperation(
     val label: String,
@@ -272,6 +273,13 @@ class ForgeWork {
             }
         return recent.any { it.first == key.copy(action = opposite) }
     }
+
+    private val writes = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** For each project id, how many writes the person has sent to its forge. */
+    val written = writes.asStateFlow()
+
+    internal fun wrote(project: String) = writes.update { it + (project to (it[project] ?: 0) + 1) }
 
     internal val stores = mutableSetOf<ForgeStore>()
     private val sending = MutableStateFlow<Set<Place>>(emptySet())

@@ -666,6 +666,7 @@ class ForgeStore(
                         if (eligible(request)) forgeWrite(call) else null
                     }
                 if (result != null) {
+                    work.wrote(project)
                     work.recent.add(gesture)
                     owner.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {

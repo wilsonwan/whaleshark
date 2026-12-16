@@ -204,6 +204,10 @@ internal class ForgeOverview(
         load(source, tab, filter, false, cursor)
     }
 
+    private val readAfter = mutableMapOf<Key, Int>()
+
+    private fun ForgeSource.writes() = sessions.drafts.forge.written.value[project] ?: 0
+
     private fun load(
         source: ForgeSource,
         tab: ForgeTab,
@@ -213,10 +217,15 @@ internal class ForgeOverview(
     ) {
         val key = Key(source.machine, source.project, tab, filter)
         val old = reads[key]
+        val writes = source.writes()
         if (
             cursor == null &&
                 !fresh &&
-                (key in jobs || old != null && old.failure == null && now() - old.at < AGE)
+                (key in jobs ||
+                    old != null &&
+                        old.failure == null &&
+                        now() - old.at < AGE &&
+                        readAfter[key] == writes)
         )
             return
         val connected = source.sessions.link.state.value as? Connected ?: return
@@ -274,6 +283,7 @@ internal class ForgeOverview(
                                             tab,
                                             filter.copy(review = "requested-from-me"),
                                             limit = 50,
+                                            refresh = fresh.takeIf { it },
                                         ),
                                         eligible,
                                     ) as? SessionResult.Success)
@@ -292,17 +302,18 @@ internal class ForgeOverview(
                                         if (cursor == null) emptyList() else old?.rows.orEmpty()
                                     val keys = earlier.map { it.key }.toSet()
                                     ForgeRead(
-                                        page.repository,
-                                        earlier + page.items.filter { it.key !in keys },
-                                        requested,
-                                        login,
-                                        now(),
-                                        null,
-                                        page.next,
-                                        (if (cursor == null) 0 else old?.unreadable ?: 0) +
-                                            page.unreadable,
-                                        page.capped,
-                                    )
+                                            page.repository,
+                                            earlier + page.items.filter { it.key !in keys },
+                                            requested,
+                                            login,
+                                            now(),
+                                            null,
+                                            page.next,
+                                            (if (cursor == null) 0 else old?.unreadable ?: 0) +
+                                                page.unreadable,
+                                            page.capped,
+                                        )
+                                        .also { if (cursor == null) readAfter[key] = writes }
                                 }
                                 is SessionResult.Failure ->
                                     ForgeRead(

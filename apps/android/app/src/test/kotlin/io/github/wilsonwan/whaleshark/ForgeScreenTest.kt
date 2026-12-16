@@ -734,6 +734,46 @@ class ForgeScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive("later"), calls.last()["cursor"])
     }
 
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun anOwnWriteReadsTheListBesideAgain() = runTest {
+        val fake = browser()
+        fake.forge.enqueue("issue", fake.forge.example("issue"))
+        issues()
+        val before = fake.params("forge.issues").size
+        op("write-COMMENT")
+        fill("body", "First")
+        tap("write-submit")
+        flush()
+        assertEquals(1, fake.params("forge.addComment").size)
+        assertEquals(before + 1, fake.params("forge.issues").size)
+    }
+
+    @Test
+    fun ownWritesAndRefreshReadTheListAgain() = runTest {
+        val fake = browser()
+        fake.forge.enqueue("issue", fake.forge.example("issue"))
+        issues()
+        val before = fake.params("forge.issues").size
+        op("write-COMMENT")
+        fill("body", "First")
+        tap("write-submit")
+        flush()
+        assertEquals(1, fake.params("forge.addComment").size)
+        tap("back")
+        flush()
+        assertEquals(before + 1, fake.params("forge.issues").size)
+        tap("forge-PULLS")
+        flush()
+        op("forge-refresh")
+        flush()
+        val requested =
+            fake.params("forge.pullRequests").last {
+                it.getValue("filter").jsonObject["review"] == JsonPrimitive("requested-from-me")
+            }
+        assertEquals(JsonPrimitive(true), requested["refresh"])
+    }
+
     private fun TestScope.issues(detail: Boolean = true) {
         tap("forge-ISSUES")
         flush()
