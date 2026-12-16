@@ -42,7 +42,26 @@ export const pullWork = {
   },
 };
 export type Work = keyof typeof issueWork | keyof typeof pullWork;
-type Pull = { number: number; headCommit: string; head: string; base: string; fromFork?: boolean };
+type Pull = {
+  number: number;
+  headCommit: string;
+  head: string;
+  base: string;
+  fromFork?: boolean;
+  checks: { summary: string };
+  review: string | null;
+  threads: { resolved: boolean }[];
+};
+function pullWorks(pull?: Pull) {
+  const { checks, comments, ...rest } = pullWork;
+  return {
+    ...(pull?.checks.summary === "failed" && { checks }),
+    ...((pull?.review === "changes-requested" || pull?.threads.some((t) => !t.resolved)) && {
+      comments,
+    }),
+    ...rest,
+  };
+}
 function forkLine(pull: Pull) {
   return (
     (pull.fromFork
@@ -81,7 +100,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
   }, [head]);
   const { machine, project } = view;
   const works: Partial<Record<Work, { label: string; prompt: string }>> =
-    view.tab === "issues" ? issueWork : pullWork;
+    view.tab === "issues" ? issueWork : pullWorks(pull);
   function start(work: Work = (Object.keys(works) as Work[])[0]!) {
     if (prepare.pending() || confirming.current || !current()) return;
     setProblem(undefined);

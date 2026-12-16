@@ -1030,3 +1030,24 @@ test("readers check currency before, after and on retry, including stale retry c
   });
   expect(request).toHaveBeenCalledTimes(3);
 });
+test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
+  const { forge } = setup();
+  const pull = forge.pullRequest.bind(forge);
+  vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+    const result = await pull(params);
+    if (!result.ok || params.number !== 102) return result;
+    return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
+  });
+  await command("pullRequests");
+  await click(row(102));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(entries()).not.toContain("Fix the failing checks");
+  expect(entries()).not.toContain("Answer the review comments");
+  await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+  await command("pullRequests");
+  await click(row(101));
+  await act(async () => fireEvent.click(button(/Work on this/)));
+  expect(entries()).toContain("Fix the failing checks");
+  expect(entries()).toContain("Answer the review comments");
+});
