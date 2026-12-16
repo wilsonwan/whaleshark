@@ -387,7 +387,7 @@ class ClientConnectionTest {
     }
 
     @Test
-    fun aTypedResultThatFailsItsSchemaEndsTheConnection() = runTest {
+    fun aTypedResultThatFailsItsSchemaFailsOnlyThatCall() = runTest {
         val server = FakeServer()
         server.accept()
         val call =
@@ -398,16 +398,14 @@ class ClientConnectionTest {
         server.send(
             """{"type":"reply","id":0,"result":{"epoch":"e","seq":1,"reset":"yes","entities":[]}}"""
         )
-        val end =
-            ConnectionEnd.ProtocolError(
-                "a directory.subscribe result is invalid: result.reset: expected a boolean"
-            )
         assertEquals(
-            CallFailure.Ended(end),
+            CallFailure.Unreadable("directory.subscribe", "result.reset: expected a boolean"),
             (call.await().exceptionOrNull() as CallException).failure,
         )
-        assertEquals(end, ended(server))
-        assertProtocolError(server)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        val ping = async(start = CoroutineStart.UNDISPATCHED) { server.connection.ping() }
+        server.send("""{"type":"reply","id":1,"result":{}}""")
+        ping.await()
     }
 
     @Test
@@ -455,19 +453,19 @@ class ClientConnectionTest {
     }
 
     @Test
-    fun aKnownEventWithInvalidDataIsAProtocolError() {
+    fun aKnownEventWithInvalidDataIsLeftOutAndTheConnectionStaysOpen() {
         val server = FakeServer()
         server.accept()
+        val seen = mutableListOf<Long>()
+        server.connection.addEventListener {
+            seen += (it as KnownEvent.DirectoryChanged).change.seq
+        }
         server.send(
-            """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":2,"seq":2,"entities":[]}}"""
+            """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":2,"seq":2,"entities":[]}}""",
+            """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":2,"seq":3,"entities":[]}}""",
         )
-        assertEquals(
-            ConnectionEnd.ProtocolError(
-                "a directory.changed event is invalid: data.seq: expected seq to be above previous"
-            ),
-            ended(server),
-        )
-        assertProtocolError(server)
+        assertEquals(listOf(3L), seen)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
     }
 
     @Test

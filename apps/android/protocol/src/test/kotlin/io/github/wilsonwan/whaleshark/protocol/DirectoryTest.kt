@@ -8,12 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectoryTest {
-    private fun read(vararg entities: String): Result<List<Entity>> = runCatching {
+    private fun readKept(vararg entities: String): Result<List<Entity>> = runCatching {
         val result =
             """{"epoch":"e","seq":1,"reset":true,"entities":[${entities.joinToString(",")}]}"""
         readDirectorySubscribeResult(Fields(Json.parseToJsonElement(result).jsonObject, "result"))
             .entities
     }
+
+    private fun read(vararg entities: String): Result<List<Entity>> =
+        readKept(*entities).mapCatching {
+            check(it.size == entities.size) { "an entity was left out" }
+            it
+        }
 
     private fun entity(kind: String, data: String, id: String = "\"i\"") =
         """{"kind":"$kind","id":$id,"seq":1,"data":$data}"""
@@ -27,12 +33,12 @@ class DirectoryTest {
     private fun readSession(fields: String = "") =
         read(session(fields)).getOrThrow().single().data as EntityData.Session
 
-    private fun assertFails(vararg entities: String) {
-        val result = read(*entities)
-        assertTrue(
-            "${entities.toList()} gave $result",
-            result.exceptionOrNull() is JsonReadException,
-        )
+    private fun assertLeftOut(vararg entities: String) {
+        val kept = session().replace("\"id\":\"i\"", "\"id\":\"kept\"")
+        for (entity in entities) {
+            val result = readKept(entity, kept)
+            assertEquals("$entity gave $result", listOf("kept"), result.getOrThrow().map { it.id })
+        }
     }
 
     @Test
@@ -49,7 +55,7 @@ class DirectoryTest {
             WatchSummary("later", null, null, 5),
             link(""","watch":{"state":"later","wakes":5,"future":true}""").watch,
         )
-        assertFails(session(""","pullRequest":{}"""))
+        assertLeftOut(session(""","pullRequest":{}"""))
     }
 
     @Test
@@ -71,11 +77,11 @@ class DirectoryTest {
             readSession(""","pinnedAt":2,"snoozedUntil":3,"archivedAt":1"""),
         )
         for (field in listOf("pinnedAt", "snoozedUntil", "archivedAt")) {
-            for (bad in listOf("-1", "0.5", "9007199254740992", "\"1\"")) assertFails(
+            for (bad in listOf("-1", "0.5", "9007199254740992", "\"1\"")) assertLeftOut(
                 session(""","$field":$bad""")
             )
         }
-        for (bad in listOf("null", "1", "\"true\"")) assertFails(session(""","unread":$bad"""))
+        for (bad in listOf("null", "1", "\"true\"")) assertLeftOut(session(""","unread":$bad"""))
     }
 
     @Test
@@ -86,7 +92,7 @@ class DirectoryTest {
             EntityData.Machine("box", n),
             read(machine(n.toString())).getOrThrow().single().data,
         )
-        for (bad in listOf("-1", "0.1", "9007199254740992", "null", "true")) assertFails(
+        for (bad in listOf("-1", "0.1", "9007199254740992", "null", "true")) assertLeftOut(
             machine(bad)
         )
     }
@@ -107,7 +113,7 @@ class DirectoryTest {
                 ""","detectedIcon":"" """,
                 ""","icon":"${"a".repeat(33)}" """,
                 ""","detectedIcon":"${"a".repeat(33)}" """,
-            )) assertFails(data(bad))
+            )) assertLeftOut(data(bad))
     }
 
     @Test
@@ -167,16 +173,16 @@ class DirectoryTest {
     @Test
     fun aSessionRequestMayBeNullButNoOtherOptionalField() {
         assertEquals(null, readSession(""","request":null""").request)
-        assertFails(session(""","mode":null"""))
-        assertFails(session(""","queue":null"""))
-        assertFails(entity("project", """{"name":"a","path":"/a","trust":null}"""))
+        assertLeftOut(session(""","mode":null"""))
+        assertLeftOut(session(""","queue":null"""))
+        assertLeftOut(entity("project", """{"name":"a","path":"/a","trust":null}"""))
     }
 
     @Test
     fun anEntityOfAnUnknownKindIsLeftOut() {
         assertEquals(
             listOf("machine"),
-            read(
+            readKept(
                     entity("worktree", """{"anything":[1]}"""),
                     entity("machine", """{"name":"box"}"""),
                 )
@@ -187,16 +193,16 @@ class DirectoryTest {
 
     @Test
     fun everyEntityHasItsEnvelopeCheckedWhateverItsKind() {
-        assertFails(entity("worktree", "{}", id = "\"\""))
-        assertFails(entity("worktree", "[]"))
-        assertFails("""{"kind":"worktree","id":"i","seq":-1,"data":{}}""")
-        assertFails("""{"kind":1,"id":"i","seq":1,"data":{}}""")
-        assertFails("[]")
+        assertLeftOut(entity("worktree", "{}", id = "\"\""))
+        assertLeftOut(entity("worktree", "[]"))
+        assertLeftOut("""{"kind":"worktree","id":"i","seq":-1,"data":{}}""")
+        assertLeftOut("""{"kind":1,"id":"i","seq":1,"data":{}}""")
+        assertLeftOut("[]")
     }
 
     @Test
-    fun aKnownKindWithBadDataFailsTheWholeList() {
-        assertFails(entity("machine", """{"name":"box"}"""), entity("machine", """{"name":""}"""))
+    fun aKnownKindWithBadDataIsLeftOutOfTheList() {
+        assertLeftOut(entity("machine", """{"name":""}"""))
     }
 
     @Test
@@ -260,7 +266,7 @@ class DirectoryTest {
             SessionQueue(1000, 0),
             readSession(""","queue":{"count":1000,"version":0}""").queue,
         )
-        assertFails(session(""","queue":{"count":-1,"version":0}"""))
+        assertLeftOut(session(""","queue":{"count":-1,"version":0}"""))
     }
 
     @Test
@@ -383,7 +389,7 @@ class DirectoryTest {
                 .single()
                 .data
         assertEquals(EntityData.Settings("ask", ProjectTrust.ASK), old)
-        assertFails(
+        assertLeftOut(
             entity(
                 "settings",
                 """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask","worktreeIdleDays":0}""",

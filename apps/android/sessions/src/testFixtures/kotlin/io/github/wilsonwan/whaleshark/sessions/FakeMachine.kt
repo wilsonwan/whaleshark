@@ -216,6 +216,7 @@ class FakeMachine(
         get() = "epoch-$generation"
 
     private var peer: ClientConnection? = null
+    private val delivered = mutableListOf<Event>()
     private val subscriptions = mutableSetOf<String>()
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
@@ -363,6 +364,7 @@ class FakeMachine(
                 "1",
                 features,
             )
+        client.addEventMessageListener { delivered += it }
         peer = client
         directory.follow(client)
         client.open()
@@ -443,8 +445,10 @@ class FakeMachine(
             return
         }
         val client = peer ?: return
+        delivered.clear()
         client.receive(encodeMessage(event))
-        if (client.state.value is ConnectionState.Open) changes.emit(event) else drop()
+        if (client.state.value !is ConnectionState.Open) drop()
+        else delivered.toList().forEach { changes.emit(it) }
     }
 
     private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }

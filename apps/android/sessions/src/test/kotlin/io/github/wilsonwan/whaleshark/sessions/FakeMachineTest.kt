@@ -313,17 +313,14 @@ class FakeMachineTest {
     }
 
     @Test
-    fun invalidEventDisconnectsTheMachineAndItsStore() = runTest {
+    fun anUnreadableEventIsLeftOutAndTheMachineStaysConnected() = runTest {
         val machine = fake()
         val store = testActions(machine).open("s")
         settle()
         assertTrue(store.view.current)
         machine.emit(change(1, 1))
         settle()
-        assertFalse(machine.state.value is MachineState.Connected)
-        assertFalse(store.view.current)
-        machine.connect()
-        settle()
+        assertTrue(machine.state.value is MachineState.Connected)
         assertTrue(store.view.current)
     }
 }

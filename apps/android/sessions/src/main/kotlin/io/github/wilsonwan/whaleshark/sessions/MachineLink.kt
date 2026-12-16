@@ -73,6 +73,11 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
 
     fun disconnected() = SessionResult.Failure(cutMessage("Not connected to ${machine()}."))
 
+    private fun unreadable() =
+        SessionResult.Failure(
+            cutMessage("${machine()} sent a reply this version of the app cannot read.")
+        )
+
     private fun lost() =
         SessionResult.Failure(cutMessage("Lost the connection to ${machine()}."), replyLost = true)
 
@@ -108,6 +113,7 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                 is CallFailure.Ended -> if (e.sent) lost() else disconnected()
                 CallFailure.TooManyWaiting ->
                     SessionResult.Failure("Too many calls are waiting. Try again.")
+                is CallFailure.Unreadable -> unreadable()
                 is CallFailure.Server -> {
                     val error = failure.error
                     val message =
