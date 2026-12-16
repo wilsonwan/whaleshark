@@ -10,6 +10,7 @@ import { useReadAloud } from "../read-aloud/context";
 import { useVoiceReady } from "../read-aloud/ReadAloudButton";
 import { agentRunning } from "../sessions/current";
 import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
+import { worktreeBlock } from "../composer/worktree-block";
 import type { Session } from "../sessions/model";
 import { splitId } from "../sessions/whole-id";
 import { openSettings } from "../shell/overlays";
@@ -246,6 +247,11 @@ export function ConversationPanel({
       session: {
         async send(text) {
           const now = source.getState()?.sessions.find((item) => item.id === id);
+          if (!now) return "The session is gone.";
+          const blocked = worktreeBlock(now);
+          if (blocked) return blocked;
+          if (now.worktree && now.worktree.state !== "ready")
+            return "The worktree is not ready yet.";
           const delivery = now && agentRunning(now) ? (steer.current ? "steer" : "queue") : "start";
           sent.current();
           const outcome = await source.send(id, text, delivery);

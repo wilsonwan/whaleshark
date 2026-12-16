@@ -33,6 +33,7 @@ import { corrections, spanLimit, type Span } from "./spans";
 import { Suggestion } from "./Suggestion";
 import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
+import { worktreeBlock } from "./worktree-block";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { families, runningBelow } from "../sessions/subagents";
@@ -108,13 +109,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const conversing = useConversationSession() === id;
   const children = runningBelow(families(useSourceState()?.sessions), id);
   const message = messageText(text);
-  const tree = session.worktree?.state;
-  const blocked =
-    tree === "missing"
-      ? "The worktree is missing."
-      : tree === "removed"
-        ? "The worktree was removed."
-        : undefined;
+  const blocked = worktreeBlock(session);
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
