@@ -152,7 +152,7 @@ test("closing every tab leaves them closed when the pane comes back", async () =
   expect(screen.getByRole("group", { name: "Open a tab" })).toBeTruthy();
 });
 
-test("in a narrow window the keyboard opens the pane, Escape closes it and focus stays on its button", async () => {
+test("in a narrow window opening the pane moves focus into it, and Escape or the dimmed page returns it to its button", async () => {
   const { user } = await start();
   const width = window.innerWidth;
   await act(async () => {
@@ -165,9 +165,9 @@ test("in a narrow window the keyboard opens the pane, Escape closes it and focus
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
   expect(document.activeElement).toBe(toggle());
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("complementary", { name: "Tools" })).toBeTruthy();
-  expect(document.activeElement).toBe(toggle());
-  screen.getAllByRole("tab")[0]!.focus();
+  const pane = screen.getByRole("complementary", { name: "Tools" });
+  expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  expect(pane.contains(document.activeElement)).toBe(true);
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("complementary", { name: "Tools" })).toBeNull();
   expect(document.activeElement).toBe(toggle());
