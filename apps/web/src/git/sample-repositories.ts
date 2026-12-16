@@ -85,12 +85,12 @@ const conflictedFiles = (): MockFile[] => [
 function pullRequest(index: number) {
   if (index === 3)
     return {
-      ...sampleLink(15, sampleHead),
+      ...sampleLink(104, sampleHead),
       state: "merged" as const,
       title: "Run the migration scripts",
     };
   if (index !== 0 && index !== 2) return null;
-  const link = sampleLink(12 + index, sampleHead);
+  const link = sampleLink(index === 0 ? 100 : 101, sampleHead);
   const failing = index === 2;
   link.title = failing ? "Sign release builds" : "Reconnect the tunnel";
   link.checks = {

@@ -1,4 +1,5 @@
 import { actionButton } from "../test/forge";
+import { forgeRegion } from "./PullRequestSection";
 import { gitStoreFor } from "./holder";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
@@ -383,11 +384,7 @@ test("a Git reconnect waits for the stored link, and refreshing the mock preserv
     repository,
     on: true,
   });
-  await click(
-    within(screen.getByRole("region", { name: "Pull request" })).getByRole("button", {
-      name: "Refresh",
-    }),
-  );
+  await gitRefresh();
   expect(checked()).toBe("true");
 });
 
@@ -420,11 +417,7 @@ test("an immediate answer to held Enter changes once and a failed turn-off resto
 });
 
 const gitRefresh = () =>
-  click(
-    within(screen.getByRole("region", { name: "Pull request" })).getByRole("button", {
-      name: "Refresh",
-    }),
-  );
+  click(actionButton(screen.getByRole("region", { name: forgeRegion(100) }), "Refresh"));
 const forgeRefresh = () =>
   click(actionButton(screen.getByRole("region", { name: "Forge" }), "Refresh"));
 const forgeSwitch = () => screen.getByRole("switch", { name: name + " for Alpha" });

@@ -16,6 +16,7 @@ import {
   startPullRequest,
 } from "../test/git";
 import { resetCommitDrafts } from "./drafts";
+import { forgeRegion } from "./PullRequestSection";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
 import { createMockGitSource, type MockGitOptions, type MockGitSource } from "./mock-source";
@@ -116,10 +117,9 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
   ]);
   expect(calls(git, "status")).toHaveLength(3);
   expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
-  const region = screen.getByRole("region", { name: "Pull request" });
-  expect(document.activeElement).toBe(region);
-  expect(region.textContent).toContain("#100 My title");
-  expect(region.textContent).toContain("Draft");
+  const item = await screen.findByRole("region", { name: forgeRegion(100) });
+  expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
+  expect(item.contains(document.activeElement)).toBe(true);
   expect(
     screen.getByRole("button", { description: "pull request 100, draft, no checks" }),
   ).toBeTruthy();
@@ -350,7 +350,8 @@ test("a late refresh cannot replace the link returned by Publish", async () => {
       },
     }),
   );
-  expect(screen.getByText("#100 My title")).toBeTruthy();
+  expect(await screen.findByRole("region", { name: forgeRegion(100) })).toBeTruthy();
+  expect(screen.queryByText("No pull request")).toBeNull();
 });
 
 test("a failed status read after Publish leaves the failure and the draft on screen", async () => {
@@ -458,7 +459,8 @@ test("a publish completes in its original machine's checkout and directory", asy
   await act(async () => git.setMachine("sample"));
   expect(summary()?.number).toBe(100);
   expect(screen.getByText("Opened #100.")).toBeTruthy();
-  expect(screen.getByText("#100 My title")).toBeTruthy();
+  expect(await screen.findByRole("region", { name: forgeRegion(100) })).toBeTruthy();
+  expect(screen.queryByText("No pull request")).toBeNull();
   await act(async () => git.setMachine("other"));
   expect(summary()).toBeNull();
   expect(screen.queryByText("#100")).toBeNull();

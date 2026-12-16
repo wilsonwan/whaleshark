@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Session } from "../sessions/model";
 import { Revealed } from "../ui/Revealed";
+import { forgeRegion } from "../git/PullRequestSection";
 import { Item } from "./Item";
 import { forgeNavigation, type ForgeView } from "./navigation";
 import { ForgeContext } from "./reads";
@@ -11,16 +12,57 @@ import { projectWork } from "./work";
 const noLinks = () => {};
 
 /**
-  The Forge item view of the session's pull request, for the Pull request tab. It reads and writes
-  through the same Forge code and guards, and gives way when the session's link changes.
+  The Forge item view of the session's pull request, for the Pull request tab, with `extras` under
+  its header. It reads and writes through the same Forge code and guards, and gives way when the
+  session's link changes. It stays hidden until the item is read; `onShown` says when it shows.
 */
-export function SessionPull({ session }: { session: Session }) {
+export function SessionPull({
+  session,
+  extras,
+  onShown,
+  onRefresh,
+}: {
+  session: Session;
+  extras?: ReactNode;
+  onShown?: (shown: boolean) => void;
+  onRefresh?: () => void;
+}) {
   const number = session.pullRequest?.number;
   if (number === undefined) return null;
-  return <Linked key={session.id + "#" + number} session={session} number={number} />;
+  return (
+    <Linked
+      key={session.id + "#" + number}
+      session={session}
+      number={number}
+      extras={extras}
+      onShown={onShown}
+      onRefresh={onRefresh}
+    />
+  );
 }
 
-function Linked({ session, number }: { session: Session; number: number }) {
+function Linked({
+  session,
+  number,
+  extras,
+  onShown,
+  onRefresh,
+}: {
+  session: Session;
+  number: number;
+  extras?: ReactNode;
+  onShown?: (shown: boolean) => void;
+  onRefresh?: () => void;
+}) {
+  const [shown, setShown] = useState(false);
+  const show = useCallback(
+    (next: boolean) => {
+      setShown(next);
+      onShown?.(next);
+    },
+    [onShown],
+  );
+  useEffect(() => () => onShown?.(false), [onShown]);
   const source = useSource();
   const connection = useConnection();
   const state = useSourceState();
@@ -68,8 +110,9 @@ function Linked({ session, number }: { session: Session; number: number }) {
     );
   return (
     <section
-      aria-label={"Pull request #" + number + " on GitHub"}
-      className="flex flex-col gap-3 border-t border-line px-3 py-3 wrap-anywhere"
+      hidden={!shown}
+      aria-label={forgeRegion(number)}
+      className="flex flex-col gap-3 px-3 py-3 wrap-anywhere"
     >
       <ForgeContext.Provider
         value={{
@@ -83,7 +126,7 @@ function Linked({ session, number }: { session: Session; number: number }) {
           scoped: true,
         }}
       >
-        <Item remember={noLinks} />
+        <Item remember={noLinks} extras={shown && extras} onShown={show} onRefresh={onRefresh} />
       </ForgeContext.Provider>
     </section>
   );

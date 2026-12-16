@@ -7,6 +7,7 @@ import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protoco
 import {
   useCallback,
   useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -43,7 +44,17 @@ import type { Reply } from "./source";
 type Detail = ForgeIssue | ForgePullRequest | ForgeRun;
 export type WatchLinks = Pick<ForgePullRequest, "sessions" | "number" | "state"> &
   Pick<Reply<"pullRequest">, "repository">;
-export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
+export function Item({
+  remember,
+  extras,
+  onShown,
+  onRefresh,
+}: {
+  remember: (links?: WatchLinks) => void;
+  extras?: ReactNode;
+  onShown?: (shown: boolean) => void;
+  onRefresh?: () => void;
+}) {
   const access = useForge();
   const { forge, view, redirect, scoped } = access;
   const [detail, setDetail] = useState<{
@@ -63,6 +74,8 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   );
   const number = Number(view.item);
   const row = detail?.row;
+  const shown = !!row;
+  useEffect(() => onShown?.(shown), [onShown, shown]);
   useLayoutEffect(() => {
     if (row && "stateReason" in row) rememberIssue(view.project, row);
   }, [row, view.project]);
@@ -241,11 +254,28 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
               {url && (
                 <Button onClick={() => void navigator.clipboard?.writeText(url)}>Copy link</Button>
               )}
-              <Button onClick={refresh}>Refresh</Button>
+              {scoped && (
+                <Button
+                  onClick={() =>
+                    showView({ ...view, origin: view.origin && { ...view.origin, url } })
+                  }
+                >
+                  Open in Forge
+                </Button>
+              )}
+              <Button
+                onClick={() => {
+                  refresh();
+                  onRefresh?.();
+                }}
+              >
+                Refresh
+              </Button>
             </MoreActions>
           </div>
         </div>
         {row && <ItemMeta row={row} />}
+        {extras}
       </header>
       {load.status}
       {detail && (
