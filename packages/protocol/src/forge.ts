@@ -68,6 +68,7 @@ const issueSummary = relatedIssue.extend({
   url: pullRequestSchema.shape.url,
   stateReason: z.enum(["completed", "not-planned", "duplicate", "reopened"]).nullable(),
   subIssues: z.object({ total: safeCount(), completed: safeCount() }).nullable(),
+  startedSessions: z.array(entityIdSchema).max(10).optional(),
 });
 const issue = issueSummary.extend({
   ...detail,
@@ -89,6 +90,7 @@ const pullSummary = pullRequestSchema.omit({ linkedBy: true, checkedAt: true }).
   deletions: safeCount(),
   changedFiles: safeCount(),
   sessions: z.array(entityIdSchema).max(10),
+  fromFork: z.boolean().optional(),
 });
 const commit = z.object({
   id: pullRequestSchema.shape.headCommit,

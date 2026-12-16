@@ -284,3 +284,55 @@ test("fifty pull requests with full labels and escaped text cross the socket in 
   expect(page.next).toBeTruthy();
   expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(4 * 1024 * 1024);
 });
+
+test("an item lists the sessions started from it, and a pull request from this repository those on its branch", async () => {
+  const { gh, env } = prepare();
+  const own = { ...pull, isCrossRepository: false };
+  const fork = { ...pull, isCrossRepository: true };
+  gh.answer(none, {
+    user: account,
+    Search: [search([issue]), search([own]), search([fork])],
+    Issue: detail(issue),
+    Pull: detail(own),
+    Threads: threads(),
+    Comments: detail(issue),
+    Bodies: answer({ nodes: [comment] }),
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const { client } = peer;
+  const project = await addProject(peer);
+  const target = { project };
+  const started = async (from?: { kind: "issue" | "pullRequest"; number: number }) =>
+    (await client.call("sessions.start", { project, agent: "fake", ...(from && { from }) })).session
+      .id;
+  const fromIssue = await started({ kind: "issue", number: 42 });
+  const fromPull = await started({ kind: "pullRequest", number: 42 });
+  await started({ kind: "issue", number: 7 });
+  await started();
+  const { session } = await client.call("sessions.start", {
+    project,
+    agent: "fake",
+    worktree: { base: { kind: "current" }, hint: "Work" },
+  });
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  try {
+    db.prepare("UPDATE worktrees SET branch = 'topic' WHERE session_id = ?").run(session.id);
+  } finally {
+    db.close();
+  }
+  const issues = await client.call("forge.issues", { target });
+  expect(issues.items[0]!.startedSessions).toEqual([fromIssue]);
+  expect((await client.call("forge.issue", { target, number: 42 })).issue.startedSessions).toEqual([
+    fromIssue,
+  ]);
+  const pulls = await client.call("forge.pullRequests", { target });
+  expect(pulls.items[0]!.fromFork).toBe(false);
+  expect(pulls.items[0]!.sessions).toEqual([fromPull, session.id]);
+  expect(
+    (await client.call("forge.pullRequest", { target, number: 42 })).pullRequest.sessions,
+  ).toEqual([fromPull, session.id]);
+  const forked = await client.call("forge.pullRequests", { target, refresh: true });
+  expect(forked.items[0]!.fromFork).toBe(true);
+  expect(forked.items[0]!.sessions).toEqual([fromPull]);
+});

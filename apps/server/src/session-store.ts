@@ -575,6 +575,18 @@ export class SessionStore {
     );
   }
 
+  setForgeItem(
+    session: string,
+    item: { kind: "issue" | "pullRequest"; number: number },
+    created: number,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO session_forge_items (session_id, kind, number, created) VALUES (?, ?, ?, ?)",
+      )
+      .run(session, item.kind, item.number, created);
+  }
+
   updateSession(session: SessionRecord): void {
     const { unread } = session;
     this.#updateSession.run(

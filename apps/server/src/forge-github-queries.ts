@@ -48,7 +48,7 @@ const summary = `${related} url author { login } createdAt updatedAt
   assignees(first:10) { totalCount nodes { login } }
   milestone { ${milestone} }`;
 const issue = `${summary} stateReason subIssuesSummary { total completed }`;
-const pull = `${summary} headRefName baseRefName headRefOid isDraft
+const pull = `${summary} headRefName baseRefName headRefOid isDraft isCrossRepository
   reviewDecision mergeStateStatus autoMergeRequest { enabledAt }
   additions deletions changedFiles`;
 const checkCounts = `commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:1) {

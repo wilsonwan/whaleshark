@@ -83,6 +83,19 @@ export const sessionsStartParamsSchema = z.object({
    * from its arrival. Without it, the session runs in its project's folder.
    */
   worktree: sessionWorktreeStartSchema.optional(),
+  /**
+   * The forge issue or pull request the session is started from, in the push repository of the
+   * project. The server keeps the link and lists the session under that item's `sessions`.
+   */
+  from: z
+    .object({
+      kind: z.enum(["issue", "pullRequest"]),
+      number: z
+        .int()
+        .positive()
+        .max(2 ** 31 - 1),
+    })
+    .optional(),
 });
 
 export const sessionsStartResultSchema = z.object({
