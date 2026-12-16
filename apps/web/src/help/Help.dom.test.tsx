@@ -63,7 +63,7 @@ test("a report opens a filled-in new issue only when Open on GitHub is chosen", 
   expect(url.searchParams.get("body")).toContain(details);
 });
 
-test("the help menu opens the logs folder only where the app has one, and shows About when it fails", async () => {
+test("the help menu opens the logs folder only where the app has one, and shows About with the reason when it fails", async () => {
   const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
   const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });
   await user.click(await screen.findByRole("button", { name: /^Help/ }));
@@ -78,6 +78,7 @@ test("the help menu opens the logs folder only where the app has one, and shows 
       about.querySelector('[data-setting-name="Open logs folder"]')?.hasAttribute("data-found"),
     ).toBe(true),
   );
+  expect(within(about).getByText("No such folder")).toBeTruthy();
 });
 
 test("in a plain browser the help menu has no logs folder", async () => {

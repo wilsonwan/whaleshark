@@ -27,6 +27,7 @@ import { closeHelp, openHelp, useHelpDialog } from "./dialogs";
 import { markNotesRead, useNotesUnread } from "./notes";
 import { detailsText, issueLink, repository, reportText } from "./report";
 import { systemName, useFacts, versionLine } from "./facts";
+import { openLogs } from "./logs";
 
 const documentation = repository + "#readme";
 const releases = repository + "/releases";
@@ -75,8 +76,8 @@ export function HelpMenu() {
           <MenuItem
             icon={<FolderOpen />}
             onClick={() =>
-              void logs.open().then((failure) => {
-                if (failure) openSettings("about", "Open logs folder");
+              void openLogs(logs).then((failed) => {
+                if (failed) openSettings("about", "Open logs folder");
               })
             }
           >
