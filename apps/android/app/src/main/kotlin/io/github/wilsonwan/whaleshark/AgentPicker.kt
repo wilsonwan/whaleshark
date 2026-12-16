@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
@@ -163,7 +162,7 @@ internal fun ModelButton(
             }
         }
         if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
-        if (choices.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        if (choices.busy) RunningMark(size = 14.dp)
     }
     if (open && (enabled || choices.busy)) AgentSheet(choices, running) { open = false }
 }

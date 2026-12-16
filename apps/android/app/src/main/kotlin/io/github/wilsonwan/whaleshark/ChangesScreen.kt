@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -174,8 +176,10 @@ private fun ChangeRow(entry: GitEntry, index: Int, changes: SessionChanges) {
 internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
     val opened = changes.opened
     changes.openFailure?.let {
-        MessageLine(it)
-        Action("Try again", "change-retry") { changes.opening?.let(changes::open) }
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            MessageLine(it)
+            Action("Try again", "change-retry") { changes.opening?.let(changes::open) }
+        }
     }
     if (opened == null) {
         if (changes.openFailure == null) Quiet(LineIcons.clock, "Loading the diff…")
@@ -194,42 +198,46 @@ internal fun ColumnScope.ChangeDiff(changes: SessionChanges) {
                 ?.toString()
                 ?.length ?: 1
         }
-    LazyColumn(
-        Modifier.weight(1f)
-            .fillMaxWidth()
-            .testTag("change-diff")
-            .horizontalScroll(rememberScrollState())
-    ) {
-        for ((side, diff, lines) in rows) {
-            if (rows.size > 1)
-                item {
-                    Text(
-                        if (side == GitSide.STAGED) "Staged" else "Not staged",
-                        Modifier.padding(vertical = 8.dp).semantics { heading() },
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                }
-            item {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    diff.added?.let {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val screen = maxWidth
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("change-diff").horizontalScroll(rememberScrollState())
+        ) {
+            for ((side, diff, lines) in rows) {
+                if (rows.size > 1)
+                    item {
                         Text(
-                            "$it added · ${diff.removed} removed",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
+                            if (side == GitSide.STAGED) "Staged" else "Not staged",
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics {
+                                heading()
+                            },
+                            style = MaterialTheme.typography.titleSmall,
                         )
                     }
-                    when (diff.hidden) {
-                        "binary" -> Text("Binary file")
-                        "too-large" -> Text("The diff is too large to show.")
-                        "not-utf8" -> Text("The diff is not UTF-8.")
+                item {
+                    Column(
+                        Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
+                    ) {
+                        diff.added?.let {
+                            Text(
+                                "$it added · ${diff.removed} removed",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        when (diff.hidden) {
+                            "binary" -> Text("Binary file")
+                            "too-large" -> Text("The diff is too large to show.")
+                            "not-utf8" -> Text("The diff is not UTF-8.")
+                        }
+                        if (lines.isEmpty() && diff.hidden == null) Text("No line changed.")
                     }
-                    if (lines.isEmpty() && diff.hidden == null) Text("No line changed.")
                 }
-            }
-            items(lines) { row ->
-                val old = (row.old?.toString() ?: "").padStart(width)
-                val new = (row.new?.toString() ?: "").padStart(width)
-                DiffText(row.line, "$old $new ")
+                items(lines) { row ->
+                    val old = (row.old?.toString() ?: "").padStart(width)
+                    val new = (row.new?.toString() ?: "").padStart(width)
+                    DiffText(row.line, "$old $new ", Modifier.widthIn(min = screen), 12.dp)
+                }
             }
         }
     }

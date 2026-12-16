@@ -23,8 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -373,30 +371,16 @@ internal fun SendButton(
                 Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
             }
         }
-        DropdownMenu(expanded = open && offered.isNotEmpty(), onDismissRequest = { open = false }) {
-            CoverConversation()
-            for (item in offered) DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(item.label)
-                        item.detail?.let {
-                            Text(
-                                it,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                },
-                onClick = {
-                    open = false
-                    item.act()
-                },
-                leadingIcon =
-                    item.icon?.let {
-                        { Icon(it, contentDescription = null, Modifier.size(20.dp)) }
-                    },
-            )
+        RoundMenu(open && offered.isNotEmpty(), { open = false }) {
+            for (item in offered) MenuItem(
+                item.label,
+                item.icon,
+                "send-${item.label}",
+                item.detail,
+            ) {
+                open = false
+                item.act()
+            }
         }
     }
 }

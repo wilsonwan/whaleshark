@@ -110,16 +110,21 @@ private fun ConversationBody(
             }
         },
         Modifier.testTag("conversation"),
-        buildMap {
+        buildList {
             if (target != null)
                 for (action in target.row.session.choices(target.section)) {
                     if (action == RowAction.ARCHIVE && target.row.session.running) continue
-                    put(action.label) {
-                        if (action == RowAction.RENAME || action == RowAction.SNOOZE) step = action
-                        else target.machine.rowActions.choose(target, action)
-                    }
+                    val divided = action == RowAction.ARCHIVE || action == RowAction.UNARCHIVE
+                    add(
+                        MenuEntry(action.label, action.icon, divided) {
+                            if (action == RowAction.RENAME || action == RowAction.SNOOZE)
+                                step = action
+                            else target.machine.rowActions.choose(target, action)
+                        }
+                    )
                 }
-            if (row != null) put("Details") { details = true }
+            if (row != null)
+                add(MenuEntry("Details", LineIcons.info, none { it.divided }) { details = true })
         },
         actions =
             listOfNotNull(

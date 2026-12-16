@@ -132,57 +132,59 @@ internal fun FilesScreen(
             )
         },
     ) {
-        Column(Modifier.padding(horizontal = 12.dp)) {
-            if (tabs)
-                Segments(
-                    listOf(
-                        Segment("Changes", "tab-changes"),
-                        Segment("All files", "tab-all-files"),
-                    ),
-                    if (changes.showing) 0 else 1,
-                    Modifier.padding(top = 8.dp),
-                ) {
-                    changes.showing = it == 0
-                }
-            if (change != null) {
-                ChangeDiff(changes)
-                return@Column
-            }
-            if (listingChanges) {
-                ChangesList(changes)
-                return@Column
-            }
-            if (book == null)
-                when (files.view) {
-                    FileView.BROWSE -> {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-                            Arrangement.spacedBy(8.dp),
-                        ) {
-                            Action("Search", "files-search") { files.show(FileView.SEARCH) }
-                            Action("Go to file", "files-find") { files.show(FileView.FIND) }
-                            Action("Refresh", "files-refresh") { files.browse(files.path, true) }
-                        }
-                        Breadcrumbs(files)
+        if (change != null) ChangeDiff(changes)
+        else
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                if (tabs)
+                    Segments(
+                        listOf(
+                            Segment("Changes", "tab-changes"),
+                            Segment("All files", "tab-all-files"),
+                        ),
+                        if (changes.showing) 0 else 1,
+                        Modifier.padding(top = 8.dp),
+                    ) {
+                        changes.showing = it == 0
                     }
-                    else -> Query(files)
+                if (listingChanges) {
+                    ChangesList(changes)
+                    return@Column
                 }
-            files.failure?.let {
-                Text(
-                    files.message(it),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
-                )
-                Action("Try again", "files-retry") { files.retry() }
+                if (book == null)
+                    when (files.view) {
+                        FileView.BROWSE -> {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState())
+                                    .padding(top = 8.dp),
+                                Arrangement.spacedBy(8.dp),
+                            ) {
+                                Action("Search", "files-search") { files.show(FileView.SEARCH) }
+                                Action("Go to file", "files-find") { files.show(FileView.FIND) }
+                                Action("Refresh", "files-refresh") {
+                                    files.browse(files.path, true)
+                                }
+                            }
+                            Breadcrumbs(files)
+                        }
+                        else -> Query(files)
+                    }
+                files.failure?.let {
+                    Text(
+                        files.message(it),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                    )
+                    Action("Try again", "files-retry") { files.retry() }
+                }
+                if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
+                if (book != null) key(book) { FileLines(files, book) }
+                else
+                    when (files.view) {
+                        FileView.BROWSE -> Browser(files, browser, changes)
+                        else -> Results(files, results)
+                    }
             }
-            if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
-            if (book != null) key(book) { FileLines(files, book) }
-            else
-                when (files.view) {
-                    FileView.BROWSE -> Browser(files, browser, changes)
-                    else -> Results(files, results)
-                }
-        }
     }
 }
 

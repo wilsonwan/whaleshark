@@ -359,8 +359,7 @@ private fun DisclosureRow(
         Alignment.CenterVertically,
     ) {
         val error = LocalWhalesharkColors.current[ColorTokens.statusError]
-        if (line.status == "running")
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (line.status == "running") RunningMark()
         else
             Icon(
                 icon,
