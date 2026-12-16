@@ -75,7 +75,7 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
 
     private fun unreadable() =
         SessionResult.Failure(
-            cutMessage("${machine()} sent a reply this version of the app cannot read."),
+            cutMessage("The reply could not be read. Check before you try again."),
             replyLost = true,
         )
 
