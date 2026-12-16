@@ -22,6 +22,7 @@ import {
   forgeFocus,
   listView,
   listFor,
+  projectLabel,
   tabs,
   type ForgeView,
   type ForgeNavigation,
@@ -72,14 +73,12 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
       replaceView(listView(first, view.tab));
   }, [view, first]);
 
-  const items = (project && !options.includes(project) ? [project, ...options] : options).map(
-    (p) => ({
-      value: p.id,
-      label: p.name,
-      detail: p.machine,
-      icon: <ProjectIcon project={p.id} name={p.name} />,
-    }),
-  );
+  const listed = project && !options.includes(project) ? [project, ...options] : options;
+  const items = listed.map((p) => ({
+    value: p.id,
+    label: projectLabel(p, listed, state?.machines),
+    icon: <ProjectIcon project={p.id} name={p.name} />,
+  }));
   const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
   const remember = useMemo(
     () => (links?: WatchLinks) => setLast(links ? { source, visit, links } : undefined),
