@@ -4,7 +4,7 @@ import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { findSettings, type SettingsItem } from "./search";
-import { revealSetting } from "./reveal";
+import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
   focusAfterClose,
@@ -108,6 +108,8 @@ export function SettingsWindow() {
     if (onScope.current) popup.current?.querySelector<HTMLElement>(`[${scopeMark}]`)?.focus();
   }, [source]);
   const initialFocus = () => {
+    const wanted = getOverlays().setting;
+    if (wanted) return settingControl(popup.current, wanted.name) ?? true;
     if (!getOverlays().focusAddProject) return true;
     return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
   };
@@ -136,6 +138,9 @@ export function SettingsWindow() {
             if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
           }}
         >
+          {setting?.because ? (
+            <p className="py-1.5 text-small text-muted">{setting.because}</p>
+          ) : null}
           {page.render()}
         </div>
       </div>

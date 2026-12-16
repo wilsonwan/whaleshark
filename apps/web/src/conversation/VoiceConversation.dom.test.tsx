@@ -185,6 +185,18 @@ test("without a dictation model or a voice, the button leads to the missing sett
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
 
+test("without a dictation model, Dictation says why and puts the focus on getting the chosen model", async () => {
+  const { user } = await setup({ model: "absent" });
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  const page = await screen.findByRole("dialog", { name: "Dictation" });
+  expect(
+    within(page).getByText("A voice conversation needs a dictation model on this connection."),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Download /),
+  );
+});
+
 test("without a voice, the button leads to the Read aloud settings", async () => {
   vi.stubGlobal("speechSynthesis", undefined);
   const { user } = await setup();

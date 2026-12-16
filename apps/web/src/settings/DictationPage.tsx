@@ -44,6 +44,7 @@ import { chooseSpeechUse, shownProvider, speechEngine, useSpeechChoices } from "
 import { localMachine } from "../desktop/server";
 import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { getModelSetting, settingNameMark } from "./reveal";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
 const deviceOptions = dictationDevices.map((device) => ({
@@ -274,6 +275,7 @@ function DictationControls({
                     key={model.id}
                     model={model}
                     isDefault={index === 0}
+                    chosen={model.id === state.model}
                     otherDownload={
                       downloading && downloading.id !== model.id ? downloading : undefined
                     }
@@ -508,6 +510,7 @@ const actionText = {
 function ModelRow({
   model,
   isDefault,
+  chosen,
   otherDownload,
   dictating,
   pending,
@@ -517,6 +520,7 @@ function ModelRow({
 }: {
   model: DictationModel;
   isDefault: boolean;
+  chosen: boolean;
   otherDownload: DictationModel | undefined;
   dictating: boolean;
   pending: boolean;
@@ -561,7 +565,10 @@ function ModelRow({
       <td className="px-3.5 py-2">{model.wordList ? "Yes" : "No"}</td>
       <td className="px-3.5 py-2">{model.liveText ? "Yes" : "At each pause"}</td>
       <td className="px-3.5 py-2">{model.licence}</td>
-      <td className="w-48 px-3.5 py-2">
+      <td
+        className="w-48 px-3.5 py-2"
+        {...(chosen && startsDownload && { [settingNameMark]: getModelSetting })}
+      >
         <span className="flex flex-col items-start gap-1.5">
           <DownloadState model={model} />
           <WhyDisabled reason={blockedBy}>

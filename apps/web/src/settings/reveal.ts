@@ -1,5 +1,7 @@
 export const settingNameMark = "data-setting-name";
 export const foundMark = "data-found";
+/** The setting Dictation is opened on to get the chosen model. */
+export const getModelSetting = "Get a model";
 
 /** How long a found setting stays highlighted, in milliseconds. */
 export const foundMs = 1600;
@@ -7,6 +9,14 @@ export const foundMs = 1600;
 const waitFrames = 60;
 const control =
   "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']";
+
+/** The first control of the named setting's row inside the container, if the row is there. */
+export function settingControl(container: HTMLElement | null, name: string): HTMLElement | null {
+  const row = [...(container?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
+    (element) => element.getAttribute(settingNameMark) === name,
+  );
+  return row?.querySelector<HTMLElement>(control) ?? null;
+}
 
 /**
  * Scrolls the row of the named setting into view inside the container, focuses its first control
