@@ -79,7 +79,7 @@ class LongLine {
   }
 }
 
-function shortLine(line: number, bytes: Buffer) {
+export function cleanLogLine(line: number, bytes: Buffer) {
   const raw = bytes.toString();
   if (hasEscape(raw)) return new LongLine().finish(line, bytes);
   return display(line, redactForgeTokens(raw.replace(controls, "")));
@@ -107,7 +107,7 @@ async function visit(
       }
       if (line >= first) {
         const bytes = chunk.subarray(start, end);
-        if (!accept(pending ? pending.finish(line, bytes) : shortLine(line, bytes))) return;
+        if (!accept(pending ? pending.finish(line, bytes) : cleanLogLine(line, bytes))) return;
         pending = undefined;
       }
       if (++line > last) return;

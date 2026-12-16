@@ -1,7 +1,8 @@
 import { errorCode, type ParsedParams } from "@whaleshark/protocol";
 import type { ForgeRequest, Forges } from "./forge.ts";
-import { LogCache, type LogReader } from "./forge-log-cache.ts";
+import { LogCache } from "./forge-log-cache.ts";
 import { logRange, logSearch } from "./forge-log-lines.ts";
+import { LogTail, linesThatMatter } from "./forge-log-end.ts";
 import { logDeadlineMs, logTimeout } from "./forge-log-stream.ts";
 import { repositoryKey } from "./forge-cache.ts";
 import { resolveForge } from "./forge-read.ts";
@@ -9,7 +10,8 @@ import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
 import type { SessionClock } from "./timeline.ts";
 
-type LogMethod = "forge.log" | "forge.logSearch";
+type LogMethod = "forge.log" | "forge.logSearch" | "forge.logEnd";
+type LogContext = Parameters<LogCache["use"]>[0];
 
 export class ForgeLogs {
   #forges: Forges;
@@ -34,19 +36,41 @@ export class ForgeLogs {
       params: ParsedParams<"forge.log"> & { signal?: AbortSignal; expectedRepo?: string },
       call?: Call,
     ) =>
-      this.#run(params, call, (file, index, valid) =>
-        logRange(file, index, params.from, params.count, valid),
+      this.#run(params, call, (context) =>
+        this.#cache.use(context, (file, index, valid) =>
+          logRange(file, index, params.from, params.count, valid),
+        ),
       ),
     "forge.logSearch": (params: ParsedParams<"forge.logSearch">, call?: Call) =>
-      this.#run(params, call, (file, index, valid) =>
-        logSearch(file, index, params.text, valid, this.#clock),
+      this.#run(params, call, (context) =>
+        this.#cache.use(context, (file, index, valid) =>
+          logSearch(file, index, params.text, valid, this.#clock),
+        ),
       ),
+    "forge.logEnd": (params: ParsedParams<"forge.logEnd">, call?: Call) =>
+      this.#run(params, call, (context) => this.#end(context)),
   };
+
+  async #end({ forge, repo, job, request, check }: LogContext) {
+    const tail = new LogTail();
+    await forge.downloadLog(
+      repo,
+      job,
+      async (chunk) => {
+        check();
+        tail.push(chunk);
+      },
+      request,
+    );
+    check();
+    const { lines, total } = tail.lines();
+    return linesThatMatter(lines, total);
+  }
 
   async #run<T>(
     params: ParsedParams<LogMethod> & { signal?: AbortSignal; expectedRepo?: string },
     call: Call | undefined,
-    read: LogReader<T>,
+    work: (context: LogContext) => Promise<T>,
   ) {
     const request = this.#forges.request();
     const controller = new AbortController();
@@ -62,22 +86,21 @@ export class ForgeLogs {
       ...(params.signal ? [params.signal] : []),
     ]);
     const timer = this.#clock.setTimeout(() => controller.abort(logTimeout()), logDeadlineMs);
-    const work = this.#read(params, request, read);
-    this.#active.add(work);
+    const reading = this.#open(params, request).then(work);
+    this.#active.add(reading);
     try {
-      return await work;
+      return await reading;
     } finally {
-      this.#active.delete(work);
+      this.#active.delete(reading);
       this.#clock.clearTimeout(timer);
       call?.unsubscribe(stream);
     }
   }
 
-  async #read<T>(
+  async #open(
     params: ParsedParams<LogMethod> & { signal?: AbortSignal; expectedRepo?: string },
     request: ForgeRequest,
-    read: LogReader<T>,
-  ) {
+  ): Promise<LogContext> {
     const { forge, repo } = await resolveForge(this.#forges, params.target, request);
     if (params.expectedRepo && repositoryKey(repo) !== params.expectedRepo)
       throw new MethodError(errorCode.forgeConflict, "The repository changed.");
@@ -96,7 +119,6 @@ export class ForgeLogs {
       if (this.#clock.now() >= end) throw logTimeout();
     };
     check();
-    const context = { forge, repo, login: account.login, job: params.job, request, refresh, check };
-    return this.#cache.use(context, read);
+    return { forge, repo, login: account.login, job: params.job, request, refresh, check };
   }
 }

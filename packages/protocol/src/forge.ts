@@ -344,6 +344,8 @@ const logLine = z.object({
 });
 export type ForgeLogLine = z.output<typeof logLine>;
 export const maxForgeLogBytes = 1024 * 1024;
+export const maxForgeLogEndLines = 40;
+export const maxForgeLogEndBytes = 32 * 1024;
 
 export const forgeMethods = {
   "forge.lineComment": write(
@@ -536,6 +538,12 @@ export const forgeMethods = {
         more: z.boolean(),
       })
       .refine((page) => byteLength(JSON.stringify(page)) <= maxForgeLogBytes),
+  },
+  "forge.logEnd": {
+    params: z.object({ target, job: logJob }),
+    result: z
+      .object({ lines: z.array(logLine).max(maxForgeLogEndLines), total: safeCount() })
+      .refine((end) => byteLength(JSON.stringify(end)) <= maxForgeLogEndBytes),
   },
   "forge.logSearch": {
     params: z.object({
