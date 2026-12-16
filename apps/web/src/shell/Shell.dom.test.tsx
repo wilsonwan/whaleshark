@@ -21,12 +21,13 @@ function button(name: string, container: HTMLElement = document.body) {
 }
 
 describe("regions", () => {
-  test("Help offers updates, restart and GitHub in the footer", async () => {
+  test("Help offers updates, Getting started, restart and GitHub in the footer", async () => {
     const restart = vi.fn();
     const { user } = renderApp({ desktop: { window: { ...fakeDesktopWindow().window, restart } } });
     await user.click(button("Help", region("Sidebar")!));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Check for updates",
+      "Getting started",
       "Restart",
       "GitHub",
     ]);

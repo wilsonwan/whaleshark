@@ -41,6 +41,7 @@ import { SourceProvider, type SessionSource, type SourceChange } from "./session
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider } from "./read-aloud/context";
+import { useStartGate } from "./start/gate";
 import { deviceSpeech } from "./read-aloud/device";
 import { createPlayer, webAudioOutput } from "./read-aloud/player";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
@@ -152,6 +153,7 @@ export function App({
     [workspace],
   );
   useRetainHistory(source, forge);
+  useStartGate(source);
   const readAloud = useMemo(() => {
     const sourceFor = (machine: string) => workspace?.tools.get(machine)?.readAloud;
     return {
