@@ -11,7 +11,6 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { SessionActions } from "./SessionActions";
 import { ProjectBranch } from "./ProjectBranch";
 import { useSidebarGrouping } from "./sidebar-grouping";
 import { ready } from "./merged-source";
@@ -38,11 +37,9 @@ import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
-import { RenamingRow, SessionRow } from "./SessionRow";
+import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 
 const minute = 60_000;
-const levelIndent = 14;
-const listInset = 8;
 
 export function useMinuteClock() {
   const [now, setNow] = useState(Date.now);
@@ -376,6 +373,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [],
   );
 
+  const rowHandlers = useRef<RowHandlers | null>(null);
+  const handlers = useMemo(() => forwarding(rowHandlers), []);
+
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {
       const ids = latest.current.visible;
@@ -442,6 +442,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       renaming: false,
     };
   };
+  const actionTarget = (session: Session, section: Section) =>
+    menuTarget(session, section, rowElement(session.id) ?? pointAnchor(0, 0));
   const openMenu = (session: Session, section: Section, anchor: Anchor) => {
     setRename(null);
     if (!selection.has(session.id)) clearSelection();
@@ -613,39 +615,91 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       setBranches((old) => (old.get(project) === branch ? old : new Map(old).set(project, branch))),
     [],
   );
+  rowHandlers.current = {
+    focus: (session, element) => {
+      focused.current = {
+        id: session.id,
+        element,
+        index: latest.current.visible.indexOf(session.id),
+      };
+      setActiveRow(session.id);
+    },
+    blur: (element, next) => {
+      const toRow =
+        next instanceof Element &&
+        next.closest("li[data-row-item]") !== null &&
+        root.current?.contains(next) === true;
+      if (!toRow) setActiveRow(null);
+      queueMicrotask(() => {
+        if (element.isConnected && focused.current?.element === element) {
+          focused.current = null;
+        }
+      });
+    },
+    toggle: (session, open, next) => {
+      if (next === open) return;
+      if (
+        !next &&
+        focused.current &&
+        tree.paths.get(focused.current.id)?.parents.some((p) => p.id === session.id)
+      ) {
+        rowElement(session.id)
+          ?.closest("li")
+          ?.querySelector<HTMLButtonElement>("button[aria-expanded]")
+          ?.focus();
+      }
+      setExpanded((before) => {
+        const after = new Set(before);
+        if (next) after.add(session.id);
+        else after.delete(session.id);
+        return after;
+      });
+    },
+    snooze: (session, section, until) => perform(actionTarget(session, section), until),
+    archive: (session, section) => archiveSession(actionTarget(session, section)),
+    open: (session) => {
+      clearSelection();
+      openSession(source, session);
+    },
+    select: (session, how) =>
+      how === "toggle" ? toggleSelected(session.id) : selectTo(openId ?? session.id, session.id),
+    contextMenu: (session, section, { x, y }) => openMenu(session, section, pointAnchor(x, y)),
+    navigate: (session, key) => navigate(session.id, key),
+    rename: (session, section) => startRename(session.id, section),
+    menuKey: (session, section, row) => openMenu(session, section, row),
+    toggleSelected: (session) => toggleSelected(session.id),
+    extendSelection: (session, key) => {
+      const next = visible[visible.indexOf(session.id) + (key === "ArrowUp" ? -1 : 1)];
+      if (next === undefined) return;
+      selectTo(session.id, next);
+      rowElement(next)?.focus();
+    },
+    selectAll: (list) =>
+      setSelection(new Set(lines[list].flatMap((line) => (line.row ? [line.row.id] : [])))),
+    clearSelection: () => {
+      if (!chosen.length) return false;
+      clearSelection();
+      return true;
+    },
+    saveRename: (session, section, text) => saveRename(session.id, section, text),
+    cancelRename: (session) => cancelRename(session.id),
+  };
   const projectRuns = new Map<string, boolean>();
-  const rows = (list: keyof typeof lines) =>
+  const rows = (list: RowList) =>
     lines[list].map((line) => {
       const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
-      const style = { paddingInlineStart: depth * levelIndent };
       if (!session)
         return (
-          <li key={key} style={style} className="truncate text-small text-muted">
+          <li
+            key={key}
+            style={{ paddingInlineStart: depth * levelIndent }}
+            className="truncate text-small text-muted"
+          >
             <bdi>{label}</bdi>
           </li>
         );
       const section = sectionOf(session, now);
       const running = runningBelow(tree, session.id);
-      const toggle = (next: boolean) => {
-        if (next === open) return;
-        if (
-          !next &&
-          focused.current &&
-          tree.paths.get(focused.current.id)?.parents.some((p) => p.id === session.id)
-        ) {
-          rowElement(session.id)
-            ?.closest("li")
-            ?.querySelector<HTMLButtonElement>("button[aria-expanded]")
-            ?.focus();
-        }
-        setExpanded((before) => {
-          const after = new Set(before);
-          if (next) after.add(session.id);
-          else after.delete(session.id);
-          return after;
-        });
-      };
-      const project = projects.get(session.project) ?? "Unknown project";
       const machine = state?.machines.find((m) => m.id === session.machine);
       const target = source.forMachine?.(session.machine) ?? source;
       const online = ready(machine?.connection ?? target.getConnection());
@@ -655,123 +709,32 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           session.project,
           !!projectRuns.get(session.project) || session.state === "working",
         );
-      const actions = online && section === "sessions" && rename?.id !== session.id;
-      const actionTarget = () =>
-        menuTarget(session, section, rowElement(session.id) ?? pointAnchor(0, 0));
-      const common = {
-        branch: worktree?.branch ?? branches.get(session.project),
-        machine,
-        session,
-        project,
-        section,
-        now,
-        current: session.id === openId,
-        subagents: expandable
-          ? {
-              open,
-              elsewhere,
-              count: running.length,
-              waiting: running.some((child) => child.state === "needs-you"),
-            }
-          : undefined,
-      };
       return (
-        <li
+        <ListedRow
           key={key}
-          style={style}
-          className="relative flex min-w-0 items-center"
-          data-row-item=""
-          onFocus={(event) => {
-            focused.current = {
-              id: session.id,
-              element: event.target,
-              index: latest.current.visible.indexOf(session.id),
-            };
-            setActiveRow(session.id);
-          }}
-          onBlur={(event) => {
-            const next = event.relatedTarget;
-            const toRow =
-              next instanceof Element &&
-              next.closest("li[data-row-item]") !== null &&
-              root.current?.contains(next) === true;
-            if (!toRow) setActiveRow(null);
-            const element = event.target;
-            queueMicrotask(() => {
-              if (element.isConnected && focused.current?.element === element) {
-                focused.current = null;
-              }
-            });
-          }}
-        >
-          {expandable && (
-            <button
-              type="button"
-              aria-label={`${open ? "Hide" : "Show"} subagents of ${label}`}
-              aria-expanded={open}
-              onClick={() => toggle(!open)}
-              style={{ insetInlineStart: depth * levelIndent - listInset }}
-              className="absolute inset-y-0 z-1 grid w-4.5 place-items-center rounded-md text-muted transition-colors outline-offset-[-2px] hover:bg-hover hover:text-primary"
-            >
-              <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
-            </button>
-          )}
-          <SessionActions
-            enabled={actions && !chosen.length}
-            active={common.current}
-            busy={busy.has(session.id)}
-            canArchive={session.state !== "working" && !session.hold && !running.length}
-            snooze={(until) => perform(actionTarget(), until)}
-            archive={() => archiveSession(actionTarget())}
-          >
-            {rename?.id === session.id && listOf(rename.section) === listOf(section) ? (
-              <RenamingRow
-                {...common}
-                onSave={(text) => saveRename(session.id, section, text)}
-                onCancel={() => cancelRename(session.id)}
-              />
-            ) : (
-              <SessionRow
-                {...common}
-                selected={selection.has(session.id)}
-                tabbable={session.id === tabbable}
-                onOpen={() => {
-                  clearSelection();
-                  openSession(source, session);
-                }}
-                onSelect={(how) =>
-                  how === "toggle"
-                    ? toggleSelected(session.id)
-                    : selectTo(openId ?? session.id, session.id)
-                }
-                onContextMenu={({ x, y }) => openMenu(session, section, pointAnchor(x, y))}
-                keys={{
-                  ...(expandable && { onExpand: toggle }),
-                  onNavigate: (key) => navigate(session.id, key),
-                  onRename: () => startRename(session.id, section),
-                  onMenuKey: (row) => openMenu(session, section, row),
-                  onToggleSelected: () => toggleSelected(session.id),
-                  onExtendSelection: (key) => {
-                    const next =
-                      visible[visible.indexOf(session.id) + (key === "ArrowUp" ? -1 : 1)];
-                    if (next === undefined) return;
-                    selectTo(session.id, next);
-                    rowElement(next)?.focus();
-                  },
-                  onSelectAll: () =>
-                    setSelection(
-                      new Set(lines[list].flatMap((line) => (line.row ? [line.row.id] : []))),
-                    ),
-                  onClearSelection: () => {
-                    if (!chosen.length) return false;
-                    clearSelection();
-                    return true;
-                  },
-                }}
-              />
-            )}
-          </SessionActions>
-        </li>
+          list={list}
+          session={session}
+          label={label}
+          depth={depth}
+          expandable={expandable}
+          open={open}
+          elsewhere={elsewhere}
+          running={running.length}
+          waiting={running.some((child) => child.state === "needs-you")}
+          section={section}
+          project={projects.get(session.project) ?? "Unknown project"}
+          machine={machine}
+          branch={worktree?.branch ?? branches.get(session.project)}
+          now={now}
+          current={session.id === openId}
+          selected={selection.has(session.id)}
+          tabbable={session.id === tabbable}
+          renaming={rename?.id === session.id && listOf(rename.section) === listOf(section)}
+          actions={online && section === "sessions" && rename?.id !== session.id && !chosen.length}
+          busy={busy.has(session.id)}
+          canArchive={session.state !== "working" && !session.hold && !running.length}
+          handlers={handlers}
+        />
       );
     });
 
