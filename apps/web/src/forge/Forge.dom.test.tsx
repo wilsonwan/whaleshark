@@ -1096,3 +1096,23 @@ test("an unread pull request shows a dot until it is opened, and a server withou
   expect(dot(112)).toBeNull();
   expect(row(112).getAttribute("aria-label")).not.toContain("unread");
 });
+
+test("a failed mark as seen is tried again the next time the pull request is shown", async () => {
+  const { forge } = setup();
+  const seen = vi.spyOn(forge, "markSeen");
+  seen.mockResolvedValueOnce(failed("Cannot reach the forge.") as Outcome<Record<string, never>>);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await click(screen.getByRole("button", { name: "Forge" }));
+  await click(row(113));
+  expect(seen).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    goBack();
+  });
+  await click(row(113));
+  expect(seen).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    goBack();
+  });
+  await click(row(113));
+  expect(seen).toHaveBeenCalledTimes(2);
+});
