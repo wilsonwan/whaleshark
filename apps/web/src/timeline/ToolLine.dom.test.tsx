@@ -60,16 +60,18 @@ describe("tool lines", () => {
       const icon = line().querySelector("[data-status]")!;
       expect(icon.getAttribute("data-status")).toBe(status);
       expect(icon.getAttribute("class")).toContain(iconClasses[status]);
-      expect(line().textContent).toContain(verbs[kind][status === "running" ? 0 : 1]);
-      expect(subject().textContent).toBe(subjects[kind]);
       const words = { declined: "Declined", cancelled: "Cancelled" } as Partial<
         Record<ToolStatus, string>
       >;
-      const expected = [words[status], status === "running" ? null : "0.4s"]
+      const endedVerb = kind === "other" ? undefined : words[status];
+      expect(line().textContent).toContain(endedVerb ?? verbs[kind][status === "running" ? 0 : 1]);
+      if (endedVerb) expect(line().textContent).not.toContain(verbs[kind][1]);
+      expect(subject().textContent).toBe(subjects[kind]);
+      const expected = [endedVerb ? null : words[status], status === "running" ? null : "0.4s"]
         .filter(Boolean)
         .join("");
       expect(end()?.textContent ?? "").toBe(expected);
-      if (words[status]) {
+      if (words[status] && !endedVerb) {
         expect(within(line()).getByText(words[status]).className).toContain("text-muted");
       }
     },
@@ -125,7 +127,7 @@ describe("accessible names", () => {
     const { unmount } = draw(toolItem(1, { ...tools.command, output: "ok" } as Tool, "running"));
     expect(screen.getByRole("button", { name: "Running pnpm build, running" })).toBeTruthy();
     unmount();
-    for (const status of ["done", "failed", "declined", "cancelled"] as const) {
+    for (const status of ["done", "failed"] as const) {
       const { unmount: next } = draw(
         toolItem(1, { ...tools.search, results: 12, output: "a" } as Tool, status),
       );
@@ -133,6 +135,18 @@ describe("accessible names", () => {
         screen.getByRole("button", {
           name: `Searched keepalive in packages/ssh, ${status}, 12 results, 0.4s`,
         }),
+      ).toBeTruthy();
+      next();
+    }
+    for (const [status, word] of [
+      ["declined", "Declined"],
+      ["cancelled", "Cancelled"],
+    ] as const) {
+      const { unmount: next } = draw(
+        toolItem(1, { ...tools.search, results: 12, output: "a" } as Tool, status),
+      );
+      expect(
+        screen.getByRole("button", { name: `${word} keepalive in packages/ssh, 12 results, 0.4s` }),
       ).toBeTruthy();
       next();
     }
@@ -150,7 +164,7 @@ describe("accessible names", () => {
     draw(toolItem(1, tools.read, "declined", { duration: null }));
     expect(line().hasAttribute("aria-label")).toBe(false);
     expect(line().querySelector(".sr-only")!.textContent).toBe(
-      "Read src/tunnel.ts lines 10–40, declined",
+      "Declined src/tunnel.ts lines 10–40",
     );
     expect(line().querySelector("[data-subject]")!.closest('[aria-hidden="true"]')).toBeTruthy();
   });
