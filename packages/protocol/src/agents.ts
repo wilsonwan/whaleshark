@@ -5,6 +5,7 @@ import {
   maxModelNameLength,
   modelIdSchema,
   thinkingLevelIdSchema,
+  type AddedModel,
 } from "./directory.ts";
 import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
@@ -170,3 +171,45 @@ export const agentsModelsResultSchema = z.object({
   /** In the agent's order. */
   models: agentModelsSchema,
 });
+
+/** Why a server refuses to start or switch to an agent turned off on it. */
+export const turnedOffText =
+  "This agent is turned off on this connection. Turn it on in Settings, Agents.";
+
+/**
+ * Appends the added models the listing lacks, up to `maxModels` in all. An added model takes the
+ * provider of the listed models whose ids share its prefix before a slash, when they agree on one.
+ */
+export function withAddedModels(
+  listed: readonly AgentModel[],
+  added: readonly AddedModel[],
+): AgentModel[] {
+  const models = [...listed];
+  for (const model of added) {
+    if (models.length >= maxModels) break;
+    if (models.some((known) => known.id === model.id)) continue;
+    const provider = sharedProvider(listed, model.id);
+    models.push({
+      id: model.id,
+      name: model.name ?? model.id,
+      description: null,
+      ...(provider !== undefined && { provider }),
+      default: false,
+      added: true,
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+  }
+  return models;
+}
+
+function sharedProvider(listed: readonly AgentModel[], id: string): string | undefined {
+  const slash = id.indexOf("/");
+  if (slash <= 0) return undefined;
+  const prefix = id.slice(0, slash + 1);
+  const providers = new Set(
+    listed.filter((model) => model.id.startsWith(prefix)).map((model) => model.provider),
+  );
+  const [only] = providers;
+  return providers.size === 1 ? only : undefined;
+}

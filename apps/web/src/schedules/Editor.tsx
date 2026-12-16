@@ -2,7 +2,7 @@ import { weekdays, type Schedule } from "@whaleshark/protocol";
 import { useState } from "react";
 import { chosenModel, defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
-import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { AgentPicker } from "../new-session/NewSessionView";
@@ -181,7 +181,7 @@ export function Editor({
       disabled: true,
     });
   const session = chosen ?? sessions[0]?.id;
-  const { list, reload } = useAgentList(source);
+  const { list, reload } = useOfferedAgents(source, start?.agent);
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
   const [picked, pick] = useState(start?.agent);

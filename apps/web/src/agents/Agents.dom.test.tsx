@@ -62,7 +62,11 @@ test("Settings shows the machine’s agents in order, messages, versions and onl
   }
   expect(within(rows[6]!).getByText("Please sign in.")).toBeTruthy();
   expect(within(rows[6]!).getByText("1.2")).toBeTruthy();
-  expect(within(rows[6]!).queryByRole("button")).toBeNull();
+  expect(
+    within(rows[6]!)
+      .queryAllByRole("button")
+      .map((each) => each.getAttribute("aria-label")),
+  ).toEqual(["Future settings and models"]);
   expect(page.getByRole("link", { name: "How to install Manual" }).getAttribute("href")).toBe(
     "https://example.org/how",
   );

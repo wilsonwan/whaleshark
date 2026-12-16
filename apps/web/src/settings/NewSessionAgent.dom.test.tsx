@@ -63,8 +63,8 @@ const picker = (name: RegExp) => screen.findByRole("button", { name });
 const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
 
 async function settingsPage() {
-  act(() => openSettings("sessions"));
-  return within(await screen.findByRole("dialog", { name: "Sessions" }));
+  act(() => openSettings("agents"));
+  return within(await screen.findByRole("dialog", { name: "Agents" }));
 }
 
 async function send(user: User, text: string) {

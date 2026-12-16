@@ -11,6 +11,7 @@ import {
   type ParsedParams,
   type ProjectTrust,
   type Result,
+  turnedOffText,
 } from "@whaleshark/protocol";
 import { audioFeature } from "./attachments/older-clients.ts";
 import { userInfo } from "node:os";
@@ -18,7 +19,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
-import { AgentModels, turnedOffText } from "./agent-models.ts";
+import { AgentModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";

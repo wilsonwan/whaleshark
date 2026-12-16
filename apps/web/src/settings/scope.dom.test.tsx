@@ -377,7 +377,7 @@ test("agents and models that differ are named for each connection, and automatic
     desk: { newSessionAgent: preset },
     harbor: { newSessionAgent: null },
   });
-  await page("sessions", "Sessions");
+  await page("agents", "Agents");
   const answer = async (fake: Fake, agents: ReturnType<typeof agent>[]) =>
     act(async () => {
       while (fake.waiting().includes("agents.list"))

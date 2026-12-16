@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { turnedOffText } from "./agent-models.ts";
+import { turnedOffText } from "@whaleshark/protocol";
 import {
   addProject,
   connect,

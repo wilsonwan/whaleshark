@@ -49,7 +49,7 @@ import {
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
-import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
+import { useOfferedAgents, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
 import { startingChoice, useModelsOf, usePreset } from "./starting";
@@ -183,7 +183,7 @@ export function NewSessionView() {
     picked,
     pickedModel,
   } = useMemory();
-  const { list, reload } = useAgentList(source);
+  const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
   const live = !source.forMachine || !!(target?.active && ready(target.connection));

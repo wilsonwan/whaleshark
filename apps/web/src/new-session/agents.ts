@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { offeredAgents } from "../agents/preferences";
 import { newSessionKey } from "./memory";
 import {
   noCapabilities,
   useConnection,
+  useSourceState,
   type Agent,
   type AgentCapabilities,
   type SessionSource,
@@ -82,6 +84,14 @@ export function useAgentList(source: SessionSource): { list: AgentList; reload: 
   );
   const reload = useCallback(() => listAgents(source), [source]);
   return { list, reload };
+}
+
+/** The agent list without the agents turned off on the source's connection, though `keep` stays. */
+export function useOfferedAgents(source: SessionSource, keep?: string) {
+  const { list, reload } = useAgentList(source);
+  const preferences = useSourceState()?.settings?.agentPreferences;
+  const offered = useMemo(() => offeredAgents(list, preferences, keep), [list, preferences, keep]);
+  return { list: offered, reload };
 }
 
 export function useListAgentsWhenShown(source: SessionSource, shown: string) {

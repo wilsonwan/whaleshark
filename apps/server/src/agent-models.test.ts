@@ -5,6 +5,7 @@ import {
   type AddedModel,
   type AgentModel,
   type AgentState,
+  withAddedModels,
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AgentCheck, ReportedModel } from "./adapter.ts";
@@ -14,7 +15,6 @@ import {
   listModelsMs,
   loggedModelDrops,
   modelsCacheMs,
-  withAdded,
 } from "./agent-models.ts";
 import { MethodError } from "./method-error.ts";
 import { TestClock, testAdapter, testModels } from "./test-sessions.ts";
@@ -316,7 +316,7 @@ describe("models added by id", () => {
 
   test("an id the agent already lists keeps the agent's entry", () => {
     const listed: AgentModel[] = [{ ...model("small"), default: false } as AgentModel];
-    expect(withAdded(listed, [{ id: "small", name: "Mine" }])).toEqual(listed);
+    expect(withAddedModels(listed, [{ id: "small", name: "Mine" }])).toEqual(listed);
   });
 
   test("take the provider shared by listed ids with the same prefix", () => {
@@ -326,7 +326,11 @@ describe("models added by id", () => {
       model("mixed/one", { provider: "A" }),
       model("mixed/two", { provider: "B" }),
     ] as AgentModel[];
-    const merged = withAdded(listed, [{ id: "cloud/new" }, { id: "mixed/new" }, { id: "bare" }]);
+    const merged = withAddedModels(listed, [
+      { id: "cloud/new" },
+      { id: "mixed/new" },
+      { id: "bare" },
+    ]);
     expect(merged.slice(4).map((added) => added.provider)).toEqual(["Cloud", undefined, undefined]);
   });
 
@@ -335,6 +339,6 @@ describe("models added by id", () => {
       { length: maxModels },
       (_, index) => model(`m${index}`) as AgentModel,
     );
-    expect(withAdded(listed, [{ id: "extra" }])).toHaveLength(maxModels);
+    expect(withAddedModels(listed, [{ id: "extra" }])).toHaveLength(maxModels);
   });
 });
