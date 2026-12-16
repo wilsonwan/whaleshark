@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
-import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
+import type { ForgePage, ForgeRepository, Forges, UnlinkedPull } from "./forge.ts";
 import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -90,6 +90,25 @@ export function linkedSessions(db: DatabaseSync) {
     ORDER BY linked_at DESC, session_id LIMIT ?`);
 }
 
+function seenPulls(db: DatabaseSync) {
+  const read = db.prepare(`
+    SELECT updated_at FROM forge_seen
+    WHERE forge = ? AND host = ? AND owner = ? AND name = ? AND number = ?`);
+  const write = db.prepare(`
+    INSERT INTO forge_seen (forge, host, owner, name, number, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (forge, host, owner, name, number)
+    DO UPDATE SET updated_at = max(updated_at, excluded.updated_at)`);
+  return {
+    unread(forge: string, { host, owner, name }: ForgeRepository, pull: UnlinkedPull) {
+      const row = read.get(forge, host, owner, name, pull.number);
+      return row !== undefined && pull.updatedAt > Number(row.updated_at);
+    },
+    mark(forge: string, { host, owner, name }: ForgeRepository, number: number, at: number) {
+      write.run(forge, host, owner, name, number, at);
+    },
+  };
+}
+
 function itemSessions(db: DatabaseSync) {
   const projectOf = db.prepare("SELECT project_id FROM sessions WHERE id = ?");
   const startedFrom = db.prepare(`
@@ -124,6 +143,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
   const cursors = new ForgeCursors();
   const links = linkedSessions(db);
   const items = itemSessions(db);
+  const seen = seenPulls(db);
 
   async function resolve({
     target,
@@ -185,6 +205,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         project === undefined ? [] : items.startedFrom(project, "pullRequest", pull.number),
         project === undefined || pull.fromFork !== false ? [] : items.onBranch(project, pull.head),
       ),
+      unread: seen.unread(forge.id, repo, pull),
     });
     const withIssueSessions = <T extends { number: number }>(issue: T) => ({
       ...issue,
@@ -364,6 +385,11 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
           forge.readComment(repo, params.id, request),
         ),
       };
+    },
+    "forge.markSeen": async (params: ParsedParams<"forge.markSeen">) => {
+      const { forge, repo } = await resolveForge(forges, params.target);
+      seen.mark(forge.id, repo, params.number, params.updatedAt);
+      return {};
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
       const { forge, repo, read } = await resolve(params);

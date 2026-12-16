@@ -378,6 +378,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.log": noProjects,
     "forge.logSearch": noProjects,
     "forge.logEnd": noProjects,
+    "forge.markSeen": noProjects,
   };
 };
 

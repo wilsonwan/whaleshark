@@ -346,3 +346,15 @@ test("details may name the issues a pull request closes and the pull requests th
     }).success,
   ).toBe(false);
 });
+
+test("a pull request can be marked seen up to a time and its summary may say it is unread", () => {
+  const mark = methods["forge.markSeen"];
+  const params = { target, number, updatedAt: max };
+  expect(mark.params.parse(params)).toEqual(params);
+  for (const bad of [{ number: 0 }, { updatedAt: -1 }, { updatedAt: 1.5 }, { target: {} }])
+    expect(mark.params.safeParse({ ...params, ...bad }).success).toBe(false);
+  const pulls = methods["forge.pullRequests"].result;
+  const page = pulls.parse(methodExamples["forge.pullRequests"].result[0]);
+  const unread = { ...page, items: page.items.map((item) => ({ ...item, unread: true })) };
+  expect(pulls.parse(unread)).toEqual(unread);
+});

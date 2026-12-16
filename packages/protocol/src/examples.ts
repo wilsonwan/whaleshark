@@ -4200,6 +4200,10 @@ const forgeExamples = {
       },
     ],
   },
+  "forge.markSeen": {
+    params: [{ target: forgeProject, number: 421, updatedAt: 1765451102000 }],
+    result: [{}],
+  },
   "forge.logEnd": {
     params: [{ target: forgeSession, job: "2001" }],
     result: [

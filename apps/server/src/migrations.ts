@@ -556,6 +556,23 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 32,
+    name: "keep when each pull request was last seen",
+    run(db) {
+      db.exec(`
+        CREATE TABLE forge_seen (
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL COLLATE NOCASE,
+          owner TEXT NOT NULL COLLATE NOCASE,
+          name TEXT NOT NULL COLLATE NOCASE,
+          number INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (forge, host, owner, name, number)
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**
