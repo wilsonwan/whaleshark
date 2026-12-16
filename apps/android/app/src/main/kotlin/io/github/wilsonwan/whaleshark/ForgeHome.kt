@@ -462,7 +462,7 @@ private fun GreyLine(text: String, tag: String, retry: () -> Unit) =
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            remember(text) { revealHidden(text.forgePlain().oneLine()) },
+            remember(text) { forgeLine(text) },
             Modifier.weight(1f),
             inlineContent = marks,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

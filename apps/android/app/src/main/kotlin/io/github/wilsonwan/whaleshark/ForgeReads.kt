@@ -43,7 +43,7 @@ internal fun LazyListScope.commitItems(pull: PullDetail, now: Long) {
         ) {
             Icon(LineIcons.circleDot, contentDescription = null, Modifier.size(16.dp), tint = muted)
             Text(
-                remember(c.headline) { revealHidden(c.headline.forgePlain().oneLine()) },
+                remember(c.headline) { forgeLine(c.headline) },
                 Modifier.weight(1f),
                 inlineContent = marks,
                 color = muted,

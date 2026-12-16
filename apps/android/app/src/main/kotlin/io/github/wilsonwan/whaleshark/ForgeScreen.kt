@@ -255,7 +255,7 @@ internal fun ForgeScreen(
                 menuFocus = menuFocus,
                 detail = {
                     Text(
-                        remember(destination) { revealHidden(destination.forgePlain().oneLine()) },
+                        remember(destination) { forgeLine(destination) },
                         inlineContent = marks,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -326,6 +326,8 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
         Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
     }
 }
+
+internal fun forgeLine(text: String) = revealHidden(text.forgePlain().oneLine())
 
 internal fun String.forgePlain() =
     replace(Regex("[\\p{Cc}&&[^\n]]")) {

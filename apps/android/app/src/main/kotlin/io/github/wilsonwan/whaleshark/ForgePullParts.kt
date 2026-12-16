@@ -271,8 +271,9 @@ internal fun PullHeader(pull: ForgePull, now: Long, modifier: Modifier = Modifie
             val author = pull.author?.login ?: "ghost"
             PersonMark(author)
             Text(
-                author.forgePlain().oneLine(),
+                remember(author) { forgeLine(author) },
                 Modifier.weight(1f, fill = false),
+                inlineContent = marks,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 14.sp,
@@ -442,7 +443,7 @@ internal fun CardLine(
             )
             if (line.detail.isNotEmpty())
                 Text(
-                    remember(line.detail) { revealHidden(line.detail.forgePlain().oneLine()) },
+                    remember(line.detail) { forgeLine(line.detail) },
                     Modifier.padding(top = 2.dp),
                     inlineContent = marks,
                     color = colors.onSurfaceVariant,
@@ -509,7 +510,7 @@ internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: ((
     ) {
         Icon(state.icon, contentDescription = null, Modifier.size(17.dp), tint = state.tint())
         Text(
-            remember(check.name) { revealHidden(check.name.forgePlain().oneLine()) },
+            remember(check.name) { forgeLine(check.name) },
             Modifier.weight(1f),
             inlineContent = marks,
             maxLines = 1,

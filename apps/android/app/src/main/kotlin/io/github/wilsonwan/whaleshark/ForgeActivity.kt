@@ -156,7 +156,7 @@ internal fun PersonLine(login: String, at: Long, now: Long, note: String? = null
         PersonMark(login, 22.dp)
         Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text(
-                remember(login) { revealHidden(login.forgePlain().oneLine()) },
+                remember(login) { forgeLine(login) },
                 Modifier.weight(1f, fill = false),
                 inlineContent = marks,
                 maxLines = 1,

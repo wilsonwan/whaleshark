@@ -89,6 +89,10 @@ private fun ForgeRow.marks(): Pair<ForgeState, ForgeState?> =
         is ForgeRun -> forgeState() to forgeState()
     }
 
+internal fun ForgeRow.rowTitle() = forgeLine(title)
+
+internal fun ForgeRow.rowFacts() = forgeLine(facts().joinToString(" · "))
+
 private fun ForgeRow.facts(): List<String> =
     when (this) {
         is ForgePull -> listOf("#$number", author?.login ?: "ghost")
@@ -132,8 +136,9 @@ internal fun ForgeItem(
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    row.title.forgePlain().oneLine(),
+                    remember(row) { row.rowTitle() },
                     Modifier.weight(1f),
+                    inlineContent = marks,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style =
@@ -161,8 +166,9 @@ internal fun ForgeItem(
                         tint = kind.tint(),
                     )
                 Text(
-                    row.facts().joinToString(" · ") { it.forgePlain().oneLine() },
+                    remember(row) { row.rowFacts() },
                     Modifier.weight(1f),
+                    inlineContent = marks,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -353,7 +359,7 @@ internal fun ForgeFacts(facts: List<Pair<String, String>>) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                remember(value) { revealHidden(value.forgePlain().oneLine()) },
+                remember(value) { forgeLine(value) },
                 Modifier.weight(1f),
                 inlineContent = marks,
                 style = MaterialTheme.typography.bodyMedium,
@@ -367,7 +373,8 @@ internal fun ForgeFacts(facts: List<Pair<String, String>>) {
 internal fun ForgeByline(author: String, at: Long, note: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            author.forgePlain().oneLine(),
+            remember(author) { forgeLine(author) },
+            inlineContent = marks,
             fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.bodyMedium,
         )

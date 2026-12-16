@@ -55,6 +55,14 @@ class ForgeOverviewTest {
             sessions = emptyList(),
         )
 
+    @Test
+    fun rowsMarkHiddenCharactersAsThePageDoes() {
+        val mark = "\u202E"
+        val row = pull(42, author = "someone$mark").copy(title = "pull$mark\nnext")
+        assertEquals("pullhidden character U+202E next", row.rowTitle().text)
+        assertEquals("#42 · someonehidden character U+202E", row.rowFacts().text)
+    }
+
     private fun issue(number: Int, author: String, assignees: List<String> = emptyList()) =
         ForgeIssue(
             number = number,
