@@ -14,7 +14,7 @@ export function activity(items: readonly TimelineItem[]): string | null {
       const { tool } = item;
       const subject =
         tool.kind === "edit"
-          ? tool.changes.map(changeSubject).join(", ")
+          ? tool.changes.map((change) => changeSubject(change)).join(", ")
           : toolSubject(tool)
               .map((part) => part.text)
               .join("");
