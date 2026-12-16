@@ -3,11 +3,7 @@ import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentModes } from "./agent-modes.ts";
 import { setupOffer } from "./agent-setup/commands.ts";
-import {
-  agentEnvironment,
-  MissingSecretError,
-  type AgentVariablesReader,
-} from "./agent-variables.ts";
+import { agentEnvironment, MissingSecretError, type AgentVariablesReader } from "./variables.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";

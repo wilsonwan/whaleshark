@@ -9,7 +9,7 @@ import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
 import { TitleQueue } from "./title-queue.ts";
-import { MissingSecretError, type AgentVariableValues } from "./agent-variables.ts";
+import { MissingSecretError, type AgentVariableValues } from "./variables.ts";
 
 test("sleep expires hanging agents and all waiters without another send or answer", async ({
   onTestFinished,

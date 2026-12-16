@@ -14,7 +14,7 @@ import {
   MissingSecretError,
   scrubbedError,
   type AgentVariablesReader,
-} from "./agent-variables.ts";
+} from "./variables.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";

@@ -64,7 +64,7 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import type { AgentVariableValues } from "./agent-variables.ts";
+import type { AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
@@ -251,6 +251,11 @@ export interface SessionsOptions {
   /** The environment variables set for an agent in its preferences. It may throw to refuse a start. */
   variables?: (agent: string) => AgentVariableValues;
   /**
+   * The environment variables set for a project, over its agent's. It may throw to refuse a
+   * start. Title runs do not get them.
+   */
+  projectVariables?: (project: string) => AgentVariableValues;
+  /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
    */
@@ -400,7 +405,8 @@ interface Live {
   stopVersion: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
-  closeAfterTurn: boolean;
+  /** Why the agent closes when its turn ends, if it does. */
+  closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
@@ -1873,21 +1879,26 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  /**
-   * Makes the sessions of a project whose trust changed open their agents again with the new
-   * trust: an adapter session that is open and has no turn closes at once, and one whose turn
-   * runs closes when the turn ends. The next message resumes the conversation.
-   */
+  /** Makes the sessions of a project whose trust changed open their agents again with the new trust. */
   trustChanged(projectId: string): void {
     this.#options.tools?.trustChanged?.(projectId);
     this.#commands.clearWhere(
       (id) => (this.#find(id)?.record ?? this.#store.session(id))?.project === projectId,
     );
+    this.reopenAgents((record) => record.project === projectId, trustChangedReason);
+  }
+
+  /**
+   * Makes the matching sessions open their agents again, so that the next turn starts with what
+   * changed: an agent that is open and has no turn closes at once, and one whose turn runs closes
+   * when the turn ends. The next message resumes the conversation. `reason` goes to the log.
+   */
+  reopenAgents(matches: (record: SessionRecord) => boolean, reason: string): void {
     for (const live of this.#sessions.values()) {
-      if (live.record.project !== projectId) continue;
+      if (!matches(live.record)) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      if (live.turn === undefined) void this.#closeAgent(live, trustChangedReason);
-      else live.closeAfterTurn = true;
+      if (live.turn === undefined) void this.#closeAgent(live, reason);
+      else live.closeAfterTurn ??= reason;
     }
   }
 
@@ -1974,7 +1985,7 @@ export class Sessions implements ToolSessions {
       stopVersion: 0,
       switching: new Set(),
       stoppingSubagents: new Map(),
-      closeAfterTurn: false,
+      closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
       secrets,
@@ -2779,8 +2790,9 @@ export class Sessions implements ToolSessions {
         const { id } = live.record;
         const inherited = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
-        const variables = this.#options.variables?.(live.record.agent);
-        const env = variables ? { ...inherited, ...variables.env } : inherited;
+        const agentVariables = this.#options.variables?.(live.record.agent);
+        const projectVariables = this.#options.projectVariables?.(live.record.project);
+        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
@@ -2793,7 +2805,10 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
-        live.secrets.addVariables(generation, variables?.secrets ?? []);
+        live.secrets.addVariables(generation, [
+          ...(agentVariables?.secrets ?? []),
+          ...(projectVariables?.secrets ?? []),
+        ]);
         const granted =
           adapter.tools === undefined
             ? undefined
@@ -2987,7 +3002,7 @@ export class Sessions implements ToolSessions {
       case "prompt-suggestion":
         return this.#suggest(live, event.text);
       case "commands": {
-        if (live.closeAfterTurn) return;
+        if (live.closeAfterTurn !== undefined) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }
@@ -3579,10 +3594,10 @@ export class Sessions implements ToolSessions {
     }
     this.#logReturned(live.record.id, returned);
     for (const content of ended) this.#logEnded(live.record.id, content);
-    const closeForTrust = live.closeAfterTurn;
-    live.closeAfterTurn = false;
+    const closeReason = live.closeAfterTurn;
+    live.closeAfterTurn = undefined;
     if (live.adapter !== undefined && !this.#closed) {
-      if (closeForTrust) void this.#closeAgent(live, trustChangedReason);
+      if (closeReason !== undefined) void this.#closeAgent(live, closeReason);
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();

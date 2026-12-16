@@ -51,7 +51,7 @@ import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectIcons } from "./project-icons.ts";
-import { Projects } from "./projects.ts";
+import { clientProject, Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
@@ -62,7 +62,7 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
-import { AgentVariables } from "./agent-variables.ts";
+import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -200,9 +200,11 @@ export function createProjectHandlers(
       "folders.list": (params) => folders.list(params),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
-        return { project: projects.add(path) };
+        return { project: clientProject(projects.add(path)) };
       },
-      "projects.rename": (params) => ({ project: projects.rename(params.id, params.name) }),
+      "projects.rename": (params) => ({
+        project: clientProject(projects.rename(params.id, params.name)),
+      }),
     },
   };
 }
@@ -249,15 +251,18 @@ function serverHandlers(
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
-        for (const agent of variables.changed()) recheck(agent);
+        for (const agent of variables.changed()) {
+          recheck(agent);
+          reopenAgentSessions(agent);
+        }
       }
     },
   });
-  const variables = new AgentVariables({
+  const variables = new Variables({
     dataDir: parts.dataDir,
     uid: parts.uid,
     log: parts.log,
-    settings,
+    owners: agentVariableOwners(settings),
   });
   const favorites = new Favorites({
     containsToken: (text) => parts.tools.containsToken(text),
@@ -270,6 +275,24 @@ function serverHandlers(
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
   });
+  const projectVariables = new Variables({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    owners: projectVariableOwners(projects),
+  });
+  function reopenAgentSessions(agent: string) {
+    sessions.reopenAgents(
+      (record) => record.agent === agent,
+      "the environment variables of its agent changed",
+    );
+  }
+  function reopenProjectSessions(project: string) {
+    sessions.reopenAgents(
+      (record) => record.project === project,
+      "the environment variables of its project changed",
+    );
+  }
   const projectIcons = new ProjectIcons({
     projects,
     dataDir: parts.dataDir,
@@ -379,6 +402,7 @@ function serverHandlers(
     rawLog,
     environment: () => environments.get(),
     variables: readVariables,
+    projectVariables: (project) => projectVariables.values(project),
     fail: parts.fail,
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
@@ -611,6 +635,7 @@ function serverHandlers(
   });
   sessions.recover();
   projects.load();
+  projectVariables.prune();
   sessions.load();
   watches.load();
   sessions.useSchedules(schedules);
@@ -745,9 +770,23 @@ function serverHandlers(
       settings.update("person", params);
       return {};
     },
-    "agents.setSecret": (params) => {
-      variables.setSecret(params);
-      recheck(params.agent);
+    "agents.setSecret": ({ agent, name, value }) => {
+      variables.setSecret(agent, name, value);
+      recheck(agent);
+      reopenAgentSessions(agent);
+      return {};
+    },
+    "projects.setVariables": ({ project, env }) => {
+      if (projects.setVariables(project, env)) {
+        projectVariables.prune();
+        reopenProjectSessions(project);
+      }
+      return {};
+    },
+    "projects.setSecret": ({ project, name, value }) => {
+      projectVariables.setSecret(project, name, value);
+      projectVariables.prune();
+      reopenProjectSessions(project);
       return {};
     },
     "favorites.add": (params) => {

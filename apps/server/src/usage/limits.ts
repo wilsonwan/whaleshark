@@ -12,7 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentAdapter, CheckOptions, ReportedLimits } from "../adapter.ts";
 import type { AgentModelsOptions } from "../agent-models.ts";
-import { agentEnvironment, scrubbedError } from "../agent-variables.ts";
+import { agentEnvironment, scrubbedError } from "../variables.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 

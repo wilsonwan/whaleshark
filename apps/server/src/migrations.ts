@@ -573,6 +573,13 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 33,
+    name: "add the environment variables of projects",
+    run(db) {
+      db.exec(`ALTER TABLE projects ADD COLUMN env TEXT NOT NULL DEFAULT '[]';`);
+    },
+  },
 ];
 
 /**

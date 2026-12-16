@@ -436,6 +436,18 @@ export function settingsText(opened: { mode: string; trusted: boolean }, now: st
   return `Opened in ${opened.mode}, ${opened.trusted ? "trusted" : "not trusted"}. Now in ${now}.`;
 }
 
+/** The prefix of the variables the `variables` script reports. */
+export const reportedVariablePrefix = "WS_TEST_";
+
+/** Each reported variable as `NAME=value (length)`, one per line, by name. */
+export function variablesText(env: Record<string, string | undefined>): string {
+  const lines = Object.entries(env)
+    .filter(([name]) => name.startsWith(reportedVariablePrefix))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value = ""]) => `${name}=${value} (${value.length})`);
+  return lines.length ? lines.join("\n") : "none";
+}
+
 export const fakeCommands = [
   { name: "review", description: "Review the last change", hint: "<path>" },
   { name: "summary", description: "Summarise the conversation", hint: null },
@@ -1012,6 +1024,11 @@ export const scripts: Record<string, Script> = {
 
   async settings(player) {
     await Item.add(player, agent(settingsText(player.opened, player.mode()), false));
+    await player.emit(done);
+  },
+
+  async variables(player) {
+    await Item.add(player, agent(variablesText(process.env), false));
     await player.emit(done);
   },
 

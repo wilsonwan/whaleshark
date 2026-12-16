@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import type { AgentAdapter } from "./adapter.ts";
 import type { EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
-import { agentEnvironment, type AgentVariablesReader } from "./agent-variables.ts";
+import { agentEnvironment, type AgentVariablesReader } from "./variables.ts";
 import { agentTitle, prefix, sharesScripts } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 

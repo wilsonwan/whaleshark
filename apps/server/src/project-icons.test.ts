@@ -46,7 +46,8 @@ function write(path: string, content: string | Buffer, from = project) {
 function icons(options: { system?: FilesSystem; clock?: TestClock } = {}) {
   return new ProjectIcons({
     projects: {
-      get: (id) => (id === "p" ? { id, name: "Project", path: project, trust: "ask" } : undefined),
+      get: (id) =>
+        id === "p" ? { id, name: "Project", path: project, trust: "ask", env: [] } : undefined,
     },
     dataDir: join(root, "data"),
     clock: options.clock ?? new TestClock(),
