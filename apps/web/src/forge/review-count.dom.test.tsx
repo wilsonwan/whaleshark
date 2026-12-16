@@ -6,6 +6,8 @@ import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import { reviewCountEveryMs } from "./review-count";
+import type { ForgeSource } from "./source";
+import { folder } from "../sessions/mock-folders";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -15,10 +17,35 @@ const entry = () => screen.getByRole("button", { name: "Forge" });
 
 function setup() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  const source = createMockSource({ projects: [project("p1"), project("p2")], sessions: [] });
-  const forges = new Map(["p1", "p2"].map((id) => [id, createMockForgeSource(id)]));
+  const source = createMockSource({
+    projects: [project("p1"), project("p2")],
+    sessions: [],
+    folders: { home: "/home/u", root: folder({ home: folder({ u: folder({ p3: folder() }) }) }) },
+  });
+  const online = source.getConnection();
+  let connection = online;
+  const listeners = new Set<() => void>();
+  source.getConnection = () => connection;
+  source.subscribeConnection = (listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const setOnline = (value: boolean) => {
+    connection = value
+      ? online
+      : {
+          source: "server",
+          state: { state: "no-machine", machine: null, socket: "" },
+          machine: null,
+          live: false,
+          tooOld: false,
+        };
+    for (const listener of listeners) listener();
+  };
+  const forges = new Map<string, ForgeSource>();
   const reads = vi.fn<(id: string) => void>();
   source.forge = (id) => {
+    if (!forges.has(id)) forges.set(id, createMockForgeSource(id));
     const forge = forges.get(id)!;
     return {
       ...forge,
@@ -29,7 +56,7 @@ function setup() {
     };
   };
   renderApp({ source });
-  return { reads };
+  return { reads, source, setOnline };
 }
 let hidden = false;
 function setHidden(value: boolean) {
@@ -54,4 +81,17 @@ test("the Forge entry counts pull requests waiting for my review and reads seldo
   act(() => setHidden(false));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(reads).toHaveBeenCalledTimes(4);
+});
+
+test("the count follows added projects and is not shown while offline", async () => {
+  const { reads, source, setOnline } = setup();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const before = entry().getAttribute("aria-description");
+  const added = await act(() => source.addProject("~/p3"));
+  expect(added.ok).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(reads.mock.calls.map(([id]) => id)).toContain(added.ok && added.value.id);
+  expect(entry().getAttribute("aria-description")).not.toBe(before);
+  act(() => setOnline(false));
+  expect(entry().getAttribute("aria-description")).toBeNull();
 });
