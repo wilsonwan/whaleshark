@@ -193,8 +193,8 @@ test("unknown access values leave snapshots and changes readable without accepti
       data: { epoch: "e1", previous: 1, seq: 2, entities: [{ ...settings, seq: 2, data }] },
     });
   const invalid = { ...settings.data, subagentDepth: 99 };
-  expect(snapshot(invalid).outcome).toBe("failure");
-  expect(event(invalid)?.kind).toBe("invalid");
+  expect(snapshot(invalid)).toMatchObject({ outcome: "result", result: { entities: [] } });
+  expect(event(invalid)).toMatchObject({ kind: "event", data: { entities: [] } });
   const reply = snapshot(settings.data);
   if (reply.outcome !== "result") throw Error("Unknown access broke the snapshot");
   const { source, fake } = await liveSource({ entities: reply.result.entities });
