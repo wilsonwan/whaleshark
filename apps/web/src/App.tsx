@@ -46,6 +46,7 @@ import { deviceSpeech } from "./read-aloud/device";
 import { createPlayer, webAudioOutput } from "./read-aloud/player";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
+import { CrashBoundary } from "./shell/CrashBoundary";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -112,7 +113,17 @@ function useRetainHistory(source: SessionSource, forge: ForgeNavigation) {
   }, [source, forge]);
 }
 
-export function App({
+type AppProps = Parameters<typeof AppContent>[0];
+
+export function App(props: AppProps) {
+  return (
+    <CrashBoundary>
+      <AppContent {...props} />
+    </CrashBoundary>
+  );
+}
+
+function AppContent({
   desktop = startupDesktop,
   source,
   git,
