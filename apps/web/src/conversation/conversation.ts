@@ -1,0 +1,361 @@
+import type { SpokenUnit } from "../read-aloud/speech";
+import type { Answer, Request } from "../requests/model";
+import { answerUnits, type ReadLength } from "./answer";
+import { askAgain, heardAnswer, spokenRequest, type VoiceAnswer } from "./requests";
+import { createVoiceActivity, meterLevel, type VoiceActivityOptions } from "./voice-activity";
+import { sampleRateHz } from "../dictation/pcm";
+
+export type Phase = "listening" | "writing" | "working" | "speaking";
+
+/** A microphone that cancels the app's own voice. Sound goes nowhere but `chunk`. */
+export interface Ears {
+  /** Opens the microphone. Resolves to a close, or rejects with what to tell the person. */
+  open(chunk: (pcm: Int16Array) => void, lost: () => void): Promise<() => void>;
+}
+
+/** One message being turned into text. */
+export interface Transcription {
+  audio(pcm: Int16Array): void;
+  /** Resolves to the text, or rejects with what to tell the person. */
+  finish(): Promise<string>;
+  cancel(): void;
+}
+
+export interface Transcriber {
+  begin(): Transcription;
+}
+
+export type Said = "done" | "stopped" | { failure: string };
+
+export interface Mouth {
+  /** Says the units, for the answer `item` when it reads one. */
+  say(units: readonly SpokenUnit[], item?: string): Promise<Said>;
+  stop(): void;
+  pause(): void;
+  resume(): void;
+}
+
+/** The session the conversation is in. Each resolves to null, or to what went wrong. */
+export interface ConversationSession {
+  /** Sends a message, or hands it to the running turn as typed text would be. */
+  send(text: string): Promise<string | null>;
+  answer(request: string, answer: Answer): Promise<string | null>;
+}
+
+export interface Timer {
+  after(ms: number, run: () => void): () => void;
+}
+
+export interface ConversationState {
+  phase: Phase;
+  muted: boolean;
+  paused: boolean;
+  ended: boolean;
+  /** From 0 to 1, while listening. */
+  level: number;
+  /** The last thing worth showing besides the phase: a failure, or that an answer is on screen. */
+  note: string | null;
+}
+
+export interface ConversationOptions {
+  ears: Ears;
+  transcriber: Transcriber;
+  mouth: Mouth;
+  session: ConversationSession;
+  timer: Timer;
+  settings: () => { pauseMs: number; read: ReadLength };
+  /** Whether a turn already runs when the conversation starts. */
+  running: boolean;
+}
+
+/** How long a turn runs before the conversation says that it started. */
+export const longWorkMs = 4000;
+export const startedLine = "Working on it. I will read the answer when it is done.";
+export const stoppedLine = "The turn stopped.";
+export const failedLine = "The turn failed. The reason is on screen.";
+export const onScreenLine = "Answer on screen.";
+const startMs = 160;
+const strictStartMs = 400;
+const prerollMs = 600;
+const maxUnclear = 2;
+
+const line = (text: string): SpokenUnit[] => [{ text, leaf: -1 }];
+
+/**
+  A voice conversation in one session: it listens, turns what is said into text when the person
+  pauses, sends it, reads the answer, and listens again. It keeps no sound once a message is
+  sent or dropped.
+*/
+export function createConversation(options: ConversationOptions) {
+  const { ears, transcriber, mouth, session, timer } = options;
+  const listeners = new Set<() => void>();
+  let state: ConversationState = {
+    phase: options.running ? "working" : "listening",
+    muted: false,
+    paused: false,
+    ended: false,
+    level: 0,
+    note: null,
+  };
+  let running = options.running;
+  let activity = makeActivity();
+  let close: (() => void) | undefined;
+  let opening = 0;
+  let preroll: Int16Array[] = [];
+  let prerollSamples = 0;
+  let current: Transcription | undefined;
+  let utterance = 0;
+  let speaking = 0;
+  let announced = false;
+  let stopLongWork: (() => void) | undefined;
+  let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
+  let blockedBy: string | undefined;
+  let heldAnswer: { text: string; item: string } | undefined;
+
+  function makeActivity() {
+    const settings: VoiceActivityOptions = {
+      pauseMs: options.settings().pauseMs,
+      startMs,
+      strictStartMs,
+    };
+    return createVoiceActivity(settings);
+  }
+
+  function set(change: Partial<ConversationState>) {
+    state = { ...state, ...change };
+    for (const listener of listeners) listener();
+  }
+
+  const restingPhase = (): Phase =>
+    awaiting ? "listening" : running || blockedBy ? "working" : "listening";
+
+  function wantsEars() {
+    return !state.ended && !state.muted && !state.paused && !blockedBy;
+  }
+
+  function drop() {
+    current?.cancel();
+    current = undefined;
+    utterance++;
+    activity.reset();
+    preroll = [];
+    prerollSamples = 0;
+  }
+
+  function shut() {
+    opening++;
+    close?.();
+    close = undefined;
+    drop();
+    set({ level: 0 });
+  }
+
+  async function listen() {
+    if (!wantsEars() || close) return;
+    const token = ++opening;
+    activity = makeActivity();
+    try {
+      const release = await ears.open(chunk, () => end("The microphone stopped."));
+      if (token !== opening || !wantsEars()) return release();
+      close = release;
+    } catch (error) {
+      if (token === opening)
+        end(error instanceof Error ? error.message : "The microphone stopped.");
+    }
+  }
+
+  function keep(pcm: Int16Array) {
+    preroll.push(pcm);
+    prerollSamples += pcm.length;
+    const limit = (prerollMs * sampleRateHz) / 1000 + pcm.length;
+    while (prerollSamples > limit && preroll.length > 1) prerollSamples -= preroll.shift()!.length;
+  }
+
+  function chunk(pcm: Int16Array) {
+    if (!close || state.ended) return;
+    const strict = state.phase === "speaking";
+    const events = activity.feed(pcm, strict);
+    keep(pcm);
+    current?.audio(pcm);
+    set({ level: meterLevel(activity.level()) });
+    for (const event of events) {
+      if (event.kind === "start") heard();
+      else void spoken();
+    }
+  }
+
+  function heard() {
+    if (current) return;
+    if (state.phase === "speaking") {
+      speaking++;
+      mouth.stop();
+    }
+    utterance++;
+    current = transcriber.begin();
+    for (const piece of preroll) current.audio(piece);
+    preroll = [];
+    prerollSamples = 0;
+    set({ phase: "listening", note: null });
+  }
+
+  async function spoken() {
+    const transcription = current;
+    if (!transcription) return;
+    current = undefined;
+    const token = utterance;
+    const resting = restingPhase();
+    set({ phase: "writing" });
+    let text: string;
+    try {
+      text = (await transcription.finish()).trim();
+    } catch (error) {
+      if (token === utterance && !state.ended)
+        end(error instanceof Error ? error.message : "Speech could not be turned into text.");
+      return;
+    }
+    if (token !== utterance || state.ended) return;
+    if (!text) return set({ phase: resting });
+    if (awaiting) return answer(awaiting, text);
+    set({ phase: "working" });
+    const failure = await session.send(text);
+    if (state.ended) return;
+    if (failure) return set({ phase: restingPhase(), note: failure });
+    if (!running) turnStarted();
+  }
+
+  async function answer(asked: NonNullable<typeof awaiting>, text: string) {
+    const settled = heardAnswer(asked.answer, text);
+    if (!settled) {
+      asked.unclear++;
+      if (asked.unclear >= maxUnclear) {
+        awaiting = undefined;
+        return say(line(onScreenLine), "working");
+      }
+      return say(line(askAgain(asked.answer)), "listening");
+    }
+    awaiting = undefined;
+    set({ phase: "working" });
+    const failure = await session.answer(asked.request, settled);
+    if (failure && !state.ended) set({ note: failure });
+  }
+
+  async function say(units: readonly SpokenUnit[], after: Phase, item?: string) {
+    const token = ++speaking;
+    set({ phase: "speaking" });
+    const said = await mouth.say(units, item);
+    if (token !== speaking || state.ended) return;
+    if (typeof said === "object") set({ note: said.failure });
+    set({ phase: current ? state.phase : after === "listening" ? restingPhase() : after });
+  }
+
+  function turnStarted() {
+    running = true;
+    announced = false;
+    stopLongWork?.();
+    stopLongWork = timer.after(longWorkMs, () => {
+      stopLongWork = undefined;
+      if (!running || announced || state.ended || current || awaiting || blockedBy) return;
+      announced = true;
+      if (state.phase === "working") void say(line(startedLine), "working");
+    });
+    if (state.phase !== "speaking" && state.phase !== "writing") set({ phase: "working" });
+  }
+
+  function end(note?: string) {
+    if (state.ended) return;
+    stopLongWork?.();
+    speaking++;
+    mouth.stop();
+    shut();
+    set({ ended: true, note: note ?? null });
+  }
+
+  void listen();
+
+  return {
+    state: () => state,
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** A turn began, from this conversation or elsewhere. */
+    turnStarted() {
+      if (!running && !state.ended) turnStarted();
+    },
+    /** The turn ended with this answer, or none when it stopped or failed. */
+    turnEnded(result: {
+      answer: { text: string; item: string } | null;
+      outcome: "done" | "stopped" | "failed";
+    }) {
+      if (!running || state.ended) return;
+      running = false;
+      stopLongWork?.();
+      stopLongWork = undefined;
+      awaiting = undefined;
+      if (result.answer) {
+        if (state.paused) heldAnswer = result.answer;
+        else
+          void say(
+            answerUnits(result.answer.text, options.settings().read),
+            "listening",
+            result.answer.item,
+          );
+        return;
+      }
+      if (result.outcome !== "done")
+        void say(line(result.outcome === "failed" ? failedLine : stoppedLine), "listening");
+      else set({ phase: restingPhase() });
+    },
+    /** A request of the session's agent opened. Only the request read last can be answered aloud. */
+    requestOpened(request: Request) {
+      if (state.ended) return;
+      const spoken = spokenRequest(request);
+      drop();
+      awaiting = spoken.answer
+        ? { request: request.id, answer: spoken.answer, unclear: 0 }
+        : undefined;
+      if (!spoken.answer) {
+        blockedBy = request.id;
+        shut();
+      }
+      void say(line(spoken.text), spoken.answer ? "listening" : "working");
+    },
+    requestClosed(id: string) {
+      if (awaiting?.request === id) awaiting = undefined;
+      if (blockedBy !== id) return;
+      blockedBy = undefined;
+      if (state.phase !== "speaking") set({ phase: restingPhase() });
+      void listen();
+    },
+    mute() {
+      if (state.muted || state.ended) return;
+      set({ muted: true });
+      shut();
+    },
+    unmute() {
+      if (!state.muted || state.ended) return;
+      set({ muted: false });
+      void listen();
+    },
+    pause() {
+      if (state.paused || state.ended) return;
+      set({ paused: true });
+      mouth.pause();
+      shut();
+    },
+    resume() {
+      if (!state.paused || state.ended) return;
+      set({ paused: false });
+      mouth.resume();
+      const held = heldAnswer;
+      heldAnswer = undefined;
+      if (held) void say(answerUnits(held.text, options.settings().read), "listening", held.item);
+      void listen();
+    },
+    end: (note?: string) => end(note),
+  };
+}
+
+export type Conversation = ReturnType<typeof createConversation>;
