@@ -398,23 +398,7 @@ internal fun ForgeDetailPane(
                     if (pr.sessions.isNotEmpty())
                         item(contentType = "linked") {
                             ForgeCard(Modifier.bleed(4.dp)) {
-                                val directory by machine.link.directory.snapshot.collectAsState()
-                                pr.sessions.forEachIndexed { index, id ->
-                                    val session = directory.session(id)?.let(directory::sessionRow)
-                                    val status = session?.session?.status()
-                                    CardLine(
-                                        PullStatusLine(
-                                            ForgeState(LineIcons.messagesSquare, "", status?.color),
-                                            session?.title ?: "A session on ${machine.name}",
-                                            listOfNotNull(machine.name, status?.words)
-                                                .joinToString(" · "),
-                                        ),
-                                        if (index == 0) "forge-linked" else "forge-linked-$index",
-                                        divided = index > 0,
-                                    ) {
-                                        if (enabled) linked(id)
-                                    }
-                                }
+                                SessionLines(machine, pr.sessions, enabled, linked)
                                 if (row is ForgePull)
                                     PullWatchRows(
                                         machine,
@@ -444,6 +428,12 @@ internal fun ForgeDetailPane(
                     if (detail.subIssuesMore) Text("More sub-issues on GitHub")
                     ForgeStatus(store, view, Part.EXPAND, enabled)
                 }
+                if (detail.startedSessions.isNotEmpty())
+                    item(contentType = "linked") {
+                        ForgeCard(Modifier.bleed(4.dp)) {
+                            SessionLines(machine, detail.startedSessions, enabled, linked)
+                        }
+                    }
             }
             val comments = view.commentPage
             if (
@@ -513,6 +503,31 @@ internal fun ForgeDetailPane(
             proposal::cancel,
             it,
         )
+    }
+}
+
+@Composable
+private fun SessionLines(
+    machine: MachineSessions,
+    ids: List<String>,
+    enabled: Boolean,
+    linked: (String) -> Unit,
+) {
+    val directory by machine.link.directory.snapshot.collectAsState()
+    ids.forEachIndexed { index, id ->
+        val session = directory.session(id)?.let(directory::sessionRow)
+        val status = session?.session?.status()
+        CardLine(
+            PullStatusLine(
+                ForgeState(LineIcons.messagesSquare, "", status?.color),
+                session?.title ?: "A session on ${machine.name}",
+                listOfNotNull(machine.name, status?.words).joinToString(" · "),
+            ),
+            if (index == 0) "forge-linked" else "forge-linked-$index",
+            divided = index > 0,
+        ) {
+            if (enabled) linked(id)
+        }
     }
 }
 

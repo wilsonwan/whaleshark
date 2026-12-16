@@ -146,6 +146,35 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun anIssueShowsTheSessionsStartedFromItAndOpensThem() = runTest {
+        val fake = browser()
+        val answer = fake.forge.example("issue")
+        val issue = answer.getValue("issue").jsonObject
+        fake.forge.enqueue(
+            "issue",
+            answer.changed {
+                put(
+                    "issue",
+                    issue.changed { put("startedSessions", JsonArray(listOf(JsonPrimitive("s")))) },
+                )
+            },
+        )
+        issues()
+        tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
+        tap("forge-linked")
+        flush()
+        awaitTag("conversation")
+        assertEquals("s", shell.machines.value!!.single().sessions!!.selected.value)
+    }
+
+    @Test
+    fun anIssueWithoutSessionsShowsNoSessionsCard() = runTest {
+        browser()
+        issues()
+        tag("forge-linked").assertDoesNotExist()
+    }
+
+    @Test
     fun offlineAndRetryKeepTheCurrentPage() = runTest {
         val fake = browser()
         tap("forge-ISSUES")
