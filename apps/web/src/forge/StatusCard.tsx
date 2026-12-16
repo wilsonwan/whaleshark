@@ -230,11 +230,13 @@ function Checks({
 
 function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
   if (pull.state === "merged" || pull.state === "closed") return null;
-  const approvers = [
-    ...new Set(
-      pull.reviews.filter((r) => r.state === "approved").map((r) => r.author?.login ?? "ghost"),
-    ),
-  ];
+  const standing = new Map<string, string>();
+  for (const review of pull.reviews.toSorted((a, b) => a.submittedAt - b.submittedAt))
+    if (review.state !== "commented") standing.set(review.author?.login ?? "ghost", review.state);
+  const by = (state: string) =>
+    [...standing].filter(([, s]) => s === state).map(([login]) => login);
+  const approvers = by("approved");
+  const requesters = by("changes-requested");
   const changes = pull.review === "changes-requested";
   const title = asked
     ? "Your review is requested"
@@ -258,15 +260,18 @@ function Review({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
         )
       }
       title={title}
-      detail={
-        approvers.length ? (
-          <Revealed controls text={"Approved by " + approvers.join(", ")} />
-        ) : (
-          "No one has approved yet"
-        )
-      }
+      detail={<Revealed controls text={reviewDetail(changes, approvers, requesters)} />}
     />
   );
+}
+
+function reviewDetail(changes: boolean, approvers: string[], requesters: string[]) {
+  const approved = approvers.length ? "Approved by " + approvers.join(", ") : null;
+  if (!changes) return approved ?? "No one has approved yet";
+  const asked = requesters.length
+    ? "Changes asked for by " + requesters.join(", ")
+    : "A reviewer asked for changes";
+  return approved ? asked + ". " + approved : asked;
 }
 
 const mergeTexts: Record<ForgePullRequest["mergeable"], [string, string]> = {

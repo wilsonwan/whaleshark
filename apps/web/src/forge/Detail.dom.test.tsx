@@ -876,3 +876,29 @@ test("Merge is the filled step only when nothing failed or asked for changes", a
   await act(async () => showView({ ...currentView(getHistory()), item: "101" } as never));
   expect(actionButton(region(), "Merge").className).not.toContain("bg-btn-primary");
 });
+test("the review row names who asked for changes from each reviewer's latest review", async () => {
+  const { forge } = setup();
+  const data = value(await forge.pullRequest({ number: 100 }));
+  const review = (
+    login: string,
+    state: "approved" | "changes-requested" | "commented",
+    at: number,
+  ) => ({
+    author: { login, avatarUrl: null },
+    state,
+    body: "",
+    submittedAt: at,
+  });
+  data.pullRequest.review = "changes-requested";
+  data.pullRequest.reviews = [
+    review("ana", "changes-requested", 1),
+    review("ana", "commented", 2),
+    review("bo", "changes-requested", 1),
+    review("bo", "approved", 3),
+  ];
+  vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+  await open();
+  const status = within(region()).getByRole("group", { name: "Status" });
+  expect(status.textContent).toContain("Changes asked for by ana. Approved by bo");
+  expect(status.textContent).not.toContain("No one has approved yet");
+});
