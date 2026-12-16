@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
         else Text("Signing in on another device.")
         return
     }
+    val name = agent.displayName.marked()
     for (action in SetupAction.entries) {
         if (!agent.offers(action)) continue
         val tag = "setup-${action.wire}-${agent.id}"
@@ -65,7 +68,13 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
         if (action == SIGN_IN && agent.state == AgentState.READY) {
             var expanded by remember { mutableStateOf(false) }
             Box {
-                Action("Menu", "setup-menu-${agent.id}") { expanded = true }
+                Action(
+                    "Menu",
+                    "setup-menu-${agent.id}",
+                    Modifier.semantics { contentDescription = "More for $name" },
+                ) {
+                    expanded = true
+                }
                 DropdownMenu(expanded, { expanded = false }) {
                     DropdownMenuItem(
                         text = { Text("Sign in again") },
@@ -80,12 +89,15 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                 }
             }
         } else
-            Action(
-                if (action == INSTALL) agent.installLabel else "Sign in",
-                tag,
-                enabled = reason == null,
-                onClick = review,
-            )
+            (if (action == INSTALL) agent.installLabel else "Sign in").let { label ->
+                Action(
+                    label,
+                    tag,
+                    Modifier.semantics { contentDescription = "$label $name" },
+                    enabled = reason == null,
+                    onClick = review,
+                )
+            }
         if (reason != null) Text(reason)
     }
 }

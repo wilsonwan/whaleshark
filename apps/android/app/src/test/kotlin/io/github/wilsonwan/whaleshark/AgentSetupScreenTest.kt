@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,12 @@ class AgentSetupScreenTest : ShellFixture() {
         return fake
     }
 
+    private fun namesTheAgent(start: String) =
+        SemanticsMatcher("$start and the agent") { node ->
+            val said = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+            said != null && said.startsWith(start) && said.length > start.length
+        }
+
     private fun secure() = compose.activity.window.attributes.flags and FLAG_SECURE != 0
 
     @Test
@@ -51,7 +58,10 @@ class AgentSetupScreenTest : ShellFixture() {
             agents = setupAgents("outdated", command = "fixture\u200b update")
             setupStart = setupRun(action = INSTALL)
         }
-        tag("setup-install-future7").assertTextEquals("Update").assertHeightIsAtLeast(48.dp)
+        tag("setup-install-future7")
+            .assertTextEquals("Update")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(namesTheAgent("Update "))
         tag("setup-signIn-future7").assertDoesNotExist()
         tap("setup-install-future7")
         tag("setup-command").assertTextContains("hidden character U+200B", substring = true)
@@ -232,6 +242,7 @@ class AgentSetupScreenTest : ShellFixture() {
     @Test
     fun readyMenuAndOlderServer() = runTest {
         val fake = open { agents = setupAgents("ready") }
+        tag("setup-menu-future7").assert(namesTheAgent("More for "))
         tap("setup-menu-future7")
         tag("setup-signIn-future7").assertTextEquals("Sign in again").performClick()
         tap("setup-cancel")
