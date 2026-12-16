@@ -113,6 +113,9 @@ export function createConversation(options: ConversationOptions) {
   let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
   let blockedBy: string | undefined;
   let heldAnswer: { text: string; item: string; outcome: TurnOutcome } | undefined;
+  let heldSpeech:
+    | { units: readonly SpokenUnit[]; after: Phase; item?: string; request?: string }
+    | undefined;
 
   function answerSpeech(answer: { text: string; outcome: TurnOutcome }) {
     const units = answerUnits(answer.text, options.settings().read);
@@ -248,7 +251,11 @@ export function createConversation(options: ConversationOptions) {
     if (failure && !state.ended) set({ note: failure });
   }
 
-  async function say(units: readonly SpokenUnit[], after: Phase, item?: string) {
+  async function say(units: readonly SpokenUnit[], after: Phase, item?: string, request?: string) {
+    if (state.paused && units.length) {
+      heldSpeech = { units, after, item, request };
+      return;
+    }
     const token = ++speaking;
     if (!units.length) return set({ phase: after === "listening" ? restingPhase() : after });
     set({ phase: "speaking" });
@@ -329,10 +336,11 @@ export function createConversation(options: ConversationOptions) {
         ? { request: request.id, answer: spoken.answer, unclear: 0 }
         : undefined;
       if (!spoken.answer) waitForClick(request.id);
-      void say(line(spoken.text), spoken.answer ? "listening" : "working");
+      void say(line(spoken.text), spoken.answer ? "listening" : "working", undefined, request.id);
     },
     requestClosed(id: string) {
       if (awaiting?.request === id) awaiting = undefined;
+      if (heldSpeech?.request === id) heldSpeech = undefined;
       if (blockedBy !== id) return;
       blockedBy = undefined;
       if (state.note === clickNote) set({ note: null });
@@ -360,8 +368,11 @@ export function createConversation(options: ConversationOptions) {
       set({ paused: false });
       mouth.resume();
       const held = heldAnswer;
+      const speech = heldSpeech;
       heldAnswer = undefined;
+      heldSpeech = undefined;
       if (held) void say(answerSpeech(held), "listening", held.item);
+      else if (speech) void say(speech.units, speech.after, speech.item, speech.request);
       void listen();
     },
     end: (note?: string) => end(note),
