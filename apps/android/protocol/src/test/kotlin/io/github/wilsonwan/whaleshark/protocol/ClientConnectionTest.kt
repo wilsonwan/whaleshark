@@ -458,7 +458,7 @@ class ClientConnectionTest {
         server.accept()
         val seen = mutableListOf<Long>()
         server.connection.addEventListener {
-            seen += (it as KnownEvent.DirectoryChanged).change.seq
+            if (it is KnownEvent.DirectoryChanged) seen += it.change.seq
         }
         server.send(
             """{"type":"event","name":"directory.changed","data":{"epoch":"e","previous":2,"seq":2,"entities":[]}}""",

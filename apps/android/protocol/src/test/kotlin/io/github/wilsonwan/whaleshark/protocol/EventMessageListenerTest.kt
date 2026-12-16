@@ -68,6 +68,10 @@ internal fun assertEventLeftOut(name: String, data: JsonObject) {
     server.connection.addEventListener { seen += it }
     server.connection.addEventMessageListener { seen += it }
     server.receive(encodeMessage(Event(name, data)))
-    assertEquals(emptyList<Any>(), seen)
+    assertEquals(2, seen.size)
+    assertEquals(name, (seen[0] as KnownEvent.LeftOut).name)
+    val marker = seen[1] as Event
+    assertEquals(LEFT_OUT_EVENT, marker.name)
+    assertEquals(JsonPrimitive(name), marker.data["name"])
     assertTrue(server.connection.state.value is ConnectionState.Open)
 }

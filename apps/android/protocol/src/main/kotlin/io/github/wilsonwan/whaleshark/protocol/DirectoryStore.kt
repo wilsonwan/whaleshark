@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -134,7 +135,14 @@ class DirectoryStore(private val scope: CoroutineScope) {
             publish()
         }
         connection.addEventListener { event ->
-            if (event is KnownEvent.DirectoryChanged) receive(connection, event.change)
+            when {
+                event is KnownEvent.DirectoryChanged -> receive(connection, event.change)
+                event is KnownEvent.LeftOut && event.name == "directory.changed" ->
+                    synchronized(lock) {
+                            if (this.connection === connection) resubscribe(null) else null
+                        }
+                        ?.invoke()
+            }
         }
     }
 
@@ -296,12 +304,29 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private fun resubscribe(cursor: Cursor?): OutsideLock {
         invalidate()
         val started = start()
-        return {
-            scope.launch {
-                try {
-                    run(started, cursor)
-                } catch (_: CallException) {}
+        return { scope.launch { runAgainWhileUnreadable(started, cursor) } }
+    }
+
+    private suspend fun runAgainWhileUnreadable(first: Started, cursor: Cursor?) {
+        var started = first
+        var from = cursor
+        var pause = FIRST_RETRY_MS
+        while (true) {
+            try {
+                run(started, from)
+                return
+            } catch (e: CallException) {
+                if (e.failure !is CallFailure.Unreadable) return
             }
+            delay(pause)
+            pause = minOf(pause * 2, LAST_RETRY_MS)
+            from = null
+            started =
+                synchronized(lock) {
+                    if (connection !== first.connection) return
+                    invalidate()
+                    start()
+                }
         }
     }
 
@@ -432,3 +457,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         return null
     }
 }
+
+/** The first pause before a directory reply that could not be read is asked for again. */
+private const val FIRST_RETRY_MS = 2_000L
+private const val LAST_RETRY_MS = 60_000L

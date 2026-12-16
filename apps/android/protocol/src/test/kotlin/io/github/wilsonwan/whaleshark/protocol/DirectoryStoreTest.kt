@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -60,6 +61,44 @@ class DirectoryStoreTest {
         val subscribe = subscribing(store)
         server.send(reply(subscribes().last().first, seq, true, machine(1)))
         subscribe.await().getOrThrow()
+    }
+
+    @Test
+    fun aChangeThatCannotBeReadIsReadAfreshAtOnce() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 1))
+        testScheduler.runCurrent()
+        assertEquals(2, subscribes().size)
+        assertEquals(null, subscribes().last().second)
+        assertEquals(false, store.activity.value.current)
+        server.send(reply(subscribes().last().first, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        assertEquals(true, store.activity.value.current)
+    }
+
+    @Test
+    fun aReplyThatCannotBeReadIsAskedForAgainWithGrowingPauses() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 1))
+        testScheduler.runCurrent()
+        server.send("""{"type":"reply","id":${subscribes().last().first},"result":{}}""")
+        testScheduler.runCurrent()
+        assertEquals(2, subscribes().size)
+        delay(2_001)
+        assertEquals(3, subscribes().size)
+        server.send("""{"type":"reply","id":${subscribes().last().first},"result":{}}""")
+        testScheduler.runCurrent()
+        delay(2_001)
+        assertEquals(3, subscribes().size)
+        delay(2_000)
+        assertEquals(4, subscribes().size)
+        assertEquals(false, store.activity.value.current)
+        server.send(reply(subscribes().last().first, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        assertEquals(true, store.activity.value.current)
+        assertEquals("box", machineName(store))
     }
 
     @Test

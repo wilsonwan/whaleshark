@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 const val MAX_WAITING_CALLS = 256
 
@@ -63,7 +64,16 @@ sealed interface KnownEvent {
     data class TimelineChanged(val change: TimelineChange) : KnownEvent
 
     data class DirectoryChanged(val change: DirectoryChange) : KnownEvent
+
+    /** A known event named [name] could not be read at [path] and was left out. */
+    data class LeftOut(val name: String, val path: String) : KnownEvent
 }
+
+/**
+ * The name of the event that message listeners receive in place of a known event that could not be
+ * read. Its data holds the event's `name` and the `path` of the field that failed, never content.
+ */
+const val LEFT_OUT_EVENT = "client.leftOut"
 
 internal typealias OutsideLock = () -> Unit
 
@@ -321,8 +331,8 @@ class ClientConnection(
                     eventReaders[message.name]?.let { read ->
                         try {
                             read(Fields(message.data, "data"))
-                        } catch (_: JsonReadException) {
-                            return null
+                        } catch (e: JsonReadException) {
+                            return leftOut(message.name, e.path)
                         }
                     }
                 val listeners = listeners.toList()
@@ -333,6 +343,20 @@ class ClientConnection(
                 }
             }
             is Bye -> null
+        }
+    }
+
+    private fun leftOut(name: String, path: String): OutsideLock {
+        val listeners = listeners.toList()
+        val messageListeners = eventMessageListeners.toList()
+        val marker =
+            Event(
+                LEFT_OUT_EVENT,
+                JsonObject(mapOf("name" to JsonPrimitive(name), "path" to JsonPrimitive(path))),
+            )
+        return {
+            listeners.forEach { it(KnownEvent.LeftOut(name, path)) }
+            messageListeners.forEach { it(marker) }
         }
     }
 
