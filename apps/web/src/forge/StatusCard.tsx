@@ -1,3 +1,4 @@
+import { mergeCaveats } from "./ListRow";
 import type { ForgePullRequest } from "@whaleshark/protocol";
 import {
   ChevronDown,
@@ -281,8 +282,12 @@ function Merging({ pull }: { pull: ForgePullRequest }) {
   if (pull.state === "closed") return null;
   if (pull.state === "merged")
     return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
-  const [title, detail] = mergeTexts[pull.mergeable];
-  const ready = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const allowed = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const caveats = allowed ? mergeCaveats(pull) : [];
+  const [title, detail] = caveats.length
+    ? ["Can be merged", caveats.join(". ")]
+    : mergeTexts[pull.mergeable];
+  const ready = allowed && !caveats.length;
   const bad = pull.mergeable === "conflicting";
   return (
     <Row

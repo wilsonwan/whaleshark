@@ -937,3 +937,11 @@ test("the Activity count covers its comments, reviews and review threads, and di
   await click(button("README.md"));
   expect(button("Select new line 1").textContent).toBe("1");
 });
+test("with failed checks the merge line says it can be merged, in neutral words, and why to wait", async () => {
+  setup();
+  await open("101");
+  const status = within(region()).getByRole("group", { name: "Status" });
+  expect(status.textContent).toContain("Can be merged");
+  expect(status.textContent).toContain("Checks failed. Changes asked for");
+  expect(status.textContent).not.toContain("Ready to merge");
+});

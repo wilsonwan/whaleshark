@@ -41,7 +41,20 @@ export function reviewCell({ review, state }: Pull, asked = false) {
       ? { text: "Changes asked", tone: "changes-requested" }
       : { text: "Waiting", tone: null };
 }
-export function mergeCell({ mergeable, state }: Pull) {
+/**
+  What still stands in the way of a pull request GitHub would merge: failed or running checks
+  and requested changes. Empty when nothing does.
+*/
+export function mergeCaveats({ checks, review }: Pick<Pull, "checks" | "review">) {
+  return [
+    checks.summary === "failed" && "Checks failed",
+    checks.summary === "pending" && "Checks are running",
+    review === "changes-requested" && "Changes asked for",
+  ].filter((caveat): caveat is string => !!caveat);
+}
+
+export function mergeCell(row: Pull) {
+  const { mergeable, state } = row;
   if (state === "merged" || state === "closed") return null;
   const text = {
     clean: "Ready",
@@ -53,6 +66,7 @@ export function mergeCell({ mergeable, state }: Pull) {
     unknown: null,
   }[mergeable];
   if (!text) return null;
+  if (text === "Ready" && mergeCaveats(row).length) return { text: "Can merge", tone: null };
   return {
     text,
     tone: mergeable === "conflicting" ? "failed" : text === "Ready" ? "passed" : null,
