@@ -56,7 +56,12 @@ export const usageReportResultSchema = z.object({
     .array(
       z.union([
         figures.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
-        figures.extend({ project: entityIdSchema, name: boundedText(maxProjectNameLength) }),
+        figures.extend({
+          project: entityIdSchema,
+          name: boundedText(maxProjectNameLength),
+          /** True for a project that was removed. Absent otherwise, and from older servers. */
+          removed: z.literal(true).optional(),
+        }),
         figures.extend({
           session: entityIdSchema,
           title: z.union([z.literal(""), boundedText(maxTitleLength)]),

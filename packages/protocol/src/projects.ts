@@ -1,11 +1,19 @@
 import { z } from "zod";
-import { entityIdSchema, entityKinds, maxProjectNameLength } from "./directory.ts";
-import { clientPathSchema } from "./paths.ts";
+import {
+  entityIdSchema,
+  entityKinds,
+  maxProjectNameLength,
+  worktreeBranchSchema,
+} from "./directory.ts";
+import { safeCount } from "./messages.ts";
+import { clientPathSchema, realPathSchema } from "./paths.ts";
 import { projectTrustSchema } from "./permissions.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
 export const controlCharacter = /\p{Cc}/u;
+
+const [, projectDataSchema] = entityKinds.project.data.options;
 
 /**
  * A name a client gives a project. It is trimmed, and must then be 1 to 100 characters with no
@@ -21,7 +29,7 @@ export const projectNameSchema = z
 
 export const projectSchema = z.object({
   id: entityIdSchema,
-  ...entityKinds.project.data.shape,
+  ...projectDataSchema.shape,
 });
 
 export type Project = z.output<typeof projectSchema>;
@@ -114,5 +122,56 @@ export const projectVariableMethods = {
       value: mcpSecretSchema.nullable(),
     }),
     result: z.object({}),
+  },
+};
+
+/** The most kept worktrees a removal lists by folder. */
+export const maxKeptWorktreesListed = 50;
+
+/** The server's worktrees of a project's sessions that hold work a removal would lose. */
+export const keptWorktreesSchema = z.object({
+  count: safeCount(),
+  /** The first of them, at most 50. */
+  listed: z
+    .array(z.object({ folder: realPathSchema, branch: worktreeBranchSchema }))
+    .max(maxKeptWorktreesListed),
+});
+
+export type KeptWorktrees = z.output<typeof keptWorktreesSchema>;
+
+/** What removing a project would stop and delete. The project's own folder is never changed. */
+export const projectRemovalSchema = z.object({
+  /** Its sessions, archived ones included. */
+  sessions: safeCount(),
+  /** Its sessions whose turn runs now. */
+  running: safeCount(),
+  /** The open terminals of the project and of its sessions. */
+  terminals: safeCount(),
+  /** The automations that start sessions in the project or send to one of its sessions. */
+  automations: safeCount(),
+  /** Its environment variables, secret ones included. */
+  variables: safeCount(),
+  /** The server's worktrees of its sessions that the removal deletes from disk. */
+  worktrees: safeCount(),
+  /** The server's worktrees that hold uncommitted or unpushed work, which stay on disk. */
+  kept: keptWorktreesSchema,
+});
+
+export type ProjectRemoval = z.output<typeof projectRemovalSchema>;
+
+export const projectRemovalMethods = {
+  /** What `projects.remove` would do now. Fails with `not_found` for a project that is gone. */
+  "projects.removal": {
+    params: z.object({ id: entityIdSchema }),
+    result: projectRemovalSchema,
+  },
+  /**
+    Removes a project: stops its sessions, removes its automations and its worktrees that lose
+    nothing, and deletes its sessions and variables. Its usage stays. Its folder is not changed.
+    Removing a project that was already removed succeeds and changes nothing.
+  */
+  "projects.remove": {
+    params: z.object({ id: entityIdSchema }),
+    result: z.object({ kept: keptWorktreesSchema }),
   },
 };

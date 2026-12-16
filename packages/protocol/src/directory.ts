@@ -363,23 +363,32 @@ export const entityKinds = {
       archivedSessions: safeCount().optional(),
     }),
   },
-  /** None is removed in this version. */
+  /**
+   * A removed project's `data` is `{ removed: true }`: a client drops it and its sessions. An older
+   * client cannot read that `data`, and keeps its copy until its next reset.
+   */
   project: {
-    data: z.object({
-      /** The project's name, for people. Two projects may have the same name. */
-      name: boundedText(maxProjectNameLength),
-      /** The folder's real path. No two projects have the same path. */
-      path: boundedText(maxPathLength),
-      /** Absent from older servers. */
-      trust: projectTrustReadSchema.optional(),
-      /**
-       * The environment variables the project's sessions start with, over their agent's. Absent
-       * when there are none, and from older servers.
-       */
-      env: agentVariablesSchema.optional(),
-    }),
+    data: z.union([
+      z.object({ removed: z.literal(true) }),
+      z.object({
+        /** The project's name, for people. Two projects may have the same name. */
+        name: boundedText(maxProjectNameLength),
+        /** The folder's real path. No two projects have the same path. */
+        path: boundedText(maxPathLength),
+        /** Absent from older servers. */
+        trust: projectTrustReadSchema.optional(),
+        /**
+         * The environment variables the project's sessions start with, over their agent's. Absent
+         * when there are none, and from older servers.
+         */
+        env: agentVariablesSchema.optional(),
+      }),
+    ]),
   },
-  /** None is removed in this version. */
+  /**
+   * A session is removed only with its project, and has no tombstone of its own: a client drops
+   * the sessions of a removed project.
+   */
   session: {
     data: z
       .object({

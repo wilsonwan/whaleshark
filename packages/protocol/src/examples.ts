@@ -905,6 +905,12 @@ const scheduleDirectory = [
     seq: 36,
     entities: [{ kind: "schedule", id: scheduleId, seq: 36, data: { removed: true } }],
   },
+  {
+    epoch,
+    previous: 36,
+    seq: 37,
+    entities: [{ kind: "project", id: webId, seq: 37, data: { removed: true } }],
+  },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
@@ -1015,6 +1021,40 @@ const projectsRename = {
     { id: webId, name: "Payments" },
   ],
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
+};
+
+const keptWorktree = {
+  folder: "/home/ada/.local/share/whaleshark/worktrees/api-fix-login",
+  branch: "fix-login",
+};
+
+const projectsRemoval = {
+  params: [{ id: apiId }],
+  result: [
+    {
+      sessions: 12,
+      running: 1,
+      terminals: 2,
+      automations: 1,
+      variables: 3,
+      worktrees: 2,
+      kept: { count: 1, listed: [keptWorktree] },
+    },
+    {
+      sessions: 0,
+      running: 0,
+      terminals: 0,
+      automations: 0,
+      variables: 0,
+      worktrees: 0,
+      kept: { count: 0, listed: [] },
+    },
+  ],
+};
+
+const projectsRemove = {
+  params: [{ id: apiId }],
+  result: [{ kept: { count: 1, listed: [keptWorktree] } }, { kept: { count: 0, listed: [] } }],
 };
 
 const projectsIcon = {
@@ -2594,6 +2634,7 @@ const usageReport = {
     { agent: "fake", model: "fake-small" },
     { project: apiId, name: "api" },
     { session: sessionId, title: "Add a test", agent: "fake" },
+    { project: webId, name: "Payments", removed: true },
   ].map((key) => {
     const totals =
       "session" in key
@@ -4319,6 +4360,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
     ...requests("projects.icon", 245, projectsIcon.params),
+    ...requests("projects.removal", 246, projectsRemoval.params),
+    ...requests("projects.remove", 247, projectsRemove.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -5405,6 +5448,8 @@ export const methodExamples: Record<
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
   "projects.icon": projectsIcon,
+  "projects.removal": projectsRemoval,
+  "projects.remove": projectsRemove,
   "agents.setupProviders": setupProviders,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,

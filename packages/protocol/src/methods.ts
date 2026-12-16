@@ -102,6 +102,7 @@ import {
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
   projectsSetTrustResultSchema,
+  projectRemovalMethods,
   projectVariableMethods,
 } from "./projects.ts";
 import {
@@ -212,6 +213,7 @@ export const methods = {
   ...mcpMethods,
   ...agentVariableMethods,
   ...projectVariableMethods,
+  ...projectRemovalMethods,
   ...favoritesMethods,
   ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },
