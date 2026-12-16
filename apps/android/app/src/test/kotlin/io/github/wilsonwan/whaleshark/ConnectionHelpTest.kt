@@ -188,6 +188,11 @@ class ConnectionHelpShellTest : ShellFixture() {
         tag("help-reach").assertTextContains("Fails here", substring = true)
         tag("help-sign_in").assertTextContains("Sign in as", substring = true)
         tag("help-connect").assertDoesNotExist()
+        assertEquals(1, app.reached)
+        compose.activityRule.scenario.recreate()
+        awaitTag("connection-help")
+        tag("help-advice").assertTextContains("nothing takes SSH", substring = true)
+        assertEquals(1, app.reached)
         tag("help-copy").performClick()
         val copied =
             app.getSystemService(ClipboardManager::class.java)

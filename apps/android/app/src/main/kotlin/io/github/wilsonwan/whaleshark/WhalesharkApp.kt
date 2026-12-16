@@ -68,6 +68,12 @@ open class WhalesharkApp : Application() {
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
+
+    /** The connection help of [entry], kept with its result while the app runs. */
+    internal fun connectionHelp(entry: MachineEntry) =
+        helps.getOrPut(entry) { ConnectionHelp(entry, shell::network, scope, shell::check) }
+
     internal open fun createWatch(scope: CoroutineScope) =
         WatchOwner(this, scope, { machines.connections })
 

@@ -33,6 +33,7 @@ import io.github.wilsonwan.whaleshark.machines.PhoneNetwork
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 internal enum class HelpStep {
@@ -209,8 +210,18 @@ private fun Context.copyLog(text: String) {
 internal class ConnectionHelp(
     private val entry: MachineEntry,
     private val network: () -> PhoneNetwork,
+    private val scope: CoroutineScope? = null,
     private val check: suspend (MachineEntry, Address, ConnectionLog) -> AddressCheck,
 ) {
+    /** Checks in the app's scope once; the result is kept for later visits. */
+    fun open(state: () -> MachineState?) {
+        if (result == null) again(state)
+    }
+
+    fun again(state: () -> MachineState?) {
+        if (!running) scope?.launch { run(state) }
+    }
+
     var running by mutableStateOf(false)
         private set
 
@@ -247,14 +258,11 @@ internal class ConnectionHelp(
 @Composable
 internal fun ConnectionHelpPage(machine: Machine, back: (() -> Unit)?, connect: () -> Unit) {
     val app = LocalContext.current.applicationContext as? WhalesharkApp ?: return
-    val help =
-        remember(machine.entry) {
-            ConnectionHelp(machine.entry, app.shell::network, app.shell::check)
-        }
+    val help = remember(machine.entry) { app.connectionHelp(machine.entry) }
     val state = machine.state()
     val latest by rememberUpdatedState(state)
-    LaunchedEffect(help) { help.run { latest } }
-    ConnectionHelpContent(machine.entry, help, back, connect) { help.run { latest } }
+    LaunchedEffect(help) { help.open { latest } }
+    ConnectionHelpContent(machine.entry, help, back, connect) { help.again { latest } }
 }
 
 @Composable
@@ -263,7 +271,7 @@ private fun ConnectionHelpContent(
     help: ConnectionHelp,
     back: (() -> Unit)?,
     connect: () -> Unit,
-    again: suspend () -> Unit,
+    again: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -307,9 +315,13 @@ private fun ConnectionHelpContent(
                 Arrangement.spacedBy(8.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
-                Action("Check again", "help-again", enabled = !help.running, look = Look.FILLED) {
-                    scope.launch { again() }
-                }
+                Action(
+                    "Check again",
+                    "help-again",
+                    enabled = !help.running,
+                    look = Look.FILLED,
+                    onClick = again,
+                )
                 if (result?.failed == HelpStep.IDENTITY || result?.failed == HelpStep.SIGN_IN)
                     Action("Connect", "help-connect", enabled = !help.running, onClick = connect)
                 Action(
