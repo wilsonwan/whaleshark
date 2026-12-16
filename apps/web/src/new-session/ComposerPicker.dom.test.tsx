@@ -395,3 +395,15 @@ test("one provider, or none named, has no headings and names no provider", async
   expect(rowNames()).toEqual(["Step 5 Default", "Step 6"]);
   expect(pickerButton().title).toBe("");
 });
+
+test("the picker opens with the model search focused, so typing finds a model", async () => {
+  const { user } = renderApp();
+  act(() => showView({ kind: "new" }));
+  await user.click(await screen.findByRole("button", { name: /^Agent and model, / }));
+  const popup = await screen.findByRole("dialog", { name: "Agent and model" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(popup).getByRole("searchbox", { name: "Search models" }),
+    ),
+  );
+});

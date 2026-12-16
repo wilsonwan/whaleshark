@@ -322,6 +322,11 @@ export function ComposerPicker({
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup
             aria-label="Agent and model"
+            initialFocus={(openType) =>
+              openType === "mouse" || openType === "keyboard" || openType === "pen"
+                ? (search.current ?? true)
+                : true
+            }
             className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-xl text-small"
           >
             <div className="flex min-h-0 flex-1">
