@@ -19,7 +19,7 @@ export interface DesktopWindow {
   isMaximised(): Promise<boolean>;
   /** Calls the listener whenever the window is maximised or restored. Returns an unsubscribe. */
   onMaximisedChange(listener: (maximised: boolean) => void): () => void;
-  /** Calls the listener each time the screen locks. Returns an unsubscribe. */
+  /** Calls the listener each time the screen locks or the computer goes to sleep. Returns an unsubscribe. */
   onScreenLock?(this: void, listener: () => void): () => void;
 }
 
