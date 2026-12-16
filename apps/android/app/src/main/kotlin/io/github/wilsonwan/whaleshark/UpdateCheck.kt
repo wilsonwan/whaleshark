@@ -150,10 +150,20 @@ internal class Updates(
         check()
     }
 
+    /** Checks in the app's own scope, so that leaving the page does not cut the check short. */
+    fun checkNow() {
+        scope.launch { check() }
+    }
+
     suspend fun check() {
         if (state.checking || !release(running)) return
         state = state.copy(checking = true)
-        val found = withContext(Dispatchers.IO) { runCatching { latest() } }
+        val found =
+            try {
+                withContext(Dispatchers.IO) { runCatching { latest() } }
+            } finally {
+                state = state.copy(checking = false)
+            }
         val version = found.getOrNull()
         val available = version != null && newer(version, running)
         state =
@@ -231,7 +241,6 @@ internal fun UpdateLine(updates: Updates) {
 @Composable
 internal fun UpdateSection(updates: Updates) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val state = updates.state
     val time = remember { DateFormat.getTimeFormat(context) }
     Row(
@@ -276,7 +285,7 @@ internal fun UpdateSection(updates: Updates) {
     }
     Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         Action("Check now", "update-check", enabled = !state.checking && release(updates.running)) {
-            scope.launch { updates.check() }
+            updates.checkNow()
         }
         state.version
             ?.takeIf { newer(it, updates.running) }
