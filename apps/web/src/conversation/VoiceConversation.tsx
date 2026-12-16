@@ -10,6 +10,7 @@ import { useReadAloud } from "../read-aloud/context";
 import { useVoiceReady } from "../read-aloud/ReadAloudButton";
 import { agentRunning } from "../sessions/current";
 import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
+import { worktreeBlock } from "../composer/worktree-block";
 import type { Session } from "../sessions/model";
 import { splitId } from "../sessions/whole-id";
 import { openSettings } from "../shell/overlays";
@@ -26,10 +27,27 @@ import { readConversationSettings } from "./settings";
 
 const listeners = new Set<() => void>();
 let active: string | null = null;
+let endedNote: string | null = null;
+
+export const leftNote = "The conversation ended when the session was left.";
+export const changedNote = "The conversation ended because the connection changed.";
 
 function setActive(session: string | null) {
   active = session;
+  endedNote = null;
   for (const listener of listeners) listener();
+}
+
+function keepEnded(note: string) {
+  endedNote = note;
+  for (const listener of listeners) listener();
+}
+
+const readEndedNote = () => endedNote;
+
+/** Forgets the conversation and its ending, as a page load does. */
+export function forgetConversation() {
+  setActive(null);
 }
 
 function subscribeActive(listener: () => void) {
@@ -38,6 +56,15 @@ function subscribeActive(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+const endedState: ConversationState = {
+  phase: "listening",
+  muted: false,
+  paused: false,
+  ended: true,
+  level: 0,
+  note: null,
+};
 
 const unfocused = () => !document.activeElement || document.activeElement === document.body;
 
@@ -198,12 +225,15 @@ export function ConversationPanel({
   const panel = useRef<HTMLElement>(null);
   const closed = useRef(onClosed);
   closed.current = onClosed;
+  const unmounting = useRef(false);
   useEffect(
     () => () => {
+      unmounting.current = true;
       if (unfocused()) closed.current();
     },
     [],
   );
+  const ended = useSyncExternalStore(subscribeActive, readEndedNote, readEndedNote);
   const source = useSource();
   const own = useDictationSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
@@ -217,6 +247,7 @@ export function ConversationPanel({
   const id = session.id;
 
   useEffect(() => {
+    if (readEndedNote() !== null) return;
     const ready = dictationReady(speech());
     if (!tools || !ready.ok) {
       setActive(null);
@@ -246,6 +277,11 @@ export function ConversationPanel({
       session: {
         async send(text) {
           const now = source.getState()?.sessions.find((item) => item.id === id);
+          if (!now) return "The session is gone.";
+          const blocked = worktreeBlock(now);
+          if (blocked) return blocked;
+          if (now.worktree && now.worktree.state !== "ready")
+            return "The worktree is not ready yet.";
           const delivery = now && agentRunning(now) ? (steer.current ? "steer" : "queue") : "start";
           sent.current();
           const outcome = await source.send(id, text, delivery);
@@ -265,10 +301,18 @@ export function ConversationPanel({
     return () => {
       ended();
       unfollow();
+      const note = conversation.state().ended
+        ? conversation.state().note
+        : unmounting.current
+          ? leftNote
+          : changedNote;
       conversation.end();
       finished?.();
       setConversation(null);
-      if (active === id) setActive(null);
+      if (active === id) {
+        if (note) keepEnded(note);
+        else setActive(null);
+      }
     };
   }, [id, source, own, speech, tools, desktop]);
 
@@ -294,7 +338,13 @@ export function ConversationPanel({
     if (shown && unfocused()) panel.current?.querySelector("button")?.focus();
   }, [shown]);
 
-  return <Panel state={state} conversation={conversation} panel={panel} />;
+  return (
+    <Panel
+      state={ended === null ? state : { ...endedState, note: ended }}
+      conversation={ended === null ? conversation : null}
+      panel={panel}
+    />
+  );
 }
 
 function Panel({

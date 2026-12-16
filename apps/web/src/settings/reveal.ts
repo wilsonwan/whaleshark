@@ -10,7 +10,7 @@ const control =
 
 /**
  * Scrolls the row of the named setting into view inside the container, focuses its first control
- * and highlights it briefly.
+ * unless the focus moved elsewhere while the row was awaited, and highlights it briefly.
  * Gives a function that stops the search and the highlight.
  */
 export function revealSetting(container: () => HTMLElement | null, name: string): () => void {
@@ -18,6 +18,7 @@ export function revealSetting(container: () => HTMLElement | null, name: string)
   let request = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let row: HTMLElement | undefined;
+  const focused = document.activeElement;
   const look = () => {
     row = [...(container()?.querySelectorAll<HTMLElement>(`[${settingNameMark}]`) ?? [])].find(
       (element) => element.getAttribute(settingNameMark) === name,
@@ -27,7 +28,8 @@ export function revealSetting(container: () => HTMLElement | null, name: string)
       return;
     }
     row.scrollIntoView?.({ block: "center" });
-    row.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
+    const moved = document.activeElement !== focused && document.activeElement !== document.body;
+    if (!moved) row.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
     row.setAttribute(foundMark, "");
     timer = setTimeout(() => row?.removeAttribute(foundMark), foundMs);
   };

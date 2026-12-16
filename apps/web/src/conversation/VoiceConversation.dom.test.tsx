@@ -9,6 +9,7 @@ import { renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { chunks, hush, joined, voice } from "../test/sound";
+import { leftNote } from "./VoiceConversation";
 
 const spoken: string[] = [];
 let ending: (() => void)[] = [];
@@ -53,8 +54,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup({ model = "ready" }: { model?: "ready" | "absent" } = {}) {
-  const source = createMockSource({ projects: [project("p1")], sessions: [session("a")] });
+async function setup({
+  model = "ready",
+  fields = {},
+}: { model?: "ready" | "absent"; fields?: Parameters<typeof session>[1] } = {}) {
+  const source = createMockSource({ projects: [project("p1")], sessions: [session("a", fields)] });
   const ticks = new Set<() => void>();
   let chunk: (samples: Int16Array) => void = () => {};
   const stop = vi.fn(async () => {});
@@ -167,6 +171,18 @@ test("starting a conversation puts the focus in its panel, and ending it puts it
   expect(document.activeElement).toBe(screen.getByLabelText("Message"));
 });
 
+test("a spoken message is not sent to a session whose worktree is missing, and says why", async () => {
+  const { send, user, speak, tick } = await setup({
+    fields: { worktree: { branch: "work", state: "missing" } },
+  });
+  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await speak(joined(hush(600), voice(1200), hush(1200)));
+  await tick();
+  await waitFor(() => expect(within(panel()).getByText("The worktree is missing.")).toBeTruthy());
+  expect(send).not.toHaveBeenCalled();
+});
+
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
   await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
@@ -174,6 +190,8 @@ test("leaving the session ends the conversation and closes the microphone", asyn
   await user.click(screen.getByRole("button", { name: /New session/ }));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await openSession("a");
+  expect(await within(panel()).findByText(leftNote)).toBeTruthy();
+  await user.click(within(panel()).getByRole("button", { name: "Close" }));
   expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
