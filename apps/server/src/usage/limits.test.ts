@@ -544,3 +544,30 @@ test("a spend by handle needs that handle in the current reading and passes it t
   expect(await cache.spend("fake", account.key, handle)).toMatchObject({ state: "ok" });
   expect(spent).toEqual([handle]);
 });
+
+test("an agent reads its limits with its variables over the inherited ones, and a failure hides its secret values", async () => {
+  const reading: AgentAdapter = {
+    ...fakeAdapterWith({}),
+    async readLimits({ env }: CheckOptions) {
+      return { ...limits, plan: `${env.PATH} ${env.TOKEN}` };
+    },
+  };
+  const failing: AgentAdapter = {
+    ...reading,
+    id: "failing",
+    async readLimits({ env }: CheckOptions) {
+      throw new Error(`The token ${env.TOKEN} has no plan`);
+    },
+  };
+  const cache = new PlanLimits({
+    clock: new TestClock(),
+    adapters: [reading, failing],
+    environment: async () => ({ PATH: "/empty" }),
+    variables: () => ({ env: { TOKEN: "secret-value" }, secrets: ["secret-value"] }),
+    check: async () => ({ state: "ready", version: null }),
+    log: () => {},
+  });
+  const [read, failed] = (await cache.list()).agents;
+  expect(read?.limits?.plan).toBe("/empty [secret]");
+  expect(failed).toMatchObject({ state: "failed", message: "The token [secret] has no plan" });
+});

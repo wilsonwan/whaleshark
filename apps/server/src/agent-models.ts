@@ -9,6 +9,12 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import {
+  agentEnvironment,
+  MissingSecretError,
+  scrubbedError,
+  type AgentVariablesReader,
+} from "./agent-variables.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -26,6 +32,7 @@ export interface AgentModelsOptions {
   check: (adapter: AgentAdapter) => Promise<AgentCheck>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  variables?: AgentVariablesReader;
   clock: SessionClock;
   log: (line: string) => void;
   /** The models a person added to an agent by id on this connection. */
@@ -129,14 +136,18 @@ export class AgentModels {
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentModel[]> {
-    const { clock, environment, log } = this.#options;
+    const { clock, environment, variables, log } = this.#options;
     const controller = new AbortController();
     let timer: unknown;
+    let scrub = (text: string) => text;
     const timedOut = new Promise<"timed-out">((resolve) => {
       timer = clock.setTimeout(() => resolve("timed-out"), listModelsMs);
     });
-    const listing = (async () =>
-      adapter.listModels({ env: await environment(), signal: controller.signal }))();
+    const listing = (async () => {
+      const run = agentEnvironment(await environment(), adapter.id, variables);
+      scrub = run.scrub;
+      return adapter.listModels({ env: run.env, signal: controller.signal });
+    })();
     try {
       const reported = await Promise.race([listing, timedOut]);
       if (reported === "timed-out") {
@@ -151,9 +162,10 @@ export class AgentModels {
       }
       return this.#read(adapter.id, reported);
     } catch (error) {
-      if (error instanceof MethodError) throw error;
+      if (error instanceof MethodError || error instanceof MissingSecretError)
+        throw scrubbedError(error, scrub);
       log(
-        `The listing of the models of the agent ${adapter.id} failed: ${quote(error instanceof Error ? error.message : String(error), 200)}`,
+        `The listing of the models of the agent ${adapter.id} failed: ${quote(scrub(error instanceof Error ? error.message : String(error)), 200)}`,
       );
       throw new MethodError(errorCode.agentUnavailable, listingFailedText);
     } finally {

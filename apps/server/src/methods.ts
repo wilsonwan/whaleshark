@@ -246,7 +246,10 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
-      if (params.agentPreferences !== undefined) variables.prune();
+      if (params.agentPreferences !== undefined) {
+        variables.prune();
+        for (const agent of variables.changed()) recheck(agent);
+      }
     },
   });
   const variables = new AgentVariables({
@@ -280,10 +283,12 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const readVariables = (agent: string) => variables.values(agent);
   const checks = new AgentChecks({
     adapters: options.adapters,
     modes,
     environment: () => environments.get(),
+    variables: readVariables,
     cacheMs: options.checkCacheMs,
     clock: sessionClock,
     log: parts.log,
@@ -292,16 +297,22 @@ function serverHandlers(
     adapters: options.adapters,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
+    variables: readVariables,
     clock: sessionClock,
     log: parts.log,
   });
   const models = new AgentModels({
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
+    variables: readVariables,
     clock: sessionClock,
     log: parts.log,
     added: (agent) => settings.values.agentPreferences?.[agent]?.added ?? [],
   });
+  function recheck(agent: string) {
+    checks.forget(agent);
+    models.forget(agent);
+  }
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
       throw new MethodError(errorCode.agentUnavailable, turnedOffText);
@@ -365,7 +376,7 @@ function serverHandlers(
     log: parts.log,
     rawLog,
     environment: () => environments.get(),
-    variables: (agent) => variables.values(agent),
+    variables: readVariables,
     fail: parts.fail,
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
@@ -591,6 +602,7 @@ function serverHandlers(
     send,
   });
   settings.load();
+  variables.changed();
   parts.machine.setDisplay({
     name: settings.values.displayName,
     icon: settings.values.displayIcon,
@@ -733,6 +745,7 @@ function serverHandlers(
     },
     "agents.setSecret": (params) => {
       variables.setSecret(params);
+      recheck(params.agent);
       return {};
     },
     "favorites.add": (params) => {

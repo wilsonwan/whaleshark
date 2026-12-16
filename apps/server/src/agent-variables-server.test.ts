@@ -116,9 +116,9 @@ test.each(["missing", "unreadable"])(
     const client = await connect();
     const value = "token-" + randomUUID();
     await client.client.call("agents.setSecret", { agent: "fake", name: "SERVICE_TOKEN", value });
+    const session = await startSession(client);
     if (kind === "missing") rmSync(secretFile());
     else chmodSync(secretFile(), 0o644);
-    const session = await startSession(client);
     expect(await turn(client, session, "hello")).toBe("error");
     const end = known(await timeline(client, session)).at(-1);
     expect(end).toMatchObject({
@@ -132,3 +132,72 @@ test.each(["missing", "unreadable"])(
     expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
   },
 );
+
+test("an agent signed in only through its variables is checked and lists its models with them, and is checked again when they change", async () => {
+  const running = await start("keyed");
+  const client = await connect();
+  const keyed = async () =>
+    (await client.client.call("agents.list", {})).agents.find((agent) => agent.id === "keyed");
+  const models = () => client.client.call("agents.models", { agent: "keyed" });
+  const token = { agent: "keyed", name: "KEYED_TOKEN" };
+  const good = "good-" + randomUUID();
+  const bad = "bad-" + randomUUID();
+
+  expect(await keyed()).toMatchObject({
+    state: "signed-out",
+    message: "Set KEYED_TOKEN to sign in.",
+  });
+  await client.client.call("agents.setSecret", { ...token, value: good });
+  expect(await keyed()).toMatchObject({ state: "ready" });
+  expect((await models()).models.length).toBeGreaterThan(0);
+
+  await client.client.call("agents.setSecret", { ...token, value: bad });
+  expect(await keyed()).toMatchObject({
+    state: "signed-out",
+    message: "Keyed refused the token [secret].",
+  });
+  expect(await refusal(models())).toEqual({
+    code: "agent_unavailable",
+    message: "Keyed refused the token [secret].",
+  });
+
+  await client.client.call("agents.setSecret", { ...token, value: null });
+  expect(await keyed()).toMatchObject({
+    state: "signed-out",
+    message: "Set KEYED_TOKEN to sign in.",
+  });
+
+  await client.client.call("settings.update", {
+    agentPreferences: { keyed: { env: [{ name: "KEYED_TOKEN", value: "good-plain" }] } },
+  });
+  expect(await keyed()).toMatchObject({ state: "ready" });
+  await client.client.call("settings.update", { agentPreferences: { keyed: {} } });
+  expect(await keyed()).toMatchObject({
+    state: "signed-out",
+    message: "Set KEYED_TOKEN to sign in.",
+  });
+
+  await client.client.call("agents.setSecret", { ...token, value: good });
+  expect(await keyed()).toMatchObject({ state: "ready" });
+  rmSync(join(dataDir, "agents", "secrets", "keyed", "env-KEYED_TOKEN"));
+  await client.client.call("settings.update", {
+    agentPreferences: {
+      keyed: {
+        env: [
+          { name: "KEYED_TOKEN", secret: true },
+          { name: "OTHER", value: "1" },
+        ],
+      },
+    },
+  });
+  const missing =
+    "The secret environment variable KEYED_TOKEN of this agent is missing or cannot be read. Save its value again in Settings.";
+  expect(await keyed()).toMatchObject({ state: "unknown", message: missing });
+  expect(await refusal(models())).toEqual({ code: "agent_unavailable", message: missing });
+
+  for (const value of [good, bad])
+    expect(JSON.stringify(client.events).includes(value)).toBe(false);
+  await stop(running);
+  for (const value of [good, bad])
+    expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
+});

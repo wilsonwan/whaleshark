@@ -9,6 +9,7 @@ import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
 import { TitleQueue } from "./title-queue.ts";
+import { MissingSecretError, type AgentVariableValues } from "./agent-variables.ts";
 
 test("sleep expires hanging agents and all waiters without another send or answer", async ({
   onTestFinished,
@@ -446,4 +447,39 @@ test("a title in a script the message does not use is logged and not applied", a
   await expect
     .poll(() => logs)
     .toEqual(["The agent gave a title in another script for session english"]);
+});
+
+test("a job for an agent runs with its variables over the inherited ones and hides its secret values, and one for no agent runs without them", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const dataDir = join(home.path, "data");
+  mkdirSync(dataDir);
+  const clock = new TestClock();
+  let missing = false;
+  const queue = new TitleQueue({
+    clock,
+    dataDir,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path, LEVEL: "inherited" }),
+    variables: (agent): AgentVariableValues => {
+      if (missing) throw new MissingSecretError("TOKEN");
+      if (agent !== "keyed") return { env: {}, secrets: [] };
+      return { env: { LEVEL: "set", TOKEN: "secret-value" }, secrets: ["secret-value"] };
+    },
+    log: () => {},
+    apply: () => {},
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const write = async ({ env }: TitleOptions) => `${env.LEVEL} ${env.TOKEN ?? "none"}`;
+  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBe("set [secret]");
+  expect(await queue.pullRequest("text", clock.now(), write)).toBe("inherited none");
+  missing = true;
+  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBeUndefined();
 });

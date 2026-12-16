@@ -5,7 +5,7 @@ import { createMockSource, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
-import { failed } from "../sessions/project-actions";
+import { failed, ok } from "../sessions/project-actions";
 
 const agent = (id: string, name: string): Agent => ({
   id,
@@ -210,4 +210,36 @@ test("a variable the server refuses keeps the form and says why beside it", asyn
     "The server refused the variable.",
   );
   expect(variables.getByRole("form", { name: "New variable" })).toBeTruthy();
+});
+
+test("saving a variable checks the agent again, so the picker shows it ready with its models", async () => {
+  const { user, source } = app();
+  const claude = agent("claudecode", "Claude Code");
+  const signedOut: Agent = {
+    ...agent("codex", "Codex"),
+    state: "signed-out",
+    message: "Set CODEX_TOKEN to sign in.",
+  };
+  const list = vi.spyOn(source, "listAgents").mockResolvedValue(ok([claude, signedOut]));
+  const models = vi.spyOn(source, "listModels");
+  act(() => openSettings("agents"));
+  const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+  await user.click(await page.findByRole("button", { name: "Codex settings and models" }));
+  await user.click(page.getByText("Advanced"));
+  const variables = within(page.getByRole("region", { name: "Environment variables" }));
+  await user.click(variables.getByRole("button", { name: "Add variable" }));
+  const form = within(variables.getByRole("form", { name: "New variable" }));
+  await user.type(form.getByRole("textbox", { name: "Name" }), "CODEX_TOKEN");
+  await user.type(form.getByRole("textbox", { name: "Value" }), "good");
+  list.mockClear();
+  list.mockResolvedValue(ok([claude, agent("codex", "Codex")]));
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(list).toHaveBeenCalledWith(true));
+  expect(variables.getByText("good")).toBeTruthy();
+  expect(models).toHaveBeenCalledWith("codex");
+
+  const picker = await openPicker(user);
+  await user.click(picker.getByRole("button", { name: "Codex" }));
+  expect(picker.queryByRole("note", { name: "Codex problem" })).toBeNull();
+  expect(await picker.findByText("Large")).toBeTruthy();
 });

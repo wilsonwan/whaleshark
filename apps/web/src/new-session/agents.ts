@@ -48,11 +48,12 @@ function connectionOf(source: SessionSource) {
     : null;
 }
 
-export function listAgents(source: SessionSource, fresh = false) {
+/** With `keepShown`, a listed list stays shown until the new one comes. */
+export function listAgents(source: SessionSource, fresh = false, keepShown = false) {
   const store = storeOf(source);
   const listing = ++store.latest;
   const connection = connectionOf(source);
-  publish(store, { list: { status: "loading" } });
+  if (!keepShown || store.list.status !== "listed") publish(store, { list: { status: "loading" } });
   void source.listAgents(fresh).then((outcome) => {
     if (listing !== store.latest) return;
     if (outcome.ok) {

@@ -3,6 +3,11 @@ import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentModes } from "./agent-modes.ts";
 import { setupOffer } from "./agent-setup/commands.ts";
+import {
+  agentEnvironment,
+  MissingSecretError,
+  type AgentVariablesReader,
+} from "./agent-variables.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -18,6 +23,7 @@ export interface AgentChecksOptions {
   modes: AgentModes;
   /** Never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  variables?: AgentVariablesReader;
   cacheMs: number;
   clock: SessionClock;
   log: (line: string) => void;
@@ -101,9 +107,10 @@ export class AgentChecks {
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentCheck> {
-    const { clock, environment, log } = this.#options;
+    const { clock, environment, variables, log } = this.#options;
     const controller = new AbortController();
     this.#running.add(controller);
+    let scrub = (text: string) => text;
     let timer: unknown;
     const timedOut = new Promise<AgentCheck>((resolve) => {
       controller.signal.addEventListener(
@@ -117,19 +124,24 @@ export class AgentChecks {
       }, checkMs);
     });
     const checked = (async () => {
-      const env = await environment();
+      const run = agentEnvironment(await environment(), adapter.id, variables);
+      scrub = run.scrub;
       controller.signal.throwIfAborted();
-      return adapter.check({ env, signal: controller.signal });
+      return adapter.check({ env: run.env, signal: controller.signal });
     })();
     try {
       const check = await Promise.race([checked, timedOut]);
       if (check.state === "unknown" && !controller.signal.aborted) {
         log(`The check of the agent ${adapter.id} could not tell whether it can start a session`);
       }
-      return limit(check);
+      return limit("message" in check ? { ...check, message: scrub(check.message) } : check);
     } catch (error) {
+      if (error instanceof MissingSecretError) {
+        log(`The check of the agent ${adapter.id} could not read a secret environment variable`);
+        return { state: "unknown", version: null, message: error.message };
+      }
       log(
-        `The check of the agent ${adapter.id} failed: ${quote(error instanceof Error ? error.message : String(error), 200)}`,
+        `The check of the agent ${adapter.id} failed: ${quote(scrub(error instanceof Error ? error.message : String(error)), 200)}`,
       );
       return { state: "unknown", version: null, message: checkFailedMessage };
     } finally {

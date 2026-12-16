@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentAdapter, CheckOptions, ReportedLimits } from "../adapter.ts";
 import type { AgentModelsOptions } from "../agent-models.ts";
+import { agentEnvironment, scrubbedError } from "../agent-variables.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 
@@ -221,8 +222,14 @@ export class PlanLimits {
       else this.#active--;
     };
     try {
-      const value = await this.#run(adapter, (options) => adapter.readLimits!(options), release);
-      const limits = normaliseLimits(value, this.#options.log);
+      const { value, limits } = await this.#run(
+        adapter,
+        async (options, scrub) => {
+          const value = await adapter.readLimits!(options);
+          return { value, limits: normaliseLimits(value, this.#options.log, scrub) };
+        },
+        release,
+      );
       reading.lastRead = value.observed ?? nextLimitObservation();
       const windows = new Map(limits.windows.map((w) => [w.id, w]));
       const updates = new Map<string, number>();
@@ -282,10 +289,10 @@ export class PlanLimits {
 
   async #run<T>(
     adapter: AgentAdapter,
-    work: (options: CheckOptions) => Promise<T>,
+    work: (options: CheckOptions, scrub: (text: string) => string) => Promise<T>,
     release?: () => void,
   ) {
-    const { check, environment, clock } = this.#options;
+    const { check, environment, variables, clock } = this.#options;
     const controller = new AbortController();
     const { signal } = controller;
     let reject!: (reason: MethodError) => void;
@@ -308,9 +315,16 @@ export class PlanLimits {
       signal.throwIfAborted();
       if (status.state !== "ready")
         throw new MethodError(errorCode.agentUnavailable, display(status.message, maxLimitMessage));
-      const env = await environment();
+      const inherited = await environment();
       signal.throwIfAborted();
-      return work({ env, signal });
+      let scrub = (text: string) => text;
+      try {
+        const { env, scrub: hide } = agentEnvironment(inherited, adapter.id, variables);
+        scrub = hide;
+        return await work({ env, signal }, scrub);
+      } catch (error) {
+        throw scrubbedError(error, scrub);
+      }
     };
     const operation = run();
     const finished = () => {

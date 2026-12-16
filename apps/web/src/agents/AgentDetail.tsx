@@ -3,7 +3,8 @@ import { ChevronRight, Ellipsis, GripVertical, Star } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { canRun } from "../new-session/choose";
 import { isFavorite, useModelFavorites } from "../new-session/favorites";
-import { useModelList } from "../new-session/models";
+import { listAgents } from "../new-session/agents";
+import { listModels, useModelList } from "../new-session/models";
 import { openAllLimit } from "../new-session/model-sections";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
 import { agentPreferences } from "../settings/machine-settings";
@@ -79,6 +80,13 @@ export function AgentDetail({
   const off = preference?.off === true;
   const locked = preferences.disabled || preferences.value === undefined;
   const secrets = preferences.targets[0]?.source;
+  const source = useSource();
+  function recheck() {
+    for (const each of new Set([source, ...preferences.targets.map((target) => target.source)])) {
+      listAgents(each, true, true);
+      listModels(each, agent.id);
+    }
+  }
   function change(edit: (preference: AgentPreference) => AgentPreference) {
     return preferences.write(withPreference(preferences.value, agent.id, edit));
   }
@@ -130,11 +138,17 @@ export function AgentDetail({
             rows={preference?.env ?? []}
             locked={locked || !secrets}
             saveFailure={preferences.failure}
-            save={(rows) => change((current) => withVariables(current, rows))}
+            save={async (rows) => {
+              const taken = await change((current) => withVariables(current, rows));
+              if (taken) recheck();
+              return taken;
+            }}
             setSecret={async (name, value) => {
               if (!secrets) return "Connect to change this setting.";
               const outcome = await secrets.setAgentSecret(agent.id, name, value);
-              return outcome.ok ? null : plainText(outcome.failure.message);
+              if (!outcome.ok) return plainText(outcome.failure.message);
+              recheck();
+              return null;
             }}
           />
         </div>

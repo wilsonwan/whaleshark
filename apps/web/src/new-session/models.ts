@@ -29,7 +29,7 @@ function set(store: ModelStore, agent: string, list: ModelList) {
   for (const listener of store.listeners) listener();
 }
 
-function listModels(source: SessionSource, agent: string) {
+export function listModels(source: SessionSource, agent: string) {
   const store = storeOf(source);
   const listing = (store.latest.get(agent) ?? 0) + 1;
   store.latest.set(agent, listing);

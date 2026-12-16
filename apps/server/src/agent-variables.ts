@@ -5,6 +5,8 @@ import {
   type AgentVariable,
   type ParsedParams,
 } from "@whaleshark/protocol";
+import type { AgentEnvironment } from "./agent-environment.ts";
+import { GivenSecrets } from "./given-secrets.ts";
 import { Secrets, shortCredential } from "./mcp/secrets.ts";
 import { MethodError } from "./method-error.ts";
 import type { Settings } from "./settings.ts";
@@ -22,12 +24,50 @@ export interface AgentVariableValues {
   secrets: string[];
 }
 
+/** Throws `MissingSecretError` when a listed secret has no readable value. */
+export type AgentVariablesReader = (agent: string) => AgentVariableValues;
+
+export interface AgentRunEnvironment {
+  env: AgentEnvironment;
+  /** The text with each secret value replaced by `[secret]`. */
+  scrub: (text: string) => string;
+}
+
+/**
+ * The inherited environment with the agent's variables over it. Throws `MissingSecretError` when
+ * one of its secrets has no readable value.
+ */
+export function agentEnvironment(
+  inherited: AgentEnvironment,
+  agent: string,
+  variables: AgentVariablesReader | undefined,
+): AgentRunEnvironment {
+  const values = variables?.(agent);
+  if (!values) return { env: inherited, scrub: (text) => text };
+  const held = new GivenSecrets();
+  held.addVariables(0, values.secrets);
+  return { env: { ...inherited, ...values.env }, scrub: (text) => held.scrub(text) };
+}
+
 export class MissingSecretError extends Error {
   constructor(name: string) {
     super(
       `The secret environment variable ${name} of this agent is missing or cannot be read. Save its value again in Settings.`,
     );
   }
+}
+
+/**
+ * The error with its message scrubbed, as a `MethodError` with the same code when it is one.
+ * A `MissingSecretError` becomes an `agent_unavailable` refusal with its own message.
+ */
+export function scrubbedError(error: unknown, scrub: (text: string) => string): unknown {
+  if (error instanceof MissingSecretError)
+    return new MethodError(errorCode.agentUnavailable, error.message);
+  if (!(error instanceof Error)) return error;
+  const message = scrub(error.message);
+  if (message === error.message) return error;
+  return error instanceof MethodError ? new MethodError(error.code, message) : new Error(message);
 }
 
 function withVariables(preference: AgentPreference, rows: AgentVariable[]): AgentPreference {
@@ -37,6 +77,7 @@ function withVariables(preference: AgentPreference, rows: AgentVariable[]): Agen
 
 export class AgentVariables {
   #secrets: Secrets;
+  #seen = new Map<string, string>();
   #settings: Pick<Settings, "values" | "update">;
 
   constructor(options: {
@@ -106,6 +147,21 @@ export class AgentVariables {
       secrets.push(value);
     }
     return { env, secrets };
+  }
+
+  /** The agents whose list of variables changed since the last call. */
+  changed(): string[] {
+    const now = new Map(
+      Object.entries(this.#settings.values.agentPreferences ?? {}).map(([agent, preference]) => [
+        agent,
+        JSON.stringify(preference.env ?? []),
+      ]),
+    );
+    const before = this.#seen;
+    this.#seen = now;
+    return [...new Set([...before.keys(), ...now.keys()])].filter(
+      (agent) => (before.get(agent) ?? "[]") !== (now.get(agent) ?? "[]"),
+    );
   }
 
   /** Deletes saved values that no agent lists as secret any more. */

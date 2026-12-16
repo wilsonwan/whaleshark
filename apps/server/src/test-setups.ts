@@ -595,6 +595,29 @@ export const filesOnlyAdapter: AgentAdapter = {
   capabilities: { ...fakeAdapter.capabilities, images: false },
 };
 
+/** Signed in only while `KEYED_TOKEN` starts with `good-`. It repeats a token it refuses. */
+export const keyedAdapter: AgentAdapter = {
+  ...fakeAdapter,
+  id: "keyed",
+  name: "Keyed",
+  async check({ env }) {
+    const token = env.KEYED_TOKEN;
+    if (token === undefined)
+      return { state: "signed-out", version: "1.0.0", message: "Set KEYED_TOKEN to sign in." };
+    if (!token.startsWith("good-"))
+      return {
+        state: "signed-out",
+        version: "1.0.0",
+        message: `Keyed refused the token ${token}.`,
+      };
+    return { state: "ready", version: "1.0.0" };
+  },
+  async listModels({ env }) {
+    if (!env.KEYED_TOKEN?.startsWith("good-")) throw new Error("Keyed is signed out");
+    return fakeModels;
+  },
+};
+
 export const refusedModel = {
   id: `${refusedModelPrefix}fake`,
   name: "Refused",
@@ -967,6 +990,7 @@ export const testSetups: Record<string, ServerSetup> = {
     openCodeAdapter({ locate: () => openCodeStandIn() }),
   ]),
   "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
+  keyed: withAdapters([keyedAdapter]),
   idle: {
     migrations,
     handlers: (parts) =>

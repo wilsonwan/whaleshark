@@ -672,6 +672,7 @@ export class Sessions implements ToolSessions {
       clock: this.#clock,
       dataDir: options.pages.dataDir,
       environment: options.environment,
+      variables: options.variables,
       processes: options.processes,
       log: options.log,
       fail: this.#escalate,
@@ -4066,7 +4067,14 @@ export class Sessions implements ToolSessions {
         signal: AbortSignal,
         complete: (result: CleanUpResult) => void,
         finishDeadline = Infinity,
-      ) => this.#titles.cleanUp(text, sent, write, { signal, safe, complete, finishDeadline }),
+      ) =>
+        this.#titles.cleanUp(
+          text,
+          sent,
+          write,
+          { signal, safe, complete, finishDeadline },
+          adapter.id,
+        ),
     };
   }
 
@@ -4085,7 +4093,8 @@ export class Sessions implements ToolSessions {
       worktree: worktree?.folder,
       request: this.#store.firstRequest(session),
       scrub: (text: string) => secrets.scrub(text),
-      write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
+      write: (text: string, startedAt: number) =>
+        this.#titles.pullRequest(text, startedAt, write, agent),
     };
   }
 
@@ -4099,6 +4108,7 @@ export class Sessions implements ToolSessions {
       this.#clock.now(),
       (options) => write({ ...options, instructions }),
       signal,
+      agent,
     );
   }
 
