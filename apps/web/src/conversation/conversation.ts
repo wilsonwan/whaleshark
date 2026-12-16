@@ -81,6 +81,7 @@ const prerollMs = 600;
 const maxUnclear = 2;
 
 const line = (text: string): SpokenUnit[] => [{ text, leaf: -1 }];
+type TurnOutcome = "done" | "stopped" | "failed";
 
 /**
   A voice conversation in one session: it listens, turns what is said into text when the person
@@ -111,7 +112,13 @@ export function createConversation(options: ConversationOptions) {
   let stopLongWork: (() => void) | undefined;
   let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
   let blockedBy: string | undefined;
-  let heldAnswer: { text: string; item: string } | undefined;
+  let heldAnswer: { text: string; item: string; outcome: TurnOutcome } | undefined;
+
+  function answerSpeech(answer: { text: string; outcome: TurnOutcome }) {
+    const units = answerUnits(answer.text, options.settings().read);
+    if (answer.outcome === "done") return units;
+    return [...units, ...line(answer.outcome === "failed" ? failedLine : stoppedLine)];
+  }
 
   function makeActivity() {
     const settings: VoiceActivityOptions = {
@@ -304,13 +311,9 @@ export function createConversation(options: ConversationOptions) {
       stopLongWork = undefined;
       awaiting = undefined;
       if (result.answer) {
-        if (state.paused) heldAnswer = result.answer;
-        else
-          void say(
-            answerUnits(result.answer.text, options.settings().read),
-            "listening",
-            result.answer.item,
-          );
+        const answer = { ...result.answer, outcome: result.outcome };
+        if (state.paused) heldAnswer = answer;
+        else void say(answerSpeech(answer), "listening", answer.item);
         return;
       }
       if (result.outcome !== "done")
@@ -358,7 +361,7 @@ export function createConversation(options: ConversationOptions) {
       mouth.resume();
       const held = heldAnswer;
       heldAnswer = undefined;
-      if (held) void say(answerUnits(held.text, options.settings().read), "listening", held.item);
+      if (held) void say(answerSpeech(held), "listening", held.item);
       void listen();
     },
     end: (note?: string) => end(note),

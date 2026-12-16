@@ -306,6 +306,14 @@ describe("a voice conversation", () => {
     expect(t.said[0]!.text).toBe("The turn failed. The reason is on screen.");
   });
 
+  test("a turn that fails after writing something reads it and says it failed", async () => {
+    const t = setup();
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.turnEnded({ answer: { text: "Let me run it.", item: "a1" }, outcome: "failed" });
+    expect(t.said[0]!.text).toBe("Let me run it. The turn failed. The reason is on screen.");
+  });
+
   test("a microphone that cannot open ends the conversation with the reason", async () => {
     const conversation = createConversation({
       running: false,
