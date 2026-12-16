@@ -43,12 +43,15 @@ export function AgentVariables({
   agentName,
   rows,
   locked,
+  saveFailure,
   save,
   setSecret,
 }: {
   agentName: string;
   rows: readonly AgentVariable[];
   locked: boolean;
+  /** Why the last change of the agent's preferences was not taken, if it was not. */
+  saveFailure: string | null;
   /** Saves the plain variables and the listing of secret ones. Resolves whether it was taken. */
   save: (rows: AgentVariable[]) => Promise<boolean>;
   /** Saves or, with null, deletes a secret value. Resolves a failure message, or null. */
@@ -57,6 +60,7 @@ export function AgentVariables({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [saved, setSaved] = useState(true);
   const [checked, setChecked] = useState(false);
   const headingId = useId();
   const disabled = locked || busy;
@@ -77,6 +81,11 @@ export function AgentVariables({
       setFailure(refused);
       return refused === null;
     });
+  const saveRows = async (next: AgentVariable[]) => {
+    const taken = await save(next);
+    setSaved(taken);
+    return taken;
+  };
   const without = (row: AgentVariable) => rows.filter((each) => each !== row);
 
   async function submit(event: FormEvent) {
@@ -87,13 +96,13 @@ export function AgentVariables({
     const { name, value, editing } = draft;
     const taken = draft.secret
       ? await run(async () => {
-          if (editing && editing.name !== name && !(await save(without(editing)))) return false;
+          if (editing && editing.name !== name && !(await saveRows(without(editing)))) return false;
           const refused = await setSecret(name, value);
           setFailure(refused);
           return refused === null;
         })
       : await run(() =>
-          save(
+          saveRows(
             editing
               ? rows.map((row) => (row === editing ? { name, value } : row))
               : [...rows, { name, value }],
@@ -233,9 +242,9 @@ export function AgentVariables({
           Add variable
         </Button>
       )}
-      {failure && (
-        <p role="alert" className="text-small text-error">
-          {failure}
+      {(failure ?? (saved ? null : saveFailure)) && (
+        <p role="alert" className="text-small text-error whitespace-pre-line">
+          {failure ?? saveFailure}
         </p>
       )}
     </section>

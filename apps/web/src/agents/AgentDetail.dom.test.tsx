@@ -5,6 +5,7 @@ import { createMockSource, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
+import { failed } from "../sessions/project-actions";
 
 const agent = (id: string, name: string): Agent => ({
   id,
@@ -192,4 +193,21 @@ test("Advanced is closed at first and keeps plain variables in full and secret o
   await waitFor(() =>
     expect(source.getState()?.settings?.agentPreferences?.codex?.env).toBeUndefined(),
   );
+});
+
+test("a variable the server refuses keeps the form and says why beside it", async () => {
+  const { user, update } = app();
+  update.mockResolvedValue(failed("The server refused the variable."));
+  const page = await codexDetail(user);
+  await user.click(page.getByText("Advanced"));
+  const variables = within(page.getByRole("region", { name: "Environment variables" }));
+  await user.click(variables.getByRole("button", { name: "Add variable" }));
+  const form = within(variables.getByRole("form", { name: "New variable" }));
+  await user.type(form.getByRole("textbox", { name: "Name" }), "REGION");
+  await user.type(form.getByRole("textbox", { name: "Value" }), "eu");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect((await variables.findByRole("alert")).textContent).toBe(
+    "The server refused the variable.",
+  );
+  expect(variables.getByRole("form", { name: "New variable" })).toBeTruthy();
 });

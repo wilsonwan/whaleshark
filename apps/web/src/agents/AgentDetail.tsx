@@ -129,6 +129,7 @@ export function AgentDetail({
             agentName={agent.name}
             rows={preference?.env ?? []}
             locked={locked || !secrets}
+            saveFailure={preferences.failure}
             save={(rows) => change((current) => withVariables(current, rows))}
             setSecret={async (name, value) => {
               if (!secrets) return "Connect to change this setting.";
