@@ -1,7 +1,6 @@
 import type { AgentPreference } from "@whaleshark/protocol";
 import { Ellipsis, GripVertical, Star } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import { defaultMark } from "../agent-line/choices";
 import { canRun } from "../new-session/choose";
 import { isFavorite, useModelFavorites } from "../new-session/favorites";
 import { useModelList } from "../new-session/models";
@@ -214,7 +213,7 @@ function AgentModels({
             </span>
           )}
           {model.added && renaming !== model.id && <Badge>Added</Badge>}
-          {model.isDefault && <span className="text-meta text-muted">{defaultMark}</span>}
+          {model.isDefault && <span className="text-meta text-muted">Agent's default</span>}
           {!usable && renaming !== model.id && (
             <span className="text-meta text-muted">
               {runs ? "Not listed now" : "Sign in to use"}

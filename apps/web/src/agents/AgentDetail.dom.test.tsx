@@ -135,3 +135,11 @@ test("a turned-off agent leaves the picker until turned on, and the default cann
   );
   expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
 });
+
+test("the agent's own default model is marked as the agent's, apart from the default for new sessions", async () => {
+  const { user } = app({ agent: "claudecode", model: "sonnet", thinkingLevel: null, fast: false });
+  const page = await codexDetail(user);
+  const row = page.getByText("Large").closest("li")!;
+  expect(within(row as HTMLElement).getByText("Agent's default")).toBeTruthy();
+  expect(page.queryByText("Default", { exact: true })).toBeNull();
+});
