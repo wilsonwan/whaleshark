@@ -13,19 +13,12 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.core.content.FileProvider
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.io.File
@@ -237,8 +230,7 @@ internal fun AttachButton(
             IconAction(LineIcons.plus, ATTACH, "attach", enabled = picker.pending == null) {
                 if (current()) menu = true
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                CoverConversation()
+            RoundMenu(menu, { menu = false }) {
                 if (images) {
                     Source("Camera", "attach-camera", LineIcons.camera) {
                         val allowed =
@@ -261,9 +253,4 @@ internal fun AttachButton(
 
 @Composable
 private fun Source(name: String, tag: String, icon: ImageVector, choose: () -> Unit) =
-    DropdownMenuItem(
-        text = { Text(name) },
-        leadingIcon = { Icon(icon, contentDescription = null, Modifier.size(iconSize)) },
-        modifier = Modifier.heightIn(min = touchTarget).testTag(tag),
-        onClick = choose,
-    )
+    MenuItem(name, icon, tag, choose = choose)

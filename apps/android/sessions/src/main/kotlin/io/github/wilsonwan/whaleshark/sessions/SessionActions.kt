@@ -7,16 +7,20 @@ import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
@@ -25,6 +29,8 @@ import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
+import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
+import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -39,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.pinSession
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -48,8 +55,11 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
+import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
+import io.github.wilsonwan.whaleshark.protocol.usageLimits as limitsCall
+import io.github.wilsonwan.whaleshark.protocol.usageReport as reportCall
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
@@ -240,6 +250,44 @@ class SessionActions(
             if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
         }
 
+    suspend fun usageReport(
+        connection: Connected,
+        since: Long,
+        until: Long,
+        buckets: List<Long>,
+        by: UsageGroup,
+        agent: String?,
+        offset: Long,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                reportCall(since, until, buckets, by, agent, offset),
+                writeOn = connection,
+            )
+        }
+
+    suspend fun usageLimits(connection: Connected, refresh: Boolean) =
+        withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
+
+    suspend fun gitStatus(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
+        }
+
+    suspend fun gitDiff(
+        connection: Connected,
+        session: String,
+        path: String,
+        side: GitSide,
+        oldPath: String?,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                diffCall(FileTarget.Session(session), path, side, oldPath),
+                writeOn = connection,
+            )
+        }
+
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
 
@@ -269,6 +317,7 @@ class SessionActions(
         thinkingLevel: String? = null,
         fast: Boolean = false,
         worktree: Base? = null,
+        ultracode: Boolean = false,
         attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
@@ -299,6 +348,7 @@ class SessionActions(
                                 thinkingLevel,
                                 fast,
                                 worktree,
+                                ultracode,
                             ),
                             writeOn = connection,
                         )
@@ -426,7 +476,21 @@ class SessionActions(
             model: String?,
             thinkingLevel: String?,
             fast: Boolean? = null,
-        ) = client.call(modelChange(session, model, thinkingLevel, fast), writeOn = connection)
+            ultracode: Boolean? = null,
+        ) =
+            client.call(
+                modelChange(session, model, thinkingLevel, fast, ultracode),
+                writeOn = connection,
+            )
+
+        suspend fun switchAgent(session: String, agent: String) =
+            client.call(agentSwitch(session, agent), writeOn = connection)
+
+        suspend fun addFavorite(favorite: FavoriteModel) =
+            client.call(favoriteAdd(favorite), writeOn = connection)
+
+        suspend fun removeFavorite(agent: String, model: String) =
+            client.call(favoriteRemove(agent, model), writeOn = connection)
 
         suspend fun compact(session: String) =
             client.call(compactSession(session), writeOn = connection)

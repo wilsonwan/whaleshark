@@ -133,7 +133,7 @@ private fun HeaderActions(actions: List<HeaderAction>, menu: (@Composable (Shape
 internal fun Header(
     title: String?,
     back: (() -> Unit)? = null,
-    menu: Map<String, () -> Unit> = emptyMap(),
+    menu: List<MenuEntry> = emptyList(),
     icon: MachineIcon? = null,
     actions: List<HeaderAction> = emptyList(),
     search: HeaderSearch? = null,
@@ -176,23 +176,69 @@ internal fun Header(
     }
 }
 
+/** One entry of a page's menu; [divided] draws a line above it. */
+internal class MenuEntry(
+    val label: String,
+    val icon: ImageVector,
+    val divided: Boolean = false,
+    val act: () -> Unit,
+)
+
 @Composable
-private fun HeaderMenu(title: String, menu: Map<String, () -> Unit>, shape: Shape) {
+internal fun RoundMenu(open: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) =
+    DropdownMenu(
+        expanded = open,
+        onDismissRequest = dismiss,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        CoverConversation()
+        content()
+    }
+
+@Composable
+internal fun MenuItem(
+    label: String,
+    icon: ImageVector?,
+    tag: String,
+    detail: String? = null,
+    enabled: Boolean = true,
+    choose: () -> Unit,
+) =
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(label)
+                detail?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        leadingIcon = icon?.let { { Icon(it, contentDescription = null, Modifier.size(20.dp)) } },
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = touchTarget).testTag(tag),
+        onClick = choose,
+    )
+
+@Composable
+private fun HeaderMenu(title: String, menu: List<MenuEntry>, shape: Shape) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box {
         RoundAction(LineIcons.ellipsisVertical, "Menu", "menu-$title", shape = shape) {
             open = true
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            CoverConversation()
-            for ((label, action) in menu) DropdownMenuItem(
-                text = { Text(label) },
-                onClick = {
+        RoundMenu(open, { open = false }) {
+            for (entry in menu) {
+                if (entry.divided) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                MenuItem(entry.label, entry.icon, "menu-${entry.label}") {
                     open = false
-                    action()
-                },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("menu-$label"),
-            )
+                    entry.act()
+                }
+            }
         }
     }
 }
@@ -279,7 +325,7 @@ internal fun Page(
     title: String?,
     back: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    menu: Map<String, () -> Unit> = emptyMap(),
+    menu: List<MenuEntry> = emptyList(),
     icon: MachineIcon? = null,
     actions: List<HeaderAction> = emptyList(),
     search: HeaderSearch? = null,

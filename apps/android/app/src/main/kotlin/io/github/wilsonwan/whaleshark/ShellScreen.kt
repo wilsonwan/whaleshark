@@ -229,6 +229,7 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val dialogs = retain { ServerDialogs() }
+    val usage = retain { UsageState() }
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
     val icon = activity?.let { (it.application as WhalesharkApp).sessionIcon }
@@ -603,8 +604,24 @@ internal fun ShellScreen(shell: Shell) {
                                                 if (wide) HomeHint(all.isEmpty()) else home()
                                             route.startsWith("page/") ->
                                                 pageOf(route.removePrefix("page/"))
-                                            route == "${Place.USAGE}" ||
-                                                route == "${Place.AUTOMATIONS}" ->
+                                            route == "${Place.USAGE}" -> {
+                                                val sources =
+                                                    remember(all) {
+                                                        all.mapNotNull { m ->
+                                                            m.sessions?.let {
+                                                                UsageSource(m.entry.id, m.name, it)
+                                                            }
+                                                        }
+                                                    }
+                                                if (side == null) UsageScreen(frame, usage, sources)
+                                                else
+                                                    Panes(
+                                                        frame.listWidth,
+                                                        { UsageScreen(frame, usage, sources) },
+                                                        side,
+                                                    )
+                                            }
+                                            route == "${Place.AUTOMATIONS}" ->
                                                 Panes(
                                                     frame.listWidth,
                                                     {

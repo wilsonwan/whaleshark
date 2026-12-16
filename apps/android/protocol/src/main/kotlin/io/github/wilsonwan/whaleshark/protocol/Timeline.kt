@@ -39,6 +39,10 @@ sealed interface ItemContent {
 
     data class Thinking(val text: String, val streaming: Boolean) : ItemContent
 
+    /** [leftOut] counts the earlier entries the handover to [to] leaves out. */
+    data class AgentSwitch(val from: SwitchedAgent, val to: SwitchedAgent, val leftOut: Long) :
+        ItemContent
+
     data class ToolRun(val tool: Tool, val status: ToolStatus, val duration: Long?) : ItemContent
 
     data class Compaction(
@@ -260,6 +264,12 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.boolean("streaming"),
             )
         "thinking" -> ItemContent.Thinking(f.string("text"), f.boolean("streaming"))
+        "agent-switch" ->
+            ItemContent.AgentSwitch(
+                readSwitched(f.fields("from")),
+                readSwitched(f.fields("to")),
+                f.count("leftOut"),
+            )
         "tool" ->
             ItemContent.ToolRun(
                 readTool(f.fields("tool")),
@@ -341,3 +351,16 @@ fun readTimelineChange(data: JsonObject): TimelineChange {
         f.list("items", read = ::readItem),
     )
 }
+
+data class SwitchedAgent(val id: String, val name: String)
+
+private fun readSwitched(f: Fields) =
+    SwitchedAgent(
+        f.text("id", ProtocolLimits.MAX_AGENT_ID_LENGTH).also {
+            if (!agentId.matches(it)) invalid(f.at("id"), "invalid agent id")
+        },
+        f.string("name").also {
+            if (it.codePointCount(0, it.length) > ProtocolLimits.MAX_AGENT_TEXT_LENGTH)
+                invalid(f.at("name"), "agent text too long")
+        },
+    )

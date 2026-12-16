@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -209,6 +208,8 @@ internal fun StartComposer(
                         agents = agents.cached,
                         starting = true,
                         chooseAgent = form::chooseAgent,
+                        stars = sessions.stars.on(connection),
+                        chooseFavorite = { form.chooseFavorite(it.agent, it.model) },
                     )
                 )
             },
@@ -337,7 +338,7 @@ internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () 
                 Arrangement.spacedBy(10.dp),
                 Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                RunningMark()
                 Text(
                     if (pending?.base != null) "Creating the worktree" else "Starting",
                     color = MaterialTheme.colorScheme.primary,

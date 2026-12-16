@@ -26,11 +26,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
@@ -59,6 +61,16 @@ private fun SessionState.icon(): ImageVector? =
         SessionState.WORKING -> LineIcons.circlePlay
         SessionState.IDLE -> null
     }
+
+/** The still mark of work under way, in place of a spinner. */
+@Composable
+internal fun RunningMark(modifier: Modifier = Modifier, size: Dp = 18.dp) =
+    Icon(
+        LineIcons.circlePlay,
+        contentDescription = null,
+        modifier.size(size),
+        tint = LocalWhalesharkColors.current[ColorTokens.statusWorking],
+    )
 
 @Composable
 internal fun StateMark(state: SessionState, color: Color) {

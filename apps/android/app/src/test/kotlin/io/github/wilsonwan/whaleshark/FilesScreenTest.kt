@@ -20,7 +20,9 @@ class FilesScreenTest : ShellFixture() {
         tap("session-s1")
         settle()
         tap("menu-New session")
-        tap("menu-Files")
+        tap("session-files")
+        settle()
+        tap("tab-all-files")
         settle()
         compose.awaitNodes(hasTestTag("entry-0"))
     }

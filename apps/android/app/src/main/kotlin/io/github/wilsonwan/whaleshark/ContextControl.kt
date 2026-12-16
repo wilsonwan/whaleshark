@@ -47,11 +47,7 @@ internal fun ContextControl(
             },
     ) {
         when {
-            busy ->
-                CircularProgressIndicator(
-                    Modifier.size(ringSize).clearAndSetSemantics {},
-                    strokeWidth = ringStroke,
-                )
+            busy -> RunningMark(Modifier.clearAndSetSemantics {}, ringSize)
             agent.contextUsage ->
                 CircularProgressIndicator(
                     progress = { usage.share },
@@ -142,8 +138,7 @@ internal fun CompactionRecord(content: ItemContent.Compaction) {
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
-            if (content.status == CompactionStatus.RUNNING)
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            if (content.status == CompactionStatus.RUNNING) RunningMark()
             else
                 Icon(
                     LineIcons.shrink,

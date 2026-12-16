@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun MessageLine(message: String) {
@@ -104,7 +105,9 @@ internal fun Composer(
             open = controls.input.focused || choosing.value || controls.contextFor != null,
             dictate =
                 connection?.takeIf {
-                    "dictation" in it.features && session.archivedAt == null
+                    "dictation" in it.features &&
+                        session.archivedAt == null &&
+                        (controls.dictating || !session.running || unwritten)
                 },
             busy = sending || reserved,
             middle = {
@@ -125,6 +128,28 @@ internal fun Composer(
                         chooseMode = {
                             if (connection != null) controls.switch(connection, it)
                         },
+                        agents = controls.machine.agents.cached,
+                        stars = controls.machine.stars.on(connection),
+                        switching =
+                            AgentSwitching(
+                                when {
+                                    connection == null ->
+                                        "${controls.machine.name.oneLine()} is not connected."
+                                    else ->
+                                        session.switchBlock()
+                                            ?: when (controls.machine.agents.current(connection)) {
+                                                null -> "Loading agents…"
+                                                is SessionResult.Failure ->
+                                                    "Could not list the agents."
+                                                else -> null
+                                            }
+                                },
+                                { session.switchMode(it.offers()) },
+                                controls.busy(Operation.AGENT),
+                            ) {
+                                if (connection != null)
+                                    controls.switchAgent(connection, session.agent, it.id)
+                            },
                     ),
                     Modifier.weight(1f, fill = false),
                     choosing,
@@ -133,9 +158,9 @@ internal fun Composer(
                     ContextControl(controls, connection, agent, session)
             },
         ) {
-            if (session.running && (action == null || unwritten))
-                StopButton(connection != null && !stopping, stop)
-            else if (action != null) {
+            val sendable = action != null && !(session.running && unwritten)
+            if (session.running) StopButton(connection != null && !stopping, sendable, stop)
+            if (action != null && sendable) {
                 val disabled =
                     when {
                         offline != null -> offline
@@ -154,16 +179,24 @@ internal fun Composer(
                         action.label,
                         "send",
                         disabled,
-                        buildList {
-                            if (action == SendAction.STEER)
-                                add(
-                                    Alternative(SendAction.INSTEAD.label) {
-                                        send(SendAction.INSTEAD)
-                                    }
-                                )
-                            if (session.running && !stopping)
-                                add(Alternative("Stop the agent", stop))
-                        },
+                        if (action == SendAction.STEER)
+                            listOf(
+                                Alternative(
+                                    SendAction.STEER.label,
+                                    "The agent reads it while it works",
+                                    LineIcons.arrowUp,
+                                ) {
+                                    send(SendAction.STEER)
+                                },
+                                Alternative(
+                                    SendAction.INSTEAD.label,
+                                    "Waits for the answer to finish",
+                                    LineIcons.clock,
+                                ) {
+                                    send(SendAction.INSTEAD)
+                                },
+                            )
+                        else emptyList(),
                     ) {
                         send(action)
                     }

@@ -22,7 +22,6 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -89,6 +88,19 @@ private fun ConversationBody(
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
+    var step by rememberSaveable { mutableStateOf<RowAction?>(null) }
+    val linked = sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected
+    val epoch = directory.cursor?.epoch
+    val target =
+        if (row != null && sessions != null && linked != null && epoch != null && connected)
+            RowTarget(
+                sessions,
+                linked,
+                epoch,
+                row,
+                row.session.section(System.currentTimeMillis()),
+            )
+        else null
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -98,15 +110,39 @@ private fun ConversationBody(
             }
         },
         Modifier.testTag("conversation"),
-        buildMap {
-            if (files != null && sessions != null) put("Files", files)
-            if (row != null) put("Details") { details = true }
+        buildList {
+            if (target != null)
+                for (action in target.row.session.choices(target.section)) {
+                    if (action == RowAction.ARCHIVE && target.row.session.running) continue
+                    val divided = action == RowAction.ARCHIVE || action == RowAction.UNARCHIVE
+                    add(
+                        MenuEntry(action.label, action.icon, divided) {
+                            if (action == RowAction.RENAME || action == RowAction.SNOOZE)
+                                step = action
+                            else target.machine.rowActions.choose(target, action)
+                        }
+                    )
+                }
+            if (row != null)
+                add(MenuEntry("Details", LineIcons.info, none { it.divided }) { details = true })
         },
-        detail = row?.let { { Place(it, machine, connected) } },
+        actions =
+            listOfNotNull(
+                if (files != null && sessions != null)
+                    HeaderAction(LineIcons.folder, "Files", "session-files", onClick = files)
+                else null
+            ),
+        detail = row?.let { { Place(row, machine, connected) } },
     ) {
+        if (sessions != null) RowFailure(sessions.rowActions)
+        step?.let { chosen ->
+            if (row != null)
+                RowMenu(row, target?.section ?: Section.SESSIONS, machine, target, chosen) {
+                    step = null
+                }
+        }
         if (row?.session?.archivedAt != null && sessions != null) {
-            val connection = sessions.link.state.collectAsState().value as? MachineState.Connected
-            val epoch = directory.cursor?.epoch
+            val connection = linked
             SlimLine(
                 "This session is archived.",
                 "Unarchive",
@@ -120,7 +156,6 @@ private fun ConversationBody(
                         RowAction.UNARCHIVE,
                     )
             }
-            RowFailure(sessions.rowActions)
         }
         row?.session?.hold?.let {
             val time =
@@ -184,14 +219,12 @@ private fun ConversationBody(
 
 @Composable
 private fun Place(row: SessionRow, machine: String, connected: Boolean) {
-    val color = LocalWhalesharkColors.current[row.status.color]
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        StateMark(row.session.state, if (connected) color else muted)
         Text(
             "$machine · ${row.project}",
             Modifier.weight(1f, fill = false),

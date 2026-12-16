@@ -51,7 +51,7 @@ class UploadControlsTest : ConversationFixture() {
         input.add(picked("file"))
         settle()
         send.performTouchInput { longClick() }
-        text("Queue instead").performClick()
+        text("Send when done").performClick()
         settle()
         assertEquals(JsonPrimitive("queue"), fake.params("sessions.send").last()["delivery"])
         assertEquals(

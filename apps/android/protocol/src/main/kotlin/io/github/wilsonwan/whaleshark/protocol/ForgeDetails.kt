@@ -196,20 +196,35 @@ data class ForgeDiff(
     val removed: Long?,
 )
 
-internal fun readFileDiffResult(f: Fields): ForgeDiff {
+internal fun readFileDiffResult(f: Fields) =
+    readDiffResult(
+        f,
+        ::forgePath,
+        { hidden, counted -> counted == (hidden != "binary") },
+        "binary",
+        "too-large",
+        "not-utf8",
+        "unavailable",
+    )
+
+internal fun readDiffResult(
+    f: Fields,
+    validPath: (String) -> Boolean,
+    countsFit: (hidden: String?, counted: Boolean) -> Boolean,
+    vararg hiddenKinds: String,
+): ForgeDiff {
     val diff = readChange(f.fields("diff"))
     val hidden =
-        if (f.required("shown") == JsonPrimitive(true)) null
-        else f.one("shown", "binary", "too-large", "not-utf8", "unavailable")
+        if (f.required("shown") == JsonPrimitive(true)) null else f.one("shown", *hiddenKinds)
     val added = f.orNull("added", ::readCount)
     val removed = f.orNull("removed", ::readCount)
     if (
         diff.binary != (hidden != null) ||
             diff.linesOmitted != 0L ||
-            (added == null) != (hidden == "binary") ||
-            (removed == null) != (hidden == "binary") ||
-            !forgePath(diff.path) ||
-            diff.oldPath?.let { !forgePath(it) } == true
+            (added == null) != (removed == null) ||
+            !countsFit(hidden, added != null) ||
+            !validPath(diff.path) ||
+            diff.oldPath?.let { !validPath(it) } == true
     )
         invalid(f.path, "invalid file diff")
     var lines = 0

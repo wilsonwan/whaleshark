@@ -77,6 +77,7 @@ internal fun ColumnScope.ModelOptions(
     models: List<AgentModel>,
     choice: ModelChoice,
     query: String,
+    stars: ModelStars? = null,
     choose: (AgentModel?) -> Unit,
 ) {
     var opened by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -140,6 +141,17 @@ internal fun ColumnScope.ModelOptions(
                                     .joinToString(" · ") { it.oneLine() }
                                     .takeIf { it.isNotEmpty() },
                             inset = if (row.sectioned) sectionInset else 0.dp,
+                            trailing =
+                                stars?.let {
+                                    {
+                                        StarToggle(
+                                            it.stars.starred(it.favorite(model).agent, model.id),
+                                            model.name,
+                                        ) {
+                                            it.stars.toggle(it.favorite(model))
+                                        }
+                                    }
+                                },
                         ) {
                             choose(model)
                         }

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -321,7 +321,12 @@ internal fun DraftField(
     BackHandler(enabled = input.suggestions != null) { input.dismiss() }
 }
 
-internal class Alternative(val label: String, val act: () -> Unit)
+internal class Alternative(
+    val label: String,
+    val detail: String? = null,
+    val icon: ImageVector? = null,
+    val act: () -> Unit,
+)
 
 /**
  * The [disabled] text says why the button cannot be used. The alternatives open on a long press.
@@ -366,21 +371,22 @@ internal fun SendButton(
                 Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
             }
         }
-        DropdownMenu(expanded = open && offered.isNotEmpty(), onDismissRequest = { open = false }) {
-            CoverConversation()
-            for (item in offered) DropdownMenuItem(
-                text = { Text(item.label) },
-                onClick = {
-                    open = false
-                    item.act()
-                },
-            )
+        RoundMenu(open && offered.isNotEmpty(), { open = false }) {
+            for (item in offered) MenuItem(
+                item.label,
+                item.icon,
+                "send-${item.label}",
+                item.detail,
+            ) {
+                open = false
+                item.act()
+            }
         }
     }
 }
 
 @Composable
-internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
+internal fun StopButton(enabled: Boolean, quiet: Boolean = false, stop: () -> Unit) {
     Box(
         Modifier.size(touchTarget)
             .clip(CircleShape)
@@ -389,7 +395,25 @@ internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
             .combinedClickable(enabled = enabled, role = Role.Button, onClick = stop),
         contentAlignment = Alignment.Center,
     ) {
-        Disc(enabled) { StopMark() }
+        if (quiet) QuietStop(enabled) else Disc(enabled) { StopMark() }
+    }
+}
+
+@Composable
+private fun QuietStop(enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(36.dp).background(colors.surfaceContainerHighest, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(14.dp)
+                .border(
+                    2.dp,
+                    if (enabled) colors.error else colors.onSurfaceVariant,
+                    RoundedCornerShape(3.dp),
+                )
+        )
     }
 }
 

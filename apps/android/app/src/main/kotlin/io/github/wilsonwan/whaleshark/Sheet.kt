@@ -47,6 +47,7 @@ internal fun Sheet(
     title: String,
     dismiss: () -> Unit,
     tall: Boolean = false,
+    heading: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CoverConversation()
@@ -104,11 +105,12 @@ internal fun Sheet(
                                 .size(32.dp, 4.dp)
                                 .background(MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
-                        Text(
-                            title,
-                            Modifier.padding(horizontal = 16.dp).semantics { heading() },
-                            style = MaterialTheme.typography.titleLarge,
-                        )
+                        if (heading)
+                            Text(
+                                title,
+                                Modifier.padding(horizontal = 16.dp).semantics { heading() },
+                                style = MaterialTheme.typography.titleLarge,
+                            )
                     }
                     content()
                 }

@@ -158,6 +158,7 @@ class ConversationTest {
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
                 80 to "You: Continue where you stopped.",
+                85 to "Switched from Claude Code to Codex",
                 90 to "Package registry token\nWaiting for you",
                 91 to "Package registry token\nProvided",
                 93 to "Deploy key passphrase\nDeclined",

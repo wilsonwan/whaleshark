@@ -42,7 +42,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("subagent", "agent-switch")
+    private val deferred = setOf("subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -66,6 +66,7 @@ class SessionExamplesTest {
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
             is ItemContent.Compaction -> compareFields(raw, c)
+            is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
@@ -103,6 +104,21 @@ class SessionExamplesTest {
                 compareFields(raw, c)
             }
         }
+    }
+
+    private fun compareFigures(raw: JsonObject, figures: UsageFigures) {
+        for ((key, value) in
+            listOf(
+                "input" to figures.input,
+                "output" to figures.output,
+                "cacheRead" to figures.cacheRead,
+                "cacheWrite" to figures.cacheWrite,
+                "reportedCostMicros" to figures.reportedCostMicros,
+                "estimatedCostMicros" to figures.estimatedCostMicros,
+                "unpricedTokens" to figures.unpricedTokens,
+            )) assertEquals(raw.getValue(key).jsonPrimitive.content, value.toString())
+        assertEquals(raw.num("turns"), figures.turns)
+        assertEquals(raw.str("priced"), figures.priced.name.lowercase())
     }
 
     private fun compareFields(raw: JsonElement?, value: Any?) {
@@ -145,6 +161,10 @@ class SessionExamplesTest {
                                     }
                                 (value is AgentModel || value is EntityData.Session) &&
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "ultracode" ->
+                                    fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "worktree" ->
+                                    fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
                             }
                         compareFields(source, field)
@@ -286,6 +306,7 @@ class SessionExamplesTest {
                         p["model"]?.jsonPrimitive?.content,
                         p["thinkingLevel"]?.jsonPrimitive?.content,
                         p["fast"]?.jsonPrimitive?.boolean == true,
+                        ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
             "agents.models" -> listModels(p.str("agent"))
             "sessions.compact" -> compactSession(session())
@@ -295,6 +316,7 @@ class SessionExamplesTest {
                     p["model"]?.jsonPrimitive?.contentOrNull,
                     p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
                     p["fast"]?.jsonPrimitive?.boolean,
+                    p["ultracode"]?.jsonPrimitive?.boolean,
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
@@ -311,6 +333,45 @@ class SessionExamplesTest {
             "sessions.markUnread" -> markUnread(session())
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
+            "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.status",
+            "git.diff" -> {
+                val t = p.obj("target")
+                val target =
+                    if ("session" in t) FileTarget.Session(t.str("session"))
+                    else FileTarget.Project(t.str("project"))
+                if (name == "git.status") gitStatus(target)
+                else
+                    gitDiff(
+                        target,
+                        p.str("path"),
+                        GitSide.entries.single { it.wire == p.str("side") },
+                        p["oldPath"]?.jsonPrimitive?.content,
+                    )
+            }
+            "usage.report" ->
+                if ("project" in p || "scope" in p) null
+                else
+                    usageReport(
+                        p.num("since"),
+                        p.num("until"),
+                        p["buckets"]?.jsonArray?.map { it.jsonPrimitive.long },
+                        UsageGroup.entries.single { it.wire == p.str("by") },
+                        p["agent"]?.jsonPrimitive?.content,
+                        p.num("offset"),
+                        everything = false,
+                    )
+            "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
+            "favorites.add" ->
+                addFavorite(
+                    FavoriteModel(
+                        p.str("agent"),
+                        p.str("model"),
+                        p.str("name"),
+                        p["provider"]?.jsonPrimitive?.content,
+                    )
+                )
+            "favorites.remove" -> removeFavorite(p.str("agent"), p.str("model"))
             "sessions.send" ->
                 sendMessage(
                     session(),
@@ -468,6 +529,13 @@ class SessionExamplesTest {
                 "sessions.markUnread",
                 "sessions.stop",
                 "sessions.setMode",
+                "sessions.switchAgent",
+                "git.status",
+                "git.diff",
+                "usage.report",
+                "usage.limits",
+                "favorites.add",
+                "favorites.remove",
                 "timeline.subscribe",
                 "timeline.unsubscribe",
                 "timeline.fetch",
@@ -500,7 +568,8 @@ class SessionExamplesTest {
                     is ForgeDiff,
                     is LogPage,
                     is LogMatches,
-                    is ForgeStartText -> compareFields(raw, result)
+                    is ForgeStartText,
+                    is GitStatus -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {
                         assertEquals(raw.str("model"), result.model)
@@ -576,7 +645,28 @@ class SessionExamplesTest {
                     is FileSearch,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
+                    is UsageReport -> {
+                        compareFigures(raw.obj("totals"), result.totals)
+                        val rows = raw.objects("rows")
+                        assertEquals(rows.size, result.rows.size)
+                        rows.forEachIndexed { i, row ->
+                            compareFigures(row, result.rows[i].figures)
+                        }
+                        assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
+                    }
                     is List<*> -> {
+                        if (method == SessionMethods.usageLimits) {
+                            val agents = raw.objects("agents")
+                            assertEquals(agents.size, result.size)
+                            agents.forEachIndexed { i, agent ->
+                                val read = result[i] as AgentLimits
+                                assertEquals(agent.str("agent"), read.agent)
+                                assertEquals(agent.str("state"), read.state.name.lowercase())
+                                val windows = agent["limits"]?.jsonObject?.objects("windows")
+                                assertEquals(windows?.size, read.limits?.windows?.size)
+                            }
+                            continue
+                        }
                         if (method == SessionMethods.setupRuns) {
                             compareFields(raw["runs"], result)
                             continue

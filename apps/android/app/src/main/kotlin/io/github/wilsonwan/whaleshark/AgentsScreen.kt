@@ -77,7 +77,7 @@ internal fun AgentsScreen(
             return@Page
         }
         when (result) {
-            null -> CircularProgressIndicator(Modifier.testTag("agents-loading"))
+            null -> Text("Loading…", Modifier.padding(16.dp).testTag("agents-loading"))
             is SessionResult.Failure -> {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     MessageLine(result.message)

@@ -880,7 +880,7 @@ class ShellTest : ShellFixture() {
             gate.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(1, fake.params(method).size)
-            if (button == "sheet-mode") dismissSheet("Model")
+            if (button == "sheet-mode") dismissSheet("Agent and model")
         }
         tag("written-0").performTextReplacement("half written")
         rotate()
