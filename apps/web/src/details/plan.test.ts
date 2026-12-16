@@ -28,8 +28,8 @@ test("the plan is the last to-do list the agent wrote, with each step's state", 
   expect(plan).toEqual({
     kind: "steps",
     steps: [
-      { text: "Read the code", status: "completed" },
-      { text: "Fix the bug", status: "in_progress" },
+      { text: "Read the code", state: "done" },
+      { text: "Fix the bug", state: "doing" },
     ],
   });
 });

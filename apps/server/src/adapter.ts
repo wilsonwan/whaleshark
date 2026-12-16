@@ -1,4 +1,5 @@
 import type {
+  PlanStep,
   ParsedParams,
   Result,
   AgentCapabilities,
@@ -368,6 +369,11 @@ export type AdapterEvent =
    * `limit` tokens. Only an adapter whose capabilities have `contextUsage` reports it.
    */
   | { type: "context"; used: number; limit: number }
+  /**
+   * The agent's whole plan: each report replaces the one before. Steps past the protocol's limits
+   * are cut by the server.
+   */
+  | { type: "plan"; steps: readonly PlanStep[] }
   | { type: "message-pending"; key: string; pending: boolean }
   | { type: "message-taken"; key: string }
   /**

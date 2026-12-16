@@ -7,6 +7,7 @@ const defaults = {
   question: "sound",
   finished: "quiet-away",
   failed: "sound",
+  automation: "sound",
   badge: true,
 };
 
@@ -44,4 +45,11 @@ test("accepts 1024 UTF-16 units and refuses 1025 before parsing", () => {
   const oversized = full + " ";
   expect(load(oversized)).toEqual(defaults);
   expect(parse).not.toHaveBeenCalledWith(oversized);
+});
+
+test("the automation switch is kept, and an older setting turns it on", () => {
+  expect(load(JSON.stringify({ version: 1, badge: true }))).toMatchObject({ automation: "sound" });
+  expect(load(JSON.stringify({ version: 1, automation: "off" }))).toMatchObject({
+    automation: "off",
+  });
 });

@@ -70,7 +70,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
-import type { Project, Session, SessionState } from "./model";
+import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
   appFailures,
@@ -139,6 +139,15 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
+const planStates: readonly string[] = ["todo", "doing", "done"];
+
+function planStep(step: { text: string; state: string }): PlanStep {
+  return {
+    text: step.text,
+    state: planStates.includes(step.state) ? (step.state as PlanStep["state"]) : "todo",
+  };
+}
+
 function sessionOf(
   { id, data }: Pick<SessionEntity, "id" | "data">,
   agentName: string,
@@ -167,6 +176,7 @@ function sessionOf(
     ...(data.fast && { fast: true }),
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
+    ...(data.plan && { plan: data.plan.map(planStep) }),
     hold: data.hold ?? null,
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,

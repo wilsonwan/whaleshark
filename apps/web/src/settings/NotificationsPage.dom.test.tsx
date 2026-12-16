@@ -12,6 +12,7 @@ const badgeName = "Count sessions that need you on the app's icon";
 const testName = "Send a test notification";
 const select = (name: string) => screen.getByRole("combobox", { name });
 const badge = () => screen.getByRole("switch", { name: badgeName });
+const automation = () => screen.getByRole("switch", { name: "Automation failed" });
 const send = () => screen.getByRole("button", { name: testName });
 
 afterEach(() => {
@@ -79,7 +80,7 @@ test("Tab reaches every control and Enter sends one test with focus and all kind
   ])
     expect(within(dialog).getByText(text)).toBeTruthy();
   within(dialog).getByRole("button", { name: "Close" }).focus();
-  for (const control of [...kinds.map(select), badge(), send()]) {
+  for (const control of [...kinds.map(select), automation(), badge(), send()]) {
     await user.tab();
     expect(document.activeElement).toBe(control);
   }
@@ -103,7 +104,7 @@ test.each(["missing", "unsupported"] as const)(
     if (state === "missing") {
       renderApp();
       await act(async () => openSettings("notifications"));
-      expect(screen.queryByRole("switch")).toBeNull();
+      expect(screen.queryByRole("switch", { name: badgeName })).toBeNull();
     } else {
       const { user } = await page(false);
       await user.click(badge());
@@ -112,6 +113,7 @@ test.each(["missing", "unsupported"] as const)(
     expect(screen.getByText("Desktop notifications are unavailable.")).toBeTruthy();
     for (const control of [...kinds.map(select), send()])
       expect(control.matches(":disabled")).toBe(true);
+    expect(automation().hasAttribute("data-disabled")).toBe(true);
   },
 );
 
@@ -120,7 +122,7 @@ test("opening Settings preserves a newer version and hides an unsupported badge"
   localStorage.setItem(key, newer);
   const save = vi.spyOn(Storage.prototype, "setItem");
   await page(true, false);
-  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByRole("switch", { name: badgeName })).toBeNull();
   expect(select("Approval").textContent).toBe(sound);
   expect(send().matches(":disabled")).toBe(false);
   expect(save.mock.calls.filter(([name]) => name === key)).toEqual([]);
@@ -150,4 +152,12 @@ test("blocked reads default and failed saves last through reopening Settings unt
   await page();
   expect(select("Failed").textContent).toBe(sound);
   expect(badge().getAttribute("aria-checked")).toBe("true");
+});
+
+test("the Automation failed switch starts on and is remembered when switched off", async () => {
+  const { user } = await page();
+  expect(automation().getAttribute("aria-checked")).toBe("true");
+  await user.click(automation());
+  expect(automation().getAttribute("aria-checked")).toBe("false");
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ automation: "off" });
 });

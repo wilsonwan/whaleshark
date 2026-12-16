@@ -75,3 +75,18 @@ test.each(["", "a".repeat(101)])("rejects an invalid epoch %j in both messages",
   expect(dataSchema.safeParse({ epoch, notification: short }).success).toBe(false);
   expect(resultSchema.safeParse({ epoch, notifications: [] }).success).toBe(false);
 });
+
+test("a notification names a session or an automation, never both nor neither", () => {
+  const automation = {
+    id: "A",
+    schedule: "a".repeat(22),
+    cause: "automation-failed",
+    request: null,
+    at: 0,
+  };
+  expect(notificationSchema.parse(automation)).toEqual(automation);
+  expect(notificationSchema.safeParse({ ...automation, session: "s" }).success).toBe(false);
+  const { schedule: _schedule, ...neither } = automation;
+  expect(notificationSchema.safeParse(neither).success).toBe(false);
+  expect(notificationSchema.safeParse({ ...automation, schedule: "short" }).success).toBe(false);
+});

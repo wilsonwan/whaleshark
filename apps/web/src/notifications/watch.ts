@@ -1,11 +1,11 @@
 import type { Notification } from "@whaleshark/protocol";
-import { subscribeHistory } from "../history/history";
+import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import type { DesktopNotifications } from "./desktop";
-import { display, lines } from "./display";
+import { automationLines, display, lines } from "./display";
 import { notificationSettings } from "./settings";
 
 function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
@@ -15,6 +15,8 @@ function stillOpen(session: Session | undefined, request: string | undefined): s
     (request === undefined || session.request?.id === request)
   );
 }
+
+const automationKey = "schedule:";
 
 interface Followed {
   source: SessionSource;
@@ -85,7 +87,28 @@ export function watchNotifications(
     }
   }
 
+  function receiveAutomation(
+    machine: string,
+    schedule: string,
+    item: Notification,
+    first: boolean,
+  ) {
+    const choice = display(item, !!focused, false, first, settings.get().preferences);
+    const entry = followed.get(machine);
+    if (!choice || !entry) return;
+    const source = entry.source.forMachine?.(machine) ?? entry.source;
+    const name = source.schedules?.known(schedule)?.name;
+    const { words, silent, urgency } = choice;
+    void desktop.show({
+      key: machine + "/" + automationKey + schedule,
+      ...automationLines(name, words, entry.name),
+      silent,
+      urgency,
+    });
+  }
+
   function receive(machine: string, item: Notification, first: boolean) {
+    if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
     const choice = display(item, !!focused, openKey() === key, first, settings.get().preferences);
     if (!choice) return;
@@ -153,10 +176,12 @@ export function watchNotifications(
             merged.set(
               entry.source,
               entry.source.subscribeNotifications((item, first) => {
-                const slash = item.session.indexOf("/");
+                const field = item.session === undefined ? "schedule" : "session";
+                const subject = item[field]!;
+                const slash = subject.indexOf("/");
                 receive(
-                  item.session.slice(0, slash),
-                  { ...item, session: item.session.slice(slash + 1) },
+                  subject.slice(0, slash),
+                  { ...item, [field]: subject.slice(slash + 1) },
                   first,
                 );
               }),
@@ -178,6 +203,12 @@ export function watchNotifications(
       closeOld();
     }),
     desktop.onClick((key) => {
+      const slash = key.indexOf("/");
+      if (key.startsWith(automationKey, slash + 1)) {
+        const id = key.slice(slash + 1 + automationKey.length);
+        showView({ kind: "schedules", machine: key.slice(0, slash), id });
+        return;
+      }
       const { source, session } = resolve(key);
       if (!source) return;
       shown.delete(key);

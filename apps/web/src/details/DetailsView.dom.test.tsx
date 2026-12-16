@@ -111,3 +111,27 @@ test("blocks can be hidden from Show in Details, and stay hidden", async () => {
   expect(block(panel, "Context")).toBeNull();
   expect(block(panel, "Plan")).toBeTruthy();
 });
+
+test("a plan the server sends with the session is shown without reading the conversation", async () => {
+  start(
+    {
+      plan: [
+        { text: "Read the code", state: "done" },
+        { text: "Fix the bug", state: "doing" },
+        { text: "Run the tests", state: "todo" },
+      ],
+    },
+    [userItem(1), todo(2, [{ content: "An older list", status: "pending" }])],
+  );
+  const panel = await showDetails();
+  const plan = block(panel, "Plan")!;
+  expect(within(plan).getByText("1 of 3 done")).toBeTruthy();
+  expect(within(plan).getByRole("listitem", { name: "Fix the bug, in progress" })).toBeTruthy();
+  expect(within(plan).queryByText("An older list")).toBeNull();
+});
+
+test("an empty plan from the server says so", async () => {
+  start({ plan: [] });
+  const panel = await showDetails();
+  expect(within(block(panel, "Plan")!).getByText("The plan is empty.")).toBeTruthy();
+});

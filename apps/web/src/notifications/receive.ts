@@ -4,6 +4,11 @@ import type { RequestOutcome } from "../desktop/server";
 type Sent = Extract<KnownEvent, { name: "notifications.sent" }>["data"];
 type Listener = (notification: Notification, first: boolean) => void;
 
+/** What a notification is about: its session's id, or its automation's id marked as one. */
+export function subjectOf({ session, schedule }: Notification): string {
+  return session ?? "schedule:" + schedule;
+}
+
 export function receiveNotifications(
   request: () => Promise<RequestOutcome<"notifications.subscribe">>,
   hasSession: (id: string) => boolean,
@@ -37,12 +42,13 @@ export function receiveNotifications(
 
   function handle(item: Notification, first: boolean, batch?: Set<string>) {
     const { id, session } = item;
-    if (batch?.has(id) || recent.has(id) || last.get(session) === id) return;
+    const subject = subjectOf(item);
+    if (batch?.has(id) || recent.has(id) || last.get(subject) === id) return;
     batch?.add(id);
     recent.add(id);
     if (recent.size > maxStandingNotifications) recent.delete(recent.values().next().value!);
-    if (!hasSession(session)) return;
-    last.set(session, id);
+    if (session !== undefined && !hasSession(session)) return;
+    last.set(subject, id);
     listener?.(item, first);
   }
 
@@ -83,7 +89,7 @@ export function receiveNotifications(
     const seen = new Set([...last.values(), ...recent]);
     const standing = new Map<string, Notification>();
     for (const item of reply.result.notifications) {
-      standing.set(item.session, item);
+      standing.set(subjectOf(item), item);
       handle(item, first, seen);
     }
     const pending = held.filter((event) => event.epoch === epoch);
@@ -94,7 +100,7 @@ export function receiveNotifications(
     }
     for (const [index, event] of pending.entries()) {
       const item = event.notification;
-      const latest = standing.get(item.session);
+      const latest = standing.get(subjectOf(item));
       if (repeat && latest) {
         if (event.generation < call) continue;
         const position = positions.get(latest.id);

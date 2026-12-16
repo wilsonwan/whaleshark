@@ -93,6 +93,7 @@ describe("hello and states", () => {
         "audio-attachments",
         "favorites",
         "read-aloud",
+        "automation-notifications",
         "clientRequests",
         "browserActions",
       ],

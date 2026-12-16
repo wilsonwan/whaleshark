@@ -59,6 +59,9 @@ export interface Check {
   name: string;
   state: "passed" | "failed" | "pending" | "skipped";
   url: string | null;
+  result?: ForgeRunSummary["result"];
+  startedAt?: number | null;
+  completedAt?: number | null;
 }
 
 export interface Checks {

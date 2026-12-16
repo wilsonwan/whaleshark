@@ -213,7 +213,11 @@ export function mergedSource(
     if (!notifications.size || part.stopNotifications) return;
     part.stopNotifications = part.source.subscribeNotifications((item, first) => {
       if (part.retired.aborted) return;
-      pending.push({ part, item: { ...item, session: part.translate.key(item.session) }, first });
+      const subject =
+        item.session === undefined
+          ? { schedule: part.translate.key(item.schedule!) }
+          : { session: part.translate.key(item.session) };
+      pending.push({ part, item: { ...item, ...subject }, first });
       schedule();
     });
   }
