@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.util.Base64
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -243,6 +244,9 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "projects.icon" ->
+                if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
+                else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)
             "settings.update" ->
                 if (p.keys.all { it == "displayName" || it == "displayIcon" })
                     updateIdentity(
@@ -517,6 +521,7 @@ class SessionExamplesTest {
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
+                "projects.icon",
                 "settings.update",
                 "mcp.update",
                 "sessions.setModel",
@@ -627,6 +632,16 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("reset"), result.reset)
                         assertEquals(raw.flag("older"), result.older)
                     }
+                    is ProjectIconImage -> {
+                        val icon = raw.obj("icon")
+                        assertEquals(icon.str("version"), result.version)
+                        assertEquals(icon.str("type"), result.type)
+                        assertEquals(
+                            icon["data"]?.jsonPrimitive?.content,
+                            result.data?.let(Base64.getEncoder()::encodeToString),
+                        )
+                    }
+                    null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(raw["run"], result)
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)

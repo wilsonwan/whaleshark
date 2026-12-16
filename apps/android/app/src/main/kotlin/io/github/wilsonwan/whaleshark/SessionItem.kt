@@ -150,7 +150,12 @@ internal fun SessionItem(
             Arrangement.spacedBy(13.dp),
         ) {
             if (LocalSessionIcon.current.value == SessionIcon.PROJECT)
-                ProjectIcon(row.project, Modifier.padding(top = 3.dp))
+                ProjectMark(
+                    machine,
+                    row.session.project,
+                    row.project,
+                    Modifier.padding(top = 3.dp),
+                )
             else
                 Box(
                     Modifier.padding(top = 3.dp).size(34.dp),

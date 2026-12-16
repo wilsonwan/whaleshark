@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,7 +10,9 @@ import org.junit.Test
 class SessionIconTest : ShellFixture() {
     @Test
     fun aTileKeepsItsColourAndShowsTheFirstLetter() {
-        assertEquals(tileColor("tidepool"), tileColor("tidepool"))
+        assertEquals(ColorTokens.project3.light, tileColor("api"))
+        assertEquals(ColorTokens.project7.light, tileColor("tidepool"))
+        assertEquals(ColorTokens.project11.light, tileColor("Ünïcode"))
         val names = listOf("tidepool", "harbor-api", "orchard", "lantern", "field-notes", "kelp")
         assertTrue(names.map(::tileColor).distinct().size > 2)
         assertEquals("T", tileLetter("tidepool"))

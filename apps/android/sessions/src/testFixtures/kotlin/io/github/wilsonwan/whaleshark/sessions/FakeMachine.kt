@@ -259,6 +259,14 @@ class FakeMachine(
         }
     }
 
+    /** Each project's icon as its version, type and padded base64 bytes. Others have none. */
+    val icons = ConcurrentHashMap<String, Triple<String, String, String>>()
+
+    /** Gives the server the `project-icons` feature. */
+    fun projectIcons() {
+        features = features + "project-icons"
+    }
+
     /** What each project offers to start a worktree from. Others are not in a repository. */
     val bases = ConcurrentHashMap<String, JsonObject>()
 
@@ -799,6 +807,21 @@ class FakeMachine(
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
                 return bases[project]?.let { ok(it) } ?: refused("not_a_repository")
+            }
+            "projects.icon" -> {
+                val icon = icons[params.string("project")]
+                return ok(
+                    buildJsonObject {
+                        if (icon == null) put("icon", JsonNull)
+                        else
+                            putJsonObject("icon") {
+                                put("version", icon.first)
+                                put("type", icon.second)
+                                if (params["version"]?.jsonPrimitive?.content != icon.first)
+                                    put("data", icon.third)
+                            }
+                    }
+                )
             }
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")

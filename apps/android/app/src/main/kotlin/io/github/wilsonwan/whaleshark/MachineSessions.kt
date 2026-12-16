@@ -60,6 +60,7 @@ internal class MachineSessions(
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val stars = ServerStars(this)
+    val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()

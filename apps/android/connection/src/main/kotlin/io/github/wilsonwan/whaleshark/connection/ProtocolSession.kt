@@ -56,7 +56,11 @@ internal class ProtocolSession(
     lastTransfer: Long = 0,
 ) {
     private val client =
-        ClientConnection(carrier::write, appVersion, listOf("dictation", "favorites"))
+        ClientConnection(
+            carrier::write,
+            appVersion,
+            listOf("dictation", "favorites", "project-icons"),
+        )
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()

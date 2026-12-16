@@ -108,7 +108,7 @@ internal fun ProjectsScreen(
                     PaddingValues(vertical = 8.dp),
                 ) {
                     items(rows, key = { it.id }) { project ->
-                        ProjectRow(project, project.id == highlighted) {
+                        ProjectRow(machine.sessions, project, project.id == highlighted) {
                             projects.open(project.id, epoch)
                         }
                     }
@@ -164,7 +164,12 @@ internal fun ProjectsScreen(
 }
 
 @Composable
-private fun ProjectRow(project: Project, highlighted: Boolean, open: () -> Unit) {
+private fun ProjectRow(
+    sessions: MachineSessions?,
+    project: Project,
+    highlighted: Boolean,
+    open: () -> Unit,
+) {
     val name = project.data.name.marked()
     val path = project.data.path.marked()
     val trust = project.data.trust?.words
@@ -182,7 +187,7 @@ private fun ProjectRow(project: Project, highlighted: Boolean, open: () -> Unit)
             .padding(horizontal = 20.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp),
     ) {
-        ProjectIcon(project.data.name, Modifier.padding(top = 3.dp))
+        ProjectMark(sessions, project.id, project.data.name, Modifier.padding(top = 3.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Text(
