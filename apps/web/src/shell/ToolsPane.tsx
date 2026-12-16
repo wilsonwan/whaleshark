@@ -15,9 +15,8 @@ import { useSourceState } from "../sessions/data";
 import { folderOwner, type Session } from "../sessions/model";
 import { SubagentsView } from "../subagents/SubagentsView";
 import { Tabs, type TabItem } from "../ui/Tabs";
+import { goneWorktree, goneWorktreeText, type GoneWorktree } from "../worktrees/gone";
 import { showToolsTab, useToolsTab, type ToolsTab } from "./tools-tab";
-
-type GoneWorktree = "missing" | "removed";
 
 interface ToolsTabEntry {
   value: ToolsTab;
@@ -26,13 +25,7 @@ interface ToolsTabEntry {
 }
 
 function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
-  return (
-    <div className="m-auto p-4 text-center text-muted">
-      {state === "removed"
-        ? "This session's worktree was removed."
-        : "This session's worktree is gone."}
-    </div>
-  );
+  return <div className="m-auto p-4 text-center text-muted">{goneWorktreeText[state]}</div>;
 }
 
 const toolsTabs: readonly ToolsTabEntry[] = [
@@ -89,9 +82,8 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const book = usePageTabs();
   const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
   const directory = useSourceState();
-  const worktree = session ? folderOwner(session, directory?.sessions).worktree : undefined;
-  const branch = worktree?.branch;
-  const gone = worktree?.state === "ready" ? undefined : worktree?.state;
+  const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
+  const gone = session ? goneWorktree(session, directory?.sessions) : undefined;
   useGitDirectory(source, session, branch);
   const open = session !== null;
   useLayoutEffect(() => {

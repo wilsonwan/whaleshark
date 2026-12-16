@@ -747,3 +747,22 @@ test("restoring focus after a resync does not echo a different client's size", a
   nextFrame();
   expect(f.params("terminals.resize")).toEqual([]);
 });
+test.each([
+  ["removed", "This session's worktree was removed."],
+  ["missing", "This session's worktree is gone."],
+] as const)(
+  "a session whose worktree is %s offers no terminal and says why",
+  async (state, text) => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s1", { worktree: { branch: "work", state } })],
+    });
+    const terminals = createMockTerminalSource(source);
+    const { user } = renderApp({ source, terminals });
+    await openSession("s1");
+    await user.click(toggle());
+    const pane = screen.getByRole("region", { name: "Bottom pane" });
+    expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
+    expect(within(pane).getByText(text)).toBeTruthy();
+  },
+);
