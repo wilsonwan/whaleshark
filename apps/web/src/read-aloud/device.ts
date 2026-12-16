@@ -26,3 +26,21 @@ export function useDeviceVoices(): SpeechSynthesisVoice[] {
   }, []);
   return list;
 }
+
+type Voice = Pick<SpeechSynthesisVoice, "voiceURI" | "default" | "localService">;
+
+/**
+  The voice that reads aloud: the chosen one, else the device's default if it needs no network,
+  else the first that needs none. Undefined when nothing was chosen and every voice needs the
+  network, which leaves the choice to the browser engine.
+*/
+export function voiceFor<T extends Voice>(
+  voices: readonly T[],
+  chosen: string | null,
+): T | undefined {
+  return (
+    voices.find((voice) => voice.voiceURI === chosen) ??
+    voices.find((voice) => voice.default && voice.localService) ??
+    voices.find((voice) => voice.localService)
+  );
+}

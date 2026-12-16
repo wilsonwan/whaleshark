@@ -223,6 +223,66 @@ test("this device's voice says each sentence in turn, at the chosen speed", asyn
   vi.unstubAllGlobals();
 });
 
+test("this device's voice stays on the device unless the person chose a network voice", async () => {
+  const spoken: SpeechSynthesisUtterance[] = [];
+  const voices = [
+    { voiceURI: "online", default: true, localService: false },
+    { voiceURI: "here", default: false, localService: true },
+  ];
+  const speech = {
+    getVoices: () => voices,
+    speak: (utterance: SpeechSynthesisUtterance) => spoken.push(utterance),
+    cancel: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  } as unknown as SpeechSynthesis;
+  vi.stubGlobal(
+    "SpeechSynthesisUtterance",
+    class {
+      text: string;
+      voice: unknown = null;
+      rate = 1;
+      onstart?: () => void;
+      onend?: () => void;
+      constructor(text: string) {
+        this.text = text;
+      }
+    },
+  );
+  const { source } = fakeSource();
+  const { player } = setup(source, speech);
+  player.play({
+    target,
+    units: [{ text: "One.", leaf: 1 }],
+    from: deviceVoice,
+    voice: null,
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[0]!.voice).toBe(voices[1]);
+  player.stop();
+  player.play({
+    target,
+    units: [{ text: "Two.", leaf: 1 }],
+    from: deviceVoice,
+    voice: "gone",
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[1]!.voice).toBe(voices[1]);
+  player.stop();
+  player.play({
+    target,
+    units: [{ text: "Three.", leaf: 1 }],
+    from: deviceVoice,
+    voice: "online",
+    speed: 1,
+  });
+  await flush();
+  expect(spoken[2]!.voice).toBe(voices[0]);
+  vi.unstubAllGlobals();
+});
+
 test("samples decode from little-endian 16-bit PCM, and sentences split at their marks", () => {
   expect([...decodePcm("AAABAP9/AIA=")]).toEqual([0, 1 / 32768, 32767 / 32768, -1]);
   expect(sentencesOf("One. Two! Three")).toEqual(["One.", "Two!", "Three"]);

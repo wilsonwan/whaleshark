@@ -3,7 +3,7 @@ import { downloadPercent, formatSize } from "../dictation/display";
 import { useMachines } from "../machines/context";
 import { changeChoice, deviceVoice, speeds, useReadAloudChoice } from "../read-aloud/choice";
 import { usePlayerState, useReadAloud } from "../read-aloud/context";
-import { useDeviceVoices } from "../read-aloud/device";
+import { useDeviceVoices, voiceFor } from "../read-aloud/device";
 import { speedLabel } from "../read-aloud/PlayerBar";
 import { unavailableLines, type ReadAloudSource, type ReadAloudStatus } from "../read-aloud/source";
 import type { Outcome } from "../sessions/project-actions";
@@ -56,7 +56,7 @@ export function ReadAloudPage() {
       ? deviceVoices.map((voice) => ({
           value: voice.voiceURI,
           label: voice.name,
-          note: voice.lang,
+          note: voice.localService ? voice.lang : `${voice.lang}, online`,
         }))
       : (state?.voices.map((voice) => ({
           value: voice.id,
@@ -64,7 +64,11 @@ export function ReadAloudPage() {
           note: voice.language,
         })) ?? []);
   const voice =
-    (from === deviceVoice ? choice.deviceVoice : choice.modelVoice) ?? voiceItems[0]?.value ?? null;
+    (from === deviceVoice
+      ? voiceFor(deviceVoices, choice.deviceVoice)?.voiceURI
+      : choice.modelVoice) ??
+    voiceItems[0]?.value ??
+    null;
   const ready =
     from === deviceVoice ? deviceVoices.length > 0 : state?.model.download.state === "ready";
   const sampling = player?.target?.item === sampleTarget.item;
