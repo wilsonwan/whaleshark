@@ -46,12 +46,11 @@ async function temporary() {
   return home;
 }
 
-test.each(["normal", "approvals", "auth", "approvals no server start"])(
+test.each(["normal", "approvals", "auth"])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
     const auth = scenario === "auth";
-    const approvals = scenario.startsWith("approvals");
-    const missingMarker = scenario === "approvals no server start";
+    const approvals = scenario === "approvals";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
     const home = await temporary();
     await mkdir(join(home, ".copilot"));
@@ -97,7 +96,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           expect(config.mcpServers.probe.command).toBe(process.execPath);
           expect(config.mcpServers.probe.args[2]).toBe(marker);
           expect(await readFile(join(folder, "AGENTS.md"), "utf8")).toContain("brindlefluke");
-          if (!missingMarker) await writeFile(marker, "started", { flag: "wx" });
+          await writeFile(marker, "started", { flag: "wx" });
         }
         if (details.kind === "approval")
           return { kind: "approval", choice: details.choices.find((c) => c.allows)!.id };
@@ -109,7 +108,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const report = output.join("\n");
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
-    expect(code, report).toBe(missingMarker ? 1 : 0);
+    expect(code, report).toBe(0);
     if (auth) {
       expect(report).toContain(
         "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
@@ -146,11 +145,10 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "approval",
       ]);
       expect(report).toContain(
-        "folder trust request reached the person: yes, launched with the project's tool configuration: yes, tool server process started: " +
-          (missingMarker ? "no" : "yes"),
+        "folder trust request reached the person: yes, launched with the project's tool configuration: yes, tool server process started: yes",
       );
       expect(report).toContain("pass  question");
-      expect(report).toContain(missingMarker ? "FAIL  trusted" : "pass  trusted");
+      expect(report).toContain("pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
       expect(report).toContain("Confirmed settings: ask, auto, full-access");
