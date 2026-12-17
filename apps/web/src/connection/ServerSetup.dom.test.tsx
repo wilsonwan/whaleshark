@@ -104,11 +104,10 @@ test("another instance shows its badge but has no setup actions", async () => {
   await screen.findByText("No Whaleshark server is running on this computer.");
   expect(screen.queryByText("Install the server")).toBeNull();
 });
-test("a server of the same release with another build gets no update", async () => {
-  setup(connectedState(1, "2.0.1+old"));
+test("an update is offered to an older incompatible server, not to another build of the same release", async () => {
+  const { unmount } = setup(connectedState(1, "2.0.1+old"));
   expect((await settings()).queryByText(update)).toBeNull();
-});
-test("the older incompatible server gets an update in the local notice", async () => {
+  unmount();
   setup({
     ...onLocal,
     state: "incompatible",
@@ -118,7 +117,7 @@ test("the older incompatible server gets an update in the local notice", async (
   });
   expect(await screen.findByRole("button", { name: update })).toBeTruthy();
 });
-test("the desktop reader requires a valid carried version and default instance before exposing install", async () => {
+test("the desktop bridge reader passes on only checked values", async () => {
   const raw = {
     ...fakeServer().server,
     dropUpload: vi.fn(),
@@ -132,6 +131,75 @@ test("the desktop reader requires a valid carried version and default instance b
   expect(
     readDesktop({ ...desktop, carriedServer: { version: "x" } }).server?.install,
   ).toBeUndefined();
+  for (const value of [false, true, "false", null, 0, undefined])
+    expect(readDesktop({ sshMultiplexing: value }).sshMultiplexing).toBe(
+      typeof value === "boolean" ? value : undefined,
+    );
+  const report = { current: "2.0.1", previous: "1.0.0", version: "2.0.1" };
+  const install = vi
+    .fn<() => Promise<unknown>>()
+    .mockResolvedValueOnce({ ok: true, report })
+    .mockResolvedValueOnce({ ok: true, report: { current: "bad" } });
+  const server = readDesktop({
+    instance,
+    app,
+    carriedServer,
+    server: { ...fakeServer().server, dropUpload: vi.fn(), install },
+  }).server!;
+  expect(await server.install!()).toEqual({ ok: true, report });
+  expect(await server.install!()).not.toHaveProperty("report");
+  const off = vi.fn();
+  let send: (event: unknown) => void;
+  const source = {
+    ...setupApi(),
+    onProgress(listener: typeof send) {
+      send = listener;
+      return off;
+    },
+    probe: vi.fn<() => Promise<unknown>>(),
+  };
+  expect(readDesktop({ setup: { ...source, rollback: null } }).setup).toBeUndefined();
+  const api = readDesktop({ setup: source }).setup!;
+  const listener = vi.fn();
+  const stop = api.onProgress(listener);
+  const event = { machine: forgeId, step: "update", waiting: true };
+  for (const bad of [
+    undefined,
+    {},
+    { ...event, machine: "bad" },
+    { ...event, step: "constructor" },
+    { ...event, waiting: 1 },
+  ])
+    send!(bad);
+  send!(event);
+  expect(listener).toHaveBeenCalledExactlyOnceWith(event);
+  stop();
+  expect(off).toHaveBeenCalledOnce();
+  for (const reply of [
+    null,
+    {},
+    { ok: true },
+    { ok: false, message: "x".repeat(4001) },
+    { ok: false, message: "\0" },
+    ...[
+      { current: "bad" },
+      { ...available, size: 0 },
+      { ...available, size: 160 * 1024 * 1024 + 1 },
+      { ...available, system: { ...system, linger: "true" } },
+      { ...available, system: { ...system, free: -1 } },
+    ].map((report) => ({ ok: true, report })),
+  ]) {
+    source.probe.mockResolvedValueOnce(reply);
+    expect((await api.probe(forgeId)).message).toContain("Could not read");
+  }
+  const full = {
+    ok: true,
+    message: "x".repeat(4000),
+    report: { ...available, system, size: 160 * 1024 * 1024 },
+  };
+  source.probe.mockResolvedValueOnce(full);
+  expect(await api.probe(forgeId)).toEqual(full);
+  expect((await api.rollbackPreview(forgeId)).ok).toBe(false);
 });
 
 test("the local update waits for the directory even when the server lacks it", async () => {
@@ -344,44 +412,35 @@ function remoteSetup(
   };
 }
 
-test.each<[Partial<SetupReport>, string, boolean]>([
-  [{ unsupported: "Forge runs on sparc." }, "Not supported. Forge runs on sparc.", false],
-  [{ current: "3.0.0" }, "The server on Forge is newer than this app. Update this app.", false],
-  [{ missing: "Forge needs tar." }, "Missing tools. Forge needs tar.", true],
-])("the setup state for %j", async (fields, text, disabled) => {
-  const { api, user } = remoteSetup({ ...available, ...fields });
-  await screen.findByText(text);
-  const button = screen.queryByRole("button", { name: "Install the server" });
-  if (disabled) expect(button?.hasAttribute("disabled")).toBe(true);
-  else expect(button).toBeNull();
-  expect(screen.queryByRole("button", { name: update })).toBeNull();
-  expect(api.probe).toHaveBeenCalledExactlyOnceWith(forgeId, "background");
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  expect(api.probe).toHaveBeenLastCalledWith(forgeId);
-});
-test.each([false, undefined])(
-  "the remote warning follows the sharing capability %s",
-  async (sshMultiplexing) => {
-    const { user, api } = remoteSetup(available, missing, {}, sshMultiplexing);
-    await user.click(await screen.findByRole("button", { name: "Check again" }));
+const reconnectWarning =
+  "Windows opens a new SSH connection for each step. Forge may ask you to sign in again.";
+test("the setup check explains why a machine cannot be installed, and can check again", async () => {
+  const states: [Partial<SetupReport>, string, boolean][] = [
+    [{ unsupported: "Forge runs on sparc." }, "Not supported. Forge runs on sparc.", false],
+    [{ current: "3.0.0" }, "The server on Forge is newer than this app. Update this app.", false],
+    [{ missing: "Forge needs tar." }, "Missing tools. Forge needs tar.", true],
+  ];
+  for (const [fields, text, disabled] of states) {
+    const { api, user, unmount } = remoteSetup({ ...available, ...fields });
+    await screen.findByText(text);
+    const button = screen.queryByRole("button", { name: "Install the server" });
+    if (disabled) expect(button?.hasAttribute("disabled")).toBe(true);
+    else expect(button).toBeNull();
+    expect(screen.queryByRole("button", { name: update })).toBeNull();
+    expect(api.probe).toHaveBeenCalledExactlyOnceWith(forgeId, "background");
+    await user.click(screen.getByRole("button", { name: "Check again" }));
     expect(api.probe).toHaveBeenLastCalledWith(forgeId);
-    (await screen.findByRole("button", { name: "Install the server" })).focus();
-    await user.keyboard("{Enter}");
-    const dialog = await screen.findByRole("dialog", { name: "Install the server on Forge" });
-    expect(
-      dialog.textContent?.includes(
-        "Windows opens a new SSH connection for each step. Forge may ask you to sign in again.",
-      ),
-    ).toBe(sshMultiplexing === false);
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  },
-);
-test("the bridge accepts only boolean sharing capabilities", () => {
-  for (const value of [false, true, "false", null, 0, undefined])
-    expect(readDesktop({ sshMultiplexing: value }).sshMultiplexing).toBe(
-      typeof value === "boolean" ? value : undefined,
-    );
+    unmount();
+  }
+});
+test("the install warns of new sign-ins when SSH connections are not shared", async () => {
+  const { user, api } = remoteSetup(available, missing, {}, false);
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
+  expect(api.probe).toHaveBeenLastCalledWith(forgeId);
+  (await screen.findByRole("button", { name: "Install the server" })).focus();
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Install the server on Forge" });
+  expect(dialog.textContent).toContain(reconnectWarning);
 });
 
 test("a keyboard install returns focus, explains both folders and keeps progress in Settings", async () => {
@@ -398,6 +457,7 @@ test("a keyboard install returns focus, explains both folders and keeps progress
   expect(dialog.textContent).toContain("~/.whaleshark");
   expect(dialog.textContent).toContain("user service");
   expect(dialog.textContent).toContain("checkout");
+  expect(dialog.textContent).not.toContain(reconnectWarning);
   await user.keyboard("{Escape}");
   expect(install).not.toHaveBeenCalled();
   await waitFor(() => expect(document.activeElement === button).toBe(true));
@@ -447,21 +507,25 @@ test("only separate confirmation can update an incompatible server", async () =>
   await user.click(confirm.getByRole("button", { name: "Update anyway" }));
   expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId, "now", true);
 });
-test.each([
-  { state: "unavailable", message: "Offline", connectedBefore: false },
-  { ...incompatible, serverProtocol: 3 },
-])("no exception for %j", async (state) => {
-  const { user } = remoteSetup(older, state);
-  const row = within((await settings()).getByRole("group", { name: "Forge" }));
-  await row.findByText("Installed server 1.0.0");
-  if ("serverProtocol" in state) {
-    expect(row.queryByText(update)).toBeNull();
-    expect(row.getByText(/newer than this app/)).toBeTruthy();
-  } else {
-    expect((await openUpdate(user, row)).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/cannot tell whether Forge is idle/)).toBeTruthy();
+test("an unreachable or newer server is offered no forced update", async () => {
+  for (const state of [
+    { state: "unavailable", message: "Offline", connectedBefore: false },
+    { ...incompatible, serverProtocol: 3 },
+  ]) {
+    const { user, unmount } = remoteSetup(older, state);
+    const row = within((await settings()).getByRole("group", { name: "Forge" }));
+    await row.findByText("Installed server 1.0.0");
+    if ("serverProtocol" in state) {
+      expect(row.queryByText(update)).toBeNull();
+      expect(row.getByText(/newer than this app/)).toBeTruthy();
+    } else {
+      expect((await openUpdate(user, row)).hasAttribute("disabled")).toBe(true);
+      expect(screen.getByText(/cannot tell whether Forge is idle/)).toBeTruthy();
+      await user.keyboard("{Escape}");
+    }
+    expect(screen.queryByText("Update anyway")).toBeNull();
+    unmount();
   }
-  expect(screen.queryByText("Update anyway")).toBeNull();
 });
 test("the wait stays on the named row, which can cancel it", async () => {
   const result = deferred<SetupReply>();
@@ -488,40 +552,43 @@ test("the wait stays on the named row, which can cancel it", async () => {
   await act(async () => result.resolve({ ok: true, message: "Update cancelled." }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();
 });
-test.each(["20260301T000000Z", null, "failed"])("preview before rollback with %s", async (time) => {
+test("a rollback shows its preview first and waits for an idle machine to restore a backup", async () => {
   const reason = "No matching backup is kept, so the older server cannot open the database.";
-  const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () =>
-    time === "failed"
-      ? { ok: false, message: reason }
-      : { ok: true, preview: { from: "1.0.0", to: "0.8.0", restoresBackupFrom: time } },
-  );
-  const { user, api, busy, fake } = remoteSetup(older, connectedState(2, "1.0.0"), {
-    rollbackPreview,
-  });
-  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-  await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
-  const row = within((await settings()).getByRole("group", { name: "Forge" }));
-  await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),
-  );
-  expect(rollbackPreview).toHaveBeenCalledExactlyOnceWith(forgeId);
-  if (time === "failed") {
-    expect(dialog.getByRole("alert").textContent).toBe(reason);
-    expect(dialog.queryByText("Roll back")).toBeNull();
-    return;
-  }
-  expect(dialog.getByText(/Roll back Forge from 1.0.0 to 0.8.0/)).toBeTruthy();
-  expect(!!dialog.queryByText(/Changes since then/)).toBe(!!time);
-  const confirm = dialog.getByRole("button", { name: "Roll back" });
-  if (time) {
-    busy();
-    expect(confirm.hasAttribute("disabled")).toBe(true);
-    await user.click(confirm);
-    expect(api.rollback).not.toHaveBeenCalled();
-  } else {
-    await user.click(confirm);
-    expect(api.rollback).toHaveBeenCalledExactlyOnceWith(forgeId);
+  for (const time of ["20260301T000000Z", null, "failed"]) {
+    const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () =>
+      time === "failed"
+        ? { ok: false, message: reason }
+        : { ok: true, preview: { from: "1.0.0", to: "0.8.0", restoresBackupFrom: time } },
+    );
+    const { user, api, busy, fake, unmount } = remoteSetup(older, connectedState(2, "1.0.0"), {
+      rollbackPreview,
+    });
+    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+    await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    const row = within((await settings()).getByRole("group", { name: "Forge" }));
+    await user.click(await row.findByRole("button", { name: "Roll back to 0.9.0…" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Roll back the server on Forge" }),
+    );
+    expect(rollbackPreview).toHaveBeenCalledExactlyOnceWith(forgeId);
+    if (time === "failed") {
+      expect(dialog.getByRole("alert").textContent).toBe(reason);
+      expect(dialog.queryByText("Roll back")).toBeNull();
+    } else {
+      expect(dialog.getByText(/Roll back Forge from 1.0.0 to 0.8.0/)).toBeTruthy();
+      expect(!!dialog.queryByText(/Changes since then/)).toBe(!!time);
+      const confirm = dialog.getByRole("button", { name: "Roll back" });
+      if (time) {
+        busy();
+        expect(confirm.hasAttribute("disabled")).toBe(true);
+        await user.click(confirm);
+        expect(api.rollback).not.toHaveBeenCalled();
+      } else {
+        await user.click(confirm);
+        expect(api.rollback).toHaveBeenCalledExactlyOnceWith(forgeId);
+      }
+    }
+    unmount();
   }
 });
 test("only a confirmed request tries lingering", async () => {
@@ -533,61 +600,6 @@ test("only a confirmed request tries lingering", async () => {
   await user.click(dialog.getByRole("button", { name: "Turn on lingering" }));
   expect(api.enableLinger).toHaveBeenCalledExactlyOnceWith(forgeId);
 });
-test("setup reads checked results and forwards only known progress", async () => {
-  const off = vi.fn();
-  let send: (event: unknown) => void;
-  const source = {
-    ...setupApi(),
-    onProgress(listener: typeof send) {
-      send = listener;
-      return off;
-    },
-    probe: vi.fn<() => Promise<unknown>>(),
-  };
-  expect(readDesktop({ setup: { ...source, rollback: null } }).setup).toBeUndefined();
-  const api = readDesktop({ setup: source }).setup!;
-  const listener = vi.fn();
-  const stop = api.onProgress(listener);
-  const event = { machine: forgeId, step: "update", waiting: true };
-  for (const bad of [
-    undefined,
-    {},
-    { ...event, machine: "bad" },
-    { ...event, step: "constructor" },
-    { ...event, waiting: 1 },
-  ])
-    send!(bad);
-  send!(event);
-  expect(listener).toHaveBeenCalledExactlyOnceWith(event);
-  stop();
-  expect(off).toHaveBeenCalledOnce();
-  for (const reply of [
-    null,
-    {},
-    { ok: true },
-    { ok: false, message: "x".repeat(4001) },
-    { ok: false, message: "\0" },
-    ...[
-      { current: "bad" },
-      { ...available, size: 0 },
-      { ...available, size: 160 * 1024 * 1024 + 1 },
-      { ...available, system: { ...system, linger: "true" } },
-      { ...available, system: { ...system, free: -1 } },
-    ].map((report) => ({ ok: true, report })),
-  ]) {
-    source.probe.mockResolvedValueOnce(reply);
-    expect((await api.probe(forgeId)).message).toContain("Could not read");
-  }
-  const full = {
-    ok: true,
-    message: "x".repeat(4000),
-    report: { ...available, system, size: 160 * 1024 * 1024 },
-  };
-  source.probe.mockResolvedValueOnce(full);
-  expect(await api.probe(forgeId)).toEqual(full);
-  expect((await api.rollbackPreview(forgeId)).ok).toBe(false);
-});
-
 test("an unknown install is rechecked on each new connection until the probe succeeds", async () => {
   let count = 0;
   const probe = vi.fn<DesktopSetup["probe"]>(async (id) => {
@@ -635,21 +647,6 @@ test("a fresh page finds a waiting update and can cancel it", async () => {
   await act(async () => result.resolve({ ok: true, message: "Update cancelled.", report: older }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();
   expect(screen.getByText("Update cancelled.")).toBeTruthy();
-});
-test("the local installer carries its checked version back through the desktop bridge", async () => {
-  const report = { current: "2.0.1", previous: "1.0.0", version: "2.0.1" };
-  const install = vi
-    .fn<() => Promise<unknown>>()
-    .mockResolvedValueOnce({ ok: true, report })
-    .mockResolvedValueOnce({ ok: true, report: { current: "bad" } });
-  const server = readDesktop({
-    instance,
-    app,
-    carriedServer,
-    server: { ...fakeServer().server, dropUpload: vi.fn(), install },
-  }).server!;
-  expect(await server.install!()).toEqual({ ok: true, report });
-  expect(await server.install!()).not.toHaveProperty("report");
 });
 test("a revised rollback shows the new restore and waits for another confirmation", async () => {
   const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () => ({
