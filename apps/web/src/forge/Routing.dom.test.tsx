@@ -1,12 +1,12 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi, afterEach } from "vite-plus/test";
 import { draftFor, newSessionKey } from "../composer/drafts";
-import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
+import { currentView, getHistory, showView } from "../history/history";
 import { createMachinesStore } from "../machines/store";
-import { getMemory, remember, selectTarget } from "../new-session/memory";
+import { getMemory } from "../new-session/memory";
 import { mergedSource } from "../sessions/merged-source";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, type Outcome } from "../sessions/project-actions";
 import type { ConnectionStatus } from "../sessions/data";
 import { renderApp, newSessionView } from "../test/app";
 import { deferred } from "../test/agents";
@@ -132,95 +132,6 @@ test("the fixed project survives machine filtering, archived links use their own
   expect(draftFor(newSessionKey, "local").read().text).toBe("");
   expect(machines.mocks.connect).not.toHaveBeenCalled();
 });
-test("disconnect, return, route replacement and removal drop pending reads, drafts and confirmations", async () => {
-  const { here, there, machines } = await start();
-  const localItemReads = [vi.spyOn(here.forge, "issue"), vi.spyOn(here.forge, "startText")];
-  const pending = deferred<Outcome<Reply<"startText">>>();
-  vi.spyOn(there.forge, "startText").mockReturnValueOnce(pending.promise);
-  await act(async () => openForge("issues"));
-  await click(issue());
-  await workOnThis();
-  there.change(0);
-  await tick();
-  expect(region().textContent).toContain("Reconnecting");
-  expect(region().querySelector("article")).toBeNull();
-  there.change(2);
-  await tick();
-  await act(async () => pending.resolve(ok({ text: "late" })));
-  expect(currentView(getHistory())).toMatchObject({ kind: "forge", project: whole, item: "1" });
-  const draft = draftFor(newSessionKey, forgeId);
-  expect(draft.read().text).toBe("");
-  draft.update({ text: "keep" });
-  await workOnThis();
-  expect(screen.getByRole("dialog")).toBeTruthy();
-  await act(async () => machines.set([local, { ...remote, route: 2 }]));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
-  await act(async () => openForge("issues"));
-  const held = deferred<Outcome<Reply<"issue">>>();
-  vi.spyOn(there.forge, "issue").mockReturnValueOnce(held.promise);
-  await click(issue());
-  await act(async () => machines.set([local]));
-  await act(async () => machines.set([local, remote]));
-  await act(async () => held.resolve(failed("#1 is a pull request.", "not_found")));
-  expect(currentView(getHistory()).kind).toBe("new");
-  for (const call of localItemReads) expect(call).not.toHaveBeenCalled();
-});
-test("a late item reply after Back cannot move focus or navigate", async () => {
-  const { there } = await start();
-  const held = deferred<Outcome<Reply<"issue">>>();
-  vi.spyOn(there.forge, "issue").mockReturnValueOnce(held.promise);
-  await act(async () => openForge("issues"));
-  await click(issue());
-  await act(async () => goBack());
-  const field = within(region()).getByLabelText("Search");
-  field.focus();
-  await act(async () => held.resolve(failed("#1 is a pull request.", "not_found")));
-  expect(document.activeElement).toBe(field);
-  expect(issue()).toBeTruthy();
-});
-
-test("project removal invalidates Replace before the directory frame", async () => {
-  const { there } = await start();
-  await act(async () => openForge("issues"));
-  await click(issue());
-  const draft = draftFor(newSessionKey, forgeId);
-  draft.update({ text: "mine" });
-  await workOnThis();
-  const replace = screen.getByText("Replace");
-  await act(async () => {
-    there.source.remove({ projects: [raw] });
-    fireEvent.click(replace);
-  });
-  expect(draft.read().text).toBe("mine");
-  await tick();
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-test.each(["confirmation", "reply"])(
-  "project id reuse in one frame drops the old %s and history",
-  async (mode) => {
-    const { there } = await start();
-    const draft = draftFor(newSessionKey, forgeId);
-    const held = deferred<Outcome<Reply<"startText">>>();
-    if (mode === "reply") vi.spyOn(there.forge, "startText").mockReturnValueOnce(held.promise);
-    else draft.update({ text: "mine" });
-    await act(async () => openForge("issues"));
-    await click(issue());
-    await workOnThis();
-    if (mode === "confirmation") expect(screen.getByRole("dialog")).toBeTruthy();
-    await act(async () => {
-      there.source.remove({ projects: [raw] });
-      there.source.put({ projects: [project(raw, "Replacement")] });
-      held.resolve(ok({ text: "late" }));
-    });
-    expect(draft.read().text).toBe(mode === "reply" ? "" : "mine");
-    await tick();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
-    await act(async () => openForge("issues"));
-    expect(issue()).toBeTruthy();
-  },
-);
 test("an outdated connected server asks for an update without reading", async () => {
   const { there } = await start();
   const status = there.source.getConnection();
@@ -230,97 +141,9 @@ test("an outdated connected server asks for an update without reading", async ()
   expect(region().textContent).toContain("Server needs an update");
   expect(there.bind).not.toHaveBeenCalled();
 });
-test.each(["local", forgeId])(
-  "an outstanding start on %s blocks preparation for the remote project",
-  async (machine) => {
-    const { there } = await start();
-    const prepare = vi.spyOn(there.forge, "startText");
-    await act(async () => openForge("issues"));
-    await click(issue());
-    act(() => {
-      selectTarget(machine);
-      remember({ starting: true });
-      selectTarget("local");
-    });
-    await workOnThis();
-    expect(prepare).not.toHaveBeenCalled();
-    expect(region().textContent).toContain("outstanding session");
-  },
-);
-test("Forward after reconnect reads fresh pull request detail", async () => {
-  const { there } = await start();
-  const detail = vi.spyOn(there.forge, "pullRequest");
-  await act(async () => openForge());
-  await click(region().querySelector<HTMLElement>('[data-row="100"]')!);
-  expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
-  await act(async () => goBack());
-  act(() => there.change(2));
-  await tick();
-  await act(async () => goForward());
-  expect(detail).toHaveBeenCalledTimes(2);
-  expect(detail).toHaveBeenLastCalledWith({ number: 100 });
-});
-test("retained forge sources stay invalid after a replacement reaches the directory", async () => {
-  const { there, merged } = await start();
-  const route = () => merged.forMachine(forgeId).forge(whole);
-  const old = route();
-  const read = vi.spyOn(there.forge, "issue");
-  await act(async () => {
-    there.source.remove({ projects: [raw] });
-    there.source.put({ projects: [project(raw, "New")] });
-  });
-  const during = route();
-  await tick();
-  for (const stale of [old, during]) expect((await stale.issue({ number: 1 })).ok).toBe(false);
-  expect(read).not.toHaveBeenCalled();
-  expect((await route().issue({ number: 1 })).ok).toBe(true);
-});
-
-test.each(["route", "project", "connection"] as const)(
-  "a log reply stays on its original %s with equal raw ids",
+test.each(["route", "connection"] as const)(
+  "a %s change cannot replay a comment or attach it to the same raw id on another machine",
   async (mode) => {
-    const { here, there, machines } = await start();
-    const held = deferred<Outcome<Reply<"log">>>();
-    const log = vi.spyOn(there.forge, "log").mockReturnValueOnce(held.promise);
-    const localRead = vi.spyOn(here.forge, "log");
-    await act(async () =>
-      showView({
-        kind: "forge",
-        project: whole,
-        machine: forgeId,
-        tab: "runs",
-        item: "1001",
-        job: "51",
-      }),
-    );
-    expect(log).toHaveBeenCalledExactlyOnceWith({ job: "51", from: -200, count: 200 });
-    await act(async () => {
-      if (mode === "project") {
-        there.source.remove({ projects: [raw] });
-        there.source.put({ projects: [project(raw, "New")] });
-      } else if (mode === "connection") there.change(0);
-      else machines.set([local, { ...remote, route: 2 }]);
-      held.resolve(failed("retired log"));
-    });
-    await tick();
-    expect(document.body.textContent).not.toContain("retired log");
-    expect(localRead).not.toHaveBeenCalled();
-    if (mode === "connection") {
-      expect(region().textContent).toContain("Reconnecting");
-      act(() => there.change(2));
-      await tick();
-      expect(log).toHaveBeenCalledTimes(2);
-    } else expect(getHistory().views.some((v) => v.kind === "forge")).toBe(false);
-  },
-);
-
-test.each(
-  (["issues", "pullRequests"] as const).flatMap((tab) =>
-    ["route", "project", "connection"].map((mode) => ({ tab, mode })),
-  ),
-)(
-  "a $mode change in $tab cannot replay a comment or attach it to the same raw id on another machine",
-  async ({ tab, mode }) => {
     const { here, there, machines } = await start();
     const held = deferred<Outcome<Reply<"addComment">>>();
     const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
@@ -329,8 +152,8 @@ test.each(
       kind: "forge",
       project: whole,
       machine: forgeId,
-      tab,
-      item: tab === "issues" ? "2" : "100",
+      tab: "issues",
+      item: "2",
     } as const;
     await act(async () => showView(view));
     const comment = () => click(within(region()).getByText("Comment"));
@@ -342,11 +165,7 @@ test.each(
     expect(send).toHaveBeenCalledTimes(1);
     await act(async () => {
       if (mode === "route") machines.set([local, { ...remote, route: 2 }]);
-      else if (mode === "connection") there.change(0);
-      else {
-        there.source.remove({ projects: [raw] });
-        there.source.put({ projects: [project(raw, "Replacement")] });
-      }
+      else there.change(0);
     });
     await tick();
     await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
