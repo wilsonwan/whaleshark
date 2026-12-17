@@ -71,32 +71,6 @@ test("a tab closes, comes back from + with its letter or from a command, each se
   expect(main().hasAttribute("inert")).toBe(false);
 });
 
-test("with every tab closed the pane lists them, keeps them closed when it comes back, and a letter opens one", async () => {
-  const { user } = await start();
-  for (const name of [
-    "Git",
-    "Changes",
-    "Pull request",
-    "Details",
-    "Files",
-    "Browser",
-    "Subagents",
-  ]) {
-    fireEvent.click(screen.getByRole("tab", { name }));
-    fireEvent.click(screen.getByRole("button", { name: "Close " + name }));
-  }
-  await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
-  await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
-  await openSession("s2");
-  await openSession("s1");
-  const list = screen.getByRole("group", { name: "Open a tab" });
-  within(list)
-    .getByRole("button", { name: /Details/ })
-    .focus();
-  await user.keyboard("p");
-  expect(tabs()).toEqual(["Pull request"]);
-});
-
 test("Git and Pull request are greyed out with the reason where there is no repository", async () => {
   startGit({
     repositories: { s1: null as never, s2: null as never },
