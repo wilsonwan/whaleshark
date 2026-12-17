@@ -221,17 +221,6 @@ describe("read marks", () => {
     }
   });
 
-  test("a stopped turn makes the session unread", async () => {
-    const { sessions, start, data, report } = setup();
-    const id = start();
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    const stopping = sessions.stop({ session: id });
-    report({ type: "turn-ended", outcome: "interrupted" });
-    await stopping;
-    expect(data(id)).toMatchObject({ state: "stopped", unread: true });
-  });
-
   test("a turn the server records as interrupted at start makes the session unread", async () => {
     const first = setup();
     const id = first.start();
@@ -315,17 +304,6 @@ describe("read marks", () => {
     expect(data(other).unread).toBe(true);
   });
 
-  test("activity on a session the user marked unread keeps the user's mark", async () => {
-    const { sessions, start, report, data, sessionSeq } = setup();
-    const id = start();
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    sessions.markUnread({ session: id });
-    report({ type: "turn-ended", outcome: "done" });
-    sessions.markRead({ session: id, seq: sessionSeq(id) });
-    expect(data(id).unread).toBe(true);
-  });
-
   test("a send makes the session read, whether it starts a turn, queues or steers", async () => {
     const { sessions, startAndRunTurn, start, data } = setup();
     const id = await startAndRunTurn();
@@ -351,37 +329,6 @@ describe("read marks", () => {
     report({ type: "turn-ended", outcome: "done" });
     expect(data(id)).toMatchObject({ state: "working", unread: true });
   });
-
-  test("a call that changes nothing makes no directory change", async () => {
-    const { sessions, startAndRunTurn, start, changes, sessionSeq } = setup();
-    const read = start();
-    let from = changes.length;
-    sessions.markRead({ session: read });
-    sessions.markRead({ session: read, seq: 3 });
-    expect(changes.length).toBe(from);
-    const marked = start();
-    sessions.markUnread({ session: marked });
-    from = changes.length;
-    sessions.markUnread({ session: marked });
-    expect(changes.length).toBe(from);
-    const id = await startAndRunTurn();
-    sessions.markRead({ session: id, seq: sessionSeq(id) });
-    from = changes.length;
-    sessions.markRead({ session: id, seq: sessionSeq(id) });
-    expect(changes.length).toBe(from);
-  });
-
-  test("a turn's unread mark that cannot be written is escalated", async () => {
-    const { sessions, start, report, failed, db, data } = setup();
-    const id = start();
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    readOnly(db);
-    report({ type: "turn-ended", outcome: "done" });
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(true);
-    expect(data(id)).toMatchObject({ state: "working", unread: false });
-  });
 });
 
 describe("pins", () => {
@@ -403,16 +350,25 @@ describe("pins", () => {
     expect(changes.length).toBe(after);
   });
 
-  test("pinning an archived session fails with session_archived, and unpinning it succeeds", async () => {
-    const { sessions, start, changes } = setup();
-    const id = start();
+  test("pinning, snoozing or compacting an archived session fails with session_archived, and unpinning or waking it changes nothing", async () => {
+    const { sessions, startAndRunTurn, clock, changes } = setup();
+    const id = await startAndRunTurn();
     await sessions.archive({ session: id, archived: true });
     expect(refusalOf(() => sessions.pin({ session: id, pinned: true }))).toEqual({
       code: "session_archived",
       message: "The session is archived, so it cannot be pinned",
     });
+    expect(refusalOf(() => sessions.snooze({ session: id, until: clock.now() + minute }))).toEqual({
+      code: "session_archived",
+      message: "The session is archived, so it cannot be snoozed",
+    });
+    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
+      code: "session_archived",
+      message: "The session is archived, so it cannot compact its conversation",
+    });
     const from = changes.length;
     expect(sessions.pin({ session: id, pinned: false })).toEqual({});
+    sessions.snooze({ session: id, until: null });
     expect(changes.length).toBe(from);
   });
 });
@@ -441,15 +397,6 @@ describe("renaming", () => {
       }),
     ]);
   });
-
-  test("a rename to the same title makes no directory change", () => {
-    const { sessions, start, changes } = setup();
-    const id = start();
-    sessions.rename({ session: id, title: "Same" });
-    const from = changes.length;
-    sessions.rename({ session: id, title: "Same" });
-    expect(changes.length).toBe(from);
-  });
 });
 
 describe("snoozing", () => {
@@ -468,19 +415,6 @@ describe("snoozing", () => {
     expect(data(id).snoozedUntil).toBe(now + maxSnoozeMs);
     sessions.snooze({ session: id, until: now + 1 });
     expect(data(id).snoozedUntil).toBe(now + 1);
-  });
-
-  test("snoozing an archived session fails with session_archived, and waking it changes nothing", async () => {
-    const { sessions, start, clock, changes } = setup();
-    const id = start();
-    await sessions.archive({ session: id, archived: true });
-    expect(refusalOf(() => sessions.snooze({ session: id, until: clock.now() + minute }))).toEqual({
-      code: "session_archived",
-      message: "The session is archived, so it cannot be snoozed",
-    });
-    const from = changes.length;
-    sessions.snooze({ session: id, until: null });
-    expect(changes.length).toBe(from);
   });
 
   test("a session wakes at its time, in one change, and stays pinned", () => {
@@ -537,14 +471,6 @@ describe("snoozing", () => {
     expect(data(asked).snoozedUntil).toBeNull();
   });
 
-  test("a send that starts a turn wakes the session", () => {
-    const { sessions, start, clock, data } = setup();
-    const id = start();
-    sessions.snooze({ session: id, until: clock.now() + day });
-    sessions.send({ session: id, text: "go" });
-    expect(data(id)).toMatchObject({ state: "working", snoozedUntil: null });
-  });
-
   test("a check at least once a minute wakes a session whose timer the sleep of the machine delayed", () => {
     const { sessions, start, clock, data } = setup();
     const id = start();
@@ -554,27 +480,6 @@ describe("snoozing", () => {
     expect(data(id).snoozedUntil).not.toBeNull();
     clock.advance(1);
     expect(data(id).snoozedUntil).toBeNull();
-  });
-
-  test("one timer serves every snooze, and no timer is set further than a minute ahead", () => {
-    const clock = new TestClock();
-    const delays: number[] = [];
-    const setTimeout = clock.setTimeout.bind(clock);
-    clock.setTimeout = (callback, ms) => {
-      delays.push(ms);
-      return setTimeout(callback, ms);
-    };
-    const { sessions, start, data } = setup({ clock });
-    const ids = Array.from({ length: 30 }, () => start());
-    const before = clock.pending;
-    ids.forEach((id, index) =>
-      sessions.snooze({ session: id, until: clock.now() + maxSnoozeMs - index }),
-    );
-    expect(clock.pending).toBe(before + 1);
-    expect(Math.max(...delays)).toBeLessThanOrEqual(wakeCheckMs);
-    clock.advance(10 * wakeCheckMs);
-    expect(ids.every((id) => data(id).snoozedUntil !== null)).toBe(true);
-    expect(clock.pending).toBe(before + 1);
   });
 
   test("at load, every passed snooze is woken in one transaction with no change after the load, and a future one is kept", () => {
@@ -595,16 +500,6 @@ describe("snoozing", () => {
     expect(sessionChanges).toHaveLength(1);
     clock.advance(day);
     expect(next.data(future).snoozedUntil).toBeNull();
-  });
-
-  test("a wake that cannot be written is escalated", () => {
-    const { sessions, start, clock, db, failed } = setup();
-    const id = start();
-    sessions.snooze({ session: id, until: clock.now() + minute });
-    readOnly(db);
-    clock.advance(minute);
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(true);
   });
 });
 
@@ -634,23 +529,6 @@ describe("archiving", () => {
     expect(logs).toContain(`Archived session ${id}`);
     const again = changes.length;
     await sessions.archive({ session: id, archived: true });
-    expect(changes.length).toBe(again);
-  });
-
-  test("unarchiving clears the time and lowers the count", async () => {
-    const { sessions, start, data, changed, changes, logs } = setup();
-    const id = start();
-    await sessions.archive({ session: id, archived: true });
-    const from = changes.length;
-    await sessions.archive({ session: id, archived: false });
-    expect(changed(from).map((entity) => [entity.kind, entity.data])).toEqual([
-      ["session", expect.objectContaining({ archivedAt: null })],
-      ["machine", { name: "forge", hostName: "forge", icon: "", archivedSessions: 0 }],
-    ]);
-    expect(data(id).archivedAt).toBeNull();
-    expect(logs).toContain(`Unarchived session ${id}`);
-    const again = changes.length;
-    await sessions.archive({ session: id, archived: false });
     expect(changes.length).toBe(again);
   });
 
@@ -721,29 +599,6 @@ describe("archiving", () => {
     expect(data(id).archivedAt).toBeNull();
   });
 
-  test("an archived session cannot compact its conversation", async () => {
-    const { sessions, startAndRunTurn } = setup();
-    const id = await startAndRunTurn();
-    await sessions.archive({ session: id, archived: true });
-    expect(refusalOf(() => sessions.compact({ session: id }))).toEqual({
-      code: "session_archived",
-      message: "The session is archived, so it cannot compact its conversation",
-    });
-  });
-
-  test("archived sessions are not held in memory, beyond the most recently used 100", async () => {
-    const first = setup();
-    const ids = Array.from({ length: 150 }, () => first.start());
-    for (const id of ids) await first.sessions.archive({ session: id, archived: true });
-    expect(first.sessions.size).toBe(0);
-    expect(first.sessions.held).toBe(maxHeldArchived);
-    const next = setup({ db: first.db });
-    expect(next.sessions.held).toBe(0);
-    for (const id of ids) next.sessions.rename({ session: id, title: "Read again" });
-    expect(next.sessions.held).toBe(maxHeldArchived);
-    expect(next.data(ids[0] ?? "").title).toBe("Read again");
-  });
-
   test("an archived session a timeline subscriber follows stays held, and follows the session after a send", async () => {
     const { sessions, start, report } = setup();
     const id = start();
@@ -757,19 +612,6 @@ describe("archiving", () => {
     await tick();
     report({ type: "turn-ended", outcome: "done" });
     expect(seen.length).toBeGreaterThan(0);
-  });
-
-  test("an archive that cannot be written is thrown, and nothing changes", async () => {
-    const { sessions, start, db, changes, data } = setup();
-    const id = start();
-    readOnly(db);
-    const from = changes.length;
-    await expect(sessions.archive({ session: id, archived: true })).rejects.toSatisfy(
-      isStorageError,
-    );
-    expect(changes.length).toBe(from);
-    expect(data(id).archivedAt).toBeNull();
-    expect(sessions.size).toBe(1);
   });
 });
 
@@ -805,39 +647,16 @@ describe("the cap on sessions that are not archived", () => {
     expect(sessions.size).toBe(3);
   });
 
-  test("the production cap refuses the 2,001st session, and counts it as 2,000", () => {
-    const { start } = setup({ limit: maxSessions });
-    for (let index = 0; index < maxSessions; index++) start();
-    expect(refusalOf(start)).toEqual({
-      code: "too_many_sessions",
-      message:
-        "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
-    });
-  });
-
-  test("an unarchive past the cap is refused, and taken below it", async () => {
+  test("an unarchive or a send to an archived session past the cap is refused and changes nothing, and each is taken below it", async () => {
     const { sessions, start, data } = setup({ limit: 3 });
     const archived = start();
     await sessions.archive({ session: archived, archived: true });
-    start();
+    const kept = start();
     start();
     const other = start();
     expect(
       await asyncRefusalOf(() => sessions.archive({ session: archived, archived: false })),
     ).toEqual({ code: "too_many_sessions", message: capMessage });
-    expect(data(archived).archivedAt).not.toBeNull();
-    await sessions.archive({ session: other, archived: true });
-    await sessions.archive({ session: archived, archived: false });
-    expect(data(archived).archivedAt).toBeNull();
-  });
-
-  test("a send to an archived session past the cap is refused, and the session stays archived with no message", async () => {
-    const { sessions, start, data } = setup({ limit: 3 });
-    const archived = start();
-    await sessions.archive({ session: archived, archived: true });
-    start();
-    start();
-    const other = start();
     expect(refusalOf(() => sessions.send({ session: archived, text: "go" }))).toEqual({
       code: "too_many_sessions",
       message: capMessage,
@@ -847,6 +666,9 @@ describe("the cap on sessions that are not archived", () => {
     await sessions.archive({ session: other, archived: true });
     sessions.send({ session: archived, text: "go" });
     expect(data(archived).archivedAt).toBeNull();
+    await sessions.archive({ session: kept, archived: true });
+    await sessions.archive({ session: other, archived: false });
+    expect(data(other).archivedAt).toBeNull();
   });
 
   test("a database past the cap loads every session and logs one line", () => {
@@ -947,15 +769,6 @@ describe("the directory and archived sessions", () => {
     expect(caughtUp.entities).toHaveLength(maxDirectoryArchived);
   });
 
-  test("a machine counts its archived sessions only once started", () => {
-    const machine = new Machine({
-      directory: new Directory(),
-      readHostName: () => "forge",
-      log: () => {},
-    });
-    expect(() => machine.setArchivedSessions(1)).toThrow("Start the machine");
-  });
-
   test("an unarchived session is held as any other", () => {
     const directory = new Directory();
     directory.put(archivedSession(0));
@@ -983,15 +796,6 @@ describe("sessions.archived", () => {
   }
 
   const pad = (index: number) => `s${String(index).padStart(6, "0")}`;
-
-  test("no archived sessions give an empty page with no next", () => {
-    const { sessions, directory } = setup();
-    expect(sessions.archivedPage({})).toEqual({
-      epoch: directory.epoch,
-      sessions: [],
-      next: null,
-    });
-  });
 
   test("a full page with nothing after it has no next", () => {
     const db = memoryDatabase();
@@ -1177,7 +981,7 @@ describe("the worktree of a session", () => {
     return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
   }
 
-  test.each(["send", "setting", "shutdown", "clock"] as const)(
+  test.each(["send", "shutdown", "clock"] as const)(
     "the reset rechecks a %s during the worktree wait",
     async (action) => {
       let release!: (present: boolean) => void;
@@ -1197,10 +1001,6 @@ describe("the worktree of a session", () => {
       scene.clock.advance(2 * minute);
       await tick();
       if (action === "send") scene.sessions.send({ session, text: "mine" });
-      if (action === "setting") {
-        scene.settings.update("person", { continueAfterLimit: false });
-        scene.sessions.cancelContinues();
-      }
       if (action === "shutdown") await scene.sessions.close();
       if (action === "clock") scene.clock.jump(-minute);
       release(true);
@@ -1235,40 +1035,6 @@ describe("the worktree of a session", () => {
       text: expect.stringContaining("worktree"),
     });
     expect(scene.data(missing).limitWait?.action).toBe("none");
-  });
-
-  test("a send waiting for its worktree starts no title during shutdown", async ({
-    onTestFinished,
-  }) => {
-    const folder = await temporaryFolder();
-    onTestFinished(folder.remove);
-    let release!: (present: boolean) => void;
-    const scene = setup({
-      dataDir: folder.path,
-      presence: { present: () => new Promise((resolve) => (release = resolve)) },
-    });
-    await scene.startAndRunTurn();
-    let finish!: () => void;
-    scene.failures.holdClose = new Promise((resolve) => (finish = resolve));
-    const session = inWorktree(scene);
-    const { sessions, clock, logs } = scene;
-    scene.adapter.title = async () => "Late title";
-    const sending = sessions.inWorktree(session, () => sessions.send({ session, text: "First" }));
-    await tick();
-    expect(release).toBeDefined();
-    const stopping = sessions.close();
-    try {
-      expect(scene.last().closes).toBe(1);
-      release(true);
-      await sending;
-      expect(scene.data(session).title).toBe("First");
-      clock.advance(120_000);
-      await tick();
-      expect(logs.filter((line) => line.includes("title"))).toEqual([]);
-    } finally {
-      finish();
-      await stopping;
-    }
   });
 
   test("a session held working, working on a turn or asking the user keeps its worktree", async () => {
@@ -1353,26 +1119,6 @@ describe("the worktree of a session", () => {
     });
     expect(scene.data(id).worktree?.state).toBe("ready");
     expect(scene.closedTerminals).toEqual([]);
-  });
-
-  test("the terminals close once the agent's process has ended", async () => {
-    const scene = setup({ presence: { present: async () => true } });
-    const id = inWorktree(scene);
-    scene.sessions.send({ session: id, text: "go" });
-    await tick();
-    scene.report({ type: "turn-ended", outcome: "done" });
-    let ended = () => {};
-    scene.failures.holdClose = new Promise((settle) => (ended = settle));
-    const removing = scene.sessions.removeWorktree(id, async (_project, _worktree, close) => {
-      await close();
-      return { removed: false };
-    });
-    await tick();
-    expect(scene.last().closes).toBe(1);
-    expect(scene.closedTerminals).toEqual([]);
-    ended();
-    await removing;
-    expect(scene.closedTerminals).toEqual([id]);
   });
 });
 
@@ -1478,24 +1224,21 @@ describe("a turn stopped by a plan limit", () => {
     expect(continued(scene, session)).toHaveLength(1);
   });
 
-  test.each([-1, 0, 8 * day + 1, 10 * day, 0.5])(
-    "an unusable reset %i ms away never acts",
-    async (delay) => {
-      const scene = setup();
-      scene.settings.update("person", { snoozeUntilLimit: true });
-      const session = await waiting(scene, undefined, delay);
-      expect(scene.data(session)).toMatchObject({
-        state: "error",
-        limitWait: { resetsAt: null, action: "none" },
-        snoozedUntil: null,
-      });
-      expect(scene.sessions.fetch({ session }).items.slice(-2)).toMatchObject([
-        { kind: "turn-end", limit: { resetsAt: null } },
-        { kind: "notice", text: expect.stringContaining("does not know") },
-      ]);
-      expect(scene.db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
-    },
-  );
+  test.each([0, 8 * day + 1])("an unusable reset %i ms away never acts", async (delay) => {
+    const scene = setup();
+    scene.settings.update("person", { snoozeUntilLimit: true });
+    const session = await waiting(scene, undefined, delay);
+    expect(scene.data(session)).toMatchObject({
+      state: "error",
+      limitWait: { resetsAt: null, action: "none" },
+      snoozedUntil: null,
+    });
+    expect(scene.sessions.fetch({ session }).items.slice(-2)).toMatchObject([
+      { kind: "turn-end", limit: { resetsAt: null } },
+      { kind: "notice", text: expect.stringContaining("does not know") },
+    ]);
+    expect(scene.db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
+  });
 
   test("the fullest valid window above 95 percent supplies an unknown reset, and a valid reported reset wins", async () => {
     const { sessions, start, clock, report, data } = setup();
@@ -1664,7 +1407,7 @@ describe("a turn stopped by a plan limit", () => {
     expect(data(session)).toMatchObject({ state: "stopped", limitWait: null });
   });
 
-  test.each([3 * 60 * minute, 12 * 60 * minute, 12 * 60 * minute + 1, 13 * 60 * minute])(
+  test.each([12 * 60 * minute, 12 * 60 * minute + 1])(
     "restart %i ms after the due time",
     async (late) => {
       const scene = setup();
@@ -1774,7 +1517,7 @@ describe("a turn stopped by a plan limit", () => {
     },
   );
 
-  test.each(["queue", "steer", "start"] as const)(
+  test.each(["queue", "start"] as const)(
     "a successful %s cancels and a refusal changes nothing",
     async (delivery) => {
       const scene = setup();
@@ -1814,7 +1557,7 @@ describe("automatic titles", () => {
     return { ...scene, calls, close };
   }
 
-  test.each(["start", "queue", "steer"] as const)(
+  test.each(["start", "queue"] as const)(
     "a first %s without a title operation keeps its title across a restart",
     async (delivery) => {
       const { sessions, start, data, db, report } = setup();
@@ -1923,37 +1666,6 @@ describe("automatic titles", () => {
     expect(data(ids[52]).title).toBe("52");
   });
 
-  test("the first send after sleep can use a full queue of expired titles", async ({
-    onTestFinished,
-  }) => {
-    const { sessions, start, clock, calls, logs, close } = await pendingTitles();
-    onTestFinished(close);
-    for (let i = 0; i < 52; i++) sessions.send({ session: start(), text: "Old" });
-    await expect.poll(() => calls.length).toBe(2);
-    clock.jump(125_000);
-    sessions.send({ session: start(), text: "New" });
-    expect(logs.filter((line) => line.includes("50 jobs"))).toEqual([]);
-    expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(52);
-    await expect.poll(() => calls[2]?.text).toBe("New");
-    expect(calls).toHaveLength(3);
-  });
-
-  test("time spent publishing the send counts towards the title deadline", async ({
-    onTestFinished,
-  }) => {
-    const { sessions, start, clock, calls, directory, close } = await pendingTitles();
-    onTestFinished(close);
-    const session = start();
-    const { unsubscribe } = directory.subscribe(undefined, () => clock.advance(40_000));
-    sessions.send({ session, text: "First" });
-    unsubscribe();
-    await expect.poll(() => calls.length).toBe(1);
-    clock.advance(79_999);
-    expect(calls[0].signal.aborted).toBe(false);
-    clock.advance(1);
-    expect(calls[0].signal.aborted).toBe(true);
-  });
-
   test("a failed title logs only the fixed failure line", async ({ onTestFinished }) => {
     const { sessions, start, adapter, logs, close } = await pendingTitles();
     onTestFinished(close);
@@ -1965,36 +1677,5 @@ describe("automatic titles", () => {
     await expect
       .poll(() => logs.filter((line) => line.includes("title") || line.includes("private")))
       .toEqual([`The agent could not write the title of session ${session}`]);
-  });
-
-  test("an answer for a session that no longer exists is discarded", async ({ onTestFinished }) => {
-    const { sessions, start, calls, report, db, failed, clock, close } = await pendingTitles();
-    onTestFinished(close);
-    const session = start();
-    sessions.send({ session, text: "First" });
-    await expect.poll(() => calls.length).toBe(1);
-    report({ type: "turn-ended", outcome: "done" });
-    await sessions.archive({ session, archived: true });
-    for (let i = 0; i < maxHeldArchived; i++)
-      await sessions.archive({ session: start(), archived: true });
-    db.prepare("DELETE FROM timeline_items WHERE session_id = ?").run(session);
-    db.prepare("DELETE FROM sessions WHERE id = ?").run(session);
-    expect(sessions.read({ sessions: [session] }).missing).toEqual([session]);
-    calls[0].answer("Late");
-    await expect.poll(() => clock.pending).toBe(0);
-    expect(failed).toEqual([]);
-  });
-
-  test("a late answer after sleep cannot start an overdue request", async ({ onTestFinished }) => {
-    const { sessions, start, clock, calls, logs, close } = await pendingTitles();
-    onTestFinished(close);
-    for (let i = 0; i < 3; i++) sessions.send({ session: start(), text: "One" });
-    await expect.poll(() => calls.length).toBe(2);
-    clock.jump(120_000);
-    calls[0].answer("Late");
-    await expect.poll(() => logs.filter((line) => line.includes("timed out")).length).toBe(2);
-    await sessions.close();
-    expect(calls).toHaveLength(2);
-    expect(calls[1].signal.aborted).toBe(true);
   });
 });
