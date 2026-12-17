@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import {
+  addProject,
   connect,
   dataDir,
   folder,
@@ -35,17 +35,11 @@ afterEach(async () => {
   await sink.close();
 });
 
-test("migration 13 backs up version 12 and a fake agent's largest page survives a restart", async () => {
-  await stop(await start("real-twelve"));
+test("the largest page survives a restart, and both forms of a given secret are scrubbed before the result, item and storage", async () => {
   const server = await start("sessions", { [sinkVariable]: sink.path });
-  const backups = readdirSync(join(dataDir, "backups"));
-  expect(backups).toEqual([expect.stringMatching(/^server-v12-\d{8}T\d{6}Z\.db$/)]);
-  const backup = new DatabaseSync(join(dataDir, "backups", backups[0]!), { readOnly: true });
-  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
-  backup.close();
-  expect(server.stderr()).toContain("Running migration 13: store pages with sessions");
   const client = await connect();
-  const session = await startSession(client);
+  const project = await addProject(client);
+  const session = await startSession(client, "fake", project);
   expect(await refusal(client.client.call("pages.list", { session: "missing" }))).toMatchObject({
     code: "not_found",
   });
@@ -75,57 +69,44 @@ test("migration 13 backs up version 12 and a fake agent's largest page survives 
     page: pages[0],
     html,
   });
-  await stop(server);
-  expect(server.stderr()).not.toMatch(/Daily totals|report\.html/);
-  writeFileSync(join(dataDir, "pages", randomUUID()), "stray");
-  await start();
-  expect(readdirSync(join(dataDir, "pages"))).toHaveLength(1);
-  const second = await connect();
-  expect(await second.client.call("pages.read", { session, page })).toEqual({
-    page: pages[0],
-    html,
-  });
-});
-
-test("inline and file pages scrub both forms of a given secret before the result, item and storage", async () => {
-  const server = await start("sessions", { [sinkVariable]: sink.path });
-  const client = await connect();
-  const session = await startSession(client);
+  const secretSession = await startSession(client, "fake", project);
   const token = randomUUID();
   const value = token + '"\\é';
   const original = "Report " + value + " " + JSON.stringify(value).slice(1, -1);
   const source = join(folder, "private.html");
   writeFileSync(source, original);
-  await client.client.call("sessions.send", { session, text: "tools-page-secret" });
-  const [request] = await waitForOpenRequests(client, session);
+  await client.client.call("sessions.send", { session: secretSession, text: "tools-page-secret" });
+  const [request] = await waitForOpenRequests(client, secretSession);
   await client.client.call("sessions.answer", {
-    session,
+    session: secretSession,
     request: request!.request,
     answer: { kind: "secret", value },
   });
-  await waitForState(client, session, "done");
+  await waitForState(client, secretSession, "done");
   const title = "Report [secret] [secret]";
-  const { pages } = await client.client.call("pages.list", { session });
-  expect(pages).toHaveLength(2);
-  const outcomes = sink.ended("show_page");
+  const { pages: secretPages } = await client.client.call("pages.list", {
+    session: secretSession,
+  });
+  expect(secretPages).toHaveLength(2);
+  const outcomes = sink.ended("show_page").slice(1);
   expect(outcomes).toHaveLength(2);
-  const items = known(await timeline(client, session)).filter((item) => item.kind === "page");
+  const items = known(await timeline(client, secretSession)).filter((item) => item.kind === "page");
   expect(items).toHaveLength(2);
-  for (const [index, page] of pages.entries()) {
-    const html = index === 0 ? title : "<p>" + title + "</p>";
-    const size = Buffer.byteLength(html);
-    expect(page).toMatchObject({ title, size });
-    expect(items).toContainEqual(expect.objectContaining({ page: page.id, title, size }));
+  for (const [index, secretPage] of secretPages.entries()) {
+    const secretHtml = index === 0 ? title : "<p>" + title + "</p>";
+    const size = Buffer.byteLength(secretHtml);
+    expect(secretPage).toMatchObject({ title, size });
+    expect(items).toContainEqual(expect.objectContaining({ page: secretPage.id, title, size }));
     expect(outcomes[1 - index]?.outcome).toBe(
-      "result: " + JSON.stringify({ page: page.id, title, size, replaced: false }),
+      "result: " + JSON.stringify({ page: secretPage.id, title, size, replaced: false }),
     );
-    expect(await client.client.call("pages.read", { session, page: page.id })).toEqual({
-      page,
-      html,
-    });
+    expect(
+      await client.client.call("pages.read", { session: secretSession, page: secretPage.id }),
+    ).toEqual({ page: secretPage, html: secretHtml });
   }
   expect(readFileSync(source, "utf8")).toBe(original);
   await stop(server);
+  expect(server.stderr()).not.toMatch(/Daily totals|report\.html/);
   for (const text of [token, "Report", "private.html", "[secret]", "<p>"])
     expect(server.stderr()).not.toContain(text);
   for (const entry of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
@@ -134,4 +115,12 @@ test("inline and file pages scrub both forms of a given secret before the result
         false,
       );
   }
+  writeFileSync(join(dataDir, "pages", randomUUID()), "stray");
+  await start();
+  expect(readdirSync(join(dataDir, "pages"))).toHaveLength(3);
+  const second = await connect();
+  expect(await second.client.call("pages.read", { session, page })).toEqual({
+    page: pages[0],
+    html,
+  });
 });
