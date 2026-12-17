@@ -41,7 +41,7 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   "Scroll area": (section) => within(section).getAllByRole("region", { name: "Sessions" }),
 };
 
-test("the gallery shows every base component", () => {
+test("the gallery shows every base component, colour token, type role and radius, with controls for the mode, font preset and UI scale", () => {
   render(<GalleryApp />);
   expect([...componentNames]).toEqual(issueComponents);
   expect(Object.keys(rendered)).toEqual(issueComponents);
@@ -49,10 +49,6 @@ test("the gallery shows every base component", () => {
     const section = screen.getByRole("region", { name });
     expect(rendered[name]!(section).length, `${name} is not rendered`).toBeGreaterThan(0);
   }
-});
-
-test("the gallery shows every colour token, type role and radius", () => {
-  render(<GalleryApp />);
   const tokens = colourTokenGroups.flatMap(({ tokens }) => tokens.map(([name]) => name));
   expect(tokens).toHaveLength(40);
   for (const token of tokens) expect(screen.getByText(token)).toBeTruthy();
@@ -63,10 +59,6 @@ test("the gallery shows every colour token, type role and radius", () => {
   for (const radius of ["--radius-sm", "--radius-md", "--radius-lg", "--radius-full"]) {
     expect(screen.getByText(radius)).toBeTruthy();
   }
-});
-
-test("the gallery has controls for the mode, font preset and UI scale", () => {
-  render(<GalleryApp />);
   const header = screen.getByRole("banner");
   expect(within(header).getByRole("group", { name: "Mode" })).toBeTruthy();
   expect(within(header).getByRole("combobox", { name: "Font" })).toBeTruthy();
