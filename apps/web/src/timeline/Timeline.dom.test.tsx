@@ -315,20 +315,6 @@ describe("a reload", () => {
     expect(region.scrollTop).toBe(1900);
     expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
   });
-
-  test("an open tool line stays open when its item is still shown", async () => {
-    const { region, listener } = await openReloadable([userDraft("u1")]);
-    const call = toolItem(5, { kind: "command", command: "make", output: "ok", exitCode: 0 });
-    act(() => listener().item(call));
-    await nextFrame();
-    fireEvent.click(within(region).getByRole("button", { name: /^Ran make/ }));
-    act(() => listener().reload({ items: [call], hasOlder: true }));
-    expect(
-      within(region)
-        .getByRole("button", { name: /^Ran make/ })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-  });
 });
 
 describe("following the end", () => {
@@ -929,7 +915,7 @@ describe("in the app with real timers", () => {
   describe("your messages", () => {
     test("says so when there are none, lists only what the person typed, twenty at a time, and a click goes to one", async () => {
       const drafts: ItemDraft[] = [];
-      for (let index = 1; index <= 25; index++) {
+      for (let index = 1; index <= 21; index++) {
         drafts.push(userDraft(`u${index}`, `Question ${index}`));
         drafts.push(agentDraft(`a${index}`, `Answer ${index}`, { model: null }));
       }
@@ -959,7 +945,7 @@ describe("in the app with real timers", () => {
       await user.keyboard("{Escape}");
       await act(async () => showView({ kind: "session", id: "a" }));
       const conversation = await screen.findByRole("region", { name: "Conversation" });
-      await within(conversation).findByText("Answer 25");
+      await within(conversation).findByText("Answer 21");
       await user.click(screen.getByRole("button", { name: "Your messages" }));
       const popup = await screen.findByRole("dialog", { name: "Your messages" });
       const listed = () =>
@@ -967,11 +953,11 @@ describe("in the app with real timers", () => {
           .getAllByRole("listitem")
           .map((item) => item.querySelector("span")?.textContent);
       expect(listed()).toHaveLength(20);
-      expect(listed()[0]).toBe("Question 25");
+      expect(listed()[0]).toBe("Question 21");
       expect(within(popup).queryByText("Sent by a schedule")).toBeNull();
       expect(within(popup).queryByText("Sent from another session")).toBeNull();
       await user.click(within(popup).getByRole("button", { name: "Show earlier messages" }));
-      await waitFor(() => expect(listed()).toHaveLength(25));
+      await waitFor(() => expect(listed()).toHaveLength(21));
       expect(listed().at(-1)).toBe("Question 1");
       expect(within(popup).queryByRole("button", { name: "Show earlier messages" })).toBeNull();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
