@@ -1,18 +1,26 @@
+import { ConnectionHelp } from "../connection/ConnectionHelp";
 import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
+import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
 import { connectionSummary, machineSummary, type Summary } from "../connection/status";
-import type { ServerState } from "../desktop/server";
+import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
+import { useMachineName } from "../machines/name";
 import type { MachineSummary, MachineView } from "../machines/interface";
+import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
-import { subscribeAddRequest, takeAddRequest } from "../machines/request";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { PairAndroid } from "./PairAndroid";
+import { ForwardSetting } from "./ForwardSetting";
+import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -46,7 +54,8 @@ function State({ summary }: { summary: Summary }) {
   return (
     <span className="flex items-center gap-2">
       <StateDot tone={summary.tone} />
-      {summary.text}
+      <span>{summary.tone === "connected" ? "Connected" : summary.text}</span>
+      <span>· Details</span>
     </span>
   );
 }
@@ -74,14 +83,23 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
   );
 }
 
+function Access() {
+  return (
+    <SettingsGroup title="Access" caption={<MachineScope />} note={<LeftOut />}>
+      <ForwardSetting />
+    </SettingsGroup>
+  );
+}
+
 interface Row {
   id: string;
   name: string;
+  local: boolean;
   entry?: MachineSummary;
   state: ServerState;
   summary: Summary;
   active: boolean;
-  serverName: string | null;
+  hostName: string | null;
 }
 
 function MachineRow({
@@ -89,6 +107,8 @@ function MachineRow({
   onConnect,
   onDisconnect,
   onTryAgain,
+  onIdentity,
+  onCheck,
   onEdit,
   onRemove,
 }: {
@@ -96,6 +116,8 @@ function MachineRow({
   onConnect: () => void;
   onDisconnect: () => void;
   onTryAgain: () => void;
+  onIdentity: () => void;
+  onCheck?: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -104,10 +126,16 @@ function MachineRow({
   const server = serverOf(state);
   const message = messageOf(state);
   return (
-    <div aria-label={row.name} role="group" className="flex flex-col gap-3 px-3.5 py-3">
+    <div
+      aria-label={row.name}
+      role="group"
+      className="action-row flex flex-col gap-1 px-3.5 py-1.5"
+    >
       <div className="flex flex-wrap items-center gap-2">
+        <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
         <span className="min-w-0 flex-1 text-ui font-medium [overflow-wrap:anywhere]">
           {row.name}
+          {row.local && <Badge className="ml-1.5 font-normal">Local</Badge>}
         </span>
         {entry ? (
           row.active ? (
@@ -125,48 +153,64 @@ function MachineRow({
             <Button onClick={onTryAgain}>Try again</Button>
           )
         ) : null}
-        {entry ? (
-          <>
-            <Button onClick={onEdit}>Edit…</Button>
-            <Button onClick={onRemove}>Remove…</Button>
-          </>
-        ) : null}
+        <Menu
+          align="end"
+          trigger={
+            <Button aria-label={`Actions for ${row.name}`}>
+              <Ellipsis className="size-4" />
+            </Button>
+          }
+        >
+          <MenuItem onClick={onIdentity}>Name and icon…</MenuItem>
+          {onCheck ? <MenuItem onClick={onCheck}>Check the connection…</MenuItem> : null}
+          {entry ? (
+            <>
+              <MenuItem onClick={onEdit}>Edit…</MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={onRemove}>Remove…</MenuItem>
+            </>
+          ) : null}
+        </Menu>
       </div>
-      <dl className="flex flex-col gap-1.5 text-small">
-        <Detail term="State">
+      <details className="text-small text-muted">
+        <summary className="flex items-center gap-2">
           <State summary={summary} />
-        </Detail>
-        {entry ? <ConnectsAs machine={entry} /> : null}
-        {!entry && row.serverName ? <Detail term="Machine name">{row.serverName}</Detail> : null}
-        {!entry && state.socket ? (
-          <Detail term="Socket">
-            <span className="font-code text-code">{state.socket}</span>
-          </Detail>
-        ) : null}
-        {server ? (
-          <>
-            <Detail term="Server version">{server.version}</Detail>
-            <Detail term="Server protocol">{server.protocol}</Detail>
-          </>
-        ) : null}
-        {!entry && app ? <Detail term="App version">{appVersionLabel(app.version)}</Detail> : null}
-        {!entry && carriedServer ? (
-          <Detail term="Server in this app">{carriedServer.version}</Detail>
-        ) : null}
-        {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
-        {message ? (
-          <Detail term="Message">
-            <span className="whitespace-pre-line">{message}</span>
-          </Detail>
-        ) : null}
-      </dl>
+        </summary>
+        <dl className="mt-1 flex flex-col gap-1 text-small">
+          {entry ? <ConnectsAs machine={entry} /> : null}
+          {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
+          {!entry && state.socket ? (
+            <Detail term="Socket">
+              <span className="font-code text-code">{state.socket}</span>
+            </Detail>
+          ) : null}
+          {server ? (
+            <>
+              <Detail term="Server version">{server.version}</Detail>
+              <Detail term="Server protocol">{server.protocol}</Detail>
+            </>
+          ) : null}
+          {!entry && app ? (
+            <Detail term="App version">{appVersionLabel(app.version)}</Detail>
+          ) : null}
+          {!entry && carriedServer ? (
+            <Detail term="Server in this app">{carriedServer.version}</Detail>
+          ) : null}
+          {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
+          {message ? (
+            <Detail term="Message">
+              <span className="whitespace-pre-line">{message}</span>
+            </Detail>
+          ) : null}
+        </dl>
+      </details>
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
     </div>
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove"; id: string };
+type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity" | "check"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -175,21 +219,18 @@ export function ConnectionsPage() {
   const directory = useSourceState();
   const store = useMachinesStore();
   const { machines, storeProblem } = useMachines();
+  const name = useMachineName();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  useEffect(() => {
-    const take = () => {
-      if (takeAddRequest()) setDialog({ kind: "add" });
-    };
-    take();
-    return subscribeAddRequest(take);
-  }, []);
   if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
         </p>
-        <PairAndroid sample />
+        <Access />
+        <SettingsGroup title="Phone">
+          <PairAndroid sample />
+        </SettingsGroup>
       </SettingsPageBody>
     );
   }
@@ -197,7 +238,7 @@ export function ConnectionsPage() {
   const chosenRow = {
     state: status.state,
     summary: connectionSummary(status),
-    serverName: status.machine,
+    hostName: status.hostName ?? status.machine,
   };
   const rows: Row[] =
     store && machines.length > 0
@@ -206,40 +247,51 @@ export function ConnectionsPage() {
           return {
             id: machine.id,
             name: machine.name,
+            local: machine.kind === "local" && !store.sample,
             ...(machine.kind === "ssh" ? { entry: machine } : {}),
             active: machine.active,
             ...(machine.active && connection?.source === "server"
               ? {
                   state: connection.state,
                   summary: connectionSummary(connection),
-                  serverName: connection.machine,
+                  hostName: connection.hostName ?? connection.machine,
                 }
               : machine.id === chosen && machine.active
                 ? chosenRow
-                : { state: machine.state, summary: machineSummary(machine), serverName: null }),
+                : { state: machine.state, summary: machineSummary(machine), hostName: null }),
           };
         })
       : localServer === false || !chosen
         ? []
-        : [{ id: chosen, name: "This computer", active: true, ...chosenRow }];
+        : [
+            {
+              id: chosen,
+              name: name ?? chosen,
+              local: chosen === localMachine && !!store && !store.sample,
+              active: true,
+              ...chosenRow,
+            },
+          ];
   const entries = machines.filter((machine) => machine.kind === "ssh");
+  const identified =
+    dialog?.kind === "identity" ? rows.find((row) => row.id === dialog.id) : undefined;
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
   return (
     <SettingsPageBody>
-      {store ? (
-        <div className="flex flex-col gap-3">
-          {storeProblem ? (
-            <p role="status" className="text-small text-error">
-              {storeProblem}
-            </p>
-          ) : null}
-          <div>
-            <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
-          </div>
-        </div>
+      {store && storeProblem ? (
+        <p role="status" className="text-small text-error">
+          {storeProblem}
+        </p>
       ) : null}
-      <SettingsGroup title="Machines">
+      <SettingsGroup
+        label="Connections"
+        actions={
+          store ? (
+            <Button onClick={() => setDialog({ kind: "add" })}>Add a connection…</Button>
+          ) : null
+        }
+      >
         {rows.map((row) => (
           <MachineRow
             key={row.id}
@@ -247,25 +299,47 @@ export function ConnectionsPage() {
             onConnect={() => store?.desktop.connect(row.id)}
             onDisconnect={() => store?.desktop.disconnect(row.id)}
             onTryAgain={() => (store ? store.desktop.retry(row.id) : source.retryConnection())}
+            onIdentity={() => setDialog({ kind: "identity", id: row.id })}
+            {...(store &&
+              !store.sample && { onCheck: () => setDialog({ kind: "check", id: row.id }) })}
             onEdit={() => setDialog({ kind: "edit", id: row.id })}
             onRemove={() => setDialog({ kind: "remove", id: row.id })}
           />
         ))}
       </SettingsGroup>
-      {localServer !== false && <PairAndroid />}
+      <Access />
+      {localServer !== false && (
+        <SettingsGroup title="Phone">
+          <PairAndroid />
+        </SettingsGroup>
+      )}
+      {dialog?.kind === "check" ? (
+        <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
+      ) : null}
       {dialog?.kind === "add" ? (
-        <ConnectionDialog
-          otherNames={entries.map((machine) => machine.name)}
-          onClose={() => setDialog(null)}
-        />
+        <ConnectionDialog others={entries.length} onClose={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === "edit" && edited ? (
         <ConnectionDialog
           key={edited.id}
           machine={edited}
-          otherNames={entries.filter((m) => m.id !== edited.id).map((m) => m.name)}
+          others={entries.length - 1}
           onClose={() => setDialog(null)}
         />
+      ) : null}
+      {identified ? (
+        <SourceProvider
+          source={
+            validMachine(identified.id) ? (source.forMachine?.(identified.id) ?? source) : source
+          }
+        >
+          <IdentityDialog
+            key={identified.id}
+            machine={identified.id}
+            name={identified.name}
+            onClose={() => setDialog(null)}
+          />
+        </SourceProvider>
       ) : null}
       {dialog?.kind === "remove" && edited ? (
         <RemoveDialog machine={edited} onClose={() => setDialog(null)} />

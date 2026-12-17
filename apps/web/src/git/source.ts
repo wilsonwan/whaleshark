@@ -3,6 +3,7 @@ import type {
   Result,
   LinkedPullRequest,
   GitDiffResult,
+  GitBaseFilesResult,
   GitRepository,
   GitStatusEntry,
 } from "@whaleshark/protocol";
@@ -29,14 +30,24 @@ export interface GitStatus {
   repository: GitRepository | null;
 }
 
-export type DiffSide = "staged" | "unstaged";
+export type DiffSide = "staged" | "unstaged" | "base";
 
 export interface DiffRequest {
   path: string;
   /** For a staged rename or copy only. */
   oldPath?: string;
   side: DiffSide;
+  ignoreWhitespace?: boolean;
+  /** More files to diff the same way; the answer's `more` holds them in order, possibly cut short. */
+  more?: readonly DiffFile[];
 }
+
+export interface DiffFile {
+  path: string;
+  oldPath?: string;
+}
+
+export type BaseFiles = GitBaseFilesResult;
 
 export type PathsChange = { paths: readonly string[] } | { all: true };
 
@@ -76,6 +87,7 @@ export interface GitSource {
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
+  baseFiles: (session: string) => Promise<Outcome<BaseFiles>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;

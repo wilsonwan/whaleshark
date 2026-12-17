@@ -131,7 +131,6 @@ async function serve() {
   let events: ServerResponse | undefined;
   let scripts: OpenCodeScripts | undefined;
   let origin = "";
-  let finishSwitch: (() => void) | undefined;
 
   const models = [
     {
@@ -194,6 +193,7 @@ async function serve() {
       }
       return json({ data: pathname.endsWith("default") ? models[0] : models });
     }
+    if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });
     if (pathname === `/api/experimental/session/${session?.id}/context/usage`)
       return json({
@@ -261,12 +261,6 @@ async function serve() {
     if (req.method === "PATCH" && route === "") {
       if (scripts?.script === "refuse-mode") return json({}, 400);
       if (scripts?.script === "fail-mode") return json({}, 503);
-      if (scripts?.script === "late-mode") {
-        process.stderr.write("Waiting to switch mode\n");
-        await new Promise<void>((resolve) => {
-          finishSwitch = resolve;
-        });
-      }
       session.permissions = body.permissions;
       writeFileSync(join(store, id), JSON.stringify(session));
       res.writeHead(204).end();
@@ -355,9 +349,6 @@ async function serve() {
       }
       if (session.inbox?.length) return json({ message: "An uncleared steer ran." }, 400);
       if (route === "/command") res.writeHead(204).end();
-      else if (script === "malformed")
-        res.writeHead(200, { "content-type": "application/json" }).end("{");
-      else if (script === "shape") json({ data: { id: 5 } });
       else json({ data: item });
       scripts ??= new OpenCodeScripts(id, () => session?.permissions ?? []);
       scripts.stream = events;
@@ -394,7 +385,6 @@ async function serve() {
       return page ? json(page) : json({ message: "Unexpected pagination" }, 400);
     }
     if (req.method === "POST" && route === "/interrupt" && searchParams.get("resume") === "false") {
-      finishSwitch?.();
       finishSteer?.();
       json({ interrupted: true });
       await scripts.interrupt();
@@ -405,7 +395,6 @@ async function serve() {
       response &&
       (response[3] ? req.method === "POST" : req.method === "DELETE" && response[1] === "form")
     ) {
-      if (scripts.script === "ask-fail") return json({}, 503);
       if (response[1] === "permission" && !["once", "reject"].includes(body.decision))
         return json({}, 400);
       const reply = body.decision ?? body.answer ?? null;

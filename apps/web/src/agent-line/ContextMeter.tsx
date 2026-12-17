@@ -78,7 +78,7 @@ export function ContextMeter({ session }: { session: Session }) {
       trigger={
         <BaseButton
           aria-label={percent === null ? "Context: not known yet" : `Context: ${percent}% used`}
-          className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover data-popup-open:bg-hover"
+          className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover data-popup-open:bg-hover"
         >
           <Ring share={ringShare(context)} level={level} />
         </BaseButton>

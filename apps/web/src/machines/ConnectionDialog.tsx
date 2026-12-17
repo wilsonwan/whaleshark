@@ -1,10 +1,11 @@
-import { useId, useRef, useLayoutEffect, useState, type ReactNode } from "react";
+import { useId, useRef, useLayoutEffect, useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { focusWhenUncovered } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
+import { Field } from "./Field";
 import { checkDraft, type EntryDraft, type FieldErrors } from "./fields";
 import { useMachines, useMachinesStore } from "./context";
 import type { EntryField, MachineSummary } from "./interface";
@@ -13,7 +14,6 @@ const fromConfiguration = "From your SSH configuration";
 
 function draftOf(machine: MachineSummary | undefined): EntryDraft {
   return {
-    name: machine?.name ?? "",
     host: machine?.host ?? "",
     user: machine?.user ?? "",
     port: machine?.port === undefined ? "" : String(machine.port),
@@ -22,49 +22,16 @@ function draftOf(machine: MachineSummary | undefined): EntryDraft {
   };
 }
 
-function Field({
-  label,
-  error,
-  children,
-}: {
-  label: string;
-  error: string | undefined;
-  children: (props: {
-    id: string;
-    "aria-describedby": string | undefined;
-    "aria-invalid": true | undefined;
-  }) => ReactNode;
-}) {
-  const id = useId();
-  const errorId = `${id}-error`;
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-small font-medium">
-        {label}
-      </label>
-      {children({
-        id,
-        "aria-describedby": error ? errorId : undefined,
-        "aria-invalid": error ? true : undefined,
-      })}
-      {error ? (
-        <p id={errorId} className="text-small text-error wrap-anywhere">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 export function ConnectionDialog({
   machine,
   inline = false,
-  otherNames,
+  others = 0,
   onClose,
 }: {
   machine?: MachineSummary;
   inline?: boolean;
-  otherNames: readonly string[];
+  /** The number of connections saved besides this one. */
+  others?: number;
   onClose: () => void;
 }) {
   const { sshMultiplexing } = useDesktop();
@@ -73,7 +40,7 @@ export function ConnectionDialog({
   const [touched, setTouched] = useState<ReadonlySet<EntryField>>(new Set());
   const [refused, setRefused] = useState<FieldErrors & { form?: string }>({});
   const [saving, setSaving] = useState(false);
-  const { errors, formError, entry } = checkDraft(draft, otherNames, machine?.id, sshMultiplexing);
+  const { errors, formError, entry } = checkDraft(draft, others, machine?.id, sshMultiplexing);
   const formId = useId();
 
   const change = (field: EntryField, value: string) => {
@@ -104,9 +71,9 @@ export function ConnectionDialog({
   };
 
   const problem = formError ?? refused.form;
-  const name = useRef<HTMLInputElement>(null);
+  const host = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    if (inline && name.current) focusWhenUncovered(name.current);
+    if (inline && host.current) focusWhenUncovered(host.current);
   }, [inline]);
   const form = (
     <form
@@ -122,21 +89,11 @@ export function ConnectionDialog({
           {problem}
         </p>
       ) : null}
-      <Field label="Name" error={shown("name")}>
-        {(props) => (
-          <Input
-            {...props}
-            ref={name}
-            value={draft.name}
-            placeholder={draft.host.trim() || undefined}
-            onChange={(event) => change("name", event.target.value)}
-          />
-        )}
-      </Field>
       <Field label="Host" error={shown("host")}>
         {(props) => (
           <Input
             {...props}
+            ref={host}
             mono
             value={draft.host}
             onChange={(event) => change("host", event.target.value)}
@@ -239,9 +196,9 @@ export function FirstConnection() {
   return (
     <div className="min-h-0 overflow-y-auto px-5 py-4">
       <section className="mx-auto flex max-w-110 flex-col gap-4">
-        <h1 className="text-title font-semibold">Connect to a machine</h1>
+        <h1 className="text-title font-semibold">Add a connection</h1>
         <p className="text-muted">
-          Whaleshark on Windows works with servers on your other machines over SSH.
+          Whaleshark on Windows works with servers on your other computers over SSH.
         </p>
         {storeProblem && (
           <p role="status" className="text-error">
@@ -249,7 +206,7 @@ export function FirstConnection() {
           </p>
         )}
         {open ? (
-          <ConnectionDialog inline otherNames={[]} onClose={() => setOpen(false)} />
+          <ConnectionDialog inline onClose={() => setOpen(false)} />
         ) : (
           <Button ref={add} variant="primary" onClick={() => setOpen(true)}>
             Add a connection…

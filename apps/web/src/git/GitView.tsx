@@ -1,3 +1,4 @@
+import { Clock } from "lucide-react";
 import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { agentRunning } from "../sessions/current";
@@ -9,8 +10,6 @@ import { ActionButton } from "./ActionButton";
 import { CommitBox } from "./CommitBox";
 import { FileLists } from "./FileLists";
 import { dropFocusRequest, focusPendingRequest, registerFocusTarget } from "./focus";
-import { PublishForm } from "./PublishForm";
-import { PullRequestSection } from "./PullRequestSection";
 import { GitDiff } from "./GitDiff";
 import { gitStoreFor } from "./holder";
 import {
@@ -32,7 +31,7 @@ import type { GitSnapshot, GitStore } from "./store";
 function Header({ repository }: { repository: GitRepository }) {
   const branch = branchLine(repository);
   return (
-    <div className="flex flex-col gap-0.5 px-3 pt-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-1 px-3 pt-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
         <span className="min-w-0 truncate font-semibold">
@@ -126,7 +125,7 @@ function Message({ children, tone = "muted" }: { children: ReactNode; tone?: "mu
   );
 }
 
-function NoticeLine({ snapshot }: { snapshot: GitSnapshot }) {
+export function NoticeLine({ snapshot }: { snapshot: GitSnapshot }) {
   return (
     <div aria-live="polite" className="px-3 text-small">
       {snapshot.notice ? (
@@ -141,59 +140,53 @@ function NoticeLine({ snapshot }: { snapshot: GitSnapshot }) {
   );
 }
 
+export function useAcknowledgedPublish(store: GitStore, snapshot: GitSnapshot, shown: boolean) {
+  useEffect(() => {
+    if (shown && (snapshot.publishFailure || snapshot.notice)) store.acknowledgePublish();
+  }, [store, shown, snapshot.publishFailure, snapshot.notice]);
+}
+
 function Loaded({
   store,
   snapshot,
   status,
   moment,
   agent,
-  session,
 }: {
   store: GitStore;
   snapshot: GitSnapshot;
   status: GitStatus;
   moment: Moment;
   agent: boolean;
-  session: Session;
 }) {
   const { repository } = status;
-  useEffect(() => {
-    if (repository && (snapshot.publishFailure || snapshot.notice)) store.acknowledgePublish();
-  }, [store, repository, snapshot.publishFailure, snapshot.notice]);
+  useAcknowledgedPublish(store, snapshot, !!repository);
   if (repository === null) return <Message>This folder is not a Git repository.</Message>;
   return (
     <>
-      <ScrollArea className={snapshot.form ? "flex-1" : "max-h-[70%] shrink-0"}>
-        <Header repository={repository} />
-        <PullRequestSection
-          session={session}
-          store={store}
-          snapshot={snapshot}
-          repository={repository}
-          moment={moment}
-        />
-        <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
-        <Notices status={status} running={agent} />
-        <NoticeLine snapshot={snapshot} />
-        {snapshot.form ? (
-          <PublishForm store={store} snapshot={snapshot} repository={repository} moment={moment} />
-        ) : (
+      <ShareOfPane className="max-h-[70%] shrink-0">
+        <ScrollArea className="min-h-0 flex-auto">
+          <Header repository={repository} />
+          <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
+          <Notices status={status} running={agent} />
+          <NoticeLine snapshot={snapshot} />
           <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
-        )}
-      </ScrollArea>
-      {snapshot.form ? null : (
-        <div className="flex min-h-0 flex-1 flex-col border-t border-line">
-          <ScrollArea
-            aria-label="Files"
-            className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}
-          >
+        </ScrollArea>
+      </ShareOfPane>
+      <div className="flex min-h-0 flex-1 flex-col ">
+        <ShareOfPane className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}>
+          <ScrollArea aria-label="Files" className="min-h-0 flex-auto">
             <FileLists store={store} snapshot={snapshot} repository={repository} moment={moment} />
           </ScrollArea>
-          <GitDiff store={store} snapshot={snapshot} />
-        </div>
-      )}
+        </ShareOfPane>
+        <GitDiff store={store} snapshot={snapshot} />
+      </div>
     </>
   );
+}
+
+function ShareOfPane({ className, children }: { className: string; children: ReactNode }) {
+  return <div className={"flex min-h-0 flex-col " + className}>{children}</div>;
 }
 
 function Body({
@@ -201,13 +194,11 @@ function Body({
   snapshot,
   connected,
   agent,
-  session,
 }: {
   store: GitStore;
   snapshot: GitSnapshot;
   connected: boolean;
   agent: boolean;
-  session: Session;
 }) {
   const { status } = snapshot;
   const moment: Moment = {
@@ -220,13 +211,14 @@ function Body({
   return (
     <>
       {connected ? null : (
-        <p role="status" className="px-3 pt-2 font-medium">
+        <p role="status" className="sr-only">
           Not connected
         </p>
       )}
       {connected && status.kind === "loading" ? (
-        <p role="status" className="px-3 py-2 text-muted">
-          Loading the Git status
+        <p role="status" className="flex items-center gap-2 px-3 py-2 text-muted">
+          <Clock aria-hidden className="size-3.5" />
+          <span className="sr-only">Loading the Git status</span>
         </p>
       ) : null}
       {connected && status.kind === "failed" ? (
@@ -237,14 +229,7 @@ function Body({
         </div>
       ) : null}
       {shown ? (
-        <Loaded
-          session={session}
-          store={store}
-          snapshot={snapshot}
-          status={shown}
-          moment={moment}
-          agent={agent}
-        />
+        <Loaded store={store} snapshot={snapshot} status={shown} moment={moment} agent={agent} />
       ) : null}
     </>
   );
@@ -280,13 +265,7 @@ export function GitView({ session, branch }: { session: Session; branch?: string
   useEffect(focusPendingRequest);
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-      <Body
-        session={session}
-        store={store}
-        snapshot={snapshot}
-        connected={connected}
-        agent={agent}
-      />
+      <Body store={store} snapshot={snapshot} connected={connected} agent={agent} />
     </div>
   );
 }

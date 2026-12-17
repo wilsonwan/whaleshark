@@ -1,3 +1,4 @@
+import { logsFolderName } from "@whaleshark/server-release";
 import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
@@ -16,10 +17,12 @@ import {
   Notification,
   ipcMain,
   net,
+  powerMonitor,
   screen,
   shell,
   systemPreferences,
 } from "electron";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +34,7 @@ import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
 import {
   installBrowserBridge,
+  installLogsBridge,
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
@@ -49,8 +53,9 @@ import { MachineRegistry } from "./ssh/machines";
 import { plainText } from "./ssh/text";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { installPermissions, windowOptions } from "./window";
-import { installWindowControls } from "./window-controls";
+import { installPermissions, windowOptions, guardNavigation } from "./window";
+import { restartDevExitCode } from "./window-channels";
+import { installWindowControls, reportScreenLock } from "./window-controls";
 
 registerPageScheme();
 const smoke = process.argv.includes("--smoke");
@@ -178,6 +183,7 @@ const registry = new MachineRegistry({
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
+  check: links.check,
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
   log,
@@ -253,7 +259,16 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
-  installWindowControls(ipcMain, window);
+  window.once("closed", reportScreenLock(window, powerMonitor));
+  installWindowControls(ipcMain, window, () => {
+    if (smoke) return;
+    if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
+      app.exit(restartDevExitCode);
+      return;
+    }
+    app.relaunch(copy?.image ? { execPath: copy.image.path } : {});
+    app.quit();
+  });
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),
     create: (options) => new Notification(options),
@@ -274,6 +289,12 @@ async function openWindow() {
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  if (platform.localServer)
+    installLogsBridge(ipcMain, window, async () => {
+      const folder = join(dataDir, logsFolderName);
+      await mkdir(folder, { recursive: true });
+      return shell.openPath(folder);
+    });
   app.on(
     "before-quit",
     installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
@@ -303,11 +324,12 @@ async function openWindow() {
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
+
   if (smoke) {
     const project = app.commandLine.getSwitchValue("smoke-project");
     installSmokeChecks(window, {
       project,
+      machineName: () => registry.machines.list().find((row) => row.kind === "local")?.name,
       clientVersion: platform.localServer ? undefined : app.getVersion(),
       label: basename(dataDir),
       fail,
@@ -317,6 +339,7 @@ async function openWindow() {
   const port = app.commandLine.getSwitchValue("web-dev-port");
   if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port)) {
     const page = `http://127.0.0.1:${port}/`;
+    guardNavigation(window.webContents, page);
     installPermissions(window.webContents, page);
     await window.loadURL(page);
   } else {
@@ -324,6 +347,7 @@ async function openWindow() {
       __dirname,
       app.isPackaged ? "../web/index.html" : "../../web/dist/index.html",
     );
+    guardNavigation(window.webContents);
     installPermissions(window.webContents, pathToFileURL(file).href);
     await window.loadFile(file);
     await updater?.loaded(refresh);

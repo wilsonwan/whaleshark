@@ -56,7 +56,7 @@ internal constructor(
     scope: CoroutineScope,
     private val connection: SshConnection,
     private val command: SshCommand,
-    private val name: String,
+    private val name: () -> String,
     private val limits: AttachLimits,
     private val log: (String) -> Unit,
 ) {
@@ -133,7 +133,7 @@ internal constructor(
     private fun enqueue(bytes: ByteArray, write: Write) {
         if (ended.isCompleted) return
         if (unsentBytes.addAndGet(bytes.size.toLong()) > limits.unsentBytes) {
-            end(CarrierEndReason.WriteQueueFull, "$name stopped reading what this app sends.")
+            end(CarrierEndReason.WriteQueueFull, "${name()} stopped reading what this app sends.")
             return
         }
         unsent.trySend(write)
@@ -182,12 +182,12 @@ internal constructor(
             end(
                 if (exitStatus == null) CarrierEndReason.ConnectionLost
                 else CarrierEndReason.CommandEnded,
-                lastErrorLine() ?: "The server on $name ended the connection.",
+                lastErrorLine() ?: "The server on ${name()} ended the connection.",
             )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            end(CarrierEndReason.ConnectionLost, "The connection to $name was lost.")
+            end(CarrierEndReason.ConnectionLost, "The connection to ${name()} was lost.")
         }
     }
 
@@ -207,7 +207,7 @@ internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            end(CarrierEndReason.ConnectionLost, "The connection to $name was lost.")
+            end(CarrierEndReason.ConnectionLost, "The connection to ${name()} was lost.")
         }
     }
 
@@ -217,7 +217,7 @@ internal constructor(
             coroutineScope {
                 val limit = launch {
                     repeat(limits.keepAlive.misses - 1) { limits.keepAlive.awaitNext() }
-                    end(CarrierEndReason.NoKeepAliveAnswer, "$name stopped answering.")
+                    end(CarrierEndReason.NoKeepAliveAnswer, "${name()} stopped answering.")
                 }
                 command.probe()
                 limit.cancel()
@@ -241,7 +241,7 @@ internal constructor(
             ?.let { line -> cutMessage(serverText(line)) }
 
     private val closedMessage: String
-        get() = "The connection to $name was closed."
+        get() = "The connection to ${name()} was closed."
 }
 
 internal class TailBuffer(private val capacity: Int) {

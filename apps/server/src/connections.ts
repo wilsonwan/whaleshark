@@ -27,6 +27,8 @@ export interface PoolOptions {
   escalate?: (error: unknown) => void;
   /** The most output held for all connections together: `maxTotalHeldBytes` unless a test says. */
   maxHeldBytes?: number;
+  /** The most output held for one connection: `maxHeldOutputBytes` unless a test says. */
+  maxHeldOutputBytes?: number;
 }
 
 /** The size of the pieces in which small messages are joined while they wait. */
@@ -240,6 +242,7 @@ export class ConnectionPool {
       log: this.#options.log,
       handlers: this.#options.handlers,
       escalate: this.#options.escalate,
+      maxHeldOutputBytes: this.#options.maxHeldOutputBytes,
       io: {
         blocked: () => socket.writableNeedDrain,
         discardStream: (stream, removed) => output.discardStream(stream, removed),

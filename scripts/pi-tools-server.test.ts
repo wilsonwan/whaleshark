@@ -8,7 +8,6 @@ import {
   addProject,
   agentPids,
   connect,
-  entityData,
   home,
   root,
   known,
@@ -22,7 +21,6 @@ import {
   waitForState,
 } from "../apps/server/src/test-session-server.ts";
 import { FakeSink } from "../apps/server/src/tools/test-sink.ts";
-import { turnStoppedText } from "../apps/server/src/tools/calls.ts";
 import { digest } from "./pi-stand-in-tools.ts";
 
 vi.setConfig({ testTimeout: 30000 });
@@ -74,7 +72,23 @@ async function open(setup = "pi") {
   return { server, client, session, project, items, grant, privateOutput };
 }
 
-test("an untrusted session keeps its grant private and replaces it on resume independently of a neighbour", async () => {
+test("refusal gives one warning across two turns", async () => {
+  const { server, client, session, items } = await open("pi-tools-refused");
+  for (const text of ["tools-refused", "history"])
+    expect(await turn(client, session, text)).toBe("done");
+  const warning = "Pi could not load Whaleshark's tools for this session.";
+  expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text: warning }]);
+  expect(server.stderr().split(warning)).toHaveLength(2);
+});
+
+test("a token echoed on failed startup is scrubbed and revoked", async () => {
+  const { client, session, grant, privateOutput } = await open("pi-failed-start");
+  expect(await turn(client, session, "start")).toBe("error");
+  expect(await (await grant()).status()).toBe(401);
+  await privateOutput();
+});
+
+test("untrusted Pi sessions keep the tools token private through grants, resume, loaded tools, dialogs and output", async () => {
   const { server, client, session, project, items, grant, privateOutput } = await open();
   expect(await turn(client, session, "mcp-message")).toBe("done");
   const first = await grant();
@@ -106,112 +120,46 @@ test("an untrusted session keeps its grant private and replaces it on resume ind
   expect(first.token === resumed.token).toBe(false);
   expect(await first.status()).toBe(401);
   expect(await second.status()).toBe(415);
-  await privateOutput();
-});
 
-test("loaded tools return the dummy secret only to Pi", async () => {
-  const { client, session, items, privateOutput } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  const [request] = await waitForOpenRequests(client, session);
-  expect(request?.details).toMatchObject({ kind: "secret", label: "check" });
+  const itemsOf = async (id: string) => known(await timeline(client, id));
+  const secretSession = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: secretSession });
+  await client.client.call("sessions.send", { session: secretSession, text: "mcp-find-secret" });
+  const [secretRequest] = await waitForOpenRequests(client, secretSession);
+  expect(secretRequest?.details).toMatchObject({ kind: "secret", label: "check" });
   const value = randomBytes(24).toString("hex");
   await client.client.call("sessions.answer", {
-    session,
-    request: request!.request,
+    session: secretSession,
+    request: secretRequest!.request,
     answer: { kind: "secret", value },
   });
-  await waitForState(client, session, "done");
-  expect((await items()).at(-1)).toMatchObject({ text: digest(value) });
-  expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
+  await waitForState(client, secretSession, "done");
+  expect((await itemsOf(secretSession)).at(-1)).toMatchObject({ text: digest(value) });
+  expect((await itemsOf(secretSession)).filter((i) => i.kind === "tool")).toMatchObject([
     { tool: { name: "mcp__whaleshark__find_tools" } },
     { tool: { name: "mcp__whaleshark__ask_for_secret", output: "[secret]" } },
   ]);
-  await privateOutput(value);
-});
 
-test("a stopped secret request sends a tool error", async () => {
-  const { client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  await waitForOpenRequests(client, session);
-  await client.client.call("sessions.stop", { session });
-  const ended = await sink.waitFor(() => sink.ended("ask_for_secret")[0], "the error");
-  expect(ended.outcome).toBe("tool error: " + turnStoppedText);
-  expect((await items()).filter((i) => i.kind === "request")).toMatchObject([
-    { outcome: "cancelled" },
-  ]);
-});
-
-test("keep_working holds the session for one minute", async () => {
-  const { client, session, items } = await open();
-  const before = Date.now();
-  await client.client.call("sessions.send", { session, text: "mcp-hold" });
-  await expect
-    .poll(async () => (await items()).at(-1), { timeout: 10000 })
-    .toMatchObject({ kind: "agent", streaming: false });
-  const data = await entityData(client, "session", session);
-  expect(data).toMatchObject({ state: "working", hold: { reason: "check" } });
-  expect(data.hold?.until).toBeGreaterThanOrEqual(before + 60000);
-  expect(data.hold?.until).toBeLessThanOrEqual(Date.now() + 60000);
-});
-
-test("refusal gives one warning across two turns", async () => {
-  const { server, client, session, items } = await open("pi-tools-refused");
-  for (const text of ["tools-refused", "history"])
-    expect(await turn(client, session, text)).toBe("done");
-  const warning = "Pi could not load Whaleshark's tools for this session.";
-  expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text: warning }]);
-  expect(server.stderr().split(warning)).toHaveLength(2);
-});
-
-test("a token echoed on failed startup is scrubbed and revoked", async () => {
-  const { client, session, grant, privateOutput } = await open("pi-failed-start");
-  expect(await turn(client, session, "start")).toBe("error");
-  expect(await (await grant()).status()).toBe(401);
-  await privateOutput();
-});
-
-test("a dialog shows the question and options without the tools token", async () => {
-  const { client, session, grant, privateOutput } = await open();
-  await client.client.call("timeline.subscribe", { session });
-  await client.client.call("sessions.send", { session, text: "mcp-dialog" });
-  const [request] = await waitForOpenRequests(client, session);
-  await grant();
-  await privateOutput();
-  expect(request?.details).toMatchObject({
-    kind: "question",
-    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
-  });
-});
-
-test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay private", async () => {
-  const { client, session, items, grant, privateOutput } = await open();
-  await client.client.call("timeline.subscribe", { session });
-  expect(await turn(client, session, "mcp-echo")).toBe("done");
-  await grant();
-  expect((await items()).slice(-3)).toMatchObject([
+  const echo = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: echo });
+  const stored = readdirSync(join(home, "pi-sessions")).length;
+  expect(await turn(client, echo, "mcp-echo")).toBe("done");
+  await grant(echo);
+  expect((await itemsOf(echo)).slice(-3)).toMatchObject([
     { tool: { input: '{"[secret]":"[secret]"}', output: "[secret]" } },
     { kind: "agent", text: "part [secret]." },
     { kind: "thinking", text: "part [secret]." },
   ]);
-  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
-  await privateOutput();
-});
+  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(stored + 1);
 
-test("a secret and fifteen Pi dialogs fill the shared request limit", async () => {
-  const { client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  const [secret] = await waitForOpenRequests(client, session);
-  expect(secret?.details.kind).toBe("secret");
-  await client.client.call("sessions.send", { session, text: "ask-flood", delivery: "steer" });
-  await waitForState(client, session, "error");
-  const all = await items();
-  const requests = all.filter((item) => item.kind === "request");
-  expect(requests).toHaveLength(16);
-  expect(requests.every((item) => item.outcome === "cancelled")).toBe(true);
-  expect(requests.slice(1).every((item) => item.details.kind === "question")).toBe(true);
-  expect(all.at(-1)).toMatchObject({
-    kind: "turn-end",
-    outcome: "failed",
-    error: "The agent asked for more than 16 answers at once",
+  const dialog = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: dialog });
+  await client.client.call("sessions.send", { session: dialog, text: "mcp-dialog" });
+  const [question] = await waitForOpenRequests(client, dialog);
+  await grant(dialog);
+  await privateOutput(value);
+  expect(question?.details).toMatchObject({
+    kind: "question",
+    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
   });
 });

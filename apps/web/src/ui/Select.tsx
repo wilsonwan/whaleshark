@@ -1,22 +1,43 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
-import { cx, disabledLook } from "./classes";
+import { cx, disabledLook, inlineIcon } from "./classes";
 import { Revealed } from "./Revealed";
 
 export interface SelectItem<Value extends string> {
   value: Value;
   label: string;
   group?: string;
+  icon?: ReactNode;
   accessibleName?: string;
   disabled?: boolean;
+  /** Muted text after the label in the list. The closed control has it in its tooltip and name. */
+  note?: string;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
+  /** A small icon at the end of the option in the list, named by its label. */
+  mark?: { icon: ReactNode; label: string };
+}
+
+function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {
+  return (
+    <>
+      <Revealed text={label} />
+      {note && (
+        <>
+          {" "}
+          <span className="text-meta text-muted">
+            <Revealed text={note} />
+          </span>
+        </>
+      )}
+    </>
+  );
 }
 
 const drawn = <Value extends string>(item: SelectItem<Value>) => ({
   value: item.value,
-  label: <Revealed text={item.label} />,
+  label: <Label label={item.label} />,
 });
 
 export interface SelectProps<Value extends string> {
@@ -69,9 +90,12 @@ export function Select<Value extends string>({
           <Check className="size-3.5" strokeWidth={2} />
         </BaseSelect.ItemIndicator>
       </span>
+      {item.icon ? (
+        <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{item.icon}</span>
+      ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
         <BaseSelect.ItemText className="min-w-0 truncate">
-          <Revealed text={item.label} />
+          <Label label={item.label} note={item.note} />
         </BaseSelect.ItemText>
         {item.detail ? (
           <span className="text-meta wrap-anywhere text-muted">
@@ -79,6 +103,16 @@ export function Select<Value extends string>({
           </span>
         ) : null}
       </span>
+      {item.mark ? (
+        <span
+          role="img"
+          aria-label={item.mark.label}
+          title={item.mark.label}
+          className={cx("flex shrink-0 text-muted", inlineIcon)}
+        >
+          {item.mark.icon}
+        </span>
+      ) : null}
     </BaseSelect.Item>
   );
   const groups = new Map<string | undefined, SelectItem<Value>[]>();
@@ -87,6 +121,8 @@ export function Select<Value extends string>({
     if (group) group.push(item);
     else groups.set(item.group, [item]);
   }
+  const current = items.find((item) => item.value === value);
+  const name = triggerProps["aria-label"];
   return (
     <BaseSelect.Root
       open={open}
@@ -102,6 +138,10 @@ export function Select<Value extends string>({
     >
       <BaseSelect.Trigger
         {...triggerProps}
+        {...(current?.note && {
+          title: `${current.label} · ${current.note}`,
+          ...(name && { "aria-label": `${name}, ${current.note}` }),
+        })}
         className={cx(
           "inline-flex h-7 w-full max-w-full min-w-0 items-center gap-2 rounded-md border border-line bg-elevated px-2",
           "text-left text-small text-primary transition-colors select-none",
@@ -111,7 +151,7 @@ export function Select<Value extends string>({
         )}
       >
         {icon ? (
-          <span className="flex shrink-0 text-muted @max-[6rem]:hidden [&_svg]:size-3.5">
+          <span className={cx("flex shrink-0 text-muted @max-[6rem]:hidden", inlineIcon)}>
             {icon}
           </span>
         ) : null}

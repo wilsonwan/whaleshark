@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +23,7 @@ import { writeTestShell } from "./test-shell.ts";
 import { terminalsLogName, terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
 import {
   HostClient,
+  isAlive,
   killProcessesWith,
   processesWith,
   startHost,
@@ -193,7 +195,7 @@ describe("the terminals module, at its edges", () => {
       },
     };
     const attaches = [];
-    for (let transfer = 1; transfer <= 16; transfer++) {
+    for (let transfer = 1; transfer <= 4; transfer++) {
       const replied: (() => void)[] = [];
       const call = {
         transfers,
@@ -211,7 +213,7 @@ describe("the terminals module, at its edges", () => {
     expect(Math.min(...results.map(({ snapshotBytes }) => snapshotBytes))).toBeGreaterThan(
       1024 * 1024,
     );
-    expect(heldAtStart).toHaveLength(16);
+    expect(heldAtStart).toHaveLength(4);
     expect(Math.max(...heldAtStart)).toBeLessThan(1024 * 1024);
   });
 });
@@ -264,7 +266,7 @@ async function attachOn(module: Terminals, transfers: Transfers, id: string, tra
 }
 
 describe("attaching and detaching", () => {
-  test("an attach ended before it finishes leaves alone a newer attach on the same transfer number", async () => {
+  test("an attach ended before it finishes leaves alone a newer attach, and transfers are limited per connection and server", async () => {
     const module = start();
     const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
     await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
@@ -292,9 +294,17 @@ describe("attaching and detaching", () => {
         await attachOn(module, each, terminal.id, transfer);
       }
     }
-    await expect(attachOn(module, new TestTransfers(), terminal.id, 1)).rejects.toMatchObject({
+    await expect(attachOn(module, ports[0]!, terminal.id, 17)).rejects.toMatchObject({
       code: errorCode.tooManyAttachments,
+      message: "This connection already has 16 terminal transfers, its most.",
     });
+    const last = new TestTransfers();
+    await expect(attachOn(module, last, terminal.id, 1)).rejects.toMatchObject({
+      code: errorCode.tooManyAttachments,
+      message: "The server already has 256 terminal transfers, its most.",
+    });
+    ports[0]!.end();
+    await attachOn(module, last, terminal.id, 1);
   });
 
   test("an attach to a terminal closed before it finishes answers not_found", async () => {
@@ -442,6 +452,60 @@ describe("a host the server lost its connection to", () => {
   });
 });
 
+describe("what a starting server finds on the host's socket", () => {
+  test("a host of another protocol is stopped with its terminals, and a create starts a new one", async () => {
+    const dataDir = join(root, "data");
+    const env = { HOME: join(root, "home"), PATH: "/usr/bin:/bin" };
+    const host = startHost(dataDir, env, 2);
+    const old = await HostClient.connect(join(dataDir, terminalsSocketName), 2);
+    const { terminal } = await old.result<{ terminal: HostTerminal }>({
+      op: "create",
+      target: { project: "p1" },
+      name: "Terminal 1",
+      folder: root,
+      shell: writeTestShell(join(root, "bin")),
+      env,
+      startedBy: "user",
+      cols: 80,
+      rows: 24,
+    });
+    await old.waitForText(terminal.number, "ws$ ");
+    const pid = Number(/pid (\d+)/.exec(old.text(terminal.number))?.[1]);
+    old.close();
+
+    const module = start();
+    await module.settled();
+    expect(log).toContain(
+      `Stopped the terminal host, pid ${host.pid}, of version 2; 1 terminals ended`,
+    );
+    await until(() => !isAlive(host.pid!) && !isAlive(pid), "the old host and its shell to end");
+    expect(module.list()).toEqual([]);
+    await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    expect(log.some((line) => /^Started the terminal host, pid \d+/.test(line))).toBe(true);
+  });
+
+  test("a leftover socket with no host is removed, and a create starts a host", async () => {
+    const socket = join(root, "data", terminalsSocketName);
+    const owner = spawn(
+      process.execPath,
+      [
+        "-e",
+        "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))",
+        socket,
+      ],
+      { stdio: "ignore" },
+    );
+    await new Promise((resolve) => owner.once("exit", resolve));
+    expect(existsSync(socket)).toBe(true);
+
+    const module = start();
+    await module.settled();
+    expect(log).toContain("Removed the terminal host's socket, which no host answered on");
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
+  });
+});
+
 describe("the limits of the terminal host", () => {
   test("a host that does not answer on startup is ended", async ({ onTestFinished }) => {
     const clock = new TestClock();
@@ -467,6 +531,7 @@ describe("the limits of the terminal host", () => {
       folder: async () => root,
       environment: async () => ({ HOME: join(root, "home") }),
       shell: () => shell,
+      startLimitMs: 500,
       launch: () => ({
         kind: "detached",
         command: process.execPath,
@@ -476,17 +541,17 @@ describe("the limits of the terminal host", () => {
     const creation = terminals.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
     const result = creation.catch((error: unknown) => error);
     await until(() => clock.pending === 1, "the startup probe");
-    clock.advance(9999);
+    clock.advance(499);
     expect(clock.pending).toBe(1);
     clock.advance(1);
     expect(clock.pending).toBe(0);
     expect(await result).toMatchObject({
       code: errorCode.terminalsUnavailable,
-      message: "The terminal host did not start within 10 seconds.",
+      message: "The terminal host did not start within 0.5 seconds.",
     });
     await until(() => processesWith(root).length === 0, "the host to be ended");
     expect(log).toContain(
-      "The terminal host did not answer within 10 seconds of its start, so it was ended",
+      "The terminal host did not answer within 0.5 seconds of its start, so it was ended",
     );
   });
 });

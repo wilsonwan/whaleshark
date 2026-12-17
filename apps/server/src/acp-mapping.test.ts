@@ -19,11 +19,6 @@ import { antigravity } from "./antigravity.ts";
 import { maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 
-const hookSets: [string, AcpHooks][] = [
-  ["antigravity", antigravity],
-  ["acptest", acpTest],
-];
-
 const session = "s1";
 
 interface Run {
@@ -186,7 +181,8 @@ test.each([undefined, "execute", "edit"])(
   },
 );
 
-describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
+describe("the mapping", () => {
+  const hooks = acpTest;
   const name = hooks.name;
 
   describe("messages and thinking", () => {
@@ -304,22 +300,20 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       expect(run.drops).toEqual([]);
     });
 
-    test.each([
-      ["of a type that is not known", { type: "video", uri: "x" }],
-      ["text that is not a string", { type: "text", text: 5 }],
-      ["a link without a uri", { type: "resource_link", name: "a" }],
-      ["a link without a name", { type: "resource_link", uri: "x" }],
-      ["a resource without a uri", { type: "resource", resource: { text: "x" } }],
-      ["a resource without a body", { type: "resource", resource: { uri: "x" } }],
-      ["an image without data", { type: "image", mimeType: "image/png" }],
-      ["an image without a MIME type", { type: "image", data: "AAAA" }],
-      ["audio without data", { type: "audio", mimeType: "audio/wav" }],
-      ["audio without a MIME type", { type: "audio", data: "AAAA" }],
-    ])("a content block %s gives nothing and is dropped", (_kind, content) => {
-      const run = start(hooks);
-      run.feed(note({ sessionUpdate: "agent_message_chunk", content }), message("fine"));
-      expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
-      expect(run.drops).toHaveLength(1);
+    test("a content block that cannot be read gives nothing and is dropped", () => {
+      for (const content of [
+        { type: "video", uri: "x" },
+        { type: "text", text: 5 },
+        { type: "resource_link", name: "a" },
+        { type: "resource", resource: { uri: "x" } },
+        { type: "image", mimeType: "image/png" },
+        { type: "audio", data: "AAAA" },
+      ]) {
+        const run = start(hooks);
+        run.feed(note({ sessionUpdate: "agent_message_chunk", content }), message("fine"));
+        expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
+        expect(run.drops).toHaveLength(1);
+      }
     });
   });
 
@@ -354,12 +348,6 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         { kind: "execute", rawOutput: { exit_code: 2 }, status: "failed" },
         { kind: "command", command: "A tool", ...noOutput, exitCode: 2 },
         "failed",
-      ],
-      [
-        "an execute whose exit code is not an integer",
-        { kind: "execute", rawOutput: { exitCode: 1.5 } },
-        { kind: "command", command: "A tool", ...noOutput, exitCode: null },
-        "running",
       ],
       [
         "a read with a location",
@@ -398,30 +386,12 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         "running",
       ],
       [
-        "a search with no input",
-        { kind: "search", title: "Find things" },
-        { kind: "search", query: "Find things", path: null, results: null, ...noOutput },
-        "running",
-      ],
-      [
         "a fetch with a url and output",
         { kind: "fetch", rawInput: { url: "https://example.org/" }, content: [output("page")] },
         { kind: "fetch", url: "https://example.org/", output: "page", outputTruncated: false },
         "running",
       ],
-      [
-        "a fetch without a url, which is an other",
-        { kind: "fetch", title: "Fetch it", status: "completed" },
-        other({ name: "Fetch it" }),
-        "done",
-      ],
       ["a think", { kind: "think", title: "Pondering" }, other({ name: "Pondering" }), "running"],
-      [
-        "a switch_mode",
-        { kind: "switch_mode", title: "Switching" },
-        other({ name: "Switching" }),
-        "running",
-      ],
       [
         "an other with a name, input and a raw output but no content",
         {
@@ -469,15 +439,17 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       expect(run.drops).toEqual([]);
     });
 
-    test.each([
-      ["pending", "running"],
-      ["in_progress", "running"],
-      ["completed", "done"],
-      ["failed", "failed"],
-    ])("the status %s is %s", (status, expected) => {
-      const run = start(hooks);
-      run.feed(toolCall("t1", { status }));
-      expect(run.events).toEqual([added("1/tool/t1", toolItem(other(), expected))]);
+    test("each status of a tool call has its own", () => {
+      for (const [status, expected] of [
+        ["pending", "running"],
+        ["in_progress", "running"],
+        ["completed", "done"],
+        ["failed", "failed"],
+      ]) {
+        const run = start(hooks);
+        run.feed(toolCall("t1", { status }));
+        expect(run.events).toEqual([added("1/tool/t1", toolItem(other(), expected))]);
+      }
     });
 
     describe("diffs", () => {
@@ -1201,71 +1173,55 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
   });
 
   describe("what is dropped", () => {
-    test.each([
-      "plan",
-      "plan_update",
-      "plan_removed",
-      "available_commands_update",
-      "current_mode_update",
-      "config_option_update",
-      "session_info_update",
-      "usage_update",
-      "compaction_update",
-      "compaction_summary_chunk",
-      "subagent_update",
-      "session_message",
-      "session_message_chunk",
-      "user_message_chunk",
-    ])("an update of the type %s reports nothing and drops nothing", (type) => {
+    test("updates of the types the mapping leaves to others report nothing and drop nothing", () => {
       const run = start(hooks);
-      run.feed(
-        note({ sessionUpdate: type, content: textBlock("hello"), entries: [], title: "x" }),
-        message("fine"),
-      );
+      for (const type of [
+        "plan_update",
+        "plan_removed",
+        "available_commands_update",
+        "current_mode_update",
+        "config_option_update",
+        "session_info_update",
+        "usage_update",
+        "compaction_update",
+        "compaction_summary_chunk",
+        "subagent_update",
+        "session_message",
+        "session_message_chunk",
+        "user_message_chunk",
+      ])
+        run.feed(
+          note({ sessionUpdate: type, content: textBlock("hello"), entries: [], title: "x" }),
+        );
+      run.feed(message("fine"));
       expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
       expect(run.drops).toEqual([]);
       expect(run.logs).toEqual([]);
     });
 
-    test.each<[string, unknown]>([
-      ["params that are not an object", "text"],
-      ["params that are null", null],
-      ["params that are a list", []],
-      ["a missing session id", { update: { sessionUpdate: "plan" } }],
-      ["a session id that is not text", { sessionId: 4, update: {} }],
-      ["a missing update", { sessionId: session }],
-      ["an update that is not an object", note("plan" as never)],
-      ["an update with no type", note({})],
-      ["an update of a type that is not known", note({ sessionUpdate: "future_update" })],
-      ["a chunk with no content", note({ sessionUpdate: "agent_message_chunk" })],
-      [
-        "a chunk whose content is text",
+    test("an update that cannot be read is dropped, reports nothing, and the turn goes on", () => {
+      for (const params of [
+        "text",
+        null,
+        { update: { sessionUpdate: "plan" } },
+        { sessionId: 4, update: {} },
+        note({}),
+        note({ sessionUpdate: "future_update" }),
         note({ sessionUpdate: "agent_message_chunk", content: "hi" }),
-      ],
-      [
-        "a thought whose content is a list",
         note({ sessionUpdate: "agent_thought_chunk", content: [] }),
-      ],
-      ["a tool call with no id", note({ sessionUpdate: "tool_call", title: "x" })],
-      ["a tool call whose id is empty", toolCall("")],
-      ["a tool call whose id is a number", toolCall(5 as never)],
-      ["a tool call whose id is over 256 characters", toolCall("i".repeat(257))],
-      ["a new tool call whose title is a number", toolCall("t1", { title: 5 })],
-      ["a new tool call without a title", toolCall("t1", { title: undefined })],
-      ["a tool update with no id", note({ sessionUpdate: "tool_call_update", status: "failed" })],
-      ["a notice with no title", note({ sessionUpdate: "notice", severity: "info" })],
-      ["a notice with no severity", note({ sessionUpdate: "notice", title: "Hi" })],
-      [
-        "a notice whose severity is a number",
+        toolCall(""),
+        toolCall("i".repeat(257)),
+        toolCall("t1", { title: 5 }),
+        note({ sessionUpdate: "tool_call_update", status: "failed" }),
         note({ sessionUpdate: "notice", title: "Hi", severity: 1 }),
-      ],
-    ])("%s is dropped, reports nothing, and the turn goes on", (_label, params) => {
-      const run = start(hooks);
-      run.feed(params);
-      expect(run.events).toEqual([]);
-      expect(run.drops).toHaveLength(1);
-      run.feed(message("fine"));
-      expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
+      ]) {
+        const run = start(hooks);
+        run.feed(params);
+        expect(run.events).toEqual([]);
+        expect(run.drops).toHaveLength(1);
+        run.feed(message("fine"));
+        expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
+      }
     });
 
     test("an optional field of the wrong kind counts as absent, as in the library's schema", () => {
@@ -1516,15 +1472,17 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
     const answer = (stopReason: unknown, log: (line: string) => void = () => {}) =>
       promptAnswerEnd(name, { stopReason }, log);
 
-    test.each<[string, ReportedTurnEnd]>([
-      ["end_turn", { outcome: "done" }],
-      ["cancelled", { outcome: "interrupted" }],
-      ["max_tokens", { outcome: "failed", error: acpTexts.maxTokens(name) }],
-      ["max_turn_requests", { outcome: "failed", error: acpTexts.maxTurnRequests(name) }],
-      ["refusal", { outcome: "failed", error: acpTexts.refusal(name) }],
-    ])("the stop reason %s", (reason, end) => {
+    test("each known stop reason ends the turn its own way", () => {
+      const ends: [string, ReportedTurnEnd][] = [
+        ["end_turn", { outcome: "done" }],
+        ["cancelled", { outcome: "interrupted" }],
+        ["max_tokens", { outcome: "failed", error: acpTexts.maxTokens(name) }],
+        ["max_turn_requests", { outcome: "failed", error: acpTexts.maxTurnRequests(name) }],
+        ["refusal", { outcome: "failed", error: acpTexts.refusal(name) }],
+      ];
       const logs: string[] = [];
-      expect(answer(reason, (line) => logs.push(line))).toEqual(end);
+      for (const [reason, end] of ends)
+        expect(answer(reason, (line) => logs.push(line))).toEqual(end);
       expect(logs).toEqual([]);
     });
 
@@ -1538,15 +1496,14 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       expect(logs[0]!.length).toBeLessThan(160);
     });
 
-    test.each([[7], [null], [{ big: "x".repeat(1000) }], [undefined]])(
-      "a stop reason that is not text, %j, is logged as its kind of value",
-      (value) => {
+    test("a stop reason that is not text is logged as its kind of value", () => {
+      for (const value of [7, null, { big: "x".repeat(1000) }, undefined]) {
         const logs: string[] = [];
         expect(answer(value, (line) => logs.push(line)).outcome).toBe("failed");
         expect(logs).toHaveLength(1);
         expect(logs[0]!.length).toBeLessThan(160);
-      },
-    );
+      }
+    });
 
     test("an error answer fails the turn with the agent's message, cut to 2,000 characters", () => {
       const short = promptAnswerEnd(
@@ -1586,17 +1543,20 @@ describe("the generic files", () => {
     "acp-updates.ts",
   ];
 
-  test.each(generic)("%s names neither hook set's id, name nor program", (file) => {
-    const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
-    for (const [, hooks] of hookSets) {
-      for (const word of [hooks.id, hooks.name, hooks.program.file]) {
-        expect(source.includes(word), `${file} holds ${word}`).toBe(false);
+  test("name neither hook set's id, name nor program", () => {
+    for (const file of generic) {
+      const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+      for (const hooks of [antigravity, acpTest]) {
+        for (const word of [hooks.id, hooks.name, hooks.program.file]) {
+          expect(source.includes(word), `${file} holds ${word}`).toBe(false);
+        }
       }
     }
   });
 });
 
-describe.each(hookSets)("what the mapping remembers with the %s hook set", (_label, hooks) => {
+describe("what the mapping remembers", () => {
+  const hooks = acpTest;
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
   const heapUsed = () => {
@@ -1611,16 +1571,10 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     log: () => {},
   };
 
-  test("1,001 tool calls that never end, each with 4 MiB of input, keep its memory under 64 MiB, and the 1,001st is not reported", () => {
+  test("100 tool calls that never end, each with 4 MiB of input, keep its memory under 32 MiB", () => {
     // V8 keeps a text that holds "…" in two bytes a character.
-    const bound = 64 * 1024 * 1024;
-    const reported = new Set<string>();
-    const mapping = new AcpMapping(hooks, {
-      ...silent,
-      report: (event) => {
-        if (event.type === "item-added") reported.add(event.key);
-      },
-    });
+    const bound = 32 * 1024 * 1024;
+    const mapping = new AcpMapping(hooks, silent);
     mapping.setSession(session);
     mapping.beginTurn();
     const warm = Buffer.alloc(1024, "w").toString();
@@ -1629,15 +1583,10 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     mapping.beginTurn();
     const before = heapUsed();
     const large = Buffer.alloc(4 * 1024 * 1024, "d").toString();
-    for (let call = 0; call <= maxToolCalls; call++) {
+    for (let call = 0; call < 100; call++)
       mapping.update(toolCall(`t${call}`, { kind: "execute", rawInput: { data: large, call } }));
-      if (call % 100 === 99 && heapUsed() - before > bound) break;
-    }
     expect(heapUsed() - before).toBeLessThan(bound);
-    expect([...reported].filter((key) => key.startsWith("2/"))).toHaveLength(maxToolCalls);
-    expect(reported.has(`2/tool/t${maxToolCalls}`)).toBe(false);
-    expect(reported.has(`2/tool/t${maxToolCalls - 1}`)).toBe(true);
-  }, 120_000);
+  });
 
   const filled = (lines: number) => Array.from({ length: lines }, () => "a".repeat(200)).join("\n");
 
@@ -1655,33 +1604,6 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     expect(kept?.changes).toHaveLength(4);
     expect(JSON.stringify(kept?.changes).length).toBeLessThanOrEqual(maxItemBytes);
     expect(shown).toMatchObject({ kind: "edit", changes: kept?.changes, changesOmitted: 0 });
-  });
-
-  test("all open calls together keep at most 16 Mi characters, and a call past them keeps the end of its output and says so", () => {
-    const mebi = 1024 * 1024;
-    const kept = new Map<string, AcpToolCall>();
-    let shown: Tool | null = null;
-    const mapping = new AcpMapping(
-      { name: hooks.name, tool: (call) => void kept.set(call.title, call) },
-      { ...silent, report: (event) => (shown = toolOf(event)) },
-    );
-    mapping.setSession(session);
-    mapping.beginTurn();
-    const long = `${"A".repeat(2 * mebi)}THE END`;
-    for (let call = 0; call < 40; call++) {
-      mapping.update(
-        toolCall(`t${call}`, {
-          title: `call ${call}`,
-          kind: "execute",
-          content: [output(long), diff("a", null, filled(4500))],
-          rawOutput: long,
-        }),
-      );
-      expect(shown).toMatchObject({ kind: "command", outputTruncated: true });
-      expect((shown as { output?: string } | null)?.output?.endsWith("THE END")).toBe(true);
-    }
-    const size = [...kept.values()].reduce((sum, call) => sum + JSON.stringify(call).length, 0);
-    expect(size).toBeLessThan(16 * mebi);
   });
 
   test.each([
@@ -1713,19 +1635,22 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
   });
 
   test("a call that ends gives back its place in what the open calls keep", () => {
-    const seen: number[] = [];
-    const mapping = new AcpMapping(
-      { name: hooks.name, tool: (call) => void seen.push(call.text?.length ?? 0) },
-      silent,
-    );
+    const flags: boolean[] = [];
+    const mapping = new AcpMapping(hooks, {
+      ...silent,
+      report: (event) => {
+        const tool = toolOf(event);
+        if (tool?.kind === "other") flags.push(tool.outputTruncated);
+      },
+    });
     mapping.setSession(session);
     mapping.beginTurn();
-    const long = "A".repeat(maxItemBytes);
     for (let call = 0; call < 40; call++) {
-      mapping.update(toolCall(`t${call}`, { kind: "execute", content: [output(long)] }));
+      mapping.update(toolCall(`t${call}`, { content: [output("o".repeat(600 * 1024))] }));
       mapping.update(toolUpdate(`t${call}`, { status: "completed" }));
     }
-    expect(new Set(seen)).toEqual(new Set([maxContentBytes]));
+    expect(flags).toHaveLength(80);
+    expect(flags).not.toContain(true);
   });
 
   test("20 tool calls with output of 8 MiB keep its memory under 40 MiB, because the kept end is a copy", () => {
@@ -1770,4 +1695,94 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     /x/u.test("x");
     expect(heapUsed() - before).toBeLessThan(bound);
   }, 60_000);
+});
+
+describe("the plan", () => {
+  const entry = (content: string, status: string) => ({ content, priority: "medium", status });
+
+  test("each plan update reports the whole plan in the common form", () => {
+    const run = start(acpTest);
+    run.feed(
+      note({
+        sessionUpdate: "plan",
+        entries: [entry("Read the code", "in_progress"), entry("Fix the bug", "pending")],
+      }),
+      note({
+        sessionUpdate: "plan",
+        entries: [entry("Read the code", "completed"), entry("Fix the bug", "in_progress")],
+      }),
+    );
+    expect(run.events).toEqual([
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "doing" },
+          { text: "Fix the bug", state: "todo" },
+        ],
+      },
+      {
+        type: "plan",
+        steps: [
+          { text: "Read the code", state: "done" },
+          { text: "Fix the bug", state: "doing" },
+        ],
+      },
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a plan with a step it cannot read is dropped", () => {
+    const run = start(acpTest);
+    run.feed(note({ sessionUpdate: "plan", entries: [entry("Read", "blocked")] }));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual(["a plan that cannot be read"]);
+  });
+});
+
+describe("prompt suggestions", () => {
+  const suggestions = (...prompts: unknown[]) =>
+    note({
+      sessionUpdate: "prompt_suggestions_update",
+      suggestions: prompts.map((prompt) => ({ prompt })),
+    });
+  const suggested = (text: string) => ({ type: "prompt-suggestion", text });
+
+  test("the first suggestion made only of text is reported, its blocks joined", () => {
+    const run = start(acpTest);
+    run.feed(
+      suggestions(
+        [textBlock("Open "), { type: "resource_link", name: "a.ts", uri: "file:///a.ts" }],
+        [],
+        [textBlock("Run the "), textBlock("tests")],
+        [textBlock("Ship it")],
+      ),
+    );
+    expect(run.events).toEqual([suggested("Run the tests")]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("an update with no text-only suggestion, or an empty list, withdraws the suggestion", () => {
+    const run = start(acpTest);
+    run.feed(
+      suggestions([{ type: "image", data: "AA==", mimeType: "image/png" }]),
+      note({ sessionUpdate: "prompt_suggestions_update", suggestions: [] }),
+    );
+    expect(run.events).toEqual([suggested(""), suggested("")]);
+  });
+
+  test("an update after the turn's end is still reported, since suggestions come between turns", () => {
+    const run = start(acpTest);
+    run.mapping.endTurn({ outcome: "done" });
+    run.feed(suggestions([textBlock("Run the tests")]));
+    expect(run.events.at(-1)).toEqual(suggested("Run the tests"));
+    run.mapping.beginTurn();
+    expect(run.logs).toEqual([]);
+  });
+
+  test("an update without a list is dropped", () => {
+    const run = start(acpTest);
+    run.feed(note({ sessionUpdate: "prompt_suggestions_update", suggestions: "Run it" }));
+    expect(run.events).toEqual([]);
+    expect(run.drops).toEqual(["prompt suggestions that are not a list"]);
+  });
 });

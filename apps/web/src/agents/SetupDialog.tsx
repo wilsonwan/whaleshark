@@ -1,3 +1,4 @@
+import { AgentMark } from "../agent-line/AgentMark";
 import { SetupProviders } from "./SetupProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
@@ -41,10 +42,7 @@ function Output({ text }: { text: string }) {
         follow.current = viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1;
       }}
     >
-      <ScrollArea
-        aria-label="Setup output"
-        className="h-52 rounded-md border border-line bg-surface"
-      >
+      <ScrollArea aria-label="Setup output" className="h-52 rounded-lg bg-surface">
         <pre
           ref={content}
           className="p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text"
@@ -288,7 +286,12 @@ export function SetupDialog(props: Props) {
   return (
     <Dialog
       open
-      title={titleFor(agent, action)}
+      title={
+        <span className="flex items-center gap-2">
+          <AgentMark agent={agent.id} />
+          {titleFor(agent, action)}
+        </span>
+      }
       initialFocus={cancel}
       onOpenChange={(open) => {
         if (!open) close();
@@ -328,20 +331,18 @@ export function SetupDialog(props: Props) {
         <Progress run={run} setups={setups} agent={agent} machine={machine} />
       ) : before ? (
         <>
-          <p>
-            {action === "install"
-              ? `Whaleshark will run this command on ${machine}, as you:`
-              : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
-          </p>
-          <pre className="rounded-md border border-line bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
-            <Revealed
-              text={
-                apiKey && provider
-                  ? (methods?.apiKeyCommand.replace("<provider>", () => provider) ?? before.command)
-                  : before.command
-              }
-            />
-          </pre>
+          {!(before.required && methods) && (
+            <>
+              <p>
+                {action === "install"
+                  ? `Whaleshark will run this command on ${machine}, as you:`
+                  : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
+              </p>
+              <pre className="rounded-lg bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
+                <Revealed text={before.command} />
+              </pre>
+            </>
+          )}
           {before.docs && (
             <a
               className="wrap-anywhere underline select-text"

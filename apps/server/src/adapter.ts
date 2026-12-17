@@ -1,4 +1,5 @@
 import type {
+  PlanStep,
   ParsedParams,
   Result,
   AgentCapabilities,
@@ -6,6 +7,7 @@ import type {
   AgentState,
   Answer,
   AttachmentKind,
+  AudioMediaType,
   ImageMediaType,
   OfferedMode,
   PermissionMode,
@@ -47,8 +49,15 @@ export interface AgentAdapter {
     mode: PermissionMode,
   ) => { mode: PermissionMode; text: string } | undefined;
   readonly capabilities: AgentCapabilities;
+  /**
+   * Some of its models take recordings, those its model list marks with `audio`. The server then
+   * takes a message with a recording, and the adapter refuses it for a model that does not.
+   */
+  readonly modelAudio?: boolean;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
+  /** The same for a branch's name. `instructions` say what to write about the text. */
+  branchName?(options: TitleOptions & { instructions: string }): Promise<string>;
   pullRequestText?: IsolatedTextOperation;
   cleanUp?: IsolatedTextOperation;
   /**
@@ -58,10 +67,15 @@ export interface AgentAdapter {
    * aborts the signal after 30 seconds.
    */
   listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
+  /** An id the agent accepts for its own default and `listModels` leaves out. */
+  readonly defaultModelAlias?: string;
   /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
   readLimits?(options: CheckOptions): Promise<Limits & { observed?: number }>;
-  /** One attempt per explicit client request. Reject with a safe diagnostic for people. */
-  spendReset?(options: CheckOptions): Promise<void>;
+  /**
+   * One attempt per explicit client request. `handle` names a reset from the adapter's last
+   * reading, for an adapter that reports one per credit. Reject with a safe diagnostic for people.
+   */
+  spendReset?(options: CheckOptions, accountKey?: string, handle?: string): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
    * server with a header. Absent when its agent cannot take tools: the server then makes no token
@@ -127,6 +141,10 @@ export type UsageEvent = Usage<number> & {
 };
 
 export interface AdapterOpenOptions {
+  fast?: boolean;
+  /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
+  promptSuggestions?: boolean;
+  ultracode?: boolean;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;
@@ -211,6 +229,8 @@ export interface AdapterSession {
   interrupt(): void;
   /** For agents with stopSubagent. Resolves only on confirmation or failure, never rejects. */
   stopSubagent?(key: string): Promise<SubagentStop>;
+  /** Stops asking the agent for prompt suggestions, and cancels a request for one that runs. */
+  stopSuggestions?(): void;
   /**
    * Hands the user's text and the message's attachments, as `startTurn` takes them, to the
    * agent, to be taken into the running turn, and reports
@@ -244,7 +264,12 @@ export interface AdapterSession {
    * applies from the agent's next request to its model. It never rejects, and reports as
    * `setMode` does.
    */
-  setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch>;
+  setModel(
+    model: string | null,
+    thinkingLevel: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
+  ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
    * more than once, never fails, and resolves once the process has ended. Items it
@@ -261,8 +286,8 @@ export interface AdapterAttachment {
   kind: AttachmentKind;
   /** For people and for the agent: it holds no `/` and no control character. */
   name: string;
-  /** For an image, its media type, read from its bytes. For a file, `null`. */
-  mediaType: ImageMediaType | null;
+  /** For an image or a recording, its media type, read from its bytes. For a file, `null`. */
+  mediaType: ImageMediaType | AudioMediaType | null;
   /** In bytes. */
   size: number;
   /** The absolute path of its stored file. */
@@ -350,6 +375,11 @@ export type AdapterEvent =
    * `limit` tokens. Only an adapter whose capabilities have `contextUsage` reports it.
    */
   | { type: "context"; used: number; limit: number }
+  /**
+   * The agent's whole plan: each report replaces the one before. Steps past the protocol's limits
+   * are cut by the server.
+   */
+  | { type: "plan"; steps: readonly PlanStep[] }
   | { type: "message-pending"; key: string; pending: boolean }
   | { type: "message-taken"; key: string }
   /**
@@ -358,8 +388,21 @@ export type AdapterEvent =
    * turn or not.
    */
   | { type: "commands"; commands: readonly ReportedCommand[] }
+  /**
+   * The prompt the agent predicts the user sends next: of the running turn, or between turns of
+   * the turn that ended last. Each report replaces the one before, and empty text withdraws it.
+   */
+  | { type: "prompt-suggestion"; text: string }
   /** The agent's process ended. The adapter session can do nothing more. */
   | { type: "exited"; code: number | null; signal: string | null; notice?: string };
 
 /** Per-window observation order before coalescing. Omit for immediate reports. */
 export type ReportedLimits = Limits & { observations?: ReadonlyMap<string, number> };
+
+/** What an adapter's agent takes with a message: recordings also where only some of its models do. */
+export function takenKinds(adapter: Pick<AgentAdapter, "capabilities" | "modelAudio">) {
+  return {
+    ...adapter.capabilities,
+    audio: adapter.capabilities.audio || adapter.modelAudio === true,
+  };
+}

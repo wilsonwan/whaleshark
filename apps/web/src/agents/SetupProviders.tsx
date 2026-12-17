@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import type { Setups } from "./runs";
 
 type Row = Result<"agents.setupProviders">["providers"][number];
@@ -77,7 +77,7 @@ export function SetupProviders({ name, agent, canAdd, setups, disabled, choose, 
     models: models.split(",").map((value) => value.trim()),
   });
   return (
-    <fieldset disabled={disabled || busy} className="flex flex-col gap-3">
+    <fieldset disabled={disabled || busy} className="flex flex-col gap-2">
       {adding ? (
         <>
           <label>
@@ -121,7 +121,8 @@ export function SetupProviders({ name, agent, canAdd, setups, disabled, choose, 
         <>
           <Select
             aria-label="Provider"
-            placeholder={busy ? "Loading providers…" : "Choose a provider"}
+            placeholder="Choose a provider"
+            aria-busy={busy}
             items={rows.map((row) => ({ value: row.id, label: row.id }))}
             value={selected?.id ?? null}
             disabled={disabled || busy}

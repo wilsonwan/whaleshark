@@ -478,3 +478,96 @@ test("an event observed while the full reader cleans up keeps its newer reset", 
   finish();
   expect((await result).agents[0]?.limits).toEqual({ ...limits, windows: [updated] });
 });
+
+test("a weekly reset expires its cached reading without repeatedly polling an old timestamp", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => {
+      reads++;
+      return {
+        ...limits,
+        windows: [{ ...window, id: "weekly", lengthMs: 604800000, resetsAt: reset }],
+      };
+    },
+  });
+  const reset = clock.now() + minute;
+  await cache.list();
+  clock.advance(minute - 1);
+  await cache.list();
+  expect(reads).toBe(1);
+  clock.advance(1);
+  await cache.list();
+  expect(reads).toBe(2);
+  await cache.list();
+  expect(reads).toBe(2);
+});
+
+test("a reset confirmation for a previous account cannot spend the new account's credit", async () => {
+  let attempts = 0;
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({ ...limits, account: { key: "b".repeat(64) } }),
+    spendReset: async () => {
+      attempts++;
+    },
+  });
+  await cache.list();
+  await expect(cache.spend("fake", "a".repeat(64))).rejects.toThrow(
+    "account or reset balance changed",
+  );
+  expect(attempts).toBe(0);
+});
+
+test("a spend by handle needs that handle in the current reading and passes it to the adapter", async () => {
+  const handle = "h".repeat(32);
+  const spent: (string | undefined)[] = [];
+  const credit = { kind: "weekly" as const, count: 1, expiresAt: null, handle };
+  const account = { key: "a".repeat(64) };
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    async spendReset(_options, _accountKey, chosen) {
+      spent.push(chosen);
+    },
+    async readLimits() {
+      return { ...limits, banked: null, account, credits: [credit] };
+    },
+  });
+  await cache.list();
+  await expect(cache.spend("fake", account.key, "x".repeat(32))).rejects.toMatchObject({
+    code: "failed",
+    message: "The account or reset balance changed. Refresh usage.",
+  });
+  await expect(cache.spend("fake", "b".repeat(64), handle)).rejects.toMatchObject({
+    code: "failed",
+  });
+  expect(await cache.spend("fake", account.key, handle)).toMatchObject({ state: "ok" });
+  expect(spent).toEqual([handle]);
+});
+
+test("an agent reads its limits with its variables over the inherited ones, and a failure hides its secret values", async () => {
+  const reading: AgentAdapter = {
+    ...fakeAdapterWith({}),
+    async readLimits({ env }: CheckOptions) {
+      return { ...limits, plan: `${env.PATH} ${env.TOKEN}` };
+    },
+  };
+  const failing: AgentAdapter = {
+    ...reading,
+    id: "failing",
+    async readLimits({ env }: CheckOptions) {
+      throw new Error(`The token ${env.TOKEN} has no plan`);
+    },
+  };
+  const cache = new PlanLimits({
+    clock: new TestClock(),
+    adapters: [reading, failing],
+    environment: async () => ({ PATH: "/empty" }),
+    variables: () => ({ env: { TOKEN: "secret-value" }, secrets: ["secret-value"] }),
+    check: async () => ({ state: "ready", version: null }),
+    log: () => {},
+  });
+  const [read, failed] = (await cache.list()).agents;
+  expect(read?.limits?.plan).toBe("/empty [secret]");
+  expect(failed).toMatchObject({ state: "failed", message: "The token [secret] has no plan" });
+});

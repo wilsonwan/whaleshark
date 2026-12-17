@@ -122,8 +122,11 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -134,6 +137,8 @@ describe("settings.update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
+      promptSuggestions: true,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -142,8 +147,11 @@ describe("settings.update", () => {
     expect(settingsData(directory)).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -154,6 +162,8 @@ describe("settings.update", () => {
       allowPortForwardStreams: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
+      promptSuggestions: true,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");
@@ -272,6 +282,7 @@ describe("building the handlers", () => {
       "project",
       "session",
       "mcp",
+      "favorites",
     ]);
     expect(result.entities[1]).toMatchObject({ id: "machine" });
     expect(result.entities[3]).toMatchObject({ data: { mode: "full-access" } });

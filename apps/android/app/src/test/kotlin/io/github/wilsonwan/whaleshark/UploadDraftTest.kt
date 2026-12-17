@@ -133,7 +133,7 @@ class UploadDraftTest {
         testScheduler.runCurrent()
         val chip = input.draft.chips.single()
         assertEquals(
-            "The machine has no room for this attachment.",
+            "The server has no room for this attachment.",
             (chip.state as ChipState.Failed).message,
         )
         assertEquals("Remove the attachments that failed", input.draft.attachmentProblem(agent))

@@ -70,7 +70,8 @@ export function mockWorktrees(
         .join("-") ?? "session";
     const cut = words.lastIndexOf("-", 40);
     const slug = words.length <= 40 ? words : words.slice(0, cut > 0 ? cut : 40);
-    const prefix = state().settings?.branchPrefix ?? "ws/";
+    const { branchPrefix = "ws/", branchNaming = "prefix" } = state().settings ?? {};
+    const prefix = branchNaming === "prefix" ? branchPrefix : "";
     const typed = request.branch?.trim();
     let branch = typed || prefix + slug;
     if (!isBranchName(branch) || byteLength(branch) > maxBranchNameBytes)

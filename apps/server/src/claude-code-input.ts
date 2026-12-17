@@ -1,5 +1,5 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { ImageMediaType } from "@whaleshark/protocol";
+import { imageMediaTypes, type ImageMediaType } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "./adapter.ts";
 
 /**
@@ -22,6 +22,8 @@ export async function userContent(
   attachments: readonly AdapterAttachment[],
   read: (path: string) => Promise<Uint8Array>,
 ): Promise<UserContent> {
+  const recording = attachments.find((attachment) => attachment.kind === "audio");
+  if (recording) throw new Error(`Claude Code cannot take the recording ${recording.name}`);
   const lines = attachments.flatMap((attachment) =>
     attachment.kind === "file" ? [`${attachedFilePrefix}${attachment.path}`] : [],
   );
@@ -31,8 +33,8 @@ export async function userContent(
   const blocks: Block[] = [];
   if (written !== "") blocks.push({ type: "text", text: written });
   for (const image of images) {
-    const mediaType = image.mediaType;
-    if (mediaType === null) throw new Error(`The image ${image.name} has no media type`);
+    const mediaType = imageMediaTypes.find((type) => type === image.mediaType);
+    if (mediaType === undefined) throw new Error(`The image ${image.name} has no media type`);
     const bytes = await read(image.path);
     const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
     blocks.push({ type: "image", source: { type: "base64", media_type: mediaType, data } });

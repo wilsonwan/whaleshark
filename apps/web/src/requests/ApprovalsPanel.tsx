@@ -1,7 +1,7 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
 import { errorCode, maxSecretBytes, minSecretLength } from "@whaleshark/protocol";
-import { Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { Eye, EyeOff, Clock } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -18,11 +18,12 @@ import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
+import { shownHunks } from "./model";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
 import type { Failure } from "../sessions/project-actions";
 import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
-import { Badge } from "../ui/Badge";
+
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx, disabledLook } from "../ui/classes";
@@ -121,7 +122,7 @@ function PanelButton({
       disabled={answering.busy || disabled}
       focusableWhenDisabled
       aria-busy={answering.sending !== null || undefined}
-      icon={sending ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : null}
+      icon={sending ? <Clock aria-hidden data-pending className="text-muted" /> : null}
       onClick={onClick}
     >
       {children}
@@ -132,25 +133,24 @@ function PanelButton({
 function Parts({ body, buttons }: { body: ReactNode; buttons: ReactNode }) {
   return (
     <>
-      <div data-panel-body className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      <div data-panel-body className="min-h-0 flex-1 overflow-y-auto px-3 pb-1">
         {body}
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2 border-t border-appr-border px-3 py-2.5">
-        {buttons}
-      </div>
+      <div className="flex shrink-0 flex-wrap gap-2  px-3 py-1.5">{buttons}</div>
     </>
   );
 }
 
 const codeBox =
-  "rounded-md border border-line bg-elevated px-2.5 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
+  "rounded-md bg-elevated px-2.5 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
 
-function FileDiff({ change }: { change: FileChange }) {
+function FileDiff({ change: given }: { change: FileChange }) {
+  const change: FileChange = given.binary ? given : { ...given, hunks: shownHunks(given.hunks) };
   const counts = !change.binary && change.hunks.length > 0 ? lineCounts(change.hunks) : null;
   const path = change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-elevated">
-      <div className="flex min-h-8 min-w-0 items-center gap-2 border-b border-line bg-surface px-3 py-1">
+    <div className="min-w-0 overflow-hidden rounded-lg bg-elevated">
+      <div className="flex min-h-8 min-w-0 items-center gap-2  bg-surface px-3 py-1">
         <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">
           <Revealed text={path} />
         </span>
@@ -330,7 +330,7 @@ function QuestionBody({ details, answering }: { details: QuestionDetails; answer
   return (
     <Parts
       body={
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-2">
           {details.questions.map((question, index) => (
             <QuestionView
               key={index}
@@ -712,10 +712,10 @@ export function ApprovalsPanel({
         if (next === null && !(event.target as Node).isConnected) return;
         hadFocus.current = next instanceof Node && event.currentTarget.contains(next);
       }}
-      className="flex min-h-0 flex-col rounded-lg border border-appr-border bg-appr"
+      className="flex min-h-0 flex-col rounded-xl bg-surface-2"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-2">
-        <Badge variant="approval">{requestLabels[summary.kind]}</Badge>
+        <span className="sr-only">{requestLabels[summary.kind]}</span>
         <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
           {request ? requestTitle(request) : arrivalWords[summary.kind]}
         </h2>

@@ -2,7 +2,10 @@ import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
+import { favoritesMethods } from "./favorites.ts";
+import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { mcpMethods } from "./mcp.ts";
+import { agentVariableMethods } from "./agent-variables.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
 import { scheduleMethods } from "./schedules.ts";
@@ -13,7 +16,12 @@ import {
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
 } from "./agents.ts";
-import { attachmentsUploadParamsSchema, attachmentsUploadResultSchema } from "./attachments.ts";
+import {
+  attachmentsReadParamsSchema,
+  attachmentsReadResultSchema,
+  attachmentsUploadParamsSchema,
+  attachmentsUploadResultSchema,
+} from "./attachments.ts";
 import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
   dictationAudioParamsSchema,
@@ -69,6 +77,8 @@ import {
   gitCommitResultSchema,
   gitDiffParamsSchema,
   gitDiffResultSchema,
+  gitBaseFilesParamsSchema,
+  gitBaseFilesResultSchema,
   gitPathsParamsSchema,
   gitPullResultSchema,
   gitPushResultSchema,
@@ -86,10 +96,14 @@ import {
 import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
+  projectsIconParamsSchema,
+  projectsIconResultSchema,
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
   projectsSetTrustParamsSchema,
   projectsSetTrustResultSchema,
+  projectRemovalMethods,
+  projectVariableMethods,
 } from "./projects.ts";
 import {
   sessionsAnswerParamsSchema,
@@ -197,6 +211,11 @@ export interface MethodSpec {
 export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
+  ...agentVariableMethods,
+  ...projectVariableMethods,
+  ...projectRemovalMethods,
+  ...favoritesMethods,
+  ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
@@ -214,6 +233,7 @@ export const methods = {
   "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
+  "projects.icon": { params: projectsIconParamsSchema, result: projectsIconResultSchema },
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
   /** Changes whether a project's folder may run its own agent settings. */
   "projects.setTrust": {
@@ -296,6 +316,8 @@ export const methods = {
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
+  /** Lists the files that differ between a working folder and where its branch left the default branch. */
+  "git.baseFiles": { params: gitBaseFilesParamsSchema, result: gitBaseFilesResultSchema },
   /** Stages paths of a working folder's repository, or every change in it. */
   "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
   /** Returns staged paths, or every staged path, to what the HEAD holds. */
@@ -423,6 +445,14 @@ export const methods = {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
   },
+  /**
+   * Gives the bytes of a stored recording, for playing it. Fails with `not_found` for an id that
+   * names no recording, or one whose file was removed. Only with the feature `audio-attachments`.
+   */
+  "attachments.read": {
+    params: attachmentsReadParamsSchema,
+    result: attachmentsReadResultSchema,
+  },
   ...scheduleMethods,
 } as const satisfies Record<string, MethodSpec>;
 
@@ -456,6 +486,7 @@ export const events = {
   "dictation.wordListChanged": { data: dictationWordListChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
   "dictation.changed": { data: dictationChangedSchema },
+  ...readAloudEvents,
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
   "dictation.text": { data: dictationTextSchema },
   "dictation.revised": { data: dictationTextSchema },

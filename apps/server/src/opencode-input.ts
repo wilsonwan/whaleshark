@@ -110,7 +110,7 @@ export function openCodeInput(
     if (
       kind !== "image" ||
       !mediaType ||
-      !imageMediaTypes.includes(mediaType) ||
+      !imageMediaTypes.some((type) => type === mediaType) ||
       size > maxImageBytes
     )
       throw new OpenCodeError(unreadable);

@@ -132,16 +132,15 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
+        tap("side-sheet-open")
         return panel
     }
 
     private fun card() {
         tap("open-m")
-        awaitTag("machine")
-        if (!shell.machines.value!!.single().sessions!!.link.state.value.needsServerCard()) {
-            tap("menu-office")
-            tap("menu-Server")
-        }
+        awaitTag("connection")
+        if (!shell.machines.value!!.single().sessions!!.link.state.value.needsServerCard())
+            tap("server")
         awaitTag("server-card")
     }
 
@@ -168,7 +167,7 @@ class ServerScreenTest : ShellFixture() {
                 checking = false,
                 failure =
                     ServerFailure(
-                        "Could not read the machine's setup information.",
+                        "Could not read the computer's setup information.",
                         NeedsPersonReason.SignInNeeded,
                     ),
             )
@@ -188,8 +187,7 @@ class ServerScreenTest : ShellFixture() {
         text("Offered: SHA256:new")
         tag("trust").assertDoesNotExist()
         tap("back")
-        tap("menu-office")
-        tap("menu-Server")
+        tap("server")
         awaitTag("server-card")
         assertEquals(
             listOf(ServerCommand.OPEN, ServerCommand.CHECK, ServerCommand.OPEN),
@@ -408,6 +406,7 @@ class ServerScreenTest : ShellFixture() {
         panel.report(waiting)
         tap("back")
         tap("back")
+        tap("side-sheet-open")
         tag("server-now-m").assertTextEquals("Update now on office")
         tag("server-cancel-m").assertTextEquals("Cancel update on office")
         panel.report(Progress(Operation.UPDATE, result = Outcome.Installed("2.0.0")))
@@ -598,12 +597,11 @@ class ServerScreenTest : ShellFixture() {
         assertTrue(panel.closed)
         tag("server-dialog").assertDoesNotExist()
         tag("server-offer-m").assertDoesNotExist()
-        tag("connect-m").assertExists()
+        tag("fix-m").assertExists()
         tap("open-m")
-        tap("menu-office")
-        tag("menu-Server").assertDoesNotExist()
-        tag("menu-Connect").assertExists()
-        tag("menu-Machine settings").assertExists()
+        tag("server").assertDoesNotExist()
+        tag("connect").assertExists()
+        tag("configure").assertExists()
         assertTrue(panel.calls.isEmpty())
     }
 
@@ -658,6 +656,7 @@ class ServerScreenTest : ShellFixture() {
     @Test
     fun aRealAutomaticProbeNeverPromptsAndThePersonCanCheckAgain() {
         openSavedMachine()
+        tap("side-sheet-open")
         card()
         compose.waitUntil(10000) {
             shell.machines.value!!.single().setup!!.progress.value.result is Outcome.Failure
@@ -795,8 +794,7 @@ class ServerScreenTest : ShellFixture() {
     fun markedMachineNameStillOffersTheLiteralLingerCommand() = runTest {
         val panel = machine(missing, offer(linger = "no"))
         val machine = shell.machines.value!!.single()
-        shell.machines.value =
-            listOf(machine.copy(entry = machine.entry.copy(name = "off\u200bice")))
+        shell.machines.value = listOf(machine.copy(name = "off\u200bice"))
         card()
         val message = admin.replace("office", "off[U+200B]ice")
         panel.report(
@@ -845,7 +843,7 @@ class ServerScreenTest : ShellFixture() {
         tag("server-offer-m").assertDoesNotExist()
         panel.link.value = missing
         panel.show(null)
-        panel.report(Progress(Operation.PROBE), ServerFailure("Could not check the machine."))
+        panel.report(Progress(Operation.PROBE), ServerFailure("Could not check the computer."))
         tag("server-offer-m").assertDoesNotExist()
         panel.show(offer())
         panel.report(Progress(Operation.UPDATE, Step.DOWNLOAD))

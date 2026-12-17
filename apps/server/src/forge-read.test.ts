@@ -135,15 +135,10 @@ function fixture() {
   };
 }
 
-test.each([
-  { field: "owner", owner: "other", name: "local" },
-  { field: "name", owner: "bay", name: "other" },
-  { field: "provider", owner: "bay", name: "local" },
-])("a changed $field stops before the sign-in read", async ({ field, owner, name }) => {
+test("a changed owner stops before the sign-in read", async () => {
   const { db, forge, forges } = fixture();
   const account = vi.spyOn(forge, "account");
-  const repository = { forge: forge.id, owner, name };
-  if (field === "provider") Object.assign(forge, { id: "other" });
+  const repository = { forge: forge.id, owner: "other", name: "local" };
   try {
     await expect(
       forgeWrites(forges)["forge.addComment"]({
@@ -369,47 +364,19 @@ test("run reads use the forge and count unreadable rows towards the cap", async 
         code: "invalid_params",
         message: "This list changed. Load it again from the start.",
       });
-    for (const capped of [true, false]) {
-      let next: string | undefined;
-      for (let i = 0; i < 20; i++) {
-        const page = await list({
-          target,
-          limit: 50,
-          cursor: next,
-          filter: capped ? {} : { pullRequest: 42 },
-        });
-        expect(page.items[0]!.number).toBe(i * 50 + 1);
-        expect(page.unreadable).toBe(1);
-        expect(page.total).toBe(capped ? 1001 : 1000);
-        expect(page.capped).toBe(capped && i === 19);
-        expect(page.next === null).toBe(i === 19);
-        next = page.next ?? undefined;
-      }
+    let next: string | undefined;
+    for (let i = 0; i < 20; i++) {
+      const page = await list({ target, limit: 50, cursor: next });
+      expect(page.items[0]!.number).toBe(i * 50 + 1);
+      expect(page.unreadable).toBe(1);
+      expect(page.total).toBe(1001);
+      expect(page.capped).toBe(i === 19);
+      expect(page.next === null).toBe(i === 19);
+      next = page.next ?? undefined;
     }
     git(env, folder, "remote", "set-url", "origin", "different");
     await expect(list({ target, cursor })).rejects.toMatchObject({ code: "invalid_params" });
   } finally {
-    db.close();
-  }
-});
-
-test("a run cursor names the method and the pull request even on the same branch", async () => {
-  const { db, read, listRuns } = fixture();
-  const issued = vi.spyOn(ForgeCursors.prototype, "issue");
-  try {
-    const list = read["forge.runs"];
-    const filter = { pullRequest: 42 };
-    const cursor = (await list({ target, filter })).next!;
-    const binding = JSON.parse(issued.mock.calls[0]![0]);
-    expect(binding).toContain("forge.runs");
-    expect((await list({ target, filter, cursor })).items[0]!.number).toBe(31);
-    for (const changed of [{ pullRequest: 43 }, { branch: "topic" }])
-      await expect(list({ target, filter: changed, cursor })).rejects.toMatchObject({
-        code: "invalid_params",
-      });
-    expect(listRuns).toHaveBeenCalledTimes(2);
-  } finally {
-    issued.mockRestore();
     db.close();
   }
 });

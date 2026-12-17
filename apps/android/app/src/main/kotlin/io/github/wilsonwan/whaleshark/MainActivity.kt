@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -40,9 +41,28 @@ class MainActivity : ComponentActivity() {
         watch.refresh()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        (application as WhalesharkApp).lock.leaving()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as WhalesharkApp).lock.shown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        val lock = (application as WhalesharkApp).lock
+        lock.hidden()
+        if (!getSystemService(PowerManager::class.java).isInteractive) lock.leaving()
+    }
+
     override fun onResume() {
         super.onResume()
         (application as WhalesharkApp).shell.refreshPermission()
+        (application as WhalesharkApp).lookForUpdates()
         refreshNotifications()
     }
 
@@ -52,7 +72,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) intent.opening()?.let(watch::tap)
         setContent {
             WhalesharkTheme {
-                AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
+                LockGate((application as WhalesharkApp).lock) {
+                    AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
+                }
             }
         }
     }

@@ -87,7 +87,9 @@ const requests = {
   runs: { filter: { event: "push" } },
   run: { run: "1001" },
   log: { job: "51", from: -2, count: 2 },
+  logEnd: { job: "51" },
   logSearch: { job: "51", text: "Build" },
+  markSeen: { number: 100, updatedAt: 1 },
 } satisfies { [K in Read | Write]: Request<K> };
 test.each(Object.keys(requests) as (Read | Write)[])(
   "checked request, reply and failures for %s",
@@ -164,7 +166,7 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
   source.forge = forge;
   const part = {
     source,
-    name: "Machine",
+    name: "Connection",
     translate: translated(machine),
     ready: () => !controller.signal.aborted,
     retired: controller.signal,

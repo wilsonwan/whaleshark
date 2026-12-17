@@ -1,11 +1,13 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   attachmentKinds,
+  audioMediaTypes,
   imageMediaTypes,
   type Attachment,
   type AttachmentKind,
-  type ImageMediaType,
 } from "@whaleshark/protocol";
+
+const mediaTypes: readonly (string | null)[] = [...imageMediaTypes, ...audioMediaTypes];
 
 export type AttachmentState = "pending" | "queued" | "sent";
 
@@ -25,10 +27,8 @@ function attachmentOf(row: Record<string, unknown>): StoredAttachment {
       : "file",
     name: String(row.name),
     size: Number(row.size),
-    mediaType: (imageMediaTypes as readonly (string | null)[]).includes(
-      row.media_type as string | null,
-    )
-      ? (row.media_type as ImageMediaType | null)
+    mediaType: mediaTypes.includes(row.media_type as string | null)
+      ? (row.media_type as Attachment["mediaType"])
       : null,
     file: String(row.file),
     state: String(row.state) as AttachmentState,
@@ -36,8 +36,15 @@ function attachmentOf(row: Record<string, unknown>): StoredAttachment {
   };
 }
 
-export function publicAttachment({ id, kind, name, size, mediaType }: Attachment): Attachment {
-  return { id, kind, name, size, mediaType };
+export function publicAttachment({
+  id,
+  kind,
+  name,
+  size,
+  mediaType,
+  durationMs,
+}: Attachment): Attachment {
+  return { id, kind, name, size, mediaType, ...(durationMs !== undefined && { durationMs }) };
 }
 
 const columns = "id, kind, name, size, media_type, file, state, since";

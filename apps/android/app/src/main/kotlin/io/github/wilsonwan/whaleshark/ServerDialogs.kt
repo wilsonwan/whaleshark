@@ -66,7 +66,7 @@ internal class ServerDialogs {
             return
         }
         val view = panel.view()
-        val name = machine.entry.name
+        val name = machine.name
         val shown = dialog.shown
         val running = view.running && !view.progress.waiting
         fun move(page: ServerPage?, review: ServerView? = null) {
@@ -167,7 +167,7 @@ internal class ServerDialogs {
             Steps(step, view.progress.action)
             Text("Keep Whaleshark open until this finishes.")
         }
-        ServerReport(machine.entry.name, view, showingStep = step != null)
+        ServerReport(machine.name, view, showingStep = step != null)
         if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, this)
         if (view.progress.result is Outcome.Installed) ConnectionStatus(machine.state())
         if (
@@ -175,12 +175,12 @@ internal class ServerDialogs {
                 !view.signIn &&
                 view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE)
         ) {
-            Action("Try again", "server-retry", !view.busy) {
+            Action("Try again", "server-retry", enabled = !view.busy) {
                 if (view.offer?.install == true || view.offer?.update == true) confirm(panel, view)
                 else back()
             }
         }
-        Action(if (running) "Back" else "Done", "server-done", onClick = back)
+        Action(if (running) "Back" else "Done", "server-done", look = Look.FILLED, onClick = back)
     }
 }
 
@@ -202,7 +202,7 @@ private fun InstallConfirmation(
     anyway: () -> Unit,
 ) {
     val offer = checkNotNull(view.offer)
-    val name = machine.entry.name
+    val name = machine.name
     val install = offer.install
     val verb = if (install) "Install" else "Update"
     Text(
@@ -212,7 +212,7 @@ private fun InstallConfirmation(
         "The program goes in ~/.local/share/whaleshark/server or \$XDG_DATA_HOME/whaleshark/server if XDG_DATA_HOME is absolute. Data stays in ~/.whaleshark."
     )
     Text(
-        "This installs a user service that starts with the machine and can replace an existing service, including one running from a checkout."
+        "This installs a user service that starts with the computer and can replace an existing service, including one running from a checkout."
     )
     if (!install) Text("Updating restarts the server.")
     if (offer.canWait)
@@ -224,9 +224,12 @@ private fun InstallConfirmation(
     if (needsIdle) IdleHold(name, offer.idle)
     CancelFirst(back)
     val enabled = !needsIdle || offer.idle == Idle.IDLE
-    if (install) Action("Install", "server-install", enabled) { start(ServerCommand.INSTALL) }
+    if (install)
+        Action("Install", "server-install", enabled = enabled, look = Look.FILLED) {
+            start(ServerCommand.INSTALL)
+        }
     else {
-        Action("Update now", "server-update", enabled) {
+        Action("Update now", "server-update", enabled = enabled, look = Look.FILLED) {
             if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
         }
         if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }
@@ -256,7 +259,7 @@ private fun RollbackConfirmation(
     Action(
         "Roll back",
         "server-rollback",
-        offer.canRollback && offer.idle == Idle.IDLE,
+        enabled = offer.canRollback && offer.idle == Idle.IDLE,
         onClick = rollback,
     )
 }
@@ -274,7 +277,7 @@ private fun KeepAwake() {
 internal val Step.title: String
     get() =
         when (this) {
-            Step.PROBE -> "Checking the machine"
+            Step.PROBE -> "Checking the computer"
             Step.SPACE -> "Checking free space"
             Step.DOWNLOAD -> "Downloading"
             Step.VERIFY -> "Verifying the download"

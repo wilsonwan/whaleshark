@@ -5,13 +5,16 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,23 +25,57 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal const val LAN_REFUSED =
-    "Whaleshark may not reach your local network. Allow it in the app's settings, or use the machine's tailnet address."
+    "Whaleshark may not reach your local network. Allow it in the app's settings, or use the computer's tailnet address."
 internal const val SAVE_FAILED =
     "Could not save the change. Check the host keys and available storage."
-internal const val DAMAGED = "The saved machines could not be read."
+internal const val DAMAGED = "The saved connections could not be read."
 
 open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
+    internal lateinit var sessionIcon: SessionIconSetting
+    internal lateinit var phone: PhoneSettings
+    internal lateinit var reading: ReadingSettings
+    internal lateinit var voice: VoiceSettings
+    internal val start by lazy { StartSetting(scope, this) }
+    internal val sharing by lazy { Sharing(this, scope) }
+    internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
+    internal val forge by lazy {
+        ForgeOverview(scope, getSharedPreferences("forge", MODE_PRIVATE))
+    }
+    internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
+    internal val updates by lazy { createUpdates(scope) }
+
+    internal open fun createUpdates(scope: CoroutineScope) =
+        Updates(this, scope, BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+
+    internal fun lookForUpdates() {
+        scope.launch { updates.start() }
+    }
+
+    private fun lockChanged(settings: LockSettings) {
+        if (settings.enabled) watch.notices.forgetShown()
+        watch.refresh()
+        scope.launch(Dispatchers.IO) { Widgets(this@WhalesharkApp).render() }
+    }
+
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
+
+    /** The connection help of [entry], kept with its result while the app runs. */
+    internal fun connectionHelp(entry: MachineEntry) =
+        helps.getOrPut(entry) { ConnectionHelp(entry, shell::network, scope, shell::check) }
 
     internal open fun createWatch(scope: CoroutineScope) =
         WatchOwner(this, scope, { machines.connections })
@@ -57,17 +94,27 @@ open class WhalesharkApp : Application() {
         project: MutableStateFlow<String?>,
     ) =
         MachineSessions(
-            ConnectionLink(connection),
-            connection.entry.name,
-            scope,
-            project,
-            machineId = connection.entry.id,
-            drafts = drafts,
-        )
+                ConnectionLink(connection),
+                connection.entry.name,
+                scope,
+                project,
+                machineId = connection.entry.id,
+                drafts = drafts,
+            )
+            .also { sessions ->
+                sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.dictationEngine = { voice.engine(connection.entry.id) }
+            }
 
     override fun onCreate() {
         super.onCreate()
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
+        phone = PhoneSettings(scope, this)
+        scope.launch { phone.load() }
+        reading = ReadingSettings(scope, this)
+        voice = VoiceSettings(scope, this)
+        scope.launch { voice.load() }
+        scope.launch { reading.load() }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =
@@ -86,7 +133,15 @@ open class WhalesharkApp : Application() {
             }
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
-        scope.launch { shell.load() }
+        scope.launch {
+            shell.load()
+            start.load { !shell.machines.value.isNullOrEmpty() }
+        }
+        scope.launch { lock.load() }
+        Shortcuts(this).follow(scope, shell.machines, lock.settings)
+        widgets.follow(shell.machines)
+        sessionIcon = SessionIconSetting(scope, this)
+        scope.launch { sessionIcon.load() }
     }
 
     override fun onTerminate() {
@@ -98,11 +153,13 @@ open class WhalesharkApp : Application() {
 
 internal data class Machine(
     val entry: MachineEntry,
+    val name: String,
     val connection: MachineConnection?,
     val project: MutableStateFlow<String?>,
     val sessions: MachineSessions?,
     val setup: MachineSetup?,
     val server: ServerPanel?,
+    val icon: MachineIcon = MachineIcon.SERVER,
 )
 
 internal sealed interface AddState {
@@ -131,10 +188,18 @@ internal class Shell(
     val keys
         get() = engine.phoneKeys
 
+    fun network() = engine.network()
+
+    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog) =
+        engine.check(entry, address, log)
+
     private val known
         get() = engine.knownHosts
 
     private val file by lazy { SavedMachines(folder, known) }
+    private val identities = SeenIdentities(folder)
+    private val writing = Mutex()
+    @Volatile private var seen = emptyMap<String, Identity>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
@@ -153,6 +218,7 @@ internal class Shell(
                 }
             }
         if (saved.damaged) message.value = DAMAGED
+        seen = withContext(Dispatchers.IO) { identities.read() }
         publish(saved.entries)
     }
 
@@ -170,14 +236,18 @@ internal class Shell(
                 machine.setup?.cancel()
             }
         }
-        machines.value =
-            all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { entry ->
+        if (seen.keys.any { it !in entries }) remember(seen.filterKeys { it in entries })
+        show(
+            all.map { entry ->
                 val old = previous[entry.id]
                 val connection = connections.get(entry.id)
                 val project = old?.project ?: MutableStateFlow<String?>(null)
                 val sessions =
                     if (connection === old?.connection) old?.sessions
-                    else connection?.let { createSessions(it, project) }
+                    else
+                        connection?.let {
+                            createSessions(it, project).also { follow(entry.id, it) }
+                        }
                 val setup =
                     if (connection === old?.connection && entry == old?.entry) old.setup
                     else
@@ -190,8 +260,50 @@ internal class Shell(
                 val server =
                     if (setup === old?.setup) old?.server
                     else setup?.let { createServerPanel(checkNotNull(connection), it) }
-                Machine(entry, connection, project, sessions, setup, server)
+                Machine(entry, entry.name, connection, project, sessions, setup, server)
             }
+        )
+    }
+
+    private fun show(all: List<Machine>) {
+        val names = shownNames(all.map { it.entry }, seen)
+        machines.value =
+            all.map { machine ->
+                    val name = names.getValue(machine.entry.id)
+                    machine.connection?.name = name
+                    machine.sessions?.name = name
+                    machine.copy(
+                        name = name,
+                        icon = seen[machine.entry.id]?.icon ?: MachineIcon.SERVER,
+                    )
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    private fun follow(id: String, sessions: MachineSessions) {
+        sessions.scope.launch {
+            sessions.link.directory.snapshot
+                .mapNotNull { it.machine }
+                .distinctUntilChanged()
+                .collect { machine ->
+                    val identity =
+                        machine.identity?.let { it.copy(icon = it.icon ?: seen[id]?.icon) }
+                    if (identity == seen[id]) return@collect
+                    remember(if (identity == null) seen - id else seen + (id to identity))
+                    machines.value?.let(::show)
+                }
+        }
+    }
+
+    private fun remember(identities: Map<String, Identity>) {
+        seen = identities
+        scope.launch(Dispatchers.IO) {
+            writing.withLock {
+                try {
+                    this@Shell.identities.write(seen)
+                } catch (_: IOException) {}
+            }
+        }
     }
 
     fun refreshPermission() {

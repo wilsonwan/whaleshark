@@ -21,8 +21,14 @@ import {
   maxSnoozeMs,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
+  turnedOffText,
+  withAddedModels,
+  type AgentVariable,
   type Attachment,
+  type KeptWorktrees,
+  type ProjectRemoval,
 } from "@whaleshark/protocol";
+import { agentRunning } from "./current";
 import {
   pageSize,
   type TimelineItem,
@@ -173,6 +179,13 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  /**
+    Links each session to the pull request of its project with the session's pull request number
+    in the made-up forge, as the server does when the repository matches.
+  */
+  forgeLinksByNumber?: boolean;
+  /** A `data:` URL for each project that has an icon. */
+  projectIcons?: Readonly<Record<string, string>>;
   filePaths?: readonly string[];
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
@@ -218,6 +231,14 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
       ],
     },
     { id: "sample-small", name: "Sample small", description: null, isDefault: false, levels: [] },
+    {
+      id: "sample-ear",
+      name: "Sample listener",
+      description: "A sample model that hears recordings",
+      isDefault: false,
+      audio: true,
+      levels: [],
+    },
   ],
 };
 
@@ -230,12 +251,17 @@ export const sampleSettings: MachineSettings = {
   allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
+  branchNaming: "prefix",
+  branchInstructions: "",
   worktreeIdleDays: 14,
   worktreeSweep: false,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  agentPreferences: {},
+  promptSuggestions: true,
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -261,6 +287,7 @@ export const sampleAgents: readonly Agent[] = [
       commands: true,
       images: true,
       files: true,
+      audio: false,
       limits: true,
       limitStop: true,
       spendReset: true,
@@ -448,6 +475,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.removedOnServer && { removedOnServer: change.removedOnServer }),
       ...(change.mcp && { mcp: change.mcp }),
       ...(change.settings !== undefined && { settings: change.settings }),
     };
@@ -505,6 +533,15 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const capabilitiesOf = (session: Session): AgentCapabilities =>
     agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
+
+  const takenBy = (session: Session): AgentCapabilities => {
+    const capabilities = capabilitiesOf(session);
+    const models = sampleModels[session.agent] ?? [];
+    const model = models.find((item) =>
+      session.model === null ? item.isDefault : item.id === session.model,
+    );
+    return { ...capabilities, audio: capabilities.audio || !!model?.audio };
+  };
 
   const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
 
@@ -855,7 +892,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!entry) return noSuchSession(session);
     if (entry.worktree && entry.worktree.state !== "ready")
       return refusal("The session’s worktree is unavailable.", "worktree_" + entry.worktree.state);
-    const checked = uploads.check(ids, capabilitiesOf(entry));
+    const checked = uploads.check(ids, takenBy(entry));
     if (!checked.ok) return Promise.resolve(checked);
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
@@ -893,7 +930,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const capRefusal = () =>
     refusal<void>(
-      `This machine already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+      `This connection already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       errorCode.tooManySessions,
     );
 
@@ -1091,7 +1128,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         ? undefined
         : { message: "Expected a model with a thinking level", code: errorCode.invalidParams };
     }
-    const listed = (models[agent] ?? []).find((candidate) => candidate.id === model);
+    const listed = offeredModels(agent).find((candidate) => candidate.id === model);
     if (!listed) {
       return {
         message: `The agent does not list the model ${model}`,
@@ -1116,7 +1153,41 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return refusal(`No agent has the id ${JSON.stringify(agentId)}`, errorCode.unknownAgent);
     }
     if (!listed.capabilities.models) return refusal(unsupportedText, errorCode.unsupported);
-    return Promise.resolve(ok(models[agentId] ?? []));
+    return Promise.resolve(ok(offeredModels(agentId)));
+  }
+
+  function offeredModels(agent: string): readonly Model[] {
+    const listed = models[agent] ?? [];
+    const added = state.settings?.agentPreferences?.[agent]?.added ?? [];
+    if (added.length === 0) return listed;
+    const merged = withAddedModels(
+      listed.map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: model.description,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        default: model.isDefault,
+        thinkingLevels: [],
+        defaultThinkingLevel: null,
+      })),
+      added,
+    );
+    return [
+      ...listed,
+      ...merged.slice(listed.length).map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: null,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        isDefault: false,
+        added: true,
+        levels: [],
+      })),
+    ];
+  }
+
+  function turnedOff(agent: string) {
+    return state.settings?.agentPreferences?.[agent]?.off === true;
   }
 
   function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
@@ -1125,6 +1196,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (entry.agent === agent) return done;
     const block = switchBlock(entry);
     if (block) return refusal(block.message, block.code);
+    if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agent);
     if (!chosen || !canRun(chosen))
       return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
@@ -1160,6 +1232,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           mode: mode ?? entry.mode,
           model: null,
           thinkingLevel: null,
+          ultracode: undefined,
+          fast: undefined,
           context: null,
           limitWait: null,
         },
@@ -1172,12 +1246,24 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     session: string,
     model: string | null,
     level: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
   ): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry) return noSuchSession(session);
     const refused = modelRefusal(entry.agent, capabilitiesOf(entry), model, level);
     if (refused) return refusal(refused.message, refused.code);
-    publish({ sessions: [{ ...entry, model, thinkingLevel: level }] });
+    publish({
+      sessions: [
+        {
+          ...entry,
+          model,
+          thinkingLevel: level,
+          ultracode: ultracode ?? entry.ultracode,
+          fast: fast ?? (entry.model === model && entry.fast),
+        },
+      ],
+    });
     return done;
   }
 
@@ -1217,6 +1303,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     mode: wanted,
     model,
     thinkingLevel,
+    ultracode,
+    fast,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
@@ -1224,6 +1312,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No project has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
+    if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agentId);
     if (chosen?.state !== "ready") {
       return notStarted(
@@ -1269,6 +1358,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           queue: { count: 0, version: 0 },
           model,
           thinkingLevel,
+          ...(ultracode && { ultracode }),
+          ...(fast && agentId === "claudecode" && { fast }),
           context: null,
           hold: null,
           worktree: created?.value ?? null,
@@ -1396,6 +1487,71 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function changeProjectVariables(
+    id: string,
+    change: (env: readonly AgentVariable[]) => AgentVariable[],
+  ): Promise<Outcome<void>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const { env: before = [], ...rest } = project;
+    const env = change(before);
+    publish({ projects: [env.length ? { ...rest, env } : rest] });
+    return done;
+  }
+
+  function setProjectSecret(
+    id: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    if (value !== null && Array.from(value).length < 4)
+      return Promise.resolve(
+        failed("A secret value needs at least four characters.", errorCode.invalidParams),
+      );
+    return changeProjectVariables(id, (env) => {
+      const others = env.filter((row) => row.name !== name);
+      return value === null ? others : [...others, { name, secret: true }];
+    });
+  }
+
+  function projectRemoval(id: string): Promise<Outcome<ProjectRemoval>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const owned = state.sessions.filter((session) => session.project === id);
+    return Promise.resolve(
+      ok({
+        sessions: owned.length,
+        running: owned.filter((session) => agentRunning(session)).length,
+        terminals: 0,
+        automations: 0,
+        variables: project.env?.length ?? 0,
+        worktrees: owned.filter((session) => session.worktree?.state === "ready").length,
+        kept: { count: 0, listed: [] },
+      }),
+    );
+  }
+
+  function removeProject(id: string): Promise<Outcome<KeptWorktrees>> {
+    const owned = state.sessions.filter((session) => session.project === id).map(({ id }) => id);
+    if (state.projects.some((project) => project.id === id)) {
+      for (const session of owned) {
+        players.get(session)?.stop();
+        cancelExpiry(session);
+        queues.delete(session);
+      }
+      publish({ removedProjects: [id], removedOnServer: [id], removedSessions: owned });
+    }
+    return Promise.resolve(ok({ count: 0, listed: [] }));
+  }
+
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
@@ -1406,6 +1562,24 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const error = machineSettingsError(change);
     if (error) return Promise.resolve(failed(error, "invalid_params"));
     publish({ settings: { ...state.settings, ...change } });
+    return done;
+  }
+
+  function setAgentSecret(
+    agent: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    const preferences = state.settings?.agentPreferences;
+    if (!state.settings || preferences === undefined)
+      return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
+    const { env = [], ...rest } = preferences[agent] ?? {};
+    const others = env.filter((row) => row.name !== name);
+    const rows = value === null ? others : [...others, { name, secret: true as const }];
+    const preference = rows.length ? { ...rest, env: rows } : rest;
+    publish({
+      settings: { ...state.settings, agentPreferences: { ...preferences, [agent]: preference } },
+    });
     return done;
   }
 
@@ -1440,6 +1614,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         forge = createMockForgeSource(
           project,
           () => state.sessions.find((s) => s.project === project)?.id,
+          options.forgeLinksByNumber
+            ? (number) =>
+                state.sessions
+                  .filter((s) => s.project === project && s.pullRequest?.number === number)
+                  .map((s) => s.id)
+            : undefined,
         );
         forges.set(project, forge);
       }
@@ -1498,6 +1678,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     listCommands,
     findFiles,
     upload: uploads.upload,
+    uploadRecording: uploads.uploadRecording,
+    readRecording: uploads.readRecording,
     send,
     queue: readQueue,
     unqueue,
@@ -1585,6 +1767,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
     },
+    projectIcon: (project) => options.projectIcons?.[project] ?? null,
+    watchProjectIcon: () => () => {},
     renameProject(id, name) {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
@@ -1599,8 +1783,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(undefined));
     },
     setProjectTrust,
+    setProjectVariables: (id: string, env: AgentVariable[]) =>
+      changeProjectVariables(id, () => env),
+    setProjectSecret,
+    projectRemoval,
+    removeProject,
     ...trees.actions,
     updateSettings,
+    setAgentSecret,
     ...mockUsage(agents),
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),

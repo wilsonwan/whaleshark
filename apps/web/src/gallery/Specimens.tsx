@@ -426,7 +426,7 @@ export function Specimens() {
           <Dialog
             trigger={<Button>Open dialog</Button>}
             title="General"
-            description="Defaults for new sessions on this machine."
+            description="Defaults for new sessions on this connection."
             footer={
               <>
                 <DialogClose>

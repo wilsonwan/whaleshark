@@ -17,9 +17,10 @@ internal fun RowMenu(
     section: Section,
     name: String,
     target: RowTarget?,
+    start: RowAction? = null,
     dismiss: () -> Unit,
 ) {
-    var step by remember { mutableStateOf<RowAction?>(null) }
+    var step by remember { mutableStateOf(start) }
     val actions = target?.machine?.rowActions
     val enabled =
         target != null &&
@@ -41,7 +42,7 @@ internal fun RowMenu(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (target == null) Revealed("Not connected to $name.")
-                if (step == null) MenuWatch(row, target, enabled)
+                if (step == null) MenuWatch(row, name, target, enabled)
                 when (step) {
                     RowAction.RENAME -> {
                         OutlinedTextField(
@@ -65,7 +66,7 @@ internal fun RowMenu(
                     }
                     RowAction.SNOOZE ->
                         for (choice in Snooze.entries) {
-                            Action(choice.label, "snooze-${choice.name}", enabled) {
+                            Action(choice.label, "snooze-${choice.name}", enabled = enabled) {
                                 submit(RowAction.SNOOZE, choice.until())
                             }
                         }
@@ -74,7 +75,9 @@ internal fun RowMenu(
                             Action(
                                 action.label,
                                 "row-${action.name}",
-                                enabled && (action != RowAction.ARCHIVE || !row.session.running),
+                                enabled =
+                                    enabled &&
+                                        (action != RowAction.ARCHIVE || !row.session.running),
                             ) {
                                 if (action == RowAction.RENAME || action == RowAction.SNOOZE)
                                     step = action
@@ -86,7 +89,12 @@ internal fun RowMenu(
         },
         confirmButton = {
             if (step == RowAction.RENAME)
-                Action("Save", "save-title", enabled && !oversized && sessionTitle(title) != null) {
+                Action(
+                    "Save",
+                    "save-title",
+                    enabled = enabled && !oversized && sessionTitle(title) != null,
+                    look = Look.FILLED,
+                ) {
                     submit(RowAction.RENAME)
                 }
         },

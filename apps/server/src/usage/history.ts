@@ -1,3 +1,4 @@
+import { NativeHistory } from "./native.ts";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { maxModelIdLength, modelIdSchema } from "@whaleshark/protocol";
 import type { UsageEvent, Usage, UsageSoFar } from "../adapter.ts";
@@ -44,6 +45,7 @@ function stored(value: bigint | null) {
 export class UsageHistory {
   readonly db: DatabaseSync;
   revision = 0;
+  native?: NativeHistory;
   #clock: SessionClock;
   #fail: (error: unknown) => void;
   #timer?: unknown;

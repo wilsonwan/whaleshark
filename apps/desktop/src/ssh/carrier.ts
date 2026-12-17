@@ -375,7 +375,7 @@ class SshRun implements Carrier {
       case "too-much-output":
         return this.#fail("too-much-output", {
           state: "unavailable",
-          message: `The machine printed more than 64 KiB before the server answered. Check the login scripts on ${entry.name}.`,
+          message: `${entry.name} printed more than 64 KiB before the server answered. Check its login scripts.`,
         });
       case "line-too-long":
         return this.#fail("unknown-status", this.#unknownStatus(entry));

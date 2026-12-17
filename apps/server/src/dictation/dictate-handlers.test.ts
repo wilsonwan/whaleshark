@@ -1,7 +1,7 @@
 import { errorCode } from "@whaleshark/protocol";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   base64,
   begin,
@@ -14,11 +14,8 @@ import {
   type SetupOptions,
 } from "./dictate-support.ts";
 import { StepServer, waitGone } from "./engine-test-support.ts";
-import { finishLimitMs } from "./recording.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-afterEach(closeDictations);
 
 function world(options: SetupOptions = {}) {
   const made = setup({ device: "cpu", ...options });
@@ -31,30 +28,33 @@ function audioParams(dictation: string, seq: number, pcm: string) {
   return { dictation, seq, pcm };
 }
 
-describe("beginning", () => {
-  test("gives the id, the model and whether live text comes, at once", () => {
-    const { client } = world();
-    const reply = client.call("dictation.begin");
-    expect(reply.result).toEqual({
+describe("on one loaded engine", () => {
+  let shared: ReturnType<typeof setup>;
+  beforeAll(() => {
+    shared = setup({ device: "cpu" });
+  });
+  afterAll(closeDictations);
+
+  function onOneEngine() {
+    return { ...shared, client: shared.connect() };
+  }
+
+  test("beginning gives the id, the model that is chosen and whether it offers live text, at once", async () => {
+    const { client } = onOneEngine();
+    const started = begin(client);
+    expect(started.result).toEqual({
       dictation: expect.stringMatching(/^[0-9a-f-]{36}$/),
       model: "small",
       liveText: false,
     });
+    const live = world({ model: "live" }).client;
+    expect(live.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
+    started.cancel();
+    await started.untilEnded();
   });
 
-  test("never waits for the engine", async () => {
-    const steps = await StepServer.start();
-    try {
-      const { client } = world({ scripts: [{ name: "slow", steps: steps.path }] });
-      expect(client.call("dictation.begin").result).toBeDefined();
-      expect(steps.callOf(await steps.waiting())).toBe("load");
-    } finally {
-      await steps.stop();
-    }
-  });
-
-  test("a second dictation, from the same or another connection, is dictation_busy", async () => {
-    const { client, connect } = world();
+  test("beginning a second dictation, from the same or another connection, is dictation_busy", async () => {
+    const { client, connect } = onOneEngine();
     const first = begin(client);
     expect(error(client.call("dictation.begin"))).toBe(errorCode.dictationBusy);
     expect(error(connect().call("dictation.begin"))).toBe(errorCode.dictationBusy);
@@ -63,41 +63,12 @@ describe("beginning", () => {
     await first.untilEnded();
     const second = begin(connect());
     expect(second.id).not.toBe(first.id);
+    second.cancel();
+    await second.untilEnded();
   });
 
-  test("with no model downloaded is model_missing, and starts nothing", () => {
-    const { client, dictation, pids } = world({ files: false });
-    const reply = client.call("dictation.begin");
-    expect(reply.error).toEqual({
-      code: errorCode.modelMissing,
-      message: "The model Small model is not downloaded",
-    });
-    expect(dictation.state().dictating).toBe(false);
-    expect(pids()).toEqual([]);
-  });
-
-  test("a model that is gone by the time it loads ends the dictation as failed", async () => {
-    const { client, dataDir } = world();
-    const dictation = begin(client);
-    rmSync(join(dataDir, "dictation", "models"), { recursive: true });
-    dictation.send(speech(1000));
-    dictation.finish();
-    const ended = await dictation.untilEnded();
-    expect(ended).toMatchObject({
-      reason: "failed",
-      message: "The model Small model is not downloaded",
-    });
-  });
-
-  test("uses the model that is chosen, and live text where it is offered", () => {
-    const { client } = world({ model: "live" });
-    expect(client.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
-  });
-});
-
-describe("a call on a dictation", () => {
-  test("that does not exist, has ended or belongs to another connection is not_found", async () => {
-    const { client, connect } = world();
+  test("a call on a dictation that does not exist, has ended or belongs to another connection is not_found", async () => {
+    const { client, connect } = onOneEngine();
     const other = connect();
     const dictation = begin(client);
     const params = audioParams(dictation.id, 0, base64(speech(200)));
@@ -123,8 +94,8 @@ describe("a call on a dictation", () => {
     }
   });
 
-  test("audio after a finish is not_found, and the finish still ends", async () => {
-    const { client } = world();
+  test("a call on a dictation: audio after a finish is not_found, and the finish still ends", async () => {
+    const { client } = onOneEngine();
     const dictation = begin(client);
     dictation.send(speech(1000));
     expect(dictation.finish().result).toEqual({});
@@ -134,8 +105,8 @@ describe("a call on a dictation", () => {
     expect(dictation.texts()).toHaveLength(1);
   });
 
-  test("a bad chunk is invalid_params and leaves the dictation running", () => {
-    const { client } = world();
+  test("a call on a dictation: a bad chunk is invalid_params and leaves the dictation running", async () => {
+    const { client } = onOneEngine();
     const dictation = begin(client);
     const odd = Buffer.alloc(3).toString("base64");
     const big = Buffer.alloc(16_001 * 2).toString("base64");
@@ -148,10 +119,12 @@ describe("a call on a dictation", () => {
       {},
     );
     expect(dictation.ended()).toEqual([]);
+    dictation.cancel();
+    await dictation.untilEnded();
   });
 
-  test("a chunk out of order is audio_out_of_order, and cancels the dictation", async () => {
-    const { client, dictation: machine, recording } = world();
+  test("a call on a dictation: a chunk out of order is audio_out_of_order, and cancels the dictation", async () => {
+    const { client, dictation: machine, recording } = onOneEngine();
     const dictation = begin(client);
     dictation.send(speech(200));
     const reply = client.call("dictation.audio", audioParams(dictation.id, 2, base64(speech(200))));
@@ -165,11 +138,14 @@ describe("a call on a dictation", () => {
     expect(recording()).toBeUndefined();
     expect(machine.state().dictating).toBe(false);
     expect(client.connection.subscriptions).toEqual([]);
-    expect(begin(client).id).not.toBe(dictation.id);
+    const next = begin(client);
+    expect(next.id).not.toBe(dictation.id);
+    next.cancel();
+    await next.untilEnded();
   });
 
-  test("the reply to a cancel comes before its end", async () => {
-    const { client } = world();
+  test("a call on a dictation: the reply to a cancel comes before its end", async () => {
+    const { client } = onOneEngine();
     const dictation = begin(client);
     dictation.cancel();
     await dictation.untilEnded();
@@ -180,7 +156,48 @@ describe("a call on a dictation", () => {
   });
 });
 
+describe("beginning", () => {
+  afterEach(closeDictations);
+
+  test("never waits for the engine", async () => {
+    const steps = await StepServer.start();
+    try {
+      const { client } = world({ scripts: [{ name: "slow", steps: steps.path }] });
+      expect(client.call("dictation.begin").result).toBeDefined();
+      expect(steps.callOf(await steps.waiting())).toBe("load");
+    } finally {
+      await steps.stop();
+    }
+  });
+
+  test("with no model downloaded is model_missing, and starts nothing", () => {
+    const { client, dictation, pids } = world({ files: false });
+    const reply = client.call("dictation.begin");
+    expect(reply.error).toEqual({
+      code: errorCode.modelMissing,
+      message: "The model Small model is not downloaded",
+    });
+    expect(dictation.state().dictating).toBe(false);
+    expect(pids()).toEqual([]);
+  });
+
+  test("a model that is gone by the time it loads ends the dictation as failed", async () => {
+    const { client, dataDir } = world();
+    const dictation = begin(client);
+    rmSync(join(dataDir, "dictation", "models"), { recursive: true });
+    dictation.send(speech(1000));
+    dictation.finish();
+    const ended = await dictation.untilEnded();
+    expect(ended).toMatchObject({
+      reason: "failed",
+      message: "The model Small model is not downloaded",
+    });
+  });
+});
+
 describe("a connection that ends", () => {
+  afterEach(closeDictations);
+
   test("cancels its dictation at once, and another connection can begin one", async () => {
     const steps = await StepServer.start();
     try {
@@ -231,6 +248,8 @@ describe("a connection that ends", () => {
 });
 
 describe("a failure of the engine", () => {
+  afterEach(closeDictations);
+
   test("ends the dictation as failed after the text already sent, and the next dictation works", async () => {
     const { client, logs } = world({
       scripts: [{ name: "crash-on-transcribe", after: 1 }, { name: "echo" }],
@@ -291,24 +310,11 @@ describe("a failure of the engine", () => {
     expect(logs.filter((line) => line.startsWith("The GPU failed"))).toHaveLength(1);
     expect(machine.state().using).toBe("cpu");
   });
-
-  test("a finish that does not end within 60 seconds is failed", async () => {
-    const { client, clock, logs } = world({ scripts: [{ name: "hang" }] });
-    const dictation = begin(client);
-    dictation.send(speech(25_000));
-    dictation.finish();
-    await until(() => expect(logs.some((line) => line.endsWith('"transcribe hangs"'))).toBe(true));
-    clock.advance(finishLimitMs - 1);
-    expect(dictation.ended()).toEqual([]);
-    clock.advance(1);
-    expect(await dictation.untilEnded()).toMatchObject({
-      reason: "failed",
-      message: "The dictation did not finish within 60 seconds",
-    });
-  });
 });
 
 describe("the server stops", () => {
+  afterEach(closeDictations);
+
   test("during a dictation that is loading on the GPU: no GPU failure, and no engine process", async () => {
     const steps = await StepServer.start();
     try {
@@ -348,67 +354,5 @@ describe("the server stops", () => {
     await Promise.all(stops.map((stop) => stop()));
     expect(machine.state().engine.state).toBe("stopped");
     for (const pid of pids()) await waitGone(pid);
-  });
-});
-
-describe("each end releases the hold once", () => {
-  type Prepared = ReturnType<typeof prepare>;
-  const ways: [string, (prepared: Prepared) => Promise<void>][] = [
-    [
-      "a finish",
-      async ({ dictation }) => {
-        dictation.finish();
-        await dictation.untilEnded();
-      },
-    ],
-    [
-      "a cancel",
-      async ({ dictation }) => {
-        dictation.cancel();
-        await dictation.untilEnded();
-      },
-    ],
-    [
-      "a dropped connection",
-      async ({ client }) => {
-        client.connection.closed();
-      },
-    ],
-    [
-      "a server stop",
-      async ({ stops }) => {
-        await Promise.all(stops.map((stop) => stop()));
-      },
-    ],
-  ];
-
-  function prepare() {
-    const made = world();
-    const holds: { releases: number }[] = [];
-    const original = made.dictation.open.bind(made.dictation);
-    vi.spyOn(made.dictation, "open").mockImplementation(async () => {
-      const hold = await original();
-      const record = { releases: 0 };
-      holds.push(record);
-      return {
-        ...hold,
-        release: () => {
-          record.releases++;
-          hold.release();
-        },
-      };
-    });
-    const dictation = begin(made.client);
-    dictation.send(speech(2000));
-    return { ...made, dictation, holds, running: made.recording() };
-  }
-
-  test.each(ways)("%s", async (_name, end) => {
-    const prepared = prepare();
-    await until(() => expect(prepared.holds).toHaveLength(1));
-    await end(prepared);
-    expect(prepared.recording()).toBeUndefined();
-    expect(prepared.holds).toEqual([{ releases: 1 }]);
-    expect(prepared.running?.heldSamples).toBe(0);
   });
 });

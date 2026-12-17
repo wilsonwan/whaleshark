@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,13 +16,17 @@ const val MAX_ARCHIVED_SESSIONS = 500
 
 const val MAX_HELD_EVENTS = 10_000
 
-/** [cursor] is null until a reply was applied. [entities] is read-only. */
+/**
+ * [cursor] is null until a reply was applied. [entities] is read-only. [removedProjects] holds the
+ * names of the projects removed since the last reset, by id.
+ */
 data class DirectorySnapshot(
     val cursor: Cursor?,
     val entities: Map<EntityKey, Entity>,
     val unreadSince: Map<String, Long> = emptyMap(),
     val reset: Long = 0,
     val archiveRevision: Long = 0,
+    val removedProjects: Map<String, String> = emptyMap(),
 ) {
     fun session(id: String) = entities[EntityKey("session", id)]
 }
@@ -43,6 +48,9 @@ private fun Entity.busy() =
     }
 
 private fun Entity.coversWork(sequence: Long) = seq > sequence || seq == sequence && busy()
+
+private fun Entity.inRemoved(projects: Map<String, String>) =
+    (data as? EntityData.Session)?.project in projects
 
 /**
  * A copy of the server's directory, kept up to date from `directory.changed` events by their
@@ -81,8 +89,9 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val previous = observed
         if (previous?.epoch != next.epoch) work.clear()
         if (previous?.epoch != next.epoch || previous.seq < next.seq) observed = next
+        val removed = mutableSnapshot.value.removedProjects
         for (entity in entities) {
-            if (!entity.busy()) continue
+            if (!entity.busy() || entity.inRemoved(removed)) continue
             if (work.size == MAX_ENTITIES && entity.key !in work) return tooManyEntities()
             work[entity.key] = maxOf(work[entity.key] ?: entity.seq, entity.seq)
         }
@@ -134,7 +143,14 @@ class DirectoryStore(private val scope: CoroutineScope) {
             publish()
         }
         connection.addEventListener { event ->
-            if (event is KnownEvent.DirectoryChanged) receive(connection, event.change)
+            when {
+                event is KnownEvent.DirectoryChanged -> receive(connection, event.change)
+                event is KnownEvent.LeftOut && event.name == "directory.changed" ->
+                    synchronized(lock) {
+                            if (this.connection === connection) resubscribe(null) else null
+                        }
+                        ?.invoke()
+            }
         }
     }
 
@@ -300,7 +316,29 @@ class DirectoryStore(private val scope: CoroutineScope) {
             scope.launch {
                 try {
                     run(started, cursor)
-                } catch (_: CallException) {}
+                } catch (e: CallException) {
+                    if (e.failure is CallFailure.Unreadable) askAgain(started.connection)
+                }
+            }
+        }
+    }
+
+    private suspend fun askAgain(source: ClientConnection) {
+        var pause = FIRST_RETRY_MS
+        while (true) {
+            delay(pause)
+            pause = minOf(pause * 2, LAST_RETRY_MS)
+            val started =
+                synchronized(lock) {
+                    if (connection !== source) return
+                    invalidate()
+                    start()
+                }
+            try {
+                run(started, null)
+                return
+            } catch (e: CallException) {
+                if (e.failure !is CallFailure.Unreadable) return
             }
         }
     }
@@ -351,6 +389,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val old = snapshot.value
         val next = if (reset) HashMap() else HashMap(old.entities)
         val unreadSince = if (reset) HashMap() else HashMap(old.unreadSince)
+        val removedProjects = if (reset) HashMap() else HashMap(old.removedProjects)
         var archiveRevision = old.archiveRevision
         var released = if (reset) 0L else releasedThrough
         val archived =
@@ -376,6 +415,25 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     (existing.seq > entity.seq || read && existing.seq == entity.seq)
             )
                 continue
+            if (entity.data is EntityData.RemovedProject) {
+                val project = existing?.data as? EntityData.Project ?: continue
+                removedProjects[entity.id] = project.name
+                val dropped =
+                    next.values.filter {
+                        it.key == entity.key ||
+                            (it.data as? EntityData.Session)?.project == entity.id
+                    }
+                for (gone in dropped) {
+                    next.remove(gone.key)
+                    work.remove(gone.key)
+                    unreadSince.remove(gone.id)
+                    archived.remove(gone.id)
+                }
+                if (!reset) archiveRevision++
+                continue
+            }
+            if (entity.inRemoved(removedProjects)) continue
+            if (entity.data is EntityData.Project) removedProjects.remove(entity.id)
             if (next.size == MAX_ENTITIES && existing == null) {
                 if (archived.isNotEmpty()) release()
                 else if (read || (entity.data as? EntityData.Session)?.archivedAt != null) continue
@@ -406,7 +464,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
             if (archived.size > MAX_ARCHIVED_SESSIONS) release()
         }
         fun lostWork(entity: Entity): Boolean {
-            if (!entity.busy()) return false
+            if (!entity.busy() || entity.inRemoved(removedProjects)) return false
             val replacement = next[entity.key] ?: return true
             return !replacement.coversWork(entity.seq)
         }
@@ -428,7 +486,12 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 Collections.unmodifiableMap(unreadSince),
                 if (reset) old.reset + 1 else old.reset,
                 archiveRevision,
+                Collections.unmodifiableMap(removedProjects),
             )
         return null
     }
 }
+
+/** The first pause before a directory reply that could not be read is asked for again. */
+private const val FIRST_RETRY_MS = 2_000L
+private const val LAST_RETRY_MS = 60_000L

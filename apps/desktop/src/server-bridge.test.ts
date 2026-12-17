@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
+  installLogsBridge,
   installMicrophoneBridge,
   installSetupBridge,
   installPairingBridge,
@@ -14,6 +15,7 @@ import {
 import {
   pairingChannels,
   microphoneDeniedChannel,
+  openLogsChannel,
   setupChannels,
   promptChannels,
   machinesChannels,
@@ -235,6 +237,7 @@ describe("the machines bridge", () => {
       choose: vi.fn(),
       chosen: vi.fn(() => "local"),
       describe: vi.fn(async () => ({ error: "x" })),
+      check: vi.fn(async () => ({ outcome: "passed" as const, detail: "ok" })),
       storeProblem: vi.fn(() => null),
     } satisfies Machines;
     installMachinesBridge(ipc, window, machines);
@@ -260,6 +263,11 @@ describe("the machines bridge", () => {
     expect(send(machinesChannels.remove, own, "x")).toMatchObject({ ok: true });
     expect(send(machinesChannels.chosen, own)).toBe("local");
     expect(await send(machinesChannels.describe, own, "x")).toEqual({ error: "x" });
+    expect(await send(machinesChannels.check, own, "x", "port")).toEqual({
+      outcome: "passed",
+      detail: "ok",
+    });
+    expect(machines.check).toHaveBeenCalledWith("x", "port");
     expect(send(machinesChannels.storeProblem, own)).toBeNull();
     send(machinesChannels.connect, own, "a");
     send(machinesChannels.disconnect, own, "b");
@@ -288,6 +296,7 @@ describe("the machines bridge", () => {
       machinesChannels.remove,
       machinesChannels.chosen,
       machinesChannels.describe,
+      machinesChannels.check,
       machinesChannels.storeProblem,
       machinesChannels.connect,
       machinesChannels.disconnect,
@@ -509,6 +518,17 @@ test("only the main frame can ask for microphone denial without arguments", () =
   window.isDestroyed = () => true;
   expect(send(microphoneDeniedChannel, own)).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("only the main frame can open the logs folder, without arguments", async () => {
+  const { ipc, window, send, own } = setup();
+  const open = vi.fn(async () => "");
+  installLogsBridge(ipc, window, open);
+  expect(send(openLogsChannel, { ...own, senderFrame: {} })).toBeUndefined();
+  expect(send(openLogsChannel, own, "/etc")).toBeUndefined();
+  expect(open).not.toHaveBeenCalled();
+  expect(await send(openLogsChannel, own)).toBe("");
+  expect(open).toHaveBeenCalledOnce();
 });
 
 test("browser commands and changes stay on the live main frame", async () => {

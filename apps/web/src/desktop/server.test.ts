@@ -552,9 +552,10 @@ describe("machines sharing one bridge", () => {
   });
 
   test("without local the list still stops at 32 saved machines", async () => {
-    const rows = Array.from({ length: 33 }, (_, i) =>
-      remote(i.toString(16).padStart(12, "0"), i + 1),
-    );
+    const rows = Array.from({ length: 33 }, (_, i) => ({
+      ...remote(i.toString(16).padStart(12, "0"), i + 1),
+      name: `Box ${i}`,
+    }));
     expect(await desktop(Promise.resolve(rows)).machines.list()).toEqual(rows.slice(0, 32));
   });
 
@@ -764,9 +765,10 @@ describe("machines sharing one bridge", () => {
   });
 
   test("accepts 32 saved ids alongside local and bounds the displayed names", async () => {
-    const rows = Array.from({ length: 33 }, (_, i) =>
-      remote(i.toString(16).padStart(12, "0"), i + 2),
-    );
+    const rows = Array.from({ length: 33 }, (_, i) => ({
+      ...remote(i.toString(16).padStart(12, "0"), i + 2),
+      name: `Box ${i}`,
+    }));
     rows[31]!.name = "🐋".repeat(64);
     const list = [{ ...local, selection: 1 }, ...rows];
     const { machines, raw, server, update } = desktop(Promise.resolve(list));

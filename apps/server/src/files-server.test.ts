@@ -1,10 +1,10 @@
 import { callFailure } from "./test-support.ts";
 import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, openSync, rmSync, statSync } from "node:fs";
+import { closeSync, constants, mkdirSync, openSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   pingDuringReads,
@@ -22,8 +22,6 @@ import { withTimeout, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
-useSessionServers();
-
 const serverEnvironment = { GIT_CONFIG_NOSYSTEM: "1" };
 const hasMkfifo = spawnSync("sh", ["-c", "command -v mkfifo"]).status === 0;
 
@@ -38,15 +36,23 @@ const read = (client: ProtocolClient, target: Target, path: string, offset?: num
     (offset === undefined ? { target, path } : { target, path, offset }) as never,
   );
 
+const projectAt = async (client: ProtocolClient, path: string) =>
+  (await client.client.call("projects.add", { path })).project.id;
+
 describe("files.list and files.read on the server", () => {
-  test("list and read a project's folder and a session's, with the same results", async () => {
+  useSessionServers("all");
+
+  beforeAll(async () => {
+    await start("sessions", serverEnvironment);
+  });
+
+  test("list and read a project's folder and a session's, with the same results, and an id that does not exist is not found, with no id in the message", async () => {
     const env = testGitEnvironment(root);
     initRepository(env, folder);
     write(folder, ".gitignore", "*.log\n");
     write(folder, "src/app.ts", "export const app = 1;\n");
     commitAll(env, folder);
     write(folder, "debug.log", "trace\n");
-    await start("sessions", serverEnvironment);
     const client = await connect();
     const project = await addProject(client);
     const session = await startSession(client, "fake", project);
@@ -79,13 +85,6 @@ describe("files.list and files.read on the server", () => {
         content: { kind: "text", text: "export const app = 1;\n" },
       });
     }
-  });
-
-  test("an id that does not exist and a removed folder are not found, with no id or path in the message", async () => {
-    write(folder, "a.txt", "a\n");
-    await start("sessions", serverEnvironment);
-    const client = await connect();
-    const session = await startSession(client);
     const missing = "3b9e1f4a-0000-4000-8000-00000000beef";
     for (const target of [{ project: missing }, { session: missing }]) {
       for (const refused of [
@@ -96,28 +95,18 @@ describe("files.list and files.read on the server", () => {
         expect(refused.message).not.toContain("beef");
       }
     }
-
-    rmSync(folder, { recursive: true });
-    for (const refused of [
-      await refusal(list(client, { session })),
-      await refusal(read(client, { session }, "a.txt")),
-    ]) {
-      expect(refused).toEqual({
-        code: errorCode.notFound,
-        message: "The working folder no longer exists.",
-      });
-    }
   });
 
   test.skipIf(!hasMkfifo)(
     `a named pipe is not a file, and another connection's ping is answered meanwhile${hasMkfifo ? "" : " (skipped: mkfifo is not on the PATH)"}`,
     async () => {
-      const pipe = join(folder, "events.fifo");
+      const pipeFolder = join(root, "pipe");
+      mkdirSync(pipeFolder);
+      const pipe = join(pipeFolder, "events.fifo");
       expect(spawnSync("mkfifo", [pipe]).status).toBe(0);
-      await start("sessions", serverEnvironment);
       const caller = await connect();
       const bystander = await connect();
-      const project = await addProject(caller);
+      const project = await projectAt(caller, pipeFolder);
       try {
         const [refused] = await withTimeout(
           Promise.all([
@@ -141,6 +130,10 @@ describe("files.list and files.read on the server", () => {
       }
     },
   );
+});
+
+describe("files.read under load", () => {
+  useSessionServers();
 
   test("100 reads at once each get a page or files_busy, while another connection's ping is answered", async () => {
     const bytes = 256 * 1024;

@@ -1,4 +1,5 @@
 import type {
+  AgentVariable,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
@@ -18,6 +19,8 @@ export interface Project {
   path: string;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
+  /** The environment variables its sessions start with. Absent when there are none. */
+  env?: readonly AgentVariable[];
 }
 
 export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";
@@ -25,6 +28,11 @@ export { requestKinds, type RequestKind, type RequestSummary } from "../requests
 export interface QueueSummary {
   count: number;
   version: number;
+}
+
+export interface PlanStep {
+  text: string;
+  state: "todo" | "doing" | "done";
 }
 
 /** How full the agent's context is, in tokens. `used` may pass `limit`. */
@@ -65,8 +73,14 @@ interface SessionFields {
   model: string | null;
   /** The chosen thinking level's id, or null for the model's default. */
   thinkingLevel: string | null;
+  ultracode?: boolean;
+  fast?: boolean;
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
+  /** The agent's latest plan. Absent while it has reported none, and from older servers. */
+  plan?: readonly PlanStep[];
+  /** The prompt the agent predicts the user sends next. Absent while there is none. */
+  suggestion?: string;
   hold: SessionHold | null;
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
@@ -123,7 +137,7 @@ function requestTime(session: Session) {
   return session.state === "needs-you" ? session.request.at : 0;
 }
 
-const orders: Record<Section, (a: Session, b: Session) => number> = {
+export const orders: Record<Section, (a: Session, b: Session) => number> = {
   "needs-you": (a, b) => requestTime(a) - requestTime(b) || byId(a, b),
   sessions: (a, b) => {
     const pinned = (b.pinnedAt ?? -Infinity) - (a.pinnedAt ?? -Infinity);

@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { Copy, Minus, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Diamond, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DesktopWindow } from "../desktop/desktop";
 import { cx } from "../ui/classes";
@@ -60,10 +60,10 @@ export function WindowControls({ window }: { window: DesktopWindow }) {
   const maximised = useMaximised(window);
   return (
     <div className="flex items-center gap-0.5">
-      <Control label="Minimise" icon={<Minus />} onClick={() => window.minimise()} />
+      <Control label="Minimise" icon={<ChevronDown />} onClick={() => window.minimise()} />
       <Control
         label={maximised ? "Restore" : "Maximise"}
-        icon={maximised ? <Copy className="-scale-x-100" /> : <Square />}
+        icon={maximised ? <Diamond /> : <ChevronUp />}
         onClick={() => window.toggleMaximise()}
       />
       <Control label="Close" icon={<X />} onClick={() => window.close()} danger />

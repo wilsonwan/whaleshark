@@ -128,16 +128,16 @@ export function createDictationHandlers(
         dictation.resetGpu();
         return {};
       },
-      "dictation.begin": ({ project, agent }, call) => {
+      "dictation.begin": ({ project, agent, engine, terms }, call) => {
         if (current !== undefined) {
           throw new MethodError(
             errorCode.dictationBusy,
-            "A dictation is already running on this machine",
+            "A dictation is already running on this connection",
           );
         }
-        const entries = lists.merged(project);
+        const entries = terms ? lists.withPersonal(terms) : lists.merged(project);
         const words = vocabulary(entries);
-        const next = dictation.nextModel();
+        const next = dictation.nextModel(engine);
         if (!next.present) {
           throw new MethodError(errorCode.modelMissing, `The model ${next.name} is not downloaded`);
         }
@@ -161,6 +161,7 @@ export function createDictationHandlers(
               notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
             },
             words.wordList,
+            engine,
           ),
           clock,
           models: options.list.models,

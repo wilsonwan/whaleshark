@@ -73,7 +73,7 @@ export function marked(
 }
 
 function unsafe(): never {
-  throw new MethodError(errorCode.invalidParams, "Cannot use the private MCP credential file.");
+  throw new MethodError(errorCode.invalidParams, mcpPlace.refusal);
 }
 
 export function privateFile(stat: Stats, uid: number) {
@@ -86,36 +86,65 @@ export function shortCredential(value: string) {
   return true;
 }
 
+export interface SecretsPlace {
+  /** The folders under the data folder that hold one folder per owner. */
+  root: readonly string[];
+  /** The error message when a folder or file is not private. It names no value. */
+  refusal: string;
+}
+
+const mcpPlace: SecretsPlace = {
+  root: ["mcp", "secrets"],
+  refusal: "Cannot use the private MCP credential file.",
+};
+
 export class Secrets {
   #dataDir: string;
   #uid: number;
   #log: (line: string) => void;
+  #place: SecretsPlace;
 
-  constructor(dataDir: string, uid: number, log: (line: string) => void = () => {}) {
+  constructor(
+    dataDir: string,
+    uid: number,
+    log: (line: string) => void = () => {},
+    place: SecretsPlace = mcpPlace,
+  ) {
     this.#log = log;
     this.#dataDir = dataDir;
     this.#uid = uid;
+    this.#place = place;
+  }
+
+  #unsafe(): never {
+    throw new MethodError(errorCode.invalidParams, this.#place.refusal);
   }
 
   #folder(id: string | undefined, create: boolean) {
     let path = this.#dataDir;
-    for (const part of ["mcp", "secrets", id]) {
+    for (const part of [...this.#place.root, id]) {
       if (part === undefined) break;
       path = join(path, part);
       if (create) makePrivateFolder(path);
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (!stat) return;
-      if (!stat.isDirectory() || stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700) unsafe();
+      if (!stat.isDirectory() || stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700)
+        this.#unsafe();
     }
     return path;
   }
 
-  #read(id: string, kind: "header" | "env" | "oauth", name: string) {
+  /** The saved value, or undefined when it is missing, not private or not a valid value. */
+  value(id: string, kind: string, name: string) {
+    return this.#read(id, kind, name);
+  }
+
+  #read(id: string, kind: string, name: string) {
     const opened: number[] = [];
     try {
       let folder = this.#dataDir;
       const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-      for (const part of ["mcp", "secrets", id]) {
+      for (const part of [...this.#place.root, id]) {
         const fd = openSync(join(folder, part), flags | constants.O_DIRECTORY);
         opened.push(fd);
         const stat = fstatSync(fd);
@@ -181,15 +210,15 @@ export class Secrets {
       rmSync(path, { force: true });
       return;
     }
-    if (!mcpSecretSchema.safeParse(value).success) unsafe();
+    if (!mcpSecretSchema.safeParse(value).success) this.#unsafe();
     const old = lstatSync(path, { throwIfNoEntry: false });
-    if (old && !privateFile(old, this.#uid)) unsafe();
+    if (old && !privateFile(old, this.#uid)) this.#unsafe();
     const temp = join(folder, randomUUID());
     const fd = openSync(temp, "wx", 0o600);
     try {
       try {
         fchmodSync(fd, 0o600);
-        if (!privateFile(fstatSync(fd), this.#uid)) unsafe();
+        if (!privateFile(fstatSync(fd), this.#uid)) this.#unsafe();
         writeFileSync(fd, value);
       } finally {
         closeSync(fd);
@@ -445,5 +474,30 @@ export class Secrets {
   remove(id: string) {
     const folder = this.#folder(id, false);
     if (folder) rmSync(folder, { recursive: true });
+  }
+
+  /**
+    Deletes every saved file that `kept` does not name, by owner folder, and the folders of owners
+    it leaves out. Only folders whose names `owner` accepts are touched.
+  */
+  retain(kept: ReadonlyMap<string, ReadonlySet<string>>, owner: (name: string) => boolean) {
+    try {
+      const root = this.#folder(undefined, false);
+      if (!root) return;
+      for (const id of readdirSync(root)) {
+        if (!owner(id)) continue;
+        const files = kept.get(id);
+        if (!files?.size) {
+          this.remove(id);
+          continue;
+        }
+        const folder = this.#folder(id, false);
+        if (!folder) continue;
+        for (const file of readdirSync(folder))
+          if (!files.has(file)) rmSync(join(folder, file), { force: true });
+      }
+    } catch {
+      this.#log("Cannot clean up a private credential folder.");
+    }
   }
 }

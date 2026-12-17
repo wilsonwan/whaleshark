@@ -1,8 +1,8 @@
 import type { BrowserWindowConstructorOptions, WebContents } from "electron";
 import { startupSwitch, type Startup } from "./server-channels";
 
-const defaultSize = { width: 1440, height: 900 } as const;
-const minimumSize = { width: 720, height: 480 } as const;
+export const defaultSize = { width: 1920, height: 1080 } as const;
+export const minimumSize = { width: 720, height: 480 } as const;
 
 /**
   It opens at its default size, or at the size of the screen's work area when that is smaller.
@@ -67,4 +67,10 @@ export function installPermissions(contents: WebContents, page: string) {
       mediaTypes: details.mediaType ? [details.mediaType] : [],
     }),
   );
+}
+
+export function guardNavigation(contents: WebContents, devPage?: string) {
+  contents.on("will-navigate", (event) => {
+    if (!devPage || event.url !== devPage || contents.getURL() !== devPage) event.preventDefault();
+  });
 }

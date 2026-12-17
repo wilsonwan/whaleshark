@@ -251,18 +251,19 @@ tasks.withType<Test>().configureEach {
     )
 }
 
-abstract class GenerateDesignTokens : DefaultTask() {
+abstract class GenerateThemeSource : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sources: ConfigurableFileCollection
     @get:Internal abstract val script: RegularFileProperty
+    @get:Input abstract val fileName: Property<String>
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
     @TaskAction
     fun generate() {
-        val output =
-            outputDirectory.get().file("io/github/wilsonwan/whaleshark/theme/ColorTokens.kt").asFile
+        val folder = outputDirectory.get().dir("io/github/wilsonwan/whaleshark/theme")
+        val output = folder.file(fileName.get()).asFile
         exec.exec { commandLine("node", script.get().asFile.path, output.path) }
     }
 }
@@ -274,22 +275,34 @@ androidComponents.onVariants { variant ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
     }
-    val generate =
-        tasks.register<GenerateDesignTokens>(
-            "generate${variant.name.replaceFirstChar(Char::uppercase)}DesignTokens"
-        ) {
-            script = repository.file("scripts/android-tokens.ts")
-            sources.from(
-                repository.file("apps/web/src/theme/tokens.css"),
-                repository.dir("scripts").asFileTree.matching {
-                    include("android-*.ts")
-                    exclude("*.test.ts")
-                },
-            )
-            dependsOn(":checkNodeVersion")
-        }
-    variant.sources.kotlin?.addGeneratedSourceDirectory(
-        generate,
-        GenerateDesignTokens::outputDirectory,
-    )
+    for ((name, script, read) in
+        listOf(
+            Triple("ColorTokens", "android-tokens.ts", listOf("apps/web/src/theme/tokens.css")),
+            Triple("LineIcons", "android-icons.ts", listOf("apps/web/package.json")),
+            Triple(
+                "AgentMarks",
+                "android-marks.ts",
+                listOf("apps/web/package.json", "apps/web/src/new-session/pi.svg"),
+            ),
+        )) {
+        val generate =
+            tasks.register<GenerateThemeSource>(
+                "generate${variant.name.replaceFirstChar(Char::uppercase)}$name"
+            ) {
+                this.script = repository.file("scripts/$script")
+                fileName = "$name.kt"
+                sources.from(
+                    read.map(repository::file),
+                    repository.dir("scripts").asFileTree.matching {
+                        include("android-*.ts")
+                        exclude("*.test.ts")
+                    },
+                )
+                dependsOn(":checkNodeVersion")
+            }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            generate,
+            GenerateThemeSource::outputDirectory,
+        )
+    }
 }

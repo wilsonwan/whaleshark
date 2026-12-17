@@ -1,0 +1,365 @@
+import type { NewSessionAgent } from "@whaleshark/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { commandById, runCommand } from "../commands/registry";
+import { showView } from "../history/history";
+import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
+import { failed, type Outcome } from "../sessions/project-actions";
+import { openSettings } from "../shell/overlays";
+import { renderApp } from "../test/app";
+import { liveSource, onLocal, result } from "../test/server";
+import { project, session } from "../test/sessions";
+import { deferred } from "../test/agents";
+
+describe("Agents and agent tools", () => {
+  describe("Agent tools", () => {
+    const settings = {
+      kind: "settings",
+      id: "machine",
+      seq: 1,
+      data: { ...sampleSettings, defaultPermissionMode: "auto" },
+    } as const;
+    const access = () => screen.getByRole("switch", { name: /propose changes/ });
+    const answer = () => screen.getByRole("switch", { name: /answer ordinary/ });
+    const updates = (fake: Awaited<ReturnType<typeof liveSource>>["fake"]) =>
+      fake.requests.filter((r) => r.method === "settings.update").map((r) => r.params);
+
+    async function open() {
+      act(() => {
+        runCommand(commandById("settings.agent-tools"));
+      });
+      await screen.findByRole("dialog", { name: "Agent tools" });
+      return screen.getAllByRole<HTMLInputElement>("textbox");
+    }
+
+    test("limits reject invalid pasted values and send just one change for Enter and blur", async () => {
+      const { source } = renderApp();
+      const save = vi.spyOn(source, "updateSettings");
+      const inputs = await open();
+      expect(inputs.map((i) => i.value)).toEqual(["4", "4", "3"]);
+      for (const value of ["", "0", "1.5", "-1", "12x", "9"]) {
+        fireEvent.change(inputs[0]!, { target: { value } });
+        fireEvent.blur(inputs[0]!);
+        expect(screen.getByRole("alert").textContent).toContain("1 to 8");
+      }
+      expect(save).not.toHaveBeenCalled();
+      const running = inputs[1]!;
+      fireEvent.change(running, { target: { value: "17" } });
+      fireEvent.blur(running);
+      expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toContainEqual(
+        expect.stringContaining("1 to 16"),
+      );
+      fireEvent.change(running, { target: { value: "16" } });
+      await act(async () => {
+        fireEvent.keyDown(running, { key: "Enter" });
+        fireEvent.blur(running);
+      });
+      expect(save).toHaveBeenCalledExactlyOnceWith({ subagentsRunning: 16 });
+    });
+
+    test("access follows the machine, sends one field, survives leaving the page and waits for reported values", async () => {
+      const { source, fake } = await liveSource({ entities: [settings] });
+      renderApp({ source });
+      await open();
+      expect(
+        screen.getByText(/Every change needs your approval, even in full access/),
+      ).toBeTruthy();
+      expect(screen.getByText(/cannot answer themselves/)).toBeTruthy();
+      expect(screen.getByText(/retrieve credentials/)).toBeTruthy();
+      expect(document.body.textContent).not.toContain("personOnly");
+      expect(fake.waiting()).not.toContain("settings.update");
+      expect(access().getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(access());
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      expect(screen.queryByRole("switch", { name: /propose changes/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Agent tools" }));
+      fireEvent.click(access());
+      expect(access().getAttribute("aria-disabled")).toBe("true");
+      expect(access().getAttribute("aria-checked")).toBe("false");
+      expect(updates(fake)).toEqual([{ agentSettingsAccess: "widened" }]);
+      await act(async () =>
+        fake.replyTo("settings.update", {
+          outcome: "error",
+          code: "invalid_params",
+          message: "refused",
+        }),
+      );
+      expect(screen.getByRole("alert").textContent).toMatch(/refused/);
+      expect(access().getAttribute("aria-disabled")).not.toBe("true");
+      fireEvent.click(answer());
+      expect(fake.requests.at(-1)?.params).toEqual({ agentAnswerScope: "any" });
+      await act(async () => fake.replyTo("settings.update", result({})));
+      expect(answer().getAttribute("aria-checked")).toBe("false");
+      act(() =>
+        fake.changed(1, "e1", 1, 2, [
+          {
+            ...settings,
+            seq: 2,
+            data: { ...settings.data, agentSettingsAccess: "widened", agentAnswerScope: "any" },
+          },
+        ]),
+      );
+      for (const el of [access(), answer()]) expect(el.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(access());
+      fireEvent.click(answer());
+      expect(updates(fake).slice(-2)).toEqual([
+        { agentSettingsAccess: "default" },
+        { agentAnswerScope: "started" },
+      ]);
+      act(() => fake.setState({ state: "connecting", ...onLocal }));
+      expect(answer().getAttribute("aria-disabled")).toBe("true");
+    });
+  });
+
+  describe("the agent for new sessions", () => {
+    const agent = (id: string, name: string, change: Partial<Agent> = {}): Agent => ({
+      id,
+      name,
+      state: "ready",
+      version: null,
+      message: null,
+      modes: [{ mode: "ask", enforcedBy: "agent" }],
+      capabilities: { ...noCapabilities, models: true },
+      ...change,
+    });
+    const levels = [
+      { id: "low", name: "Low" },
+      { id: "high", name: "High" },
+    ];
+    const model = (id: string, name: string, isDefault = false): Model => ({
+      id,
+      name,
+      description: null,
+      isDefault,
+      fast: true,
+      levels,
+      defaultLevel: "low",
+    });
+    const models = {
+      claudecode: [model("opus", "Opus", true), model("sonnet", "Sonnet")],
+      codex: [model("large", "Large", true), model("small", "Small")],
+    };
+    const small: NewSessionAgent = {
+      agent: "codex",
+      model: "small",
+      thinkingLevel: "high",
+      fast: true,
+    };
+
+    function app(
+      set: NewSessionAgent | null | undefined,
+      agents = [agent("claudecode", "Claude Code"), agent("codex", "Codex")],
+      agentPreferences = sampleSettings.agentPreferences,
+    ) {
+      const settings = { ...sampleSettings, newSessionAgent: set, agentPreferences };
+      const source = createMockSource(
+        { projects: [project("p1", "alpha")], sessions: [], settings },
+        { agents, models },
+      );
+      return {
+        start: vi.spyOn(source, "startSession"),
+        update: vi.spyOn(source, "updateSettings"),
+        ...renderApp({ source }),
+      };
+    }
+    type User = ReturnType<typeof app>["user"];
+
+    const picker = (name: RegExp) => screen.findByRole("button", { name });
+    const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
+
+    async function settingsPage() {
+      act(() => openSettings("agents"));
+      return within(await screen.findByRole("dialog", { name: "Agents" }));
+    }
+
+    async function send(user: User, text: string) {
+      await user.click(screen.getByRole("textbox", { name: "Message" }));
+      await user.paste(text);
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(document.querySelector('[data-view="session"]')).toBeTruthy());
+      act(() => showView({ kind: "new" }));
+    }
+
+    test("not set, the row shows what a session would start with, and picking that sets it", async () => {
+      const { user, update } = app(null);
+      const page = await settingsPage();
+      const trigger = await page.findByRole("button", {
+        name: /Agent and model, Claude Code Opus Low/,
+      });
+      expect(page.getByText(/Chosen automatically\./)).toBeTruthy();
+      expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
+      await user.click(trigger);
+      expect(popup().queryByRole("button", { name: "Ultracode" })).toBeNull();
+      expect(popup().queryByRole("button", { name: "Permission mode" })).toBeNull();
+      await user.click(popup().getByRole("button", { name: "Opus Default" }));
+      expect(update).toHaveBeenLastCalledWith({
+        newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
+      });
+      await user.click(popup().getByRole("button", { name: "Fast mode" }));
+      expect(update).toHaveBeenLastCalledWith({
+        newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: true },
+      });
+    });
+
+    test("a session starts with what is set, a pick is for one session, and Use automatic clears the setting", async () => {
+      const { user, start, update } = app(small);
+      await user.click(await picker(/Agent and model, Codex Small High/));
+      expect(popup().getByRole("button", { name: "Small" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+      expect(popup().getByRole("button", { name: "Large Default" })).toBeTruthy();
+      await user.keyboard("{Escape}");
+      await send(user, "First");
+      expect(start).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          agent: "codex",
+          model: "small",
+          thinkingLevel: "high",
+          fast: true,
+        }),
+      );
+      await user.click(await picker(/Agent and model, Codex Small High/));
+      await user.click(popup().getByRole("button", { name: "Claude Code" }));
+      await user.click(await popup().findByRole("button", { name: "Sonnet" }));
+      await user.keyboard("{Escape}");
+      await picker(/Agent and model, Claude Code Sonnet/);
+      await send(user, "Second");
+      expect(start).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agent: "claudecode", model: "sonnet" }),
+      );
+      expect(await picker(/Agent and model, Codex Small High/)).toBeTruthy();
+      const page = await settingsPage();
+      await page.findByRole("button", { name: /Agent and model, Codex Small High/ });
+      expect(page.queryByText(/Chosen automatically/)).toBeNull();
+      await user.click(page.getByRole("button", { name: "Use automatic" }));
+      expect(update).toHaveBeenCalledExactlyOnceWith({ newSessionAgent: null });
+      expect(await page.findByText(/Chosen automatically\./)).toBeTruthy();
+      expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
+    });
+
+    test("a new schedule starts from what is set, and a pick replaces it", async () => {
+      const { user, source } = app(small);
+      const write = vi.spyOn(source.schedules!, "write");
+      act(() => showView({ kind: "schedules", machine: "local" }));
+      await user.click(await screen.findByRole("button", { name: "New automation" }));
+      const set = await screen.findByRole(
+        "button",
+        { name: /^Agent and model, Codex Small High/ },
+        { timeout: 3000 },
+      );
+      expect(within(set).getByLabelText("Fast mode")).toBeTruthy();
+      await user.click(screen.getByLabelText("Name"));
+      await user.paste("Nightly");
+      await user.click(screen.getByLabelText(/Prompt/));
+      await user.paste("Report");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(write.mock.lastCall?.[2]).toMatchObject({
+        target: { agent: "codex", model: "small", thinkingLevel: "high", fast: true },
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "New automation" })).toBeNull(),
+      );
+      await user.click(screen.getByRole("button", { name: "New automation" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Blank automation" }));
+      await user.click(await picker(/^Agent and model, Codex Small High/));
+      await user.click(await popup().findByRole("button", { name: /^Large/ }));
+      await user.keyboard("{Escape}");
+      expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
+    });
+  });
+});
+
+describe("Sessions page", () => {
+  async function openSessions(source: MockSource) {
+    const rendered = renderApp({ source });
+    act(() => openSettings("sessions"));
+    const dialog = await screen.findByRole("dialog", { name: "Sessions" });
+    const group = within(dialog).getByRole("region", { name: "New sessions" });
+    return { ...rendered, dialog, group };
+  }
+
+  const mode = (group: HTMLElement) =>
+    within(group).getByRole("combobox", { name: "Default permission mode" });
+
+  test("the default permission mode comes first, lists the four modes, and shows a choice once the source reports it", async () => {
+    const source = createMockSource({
+      projects: [],
+      sessions: [],
+      settings: { defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" },
+    });
+    const real = source.updateSettings.bind(source);
+    const update = vi.spyOn(source, "updateSettings");
+    let release = () => {};
+    update.mockImplementation(
+      (change) =>
+        new Promise((resolve) => {
+          release = () => void real(change).then(resolve);
+        }),
+    );
+    const { user, dialog, group } = await openSessions(source);
+    expect(
+      within(dialog)
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["New sessions", "Composer", "When a limit stops a turn"]);
+    expect(
+      within(group).getByText(
+        "New sessions start in this mode, or in the nearest mode their agent offers.",
+      ),
+    ).toBeTruthy();
+    expect(within(group).queryByText(/to change this setting/)).toBeNull();
+    expect(dialog.textContent).toContain("Applies to this server");
+    expect(mode(group).textContent).toBe("Accept edits");
+    await user.click(mode(group));
+    await screen.findByRole("listbox");
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Ask for everything",
+      "Accept edits",
+      "Auto",
+      "Full access",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Auto" }));
+    expect(update).toHaveBeenCalledWith({ defaultPermissionMode: "auto" });
+    expect(mode(group).hasAttribute("disabled")).toBe(true);
+    expect(mode(group).textContent).toBe("Accept edits");
+    await act(async () => release());
+    await waitFor(() => expect(mode(group).textContent).toBe("Auto"));
+    expect(mode(group).hasAttribute("disabled")).toBe(false);
+    act(() => source.put({ settings: { ...sampleSettings, defaultPermissionMode: "plan" } }));
+    expect(mode(group).textContent).toBe("plan");
+  });
+
+  test("the limit switches and Suggest next prompt each save on their own, and a failed write shows", async () => {
+    const source = createMockSource({ projects: [project("p1")], sessions: [session("abc")] });
+    const pending = deferred<Outcome<void>>();
+    const write = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
+    const { user } = renderApp({ source });
+    await act(async () => openSettings("sessions"));
+    const page = within(screen.getByRole("dialog", { name: "Sessions" }));
+    expect(page.getByRole("heading", { name: "When a limit stops a turn" })).toBeTruthy();
+    const continuation = page.getByRole("switch", { name: "Continue after the limit resets" });
+    const snooze = page.getByRole("switch", { name: "Snooze until the limit resets" });
+    expect(continuation.getAttribute("aria-checked")).toBe("false");
+    await user.click(continuation);
+    expect(continuation.getAttribute("aria-disabled")).toBe("true");
+    await user.click(snooze);
+    expect(snooze.getAttribute("aria-checked")).toBe("true");
+    expect(write.mock.calls).toEqual([
+      [{ continueAfterLimit: true }],
+      [{ snoozeUntilLimit: true }],
+    ]);
+    await act(async () => pending.resolve(failed("Write failed")));
+    expect(page.getByText("Write failed")).toBeTruthy();
+    await user.click(continuation);
+    expect(continuation.getAttribute("aria-checked")).toBe("true");
+    expect(page.queryByText("Write failed")).toBeNull();
+    expect(page.getByRole("heading", { name: "Composer" })).toBeTruthy();
+    const suggest = page.getByRole("switch", { name: "Suggest next prompt" });
+    expect(suggest.getAttribute("aria-checked")).toBe("true");
+    expect(page.getByText(/each suggestion counts toward usage/u)).toBeTruthy();
+    expect(page.getByText(/for Codex each one is an extra small request/u)).toBeTruthy();
+    await user.click(suggest);
+    expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false });
+  });
+});

@@ -48,8 +48,11 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       worktreeIdleDays: 14,
       worktreeSweep: false,
       continueAfterLimit: false,
@@ -60,6 +63,8 @@ describe("approvals and permissions through a real server", () => {
       subagentFailures: 3,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
+      promptSuggestions: true,
     });
 
     const started = await source.startSession({
@@ -157,8 +162,11 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
+      newSessionAgent: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
+      branchNaming: "prefix",
+      branchInstructions: "",
       worktreeIdleDays: 14,
       worktreeSweep: false,
       continueAfterLimit: false,
@@ -169,6 +177,8 @@ describe("approvals and permissions through a real server", () => {
       subagentFailures: 3,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
+      agentPreferences: {},
+      promptSuggestions: true,
     });
   }, 60_000);
 });

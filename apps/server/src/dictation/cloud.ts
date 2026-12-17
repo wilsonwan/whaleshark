@@ -6,7 +6,7 @@ import {
   type ModelDownload,
   type ParsedParams,
 } from "@whaleshark/protocol";
-import { hostname } from "node:os";
+import { readMachineName } from "../machine.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { CloudAccess } from "./cloud-access.ts";
@@ -103,14 +103,14 @@ export class Cloud {
     if (!this.access.consented(provider, customAddress)) {
       throw new MethodError(
         errorCode.cloudConsentNeeded,
-        `Allow ${name} in Dictation settings on ${hostname()} before dictating with it.`,
+        `Allow ${name} in Dictation settings on ${readMachineName()} before dictating with it.`,
       );
     }
     const key = this.access.readKey(provider);
     if (!key)
       throw new MethodError(
         errorCode.cloudKeyMissing,
-        `No key is set for ${name}. Set one in Dictation settings on ${hostname()}.`,
+        `No key is set for ${name}. Set one in Dictation settings on ${readMachineName()}.`,
       );
     return key;
   }

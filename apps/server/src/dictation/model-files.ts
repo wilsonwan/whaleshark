@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { osReason } from "../exit.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { messageText } from "./message-text.ts";
-import type { ModelFile } from "./models.ts";
+import type { StoredFile } from "./models.ts";
 import { makePrivateFolder } from "./private-folder.ts";
 
 /** The SHA-256 of a file as 64 lowercase hex characters. Rejects when the signal aborts. */
@@ -31,13 +31,15 @@ interface Checked {
 
 export interface ModelFilesOptions {
   dataDir: string;
+  /** The folder of the files, when it is not `<data>/dictation/models`. */
+  directory?: string;
   /** Every file the folder may hold. The record of checked files holds no others. */
-  files: readonly ModelFile[];
+  files: readonly StoredFile[];
   log: (line: string) => void;
 }
 
 /**
- * The model files in `<data>/dictation/models`. It touches only the files of its list, and the
+ * The model files, in `<data>/dictation/models` unless given another folder. It touches only the files of its list, and the
  * record `checked.json` of the size and time of each file it has checked.
  */
 export class ModelFiles {
@@ -49,13 +51,13 @@ export class ModelFiles {
   #checked: Map<string, Checked> | undefined;
 
   constructor(options: ModelFilesOptions) {
-    this.directory = join(options.dataDir, "dictation", "models");
+    this.directory = options.directory ?? join(options.dataDir, "dictation", "models");
     this.#known = new Set(options.files.map((file) => file.file));
     this.#log = options.log;
     this.#checkedPath = join(this.directory, "checked.json");
   }
 
-  path(file: ModelFile): string {
+  path(file: StoredFile): string {
     return join(this.directory, file.file);
   }
 
@@ -65,7 +67,7 @@ export class ModelFiles {
   }
 
   /** Whether a regular file of the right size is there. It reads none of its content. */
-  isPresent(file: ModelFile): boolean {
+  isPresent(file: StoredFile): boolean {
     return regularFile(this.path(file))?.size === file.bytes;
   }
 
@@ -74,7 +76,7 @@ export class ModelFiles {
    * when its size or modification time differ from the ones recorded when it was last checked. A
    * file that fails is deleted and logged. A file that cannot be read is logged and kept.
    */
-  async verify(file: ModelFile): Promise<boolean> {
+  async verify(file: StoredFile): Promise<boolean> {
     const path = this.path(file);
     const stats = regularFile(path);
     if (stats === undefined) {
@@ -102,18 +104,18 @@ export class ModelFiles {
     return true;
   }
 
-  record(file: ModelFile): void {
+  record(file: StoredFile): void {
     const stats = regularFile(this.path(file));
     if (stats !== undefined) this.#store(file, stats);
   }
 
   /** Deletes the file and its record. A file that is not there is fine. */
-  remove(file: ModelFile): void {
+  remove(file: StoredFile): void {
     rmSync(this.path(file), { force: true });
     this.#forget(file);
   }
 
-  #discard(file: ModelFile, reason: string): void {
+  #discard(file: StoredFile, reason: string): void {
     this.remove(file);
     this.#log(`Deleted ${file.file}: ${reason}`);
   }
@@ -140,13 +142,13 @@ export class ModelFiles {
     return records;
   }
 
-  #store(file: ModelFile, stats: Stats): void {
+  #store(file: StoredFile, stats: Stats): void {
     if (!this.#known.has(file.file)) return;
     this.#records().set(file.file, { size: stats.size, mtimeMs: stats.mtimeMs });
     this.#save();
   }
 
-  #forget(file: ModelFile): void {
+  #forget(file: StoredFile): void {
     if (this.#records().delete(file.file)) this.#save();
   }
 

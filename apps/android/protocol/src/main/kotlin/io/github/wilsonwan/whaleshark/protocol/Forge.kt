@@ -23,6 +23,7 @@ object Forge {
     val fileDiff = SessionMethod("forge.fileDiff", ::readFileDiffResult)
     val run = SessionMethod("forge.run", ::readRunResult)
     val log = SessionMethod("forge.log", ::readLogResult)
+    val logEnd = SessionMethod("forge.logEnd", ::readLogEndResult)
     val logSearch = SessionMethod("forge.logSearch", ::readLogSearchResult)
     val startText = SessionMethod("forge.startText", ::readForgeStartText)
 }
@@ -285,6 +286,16 @@ fun forgeLog(target: FileTarget, job: String, from: Long, count: Int, refresh: B
             require(count in 1..2000)
             put("count", count)
             refresh(refresh)
+        },
+    )
+
+fun forgeLogEnd(target: FileTarget, job: String) =
+    SessionCall(
+        Forge.logEnd,
+        buildJsonObject {
+            target(target)
+            require(forgeReadId(job))
+            put("job", job)
         },
     )
 

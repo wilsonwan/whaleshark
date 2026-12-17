@@ -10,6 +10,18 @@ internal fun Fields.one(key: String, vararg allowed: String) =
         if (it !in allowed) invalid(at(key), "unknown value")
     }
 
+/** A word a newer server may add to; one this version does not know reads as this. */
+const val UNKNOWN_WORD = "unknown"
+
+internal fun Fields.word(key: String, vararg known: String) =
+    string(key).let { if (it in known) it else UNKNOWN_WORD }
+
+private val forgeResults =
+    setOf("passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral")
+
+internal fun Fields.forgeResult(key: String) =
+    string(key).let { if (it in forgeResults) it else UNKNOWN_WORD }
+
 internal fun Fields.match(key: String, pattern: Regex) =
     string(key).also {
         if (!pattern.matches(it)) invalid(at(key), "invalid value")
@@ -110,7 +122,7 @@ internal fun readForgeMilestone(f: Fields) =
     ForgeMilestone(
         number = f.itemNumber(),
         title = f.bounded("title", 255),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         dueOn = f.orNull("dueOn") { _, _ -> f.count("dueOn") },
     )
 
@@ -178,7 +190,7 @@ internal fun readForgeRelated(f: Fields) =
     ForgeRelated(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
     )
 
 data class ForgeIssue(
@@ -197,6 +209,7 @@ data class ForgeIssue(
     override val updatedAt: Long,
     val stateReason: String?,
     val subIssues: ForgeProgress?,
+    val startedSessions: List<String> = emptyList(),
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -206,7 +219,7 @@ internal fun readForgeIssue(f: Fields) =
     ForgeIssue(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -219,9 +232,10 @@ internal fun readForgeIssue(f: Fields) =
         updatedAt = f.count("updatedAt"),
         stateReason =
             f.orNull("stateReason") { _, _ ->
-                f.one("stateReason", "completed", "not-planned", "duplicate", "reopened")
+                f.word("stateReason", "completed", "not-planned", "duplicate", "reopened")
             },
         subIssues = f.orNull("subIssues") { _, _ -> readForgeProgress(f.fields("subIssues")) },
+        startedSessions = f.startedSessions(),
     )
 
 data class ForgeViewer(
@@ -259,6 +273,7 @@ data class ForgeDetail(
     val subIssueItems: List<ForgeRelated>,
     val subIssuesMore: Boolean,
     val viewer: ForgeViewer,
+    val startedSessions: List<String> = emptyList(),
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -268,7 +283,7 @@ internal fun readForgeDetail(f: Fields) =
     ForgeDetail(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "closed"),
+        state = f.word("state", "open", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -281,7 +296,7 @@ internal fun readForgeDetail(f: Fields) =
         updatedAt = f.count("updatedAt"),
         stateReason =
             f.orNull("stateReason") { _, _ ->
-                f.one("stateReason", "completed", "not-planned", "duplicate", "reopened")
+                f.word("stateReason", "completed", "not-planned", "duplicate", "reopened")
             },
         subIssues = f.orNull("subIssues") { _, _ -> readForgeProgress(f.fields("subIssues")) },
         body = f.bounded("body", 65536),
@@ -292,6 +307,7 @@ internal fun readForgeDetail(f: Fields) =
         subIssueItems = f.list("subIssueItems", max = 50, read = ::readForgeRelated),
         subIssuesMore = f.boolean("subIssuesMore"),
         viewer = readForgeViewer(f.fields("viewer")),
+        startedSessions = f.startedSessions(),
     )
 
 data class ForgeIssueResult(
@@ -327,7 +343,7 @@ data class ForgeChecks(
 
 internal fun readForgeChecks(f: Fields) =
     ForgeChecks(
-        summary = f.one("summary", "none", "pending", "passed", "failed"),
+        summary = f.word("summary", "none", "pending", "passed", "failed"),
         counts = readForgeCounts(f.fields("counts")),
     )
 
@@ -356,6 +372,7 @@ data class ForgePull(
     val deletions: Long,
     val changedFiles: Long,
     val sessions: List<String>,
+    val fromFork: Boolean = false,
 ) : ForgeRow {
     override val key
         get() = number.toString()
@@ -365,7 +382,7 @@ internal fun readForgePull(f: Fields) =
     ForgePull(
         number = f.itemNumber(),
         title = f.bounded("title", 300),
-        state = f.one("state", "open", "draft", "merged", "closed"),
+        state = f.word("state", "open", "draft", "merged", "closed"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
         author = f.orNull("author") { _, _ -> readForgePerson(f.fields("author")) },
         labels = f.list("labels", max = 20, read = ::readForgeLabel),
@@ -382,10 +399,10 @@ internal fun readForgePull(f: Fields) =
         checks = readForgeChecks(f.fields("checks")),
         review =
             f.orNull("review") { _, _ ->
-                f.one("review", "approved", "changes-requested", "required")
+                f.word("review", "approved", "changes-requested", "required")
             },
         mergeable =
-            f.one(
+            f.word(
                 "mergeable",
                 "clean",
                 "behind",
@@ -399,11 +416,15 @@ internal fun readForgePull(f: Fields) =
         additions = f.count("additions"),
         deletions = f.count("deletions"),
         changedFiles = f.count("changedFiles"),
-        sessions =
-            f.values("sessions") { value, path ->
-                readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
-            },
+        sessions = f.values("sessions", ::readSessionId),
+        fromFork = f.optional("fromFork") { _, _ -> f.boolean("fromFork") } ?: false,
     )
+
+private fun Fields.startedSessions() =
+    if ("startedSessions" in json) values("startedSessions", ::readSessionId) else emptyList()
+
+private fun readSessionId(value: kotlinx.serialization.json.JsonElement, path: String) =
+    readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
 
 data class ForgeRun(
     val id: String,
@@ -447,20 +468,8 @@ internal fun readForgeRun(f: Fields) =
             },
         pullRequestsMore = f.boolean("pullRequestsMore"),
         url = f.orNull("url") { _, _ -> f.text("url", 2000) },
-        status = f.one("status", "queued", "waiting", "running", "completed"),
-        result =
-            f.orNull("result") { _, _ ->
-                f.one(
-                    "result",
-                    "passed",
-                    "failed",
-                    "cancelled",
-                    "skipped",
-                    "timed-out",
-                    "needs-action",
-                    "neutral",
-                )
-            },
+        status = f.word("status", "queued", "waiting", "running", "completed"),
+        result = f.orNull("result") { _, _ -> f.forgeResult("result") },
         startedAt = f.orNull("startedAt") { _, _ -> f.count("startedAt") },
         createdAt = f.count("createdAt"),
         updatedAt = f.count("updatedAt"),

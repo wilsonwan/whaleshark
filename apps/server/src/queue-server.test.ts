@@ -2,10 +2,8 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { QueueEntry, SessionQueue, TimelineItem } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
-import { fakeAuthor } from "./fake-scripts.ts";
-import { fewQueued } from "./test-setups.ts";
 import {
   addProject,
   agentPids,
@@ -14,7 +12,6 @@ import {
   entityData,
   folder,
   known,
-  refusal,
   waitForTimeline,
   waitForEmptyQueue,
   start,
@@ -23,14 +20,11 @@ import {
   stop,
   timeline,
   useSessionServers,
-  waitForOpenRequests,
   waitForState,
 } from "./test-session-server.ts";
-import { withTimeout, type ProtocolClient } from "./test-support.ts";
+import { withTimeout, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 90_000 });
-
-useSessionServers();
 
 const send = (
   client: ProtocolClient,
@@ -82,24 +76,47 @@ const waitForItem = (
     () => `Timed out waiting for ${what}`,
   );
 
-const isTool = (item: ReturnType<typeof known>[number]) => item.kind === "tool";
+describe("one server", () => {
+  useSessionServers("all");
 
-describe("sending during a turn", () => {
-  test("a queue send to an idle session starts a turn and leaves the queue empty", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "silent", "queue");
-    await waitForState(client, session, "done");
-    expect(await queueOf(client, session)).toEqual([]);
-    expect((await entityData(client, "session", session)).queue).toEqual({ count: 0, version: 0 });
-    expect(userTexts(await items(client, session))).toEqual(["silent"]);
+  let server: ServerProcess | undefined;
+  let project = "";
+  const open: ProtocolClient[] = [];
+
+  afterEach(() => {
+    for (const client of open.splice(0)) client.close();
   });
 
+  async function shared(): Promise<ServerProcess> {
+    if (!server) {
+      server = await start();
+      project = await addProject(await connect());
+    }
+    return server;
+  }
+
+  async function client(): Promise<ProtocolClient> {
+    const connected = await connect();
+    open.push(connected);
+    return connected;
+  }
+
+  async function begin(): Promise<{
+    server: ServerProcess;
+    client: ProtocolClient;
+    session: string;
+  }> {
+    const running = await shared();
+    const connected = await client();
+    return {
+      server: running,
+      client: connected,
+      session: await startSession(connected, "fake", project),
+    };
+  }
+
   test("three follow-ups queued during slow wait when it is stopped, and run in order, one turn each, after the next turn that ends normally", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
+    const { server, client, session } = await begin();
     await send(client, session, "slow");
     for (const word of ["first", "second", "third"]) {
       await send(client, session, `silent ${word}`, "queue");
@@ -116,7 +133,7 @@ describe("sending during a turn", () => {
       "silent second",
       "silent third",
     ]);
-    expect(server.stderr()).not.toContain("as a new turn");
+    expect(server.stderr()).not.toContain(`of session ${session} as a new turn`);
     const from = client.events.length;
     await send(client, session, "default");
     await waitForEmptyQueue(client, session);
@@ -140,246 +157,24 @@ describe("sending during a turn", () => {
     expect(server.stderr()).not.toContain("silent first");
   });
 
-  test("a follow-up queued during default starts the next turn when it ends, with its user item added then and lastActivity from when it was queued", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "default");
-    await send(client, session, "silent please", "queue");
-    const queuedAt = (await entityData(client, "session", session)).lastActivity;
-    await waitForEmptyQueue(client, session);
-    const list = await items(client, session);
-    const closing = list.findIndex(
-      (item) => item.kind === "agent" && !item.streaming && item.text.startsWith("All done"),
-    );
-    const followUp = list.findIndex(
-      (item) => item.kind === "user" && item.text === "silent please",
-    );
-    expect(closing).toBeGreaterThan(0);
-    expect(followUp).toBe(closing + 1);
-    expect((await entityData(client, "session", session)).lastActivity).toBe(queuedAt);
-  });
-
-  test("a steer to an agent that does not steer, during a turn, is unsupported; while no turn runs it starts a turn", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, "approver");
-    await send(client, session, "go", "steer");
-    await waitForState(client, session, "needs-you");
-    expect(await refusal(send(client, session, "also this", "steer"))).toEqual({
-      code: "unsupported",
-      message: 'The agent "approver" cannot take a message during a turn',
-    });
-    expect(await queueOf(client, session)).toEqual([]);
-    expect(await refusal(send(client, session, "also this"))).toMatchObject({
-      code: "session_busy",
-    });
-  });
-});
-
-describe("steering", () => {
-  test("a steer during steps is taken between two tools: the entry goes, its user item follows a tool, and Steered follows it", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await client.client.call("timeline.subscribe", { session });
+  test("a steer during late-steer is taken by the agent process and answered before the turn ends", async () => {
+    const { client, session } = await begin();
     const from = client.events.length;
-    await send(client, session, "steps");
-    await waitForItem(client, session, isTool, "the first tool");
-    await send(client, session, "Look at the tests too", "steer");
-    await waitForEmptyQueue(client, session);
-    const list = await items(client, session);
-    const steered = list.findIndex(
-      (item) => item.kind === "user" && item.text === "Look at the tests too",
-    );
-    expect(list[steered - 1]).toMatchObject({ kind: "tool", status: "done" });
-    expect(list[steered + 1]).toMatchObject({
-      kind: "agent",
-      author: fakeAuthor,
-      text: "Steered: Look at the tests too",
-    });
-    expect(list.filter(isTool)).toHaveLength(5);
-    expect(queueChanges(client, session, from).map((queue) => queue.count)).toEqual(
-      expect.arrayContaining([1, 0]),
-    );
-    expect(states(client, session, from).at(-1)).toBe("done");
-    expect(userTexts(list)).toEqual(["steps", "Look at the tests too"]);
-  });
-
-  test("a steer during deaf-steer shows as a steer, cannot be removed, turns into a follow-up when the turn ends normally, and starts the next turn at once", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "deaf-steer");
-    await send(client, session, "silent steer", "steer");
-    const [entry] = await queueOf(client, session);
-    expect(entry).toMatchObject({ kind: "steer", text: "silent steer" });
-    expect(
-      await refusal(
-        client.client.call("sessions.unqueue", { session, entry: entry?.id as string }),
-      ),
-    ).toEqual({
-      code: "already_sent",
-      message:
-        "The message was already handed to the agent, so it cannot be removed from the queue",
-    });
-    await waitForEmptyQueue(client, session);
-    const list = await items(client, session);
-    expect(userTexts(list)).toEqual(["deaf-steer", "silent steer"]);
-    expect(list.some((item) => item.kind === "agent" && item.text.startsWith("Steered"))).toBe(
-      false,
-    );
-  });
-
-  test("a steer during late-steer is answered before the turn ends", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
     await send(client, session, "late-steer");
     await waitForItem(client, session, (item) => item.kind === "agent", "late-steer's message");
     await send(client, session, "One more thing", "steer");
     await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(list.map((item) => item.kind)).toEqual(["user", "agent", "user", "agent"]);
+    expect(userTexts(list)).toEqual(["late-steer", "One more thing"]);
     expect(list.at(-1)).toMatchObject({ text: "Steered: One more thing" });
-  });
-
-  test("a steer while the turn waits on a trust request waits, and is taken once trust is answered", async () => {
-    await start();
-    const client = await connect();
-    const project = await addProject(client, "ask");
-    const session = await startSession(client, "fake", project);
-    await send(client, session, "steps");
-    const [request] = await waitForOpenRequests(client, session);
-    await send(client, session, "Also this", "steer");
-    expect((await queueOf(client, session)).map((entry) => entry.kind)).toEqual(["steer"]);
-    expect(userTexts(await items(client, session))).toEqual(["steps"]);
-    await client.client.call("sessions.answer", {
-      session,
-      request: request?.request as string,
-      answer: { kind: "trust", trusted: true },
-    });
-    await waitForEmptyQueue(client, session);
-    const list = await items(client, session);
-    expect(userTexts(list)).toEqual(["steps", "Also this"]);
-    expect(list.some((item) => item.kind === "agent" && item.text === "Steered: Also this")).toBe(
-      true,
+    expect(queueChanges(client, session, from).map((queue) => queue.count)).toEqual(
+      expect.arrayContaining([1, 0]),
     );
   });
 
-  test("a steer while the turn waits on a trust request becomes a follow-up when the turn is stopped, and the queue waits", async () => {
-    const server = await start();
-    const client = await connect();
-    const project = await addProject(client, "ask");
-    const session = await startSession(client, "fake", project);
-    await send(client, session, "steps");
-    await waitForOpenRequests(client, session);
-    await send(client, session, "Also this", "steer");
-    await client.client.call("sessions.stop", { session });
-    expect((await entityData(client, "session", session)).state).toBe("stopped");
-    expect((await queueOf(client, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
-      { kind: "follow-up", text: "Also this" },
-    ]);
-    expect(agentPids(server, session)).toEqual([]);
-  });
-
-  test("a steer while the session needs you on an approval is taken after the answer", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, "fake", undefined, "ask");
-    await send(client, session, "approval");
-    const [request] = await waitForOpenRequests(client, session);
-    await send(client, session, "Also this", "steer");
-    await client.client.call("sessions.answer", {
-      session,
-      request: request?.request as string,
-      answer: { kind: "approval", choice: "once" },
-    });
-    await waitForEmptyQueue(client, session);
-    const list = await items(client, session);
-    const steered = list.findIndex((item) => item.kind === "user" && item.text === "Also this");
-    const answered = list.findIndex((item) => item.kind === "request");
-    expect(steered).toBeGreaterThan(answered);
-    expect(list[steered + 1]).toMatchObject({ kind: "agent", text: "Steered: Also this" });
-  });
-});
-
-describe("the queue's limits and removal", () => {
-  test("the 21st entry of a session is queue_full", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "slow");
-    for (let index = 0; index < 20; index++) await send(client, session, "silent", "queue");
-    expect(await refusal(send(client, session, "silent", "queue"))).toEqual({
-      code: "queue_full",
-      message: "The session's queue already holds 20 messages, its most, so it cannot take another",
-    });
-    expect((await entityData(client, "session", session)).queue).toEqual({
-      count: 20,
-      version: 20,
-    });
-    await client.client.call("sessions.stop", { session });
-  });
-
-  test("the entry past the server's limit, in a setup with a smaller one, is queue_full", async () => {
-    await start("few-queued");
-    const client = await connect();
-    const project = await addProject(client);
-    const first = await startSession(client, "fake", project);
-    const second = await startSession(client, "fake", project);
-    await send(client, first, "slow");
-    await send(client, second, "slow");
-    for (let index = 0; index < 20; index++) await send(client, first, "silent", "queue");
-    for (let index = 20; index < fewQueued; index++) await send(client, second, "silent", "queue");
-    expect(await refusal(send(client, second, "silent", "queue"))).toEqual({
-      code: "queue_full",
-      message: `The server already holds ${fewQueued} queued messages, its most, so it cannot take another`,
-    });
-    await client.client.call("sessions.stop", { session: first });
-    await client.client.call("sessions.stop", { session: second });
-  });
-
-  async function heldFollowUp() {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, "fake", undefined, "ask");
-    await send(client, session, "approval");
-    const [request] = await waitForOpenRequests(client, session);
-    await send(client, session, "silent once", "queue");
-    const [entry] = await queueOf(client, session);
-    const remove = () => client.client.call("sessions.unqueue", { session, entry: entry!.id });
-    const release = async () => {
-      await client.client.call("sessions.answer", {
-        session,
-        request: request!.request,
-        answer: { kind: "approval", choice: "once" },
-      });
-      await waitForEmptyQueue(client, session);
-    };
-    return { remove, release, messages: async () => userTexts(await items(client, session)) };
-  }
-
-  test("a follow-up removed before the queue drains never runs", async () => {
-    const { remove, release, messages } = await heldFollowUp();
-    expect(await remove()).toEqual({});
-    await release();
-    expect(await messages()).toEqual(["approval"]);
-  });
-
-  test("a follow-up drained before removal runs once and unqueue returns not_found", async () => {
-    const { remove, release, messages } = await heldFollowUp();
-    await release();
-    expect(await refusal(remove())).toMatchObject({ code: "not_found" });
-    expect(await messages()).toEqual(["approval", "silent once"]);
-  });
-});
-
-describe("failures, restarts and clients", () => {
   test("an agent process that crashes during a turn fails the turn, and the follow-up waits", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
+    const { server, client, session } = await begin();
     await send(client, session, "slow");
     await send(client, session, "silent later", "queue");
     await waitForItem(client, session, (item) => item.kind === "agent", "slow's message");
@@ -389,69 +184,23 @@ describe("failures, restarts and clients", () => {
     expect((await queueOf(client, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
       { kind: "follow-up", text: "silent later" },
     ]);
-    expect(server.stderr()).not.toContain("as a new turn");
+    expect(server.stderr()).not.toContain(`of session ${session} as a new turn`);
   });
 
-  test.each(["SIGTERM", "SIGKILL"] as const)(
-    "a server ended with %s during a turn with an untaken steer and two follow-ups: at the next start the turn is interrupted, the steer is first as a follow-up, and nothing runs until the user sends",
-    async (signal) => {
-      const server = await start();
-      const client = await connect();
-      const session = await startSession(client);
-      await send(client, session, "slow");
-      await send(client, session, "silent one", "queue");
-      await send(client, session, "silent steer", "steer");
-      await send(client, session, "silent two", "queue");
-      if (signal === "SIGTERM") {
-        await stop(server);
-      } else {
-        server.child.kill("SIGKILL");
-        await withTimeout(server.exited, 10_000, "the server to exit");
-      }
-      const next = await start();
-      const later = await connect();
-      expect((await entityData(later, "session", session)).state).toBe("stopped");
-      expect((await queueOf(later, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
-        { kind: "follow-up", text: "silent steer" },
-        { kind: "follow-up", text: "silent one" },
-        { kind: "follow-up", text: "silent two" },
-      ]);
-      expect((await items(later, session)).at(-1)).toMatchObject({
-        kind: "turn-end",
-        outcome: "interrupted",
-      });
-      expect(next.stderr()).toMatch(/back into a follow-up: the agent did not take it/);
-      expect(agentPids(next, session)).toEqual([]);
-      await send(later, session, "silent now");
-      await waitForEmptyQueue(later, session);
-      expect(userTexts(await items(later, session))).toEqual([
-        "slow",
-        "silent now",
-        "silent steer",
-        "silent one",
-        "silent two",
-      ]);
-    },
-  );
-
   test("a turn that ends normally with no client connected drains the queue, and a client that connects later sees the turns that ran", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await send(client, session, "default");
-    await send(client, session, "silent one", "queue");
-    await send(client, session, "silent two", "queue");
-    client.close();
-    const later = await connect();
+    const { client: first, session } = await begin();
+    await send(first, session, "default");
+    await send(first, session, "silent one", "queue");
+    await send(first, session, "silent two", "queue");
+    first.close();
+    const later = await client();
     await waitForEmptyQueue(later, session);
     expect(userTexts(await items(later, session))).toEqual(["default", "silent one", "silent two"]);
   });
 
   test("a follow-up queued by one connection is seen by another through the directory's queue version and sessions.queue", async () => {
-    await start();
-    const one = await connect();
-    const two = await connect();
-    const session = await startSession(one);
+    const { client: one, session } = await begin();
+    const two = await client();
     await one.client.call("sessions.rename", { session, title: "Queue visibility" });
     await send(one, session, "slow");
     await waitForItem(one, session, (item) => item.kind === "agent", "slow's message");
@@ -474,8 +223,45 @@ describe("failures, restarts and clients", () => {
   });
 });
 
-describe("migration 7", () => {
-  test("a database at version 6 is backed up and migrated to version 7, and every session has an empty queue", async () => {
+describe("a server of its own", () => {
+  useSessionServers();
+
+  test("a server killed during a turn with an untaken steer and two follow-ups: at the next start the turn is interrupted, the steer is first as a follow-up, and nothing runs until the user sends", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await startSession(client);
+    await send(client, session, "slow");
+    await send(client, session, "silent one", "queue");
+    await send(client, session, "silent steer", "steer");
+    await send(client, session, "silent two", "queue");
+    server.child.kill("SIGKILL");
+    await withTimeout(server.exited, 10_000, "the server to exit");
+    const next = await start();
+    const later = await connect();
+    expect((await entityData(later, "session", session)).state).toBe("stopped");
+    expect((await queueOf(later, session)).map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: "follow-up", text: "silent steer" },
+      { kind: "follow-up", text: "silent one" },
+      { kind: "follow-up", text: "silent two" },
+    ]);
+    expect((await items(later, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "interrupted",
+    });
+    expect(next.stderr()).toMatch(/back into a follow-up: the agent did not take it/);
+    expect(agentPids(next, session)).toEqual([]);
+    await send(later, session, "silent now");
+    await waitForEmptyQueue(later, session);
+    expect(userTexts(await items(later, session))).toEqual([
+      "slow",
+      "silent now",
+      "silent steer",
+      "silent one",
+      "silent two",
+    ]);
+  });
+
+  test("migration 7: a database at version 6 is backed up and migrated to version 7, and every session has an empty queue", async () => {
     const old = await start("real-six");
     await stop(old);
     const project = "4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";

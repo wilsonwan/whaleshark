@@ -111,6 +111,65 @@ const mcpList = {
   seq: 16,
   data: { servers: [savedNotes, savedDocs], switches: mcpSwitches },
 };
+const favoriteModels = [
+  { agent: "fake", model: "fake-small", name: "Fake small" },
+  { agent: "fake", model: "harbor/fake-large", name: "Fake large", provider: "Harbor" },
+];
+const favoritesExamples = {
+  "favorites.add": { params: favoriteModels, result: [{}] },
+  "favorites.remove": { params: [{ agent: "fake", model: "fake-small" }], result: [{}] },
+} as const;
+const readAloudState = {
+  model: {
+    id: "kokoro-82m",
+    name: "Kokoro 82M",
+    bytes: 103_000_000,
+    licence: "Apache-2.0",
+    download: { state: "ready" },
+  },
+  voices: [
+    { id: "af_heart", name: "Heart", language: "American English" },
+    { id: "am_michael", name: "Michael", language: "American English" },
+  ],
+  engine: { state: "stopped" },
+};
+const readAloudStates = [
+  { ...readAloudState, model: { ...readAloudState.model, download: { state: "absent" } } },
+  {
+    ...readAloudState,
+    model: {
+      ...readAloudState.model,
+      download: { state: "downloading", received: 1_000_000, total: 103_000_000 },
+    },
+  },
+  readAloudState,
+];
+const readAloudExamples = {
+  "readAloud.subscribe": { params: [{}], result: readAloudStates },
+  "readAloud.download": { params: [{}], result: [{}] },
+  "readAloud.cancelDownload": { params: [{}], result: [{}] },
+  "readAloud.deleteModel": { params: [{}], result: [{}] },
+  "readAloud.start": {
+    params: [{ text: "The build passed.\nTwo tests were slow.", voice: "af_heart", speed: 1 }],
+    result: [
+      {
+        reading: "r1",
+        pieces: [
+          { start: 0, end: 17 },
+          { start: 18, end: 38 },
+        ],
+      },
+    ],
+  },
+  "readAloud.next": {
+    params: [{ reading: "r1" }, { reading: "r1", speed: 1.25 }],
+    result: [
+      { piece: 0, audio: "AAAAAP//AQA=", last: false },
+      { piece: 1, audio: "", last: true },
+    ],
+  },
+  "readAloud.stop": { params: [{ reading: "r1" }], result: [{}] },
+} as const;
 const mcpSource = { agent: "claudecode", file: ".claude.json" };
 const offered = {
   name: "notes",
@@ -214,10 +273,14 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
   data: {
     defaultPermissionMode,
     defaultProjectTrust,
+    newSessionAgent: { agent: "fake", model: "fake-small", thinkingLevel: null, fast: false },
+    branchNaming: "prefix",
+    branchInstructions: "",
     continueAfterLimit: true,
     snoozeUntilLimit: false,
     worktreeSweep: false,
     worktreeIdleDays: 14,
+    promptSuggestions: true,
     priceOverrides,
   },
 });
@@ -369,6 +432,15 @@ const screenshot = {
   mediaType: "image/png",
 };
 const logFile = { id: logFileId, kind: "file", name: "build.log", size: 20971520, mediaType: null };
+const recordingId = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
+const recording = {
+  id: recordingId,
+  kind: "audio",
+  name: "Recording.wav",
+  size: 128044,
+  mediaType: "audio/wav",
+  durationMs: 4000,
+};
 const emptyFile = {
   id: "0e9d8c7b-6a5f-4e3d-8c2b-1a0f9e8d7c6b",
   kind: "file",
@@ -388,7 +460,7 @@ const attachmentOnlyEntry = {
   kind: "steer",
   text: "",
   at: 1765451104000,
-  attachments: [screenshot],
+  attachments: [screenshot, recording],
 };
 
 const directorySubscribe = {
@@ -500,6 +572,12 @@ const directorySubscribe = {
 
 const directoryChanged = [
   { epoch, previous: 15, seq: 16, entities: [mcpList] },
+  {
+    epoch,
+    previous: 16,
+    seq: 17,
+    entities: [{ kind: "favorites", id: "machine", seq: 17, data: { models: favoriteModels } }],
+  },
   { epoch, previous: 3, seq: 4, entities: [machine(4, "workstation.lan")] },
   { epoch, previous: 4, seq: 5, entities: [project(5, apiId, "api", "/home/ada/code/api")] },
   { epoch, previous: 5, seq: 6, entities: [project(6, apiId, "API server", "/home/ada/code/api")] },
@@ -518,7 +596,20 @@ const directoryChanged = [
     epoch,
     previous: 12,
     seq: 13,
-    entities: [project(13, apiId, "API server", "/home/ada/code/api", "trusted")],
+    entities: [
+      {
+        ...project(13, apiId, "API server", "/home/ada/code/api", "trusted"),
+        data: {
+          name: "API server",
+          path: "/home/ada/code/api",
+          trust: "trusted",
+          env: [
+            { name: "API_BASE", value: "https://api.example.test" },
+            { name: "OPENROUTER_API_KEY", secret: true },
+          ],
+        },
+      },
+    ],
   },
   {
     epoch,
@@ -545,7 +636,12 @@ const directoryChanged = [
     epoch,
     previous: 19,
     seq: 20,
-    entities: [session(20, sessionId, "done", 1765451100000, null, "ask", undefined, modelChoice)],
+    entities: [
+      session(20, sessionId, "done", 1765451100000, null, "ask", undefined, {
+        ...modelChoice,
+        suggestion: "Run the tests again",
+      }),
+    ],
   },
   {
     epoch,
@@ -809,6 +905,12 @@ const scheduleDirectory = [
     seq: 36,
     entities: [{ kind: "schedule", id: scheduleId, seq: 36, data: { removed: true } }],
   },
+  {
+    epoch,
+    previous: 36,
+    seq: 37,
+    entities: [{ kind: "project", id: webId, seq: 37, data: { removed: true } }],
+  },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
@@ -921,6 +1023,52 @@ const projectsRename = {
   result: [{ project: { id: apiId, name: "API server", path: "/home/ada/code/api" } }],
 };
 
+const keptWorktree = {
+  folder: "/home/ada/.local/share/whaleshark/worktrees/api-fix-login",
+  branch: "fix-login",
+};
+
+const projectsRemoval = {
+  params: [{ id: apiId }],
+  result: [
+    {
+      sessions: 12,
+      running: 1,
+      terminals: 2,
+      automations: 1,
+      variables: 3,
+      worktrees: 2,
+      kept: { count: 1, listed: [keptWorktree] },
+    },
+    {
+      sessions: 0,
+      running: 0,
+      terminals: 0,
+      automations: 0,
+      variables: 0,
+      worktrees: 0,
+      kept: { count: 0, listed: [] },
+    },
+  ],
+};
+
+const projectsRemove = {
+  params: [{ id: apiId }],
+  result: [{ kept: { count: 1, listed: [keptWorktree] } }, { kept: { count: 0, listed: [] } }],
+};
+
+const projectsIcon = {
+  params: [
+    { project: apiId },
+    { project: webId, types: ["image/png", "image/webp", "image/jpeg"], version: "5f2b9c" },
+  ],
+  result: [
+    { icon: { version: "5f2b9c", type: "image/png", data: "iVBORw0KGgo=" } },
+    { icon: { version: "5f2b9c", type: "image/png" } },
+    { icon: null },
+  ],
+};
+
 const cloneId = "246811cc-340b-44c3-a90a-0281ec370647";
 const cloneSource = { url: "git@example.org:ada/api.git", parent: "/home/ada/code", name: "api" };
 const runningClone = {
@@ -947,7 +1095,7 @@ const cloneStates = [
         ...endedClone,
         state: "failed",
         code: "network_failed",
-        message: "This machine could not reach example.org.",
+        message: "This connection's computer could not reach example.org.",
       },
     ],
   },
@@ -1039,7 +1187,7 @@ const agentsList = {
           name: "Codex",
           state: "missing",
           version: null,
-          message: "Codex is not installed on this machine. Install it, then try again.",
+          message: "Codex is not installed on this connection. Install it, then try again.",
         },
         {
           id: "gemini",
@@ -1125,6 +1273,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1147,6 +1296,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1173,6 +1323,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1195,6 +1346,7 @@ const agentsList = {
             steer: true,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1221,6 +1373,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: false,
+            audio: false,
             commands: false,
           },
         },
@@ -1243,6 +1396,7 @@ const agentsList = {
             steer: true,
             images: true,
             files: true,
+            audio: false,
             commands: true,
           },
         },
@@ -1265,6 +1419,7 @@ const agentsList = {
             steer: false,
             images: false,
             files: true,
+            audio: false,
             commands: false,
           },
         },
@@ -1319,7 +1474,16 @@ const fakeLarge = {
 
 const agentsModels = {
   params: [{ agent: "fake" }, { agent: "claudecode" }],
-  result: [{ models: [fakeSmall, fakeLarge] }, { models: [] }],
+  result: [
+    { models: [fakeSmall, fakeLarge] },
+    { models: [] },
+    {
+      models: [
+        { ...fakeSmall, id: "openai/small", provider: "OpenAI" },
+        { ...fakeSmall, id: "openrouter/small", provider: "OpenRouter" },
+      ],
+    },
+  ],
 };
 
 const sessionsStart = {
@@ -1440,9 +1604,25 @@ const settingsUpdate = {
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
+    {
+      newSessionAgent: {
+        agent: "fake",
+        model: "fake-small",
+        thinkingLevel: "high",
+        fast: false,
+      },
+    },
+    { newSessionAgent: null },
     { branchPrefix: "" },
+    { branchNaming: "semantic" },
+    { branchNaming: "custom", branchInstructions: "Start with the issue number." },
+    { displayName: "Studio" },
+    { displayName: "" },
+    { displayName: "Studio", displayIcon: "laptop" },
+    { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
+    { promptSuggestions: false },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -1464,6 +1644,7 @@ const sessionsSend = {
       attachments: [screenshotId, logFileId],
     },
     { session: sessionId, text: "", attachments: [screenshotId] },
+    { session: sessionId, text: "Listen to this", attachments: [recordingId] },
     { session: sessionId, text: "   ", delivery: "steer", attachments: [logFileId] },
     { session: sessionId, text: "No attachments", attachments: [] },
   ],
@@ -1770,6 +1951,7 @@ export const itemExamples: readonly unknown[] = [
     attachments: [screenshot, logFile],
   },
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
+  { ...envelope(1), kind: "user", text: "", attachments: [recording] },
   { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
@@ -2452,6 +2634,7 @@ const usageReport = {
     { agent: "fake", model: "fake-small" },
     { project: apiId, name: "api" },
     { session: sessionId, title: "Add a test", agent: "fake" },
+    { project: webId, name: "Payments", removed: true },
   ].map((key) => {
     const totals =
       "session" in key
@@ -2487,8 +2670,24 @@ const attachmentsUpload = {
     { name: "screenshot.png", size: 183204, transfer: 1 },
     { name: "build.log", size: 20971520, transfer: 2147483647 },
     { name: "empty.txt", size: 0, transfer: 7 },
+    { name: "Recording.wav", size: 128044, transfer: 8, audio: true },
   ],
-  result: [{ attachment: screenshot }, { attachment: logFile }, { attachment: emptyFile }],
+  result: [
+    { attachment: screenshot },
+    { attachment: logFile },
+    { attachment: emptyFile },
+    { attachment: recording },
+  ],
+};
+
+const attachmentsRead = {
+  params: [{ id: recordingId }],
+  result: [
+    {
+      mediaType: "audio/wav",
+      data: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=",
+    },
+  ],
 };
 
 const refusal = (id: number, code: string, message: string) => ({
@@ -2503,9 +2702,9 @@ const projectRefusals = [
   refusal(
     315,
     "too_many_clones",
-    "Two clones are already running on this machine. Wait for one to finish.",
+    "Two clones are already running on this connection. Wait for one to finish.",
   ),
-  refusal(316, "network_failed", "This machine could not reach example.org."),
+  refusal(316, "network_failed", "This connection's computer could not reach example.org."),
   refusal(
     300,
     "invalid_params",
@@ -2569,7 +2768,7 @@ const sessionRefusals = [
   refusal(
     408,
     "agent_unavailable",
-    "Codex is not installed on this machine. Install it, then try again.",
+    "Codex is not installed on this connection. Install it, then try again.",
   ),
   refusal(409, "request_closed", "The request was answered, dismissed or cancelled already"),
   refusal(
@@ -2664,7 +2863,7 @@ const sessionRefusals = [
   refusal(
     1100,
     "too_many_sessions",
-    "This machine already has 2,000 sessions that are not archived, its most. Archive some to make room.",
+    "This connection already has 2,000 sessions that are not archived, its most. Archive some to make room.",
   ),
   refusal(1101, "session_archived", "The session is archived, so it cannot be pinned"),
   refusal(1102, "session_archived", "The session is archived, so it cannot be snoozed"),
@@ -2689,7 +2888,7 @@ const gitRefusals = [
   refusal(
     501,
     "git_unavailable",
-    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
+    "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this connection.",
   ),
   refusal(502, "not_a_repository", "The working folder is not in a Git repository."),
   refusal(503, "git_busy", "The server is running too many Git commands. Try again in a moment."),
@@ -2727,7 +2926,7 @@ const gitRefusals = [
   refusal(
     515,
     "signing_failed",
-    "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+    "Git could not sign the commit. Unlock the signing key on this connection, or sign from a terminal, then try again.",
   ),
   refusal(
     516,
@@ -2747,12 +2946,12 @@ const gitRefusals = [
   refusal(
     519,
     "authentication_failed",
-    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+    "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
   ),
   refusal(
     530,
     "authentication_failed",
-    "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it.",
+    "The SSH host key of origin is not trusted on this connection. Connect once with ssh in a terminal to check it.",
   ),
   refusal(531, "git_busy", "Another Git action is running in this folder. Try again when it ends."),
   refusal(
@@ -2978,7 +3177,12 @@ const addHeardAs = {
 
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
-  params: [{}, { project: apiId, agent: "claudecode" }],
+  params: [
+    {},
+    { project: apiId, agent: "claudecode" },
+    { project: apiId, agent: "claudecode", engine: "local" },
+    { engine: "openai", terms: [{ term: "Whaleshark", heardAs: ["whale shark"] }] },
+  ],
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
@@ -3029,7 +3233,7 @@ const dictationEnded = [
     },
     reason: "too_slow",
     message:
-      "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
+      "The model Cohere Transcribe 2 is too slow for this connection's computer. Choose a smaller model, such as Cohere Transcribe 2 Nano",
   },
   {
     dictation: dictationId,
@@ -3235,7 +3439,7 @@ const dictationRefusals = [
     "The file cohere-transcribe-2.0-nano-Q8_0.gguf is larger than its pinned 527797280 bytes",
   ),
   refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
-  refusal(608, "dictation_busy", "A dictation is already running on this machine"),
+  refusal(608, "dictation_busy", "A dictation is already running on this connection"),
   refusal(
     670,
     "cloud_consent_needed",
@@ -3379,7 +3583,7 @@ const terminalRefusals = [
     "The terminal host did not answer within 10 seconds, so terminals are unavailable",
   ),
   refusal(701, "too_many_terminals", "A target holds at most 8 terminals"),
-  refusal(702, "too_many_terminals", "The machine holds at most 32 terminals"),
+  refusal(702, "too_many_terminals", "This connection holds at most 32 terminals"),
   refusal(703, "too_many_attachments", "A connection holds at most 16 open terminal transfers"),
   refusal(704, "too_many_attachments", "The server holds at most 256 open terminal transfers"),
   refusal(705, "terminal_busy", "The terminal already holds 1 MiB of input it has not taken"),
@@ -3400,7 +3604,7 @@ const attachmentRefusals = [
   refusal(
     852,
     "storage_full",
-    "Attachments would take more than 2 GiB on this machine, and none can be removed to make room",
+    "Attachments would take more than 2 GiB on this connection, and none can be removed to make room",
   ),
   refusal(853, "storage_full", "The disk is full, so the attachment could not be stored"),
   refusal(854, "invalid_params", "An image is at most 5 MiB"),
@@ -3540,12 +3744,12 @@ const forgeAccount = {
     {
       state: "signed-out",
       message:
-        "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.",
+        "GitHub is not signed in on this connection. Run gh auth login in a terminal on it, then try again.",
     },
     {
       state: "unavailable",
       message:
-        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
+        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this connection.",
     },
   ],
 };
@@ -4057,6 +4261,29 @@ const forgeExamples = {
       },
     ],
   },
+  "forge.markSeen": {
+    params: [{ target: forgeProject, number: 421, updatedAt: 1765451102000 }],
+    result: [{}],
+  },
+  "forge.logEnd": {
+    params: [{ target: forgeSession, job: "2001" }],
+    result: [
+      {
+        lines: [
+          { line: 412, time: 1765451101000, text: "FAIL src/upload/queue.test.ts", cut: false },
+          { line: 413, time: null, text: "expected 3 requests, got 4", cut: false },
+          {
+            line: 420,
+            time: 1765451102000,
+            text: "##[error]Process completed with exit code 1.",
+            cut: false,
+          },
+        ],
+        total: 431,
+      },
+      { lines: [], total: 0 },
+    ],
+  },
   "forge.logSearch": {
     params: [{ target: forgeSession, job: "2001", text: "failed" }],
     result: [{ matches: [1], more: false }],
@@ -4132,6 +4359,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("projects.icon", 245, projectsIcon.params),
+    ...requests("projects.removal", 246, projectsRemoval.params),
+    ...requests("projects.remove", 247, projectsRemove.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -4186,6 +4416,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("attachments.read", 795, attachmentsRead.params),
     ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
@@ -4224,6 +4455,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
     ...requests("settings.update", 3280, [agentAccess]),
+    ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8300 + index * 10, examples.params),
+    ),
+    ...Object.entries(readAloudExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8400 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -4235,7 +4472,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(1500 + index * 10, examples.result),
     ),
     refusal(1590, "conflict", "An MCP server already has this name."),
-    refusal(1591, "limit_reached", "The machine already has 50 MCP servers."),
+    refusal(1591, "limit_reached", "This connection already has 50 MCP servers."),
     { type: "reply", id: 0, result: {} },
     ...directorySubscribe.result.map((result, index) => ({
       type: "reply",
@@ -4447,6 +4684,15 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     refusal(3260, "busy", "A run is starting"),
     ...replies(3280, settingsUpdate.result),
+    ...Object.values(favoritesExamples).flatMap((examples, index) =>
+      replies(8300 + index * 10, examples.result),
+    ),
+    ...Object.values(readAloudExamples).flatMap((examples, index) =>
+      replies(8400 + index * 10, examples.result),
+    ),
+    refusal(8441, "model_missing", "The voice model is not downloaded."),
+    refusal(8442, "limit_reached", "Too many readings are open."),
+    refusal(8302, "limit_reached", "There is no room for another favorite model."),
   ],
   event: [
     ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
@@ -4455,6 +4701,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
+    ...readAloudStates.map((data) => ({ type: "event", name: "readAloud.changed", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -4668,9 +4915,25 @@ const gitStatus = {
   ],
 };
 
+const gitBaseFiles = {
+  params: [{ target: { session: sessionId } }],
+  result: [
+    {
+      base: "origin/main",
+      files: [
+        { path: "src/app.ts", change: "modified" },
+        { path: "src/logger.ts", change: "added" },
+      ],
+      more: false,
+    },
+    { base: null, files: [], more: false },
+  ],
+};
+
 const gitDiff = {
   params: [
     { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
+    { target: { session: sessionId }, path: "src/app.ts", side: "base", ignoreWhitespace: true },
     { target: { session: sessionId }, path: "src/app.ts", side: "staged" },
     {
       target: { session: sessionId },
@@ -5184,6 +5447,9 @@ export const methodExamples: Record<
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
+  "projects.icon": projectsIcon,
+  "projects.removal": projectsRemoval,
+  "projects.remove": projectsRemove,
   "agents.setupProviders": setupProviders,
   "agents.setupStart": setupStart,
   "agents.setupInput": setupInput,
@@ -5205,6 +5471,8 @@ export const methodExamples: Record<
     params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
+  ...favoritesExamples,
+  ...readAloudExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -5212,6 +5480,33 @@ export const methodExamples: Record<
   "mcp.setSecret": {
     ...mcpExamples["mcp.setSecret"],
     params: [...mcpExamples["mcp.setSecret"].params, manualSecret],
+  },
+  "projects.setVariables": {
+    params: [
+      {
+        project: apiId,
+        env: [
+          { name: "API_BASE", value: "https://api.example.test" },
+          { name: "OPENROUTER_API_KEY", secret: true },
+        ],
+      },
+      { project: apiId, env: [] },
+    ],
+    result: [{}],
+  },
+  "projects.setSecret": {
+    params: [
+      { project: apiId, name: "OPENROUTER_API_KEY", value: "example-value" },
+      { project: apiId, name: "OPENROUTER_API_KEY", value: null },
+    ],
+    result: [{}],
+  },
+  "agents.setSecret": {
+    params: [
+      { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },
+      { agent: "codex", name: "SERVICE_TOKEN", value: null },
+    ],
+    result: [{}],
   },
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
@@ -5229,6 +5524,7 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.baseFiles": gitBaseFiles,
   "git.stage": gitStage,
   "git.unstage": gitUnstage,
   "git.commit": gitCommit,
@@ -5279,6 +5575,7 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,
   "browser.announce": announce,
@@ -5306,6 +5603,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
+  "readAloud.changed": readAloudStates,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

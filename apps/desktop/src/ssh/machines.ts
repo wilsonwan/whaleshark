@@ -1,14 +1,25 @@
+import type { MachineIcon } from "@whaleshark/protocol";
 import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine } from "../server-state";
+import { checkSteps, type CheckStep, type StepResult } from "./check";
 import type { MachineView } from "./describe";
-import { checkEntry, endpointOf, sameRoute, type EntryField, type MachineEntry } from "./entry";
+import {
+  checkEntry,
+  endpointOf,
+  connectionName,
+  sameRoute,
+  type EntryField,
+  type MachineEntry,
+} from "./entry";
 import type { OpenSshGate } from "./openssh";
 import { storeProblemMessage, type MachineStore } from "./store";
 
 export interface MachineSummary {
   id: string;
   name: string;
+  /** The last icon the server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -27,7 +38,7 @@ export type MachineResult =
   | { ok: true; id: string }
   | { ok: false; field?: EntryField; message: string };
 
-export const localName = "This computer";
+const unnamed = "This computer";
 const saveFailedMessage = "The connection could not be saved.";
 export const gone = "This connection no longer exists.";
 const onlinePollMs = 2_000;
@@ -43,6 +54,8 @@ export interface Machines {
   choose(id: unknown): void;
   chosen(): string | null;
   describe(id: unknown): Promise<MachineView>;
+  /** One step of the check of an SSH connection. The local server has none to check. */
+  check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
 }
 
@@ -55,6 +68,7 @@ export interface RegistryOptions {
   /** Returns a connection that is not started. */
   connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
   describe(entry: MachineEntry): Promise<MachineView>;
+  check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
   online?: () => boolean;
   pollMs?: number;
   log?: (line: string) => void;
@@ -69,6 +83,15 @@ interface Link {
   connection: ServerConnection;
   active: boolean;
   off: () => void;
+}
+
+/** What the server gave stays through an edit. A name taken from the host follows the host. */
+function identified(input: unknown, saved: MachineEntry | undefined): unknown {
+  if (typeof input !== "object" || input === null) return input;
+  const { host } = input as { host?: unknown };
+  const fromHost = typeof host === "string" ? connectionName(host) : "";
+  const keeps = saved && saved.name !== connectionName(saved.host);
+  return { ...input, name: keeps ? saved.name : fromHost, icon: saved?.icon };
 }
 
 export class MachineRegistry {
@@ -97,7 +120,10 @@ export class MachineRegistry {
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
     const offState = link.connection.onStateChange(() => this.#changed());
-    const offActivity = link.connection.directory.onChange(() => this.#changed());
+    const offActivity = link.connection.directory.onChange(() => {
+      this.#keepIdentity(full);
+      this.#changed();
+    });
     const full: Link = {
       ...link,
       routeNumber: this.#nextRoute++,
@@ -196,12 +222,32 @@ export class MachineRegistry {
     this.#changed();
   }
 
+  #name({ entry, connection }: Link): string {
+    if (entry) return entry.name;
+    const reported = connection.directory.machineName;
+    if (!reported) return unnamed;
+    return connectionName(reported);
+  }
+
+  #keepIdentity(link: Link): void {
+    const { machineName, renamable, machineIcon, hasIcon } = link.connection.directory;
+    if (!link.entry) return;
+    const name = renamable && machineName ? connectionName(machineName) : link.entry.name;
+    const icon = hasIcon ? machineIcon : link.entry.icon;
+    if (name === link.entry.name && icon === link.entry.icon) return;
+    const { icon: _before, ...entry } = link.entry;
+    link.entry = { ...entry, name, ...(icon && { icon }) };
+    this.#persist(this.#entries(), this.#current?.id);
+  }
+
   list(): MachineSummary[] {
     return [...this.#links.values()].map((link) => {
       const { entry } = link;
+      const icon = entry ? entry.icon : link.connection.directory.machineIcon;
       const summary: MachineSummary = {
         id: link.id,
-        name: entry?.name ?? localName,
+        name: this.#name(link),
+        ...(icon && { icon }),
         kind: entry ? "ssh" : "local",
         active: link.active,
         route: link.routeNumber,
@@ -226,7 +272,12 @@ export class MachineRegistry {
     const editing = given === undefined ? undefined : this.#link(given);
     if (given !== undefined && !editing?.entry) return { ok: false, message: gone };
     const others = this.#entries().filter((entry) => entry.id !== editing?.id);
-    const checked = checkEntry(input, others, undefined, this.#options.store.platform);
+    const checked = checkEntry(
+      identified(input, editing?.entry),
+      others,
+      undefined,
+      this.#options.store.platform,
+    );
     if (!checked.ok) return checked;
     const { entry } = checked;
     const entries = editing
@@ -330,12 +381,19 @@ export class MachineRegistry {
     return this.#options.describe(entry);
   }
 
+  async check(id: unknown, step: unknown): Promise<StepResult> {
+    const entry = this.#link(id)?.entry;
+    if (!entry || !checkSteps.includes(step as CheckStep) || !this.#options.check)
+      return { outcome: "skipped", detail: gone };
+    return this.#options.check(entry, step as CheckStep);
+  }
+
   target(id: string) {
     const link = this.#links.get(id);
     if (!link || this.#closed) return;
     return {
       id,
-      name: link.entry?.name ?? localName,
+      name: this.#name(link),
       connection: link.connection,
       signal: link.route.signal,
       route: link.routeNumber,
@@ -447,6 +505,7 @@ export class MachineRegistry {
       choose: (id) => this.choose(id),
       chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
+      check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
     };
   }

@@ -1,8 +1,25 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { getLayout } from "../layout/layout";
+import { getLayout, toggleSidebar } from "../layout/layout";
+import { createMockSource, type MockOptions } from "../sessions/mock";
+import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
-import { getAppearance, setAppearance, storageKey } from "../theme/appearance";
+import { minute, project, session } from "../test/sessions";
+import { getAppearance } from "../theme/appearance";
+import { useKeptHighlight } from "./kept-highlight";
+import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
+
+// Base UI's dialog does not move focus while a fake Date stands still, so these run on the
+// real clock.
+const T0 = Date.now();
+
+const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
+
+function start(sessions: Session[] = [], options: MockOptions = {}) {
+  const source = createMockSource({ projects, sessions }, options);
+  return { ...renderApp({ source }), source };
+}
 
 async function openPalette(user: ReturnType<typeof renderApp>["user"]) {
   await user.keyboard("{Control>}k{/Control}");
@@ -11,45 +28,55 @@ async function openPalette(user: ReturnType<typeof renderApp>["user"]) {
   return dialog;
 }
 
+const titleOf = (option: Element) => option.querySelector(".truncate")?.textContent;
+
 function titles() {
-  return screen
-    .queryAllByRole("option")
-    .map((option) => option.querySelector(".truncate")?.textContent);
+  return screen.queryAllByRole("option").map(titleOf);
 }
 
 function highlighted() {
-  return document.querySelector("[role=option][data-highlighted]")?.querySelector(".truncate")
-    ?.textContent;
+  const option = document.querySelector("[role=option][data-highlighted]");
+  return option ? titleOf(option) : undefined;
 }
 
+function options(dialog: HTMLElement, group: string) {
+  const found = within(dialog).queryByRole("group", { name: group });
+  return found ? within(found).getAllByRole("option").map(titleOf) : [];
+}
+
+function groupLabels(dialog: HTMLElement) {
+  return within(dialog)
+    .queryAllByRole("group")
+    .map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)?.textContent);
+}
+
+const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
 describe("command palette", () => {
-  test("Ctrl+K opens it with focus in the empty field and the first command highlighted", async () => {
+  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, typing filters by every word in any order keeping the order and says when nothing matches, and Enter on one that opens settings closes the palette first", async () => {
     const { user } = renderApp();
-    const dialog = await openPalette(user);
-    const field = within(dialog).getByRole("combobox");
+    const trigger = screen.getByRole("button", { name: "Search" });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    const field = within(dialog).getByRole<HTMLInputElement>("combobox");
     await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(field.getAttribute("placeholder")).toBe("Search");
-    expect((field as HTMLInputElement).value).toBe("");
+    expect(field.placeholder).toBe("Search, or > for commands");
     expect(within(dialog).getByText("Commands")).toBeTruthy();
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-  });
-
-  test("the sidebar's Search button opens it", async () => {
-    const { user } = renderApp();
-    await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
-  });
-
-  test("lists every available command in registry order, with its shortcut", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
     expect(titles()).toEqual([
       "Open settings",
-      "Open keyboard shortcuts",
+      "Open keyboard shortcuts in Settings",
       "Open projects",
+      "Open worktree settings",
+      "Open about",
+      "Show keyboard shortcuts",
+      "What's new",
+      "Report a problem",
       "Add project",
-      "Open schedules",
+      "Open automations",
+      "Open bots",
       "New session",
+      "Open connections",
       "Toggle sidebar",
       "Toggle tools pane",
       "Toggle bottom pane",
@@ -58,118 +85,460 @@ describe("command palette", () => {
       "Open dictation settings",
       "Open word list",
       "Open agent settings",
-      "Open MCP Servers",
-      "Open Agent Tools",
+      "Open MCP servers",
+      "Open agent tools",
       "Go to file",
       "Clean up worktrees…",
       "Forge: Open",
       "Forge: Pull requests",
       "Forge: Issues",
       "Forge: Runs",
+      "Colour mode…",
+      "Open automation…",
     ]);
     const option = screen.getByRole("option", { name: /Toggle tools pane/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
-  });
-
-  test("leaves out the mode in use", async () => {
-    localStorage.setItem(storageKey, JSON.stringify({ mode: "dark" }));
-    const { user } = renderApp();
-    await openPalette(user);
-    expect(titles()).toContain("Use the system colour scheme");
-    expect(titles()).toContain("Use light mode");
-    expect(titles()).not.toContain("Use dark mode");
-  });
-
-  test("typing filters by every word, in any order, keeping the order", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.keyboard("pane toggle");
-    await waitFor(() => expect(titles()).toHaveLength(2));
-    expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]);
-    await user.clear(screen.getByRole("combobox"));
-    await user.keyboard("MODE");
-    expect(titles()).toEqual(["Use light mode", "Use dark mode"]);
-  });
-
-  test("shows a message when nothing matches", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.keyboard("nothing like this");
-    expect(titles()).toEqual([]);
-    expect(screen.getByText("No matches")).toBeTruthy();
-  });
-
-  test("the arrows move the highlight and Enter runs the command and closes the palette", async () => {
-    const { user } = renderApp();
-    const trigger = screen.getByRole("button", { name: "Search" });
-    trigger.focus();
-    await openPalette(user);
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}".repeat(7));
-    expect(highlighted()).toBe("Toggle tools pane");
-    await user.keyboard("{ArrowUp}");
-    expect(highlighted()).toBe("Toggle sidebar");
-    await user.keyboard("{Enter}");
-    expect(getLayout().state.sidebar).toBe(false);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  test("a click runs a command and closes the palette", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.click(screen.getByRole("option", { name: /Use dark mode/ }));
-    expect(getAppearance().mode).toBe("dark");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  test("a command no longer available when Enter is pressed does not run, and the palette closes", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.keyboard("dark");
-    await waitFor(() => expect(highlighted()).toBe("Use dark mode"));
-    act(() => setAppearance({ mode: "dark" }));
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(setItem.mock.calls.filter(([key]) => key === storageKey)).toEqual([]);
-    expect(getAppearance().mode).toBe("dark");
-    setItem.mockRestore();
-  });
-
-  test("Escape closes it without running anything and returns focus", async () => {
-    const { user } = renderApp();
-    const trigger = screen.getByRole("button", { name: "Search" });
-    await user.click(trigger);
-    await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("{ArrowDown}{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.keyboard("tools{ArrowDown}{Escape}");
+    await closed();
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
     expect(document.activeElement).toBe(trigger);
-  });
 
-  test("opens empty every time", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.keyboard("tools");
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await openPalette(user);
-    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("");
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
-  });
-
-  test("a command that opens settings closes the palette first", async () => {
-    const { user } = renderApp();
-    const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
-    await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("shortcuts{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Shortcuts" })).toBeTruthy();
+    const again = await screen.findByRole("dialog", { name: "Command palette" });
+    const search = within(again).getByRole<HTMLInputElement>("combobox");
+    expect(search.value).toBe("");
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await user.paste("pane toggle");
+    await waitFor(() => expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]));
+    await user.clear(search);
+    await user.paste("MODE");
+    expect(titles()).toEqual([
+      "Use light mode",
+      "Use dark mode",
+      "Colour mode…",
+      "Colour mode",
+      "Agent and model",
+      "Default permission mode",
+    ]);
+    await user.clear(search);
+    await user.paste("nothing like this");
+    expect(titles()).toEqual([]);
+    expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
+    await user.clear(search);
+    await user.paste("open keyboard");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
     );
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await closed();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  test("the pointer and the arrows take turns moving one highlight, with no update loop, and a click runs a command, after which the palette and Colour mode… show the mode in use", async () => {
+    const errors = vi.spyOn(console, "error");
+    const { user } = renderApp();
+    const dialog = await openPalette(user);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await user.hover(screen.getByRole("option", { name: /Open projects/ }));
+    expect(highlighted()).toBe("Open projects");
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("Open worktree settings");
+    await user.hover(screen.getByRole("option", { name: /Open about/ }));
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(highlighted()).toBe("Open projects");
+    await user.paste("op");
+    await waitFor(() => expect(highlighted()).toBe(titles()[0]));
+    expect(document.querySelectorAll("[role=option][data-highlighted]")).toHaveLength(1);
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
+    errors.mockRestore();
+
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: /Use dark mode/ }));
+    expect(getAppearance().mode).toBe("dark");
+    await closed();
+    const again = await openPalette(user);
+    expect(titles()).toContain("Use the system colour scheme");
+    expect(titles()).toContain("Use light mode");
+    expect(titles()).not.toContain("Use dark mode");
+    await user.paste(">colour mode");
+    await user.keyboard("{Enter}");
+    expect(options(again, "Colour mode")).toEqual(["System", "Light", "Dark"]);
+    expect(within(again).getByText("In use").closest("[role=option]")?.textContent).toContain(
+      "Dark",
+    );
+    await user.paste("light");
+    await user.keyboard("{Enter}");
+    await closed();
+    expect(getAppearance().mode).toBe("light");
+  });
+
+  test("what is typed right after Ctrl+K goes into the palette, not the field below", () => {
+    renderApp();
+    const below = document.createElement("input");
+    document.body.append(below);
+    below.focus();
+    act(() => {
+      below.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.activeElement).toBe(
+      within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("combobox"),
+    );
+    below.remove();
+  });
+});
+
+describe("the palette before anything is typed", () => {
+  test("shows the open session's commands, the sessions opened before it and then the rest", async () => {
+    const { user } = start([
+      session("a", { title: "First task" }),
+      session("b", { title: "Second task" }),
+      session("c", { title: "Third task" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: /^First task,/ }));
+    await user.click(screen.getByRole("button", { name: /^Third task,/ }));
+    await user.click(screen.getByRole("button", { name: /^Second task,/ }));
+    const dialog = await openPalette(user);
+    expect(groupLabels(dialog)).toEqual(["This session", "Recent sessions", "Commands"]);
+    expect(options(dialog, "Recent sessions")).toEqual(["Third task", "First task"]);
+    expect(options(dialog, "This session")).not.toContain("Open settings");
+    const recent = within(
+      within(dialog).getByRole("group", { name: "Recent sessions" }),
+    ).getAllByRole("option")[0]!;
+    expect(recent.textContent).toContain("just now");
+    await user.click(recent);
+    await closed();
+    expect(screen.getByRole("button", { name: /^Third task,/ }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+  });
+});
+
+describe("the palette while typing", () => {
+  test("sessions show only while the field has text, below the commands, match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
+    const { user } = start([
+      session("a", { title: "Settings copy" }),
+      session("b", { title: "Fix retry headers", project: "p2", unread: true }),
+      session("c", { title: "Fix the sidebar", project: "p1" }),
+    ]);
+    const dialog = await openPalette(user);
+    const field = within(dialog).getByRole("combobox");
+    expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
+    await user.paste("settings");
+    expect(options(dialog, "Sessions")).toEqual(["Settings copy"]);
+    expect(groupLabels(dialog)).toEqual(["Commands", "Sessions", "Settings"]);
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
+    await user.clear(field);
+    await user.paste("GATEWAY fix");
+    expect(options(dialog, "Sessions")).toEqual(["Fix retry headers"]);
+    await user.clear(field);
+    expect(groupLabels(dialog)).toEqual(["Commands"]);
+    await user.paste(">settings");
+    expect(groupLabels(dialog)).toEqual(["Commands"]);
+    await user.paste("zzz");
+    expect(within(dialog).getByText("No command matches")).toBeTruthy();
+
+    await user.clear(field);
+    await user.paste("retry headers");
+    await waitFor(() => expect(highlighted()).toBe("Fix retry headers"));
+    await user.keyboard("{Enter}");
+    await closed();
+    expect(
+      within(screen.getByRole("main", { name: "Main" })).getByText("Fix retry headers"),
+    ).toBeTruthy();
+    const row = screen.getByRole("button", { name: /^Fix retry headers,/ });
+    expect(row.getAttribute("aria-current")).toBe("page");
+    expect(row.getAttribute("aria-label")).not.toContain("unread");
+  });
+});
+
+describe("archived sessions from the server in the palette", () => {
+  function reconnect() {
+    const listed = [0, 1, 2].map((index) =>
+      session(`n${index}`, { title: `Reconnect n${index}`, lastActivity: T0 - 2 * index * minute }),
+    );
+    const archived = Array.from({ length: 12 }, (_, index) =>
+      session(`a${index}`, {
+        title: `Reconnect a${index}`,
+        lastActivity: T0 - (2 * index + 1) * minute,
+        archivedAt: T0 - index * minute,
+      }),
+    );
+    return [...listed, ...archived];
+  }
+
+  function heldSearches() {
+    let release: (failure?: { message: string }) => void = () => {};
+    const opened = new Promise<{ message: string } | undefined>((resolve) => {
+      release = (failure) => resolve(failure);
+    });
+    const gate: MockOptions["gate"] = (action) =>
+      action === "search archived" ? opened : undefined;
+    return { gate, release: (failure?: { message: string }) => release(failure) };
+  }
+
+  test("the sessions not archived show at once, and the archived matches fill the group in order to 10 without moving the highlight", async () => {
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    const dialog = await openPalette(user);
+    await user.paste("reconnect");
+    expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
+    await waitFor(() => expect(highlighted()).toBe("Reconnect n0"));
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("Reconnect n1");
+    await act(async () => held.release());
+    await waitFor(() => expect(options(dialog, "Sessions")).toHaveLength(6));
+    expect(highlighted()).toBe("Reconnect n1");
+    await user.click(within(dialog).getByRole("option", { name: "Show all 10" }));
+    expect(options(dialog, "Sessions")).toEqual([
+      "Reconnect n0",
+      "Reconnect a0",
+      "Reconnect n1",
+      "Reconnect a1",
+      "Reconnect n2",
+      "Reconnect a2",
+      "Reconnect a3",
+      "Reconnect a4",
+      "Reconnect a5",
+      "Reconnect a6",
+    ]);
+    const found = within(within(dialog).getByRole("group", { name: "Sessions" })).getAllByRole(
+      "option",
+    );
+    expect(found[1]!.textContent).toContain("Archived");
+    expect(found[0]!.textContent).not.toContain("Archived");
+  });
+});
+
+describe("session commands", () => {
+  function startWith(sessions: Session[]) {
+    const started = start(sessions);
+    return {
+      ...started,
+      archive: vi.spyOn(started.source, "archive"),
+      unarchive: vi.spyOn(started.source, "unarchive"),
+      snooze: vi.spyOn(started.source, "snooze"),
+    };
+  }
+
+  test("a command's availability follows the session while the palette stays open", async () => {
+    const { user, source } = start([session("a", { title: "Finished task", state: "done" })]);
+    await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
+    const dialog = await openPalette(user);
+    await waitFor(() => expect(titles()).toContain("Compact the conversation"));
+    act(() =>
+      source.put({ sessions: [session("a", { title: "Finished task", state: "working" })] }),
+    );
+    await waitFor(() => expect(titles()).not.toContain("Compact the conversation"));
+    act(() => source.put({ sessions: [session("a", { title: "Finished task", state: "done" })] }));
+    await waitFor(() => expect(titles()).toContain("Compact the conversation"));
+    act(() => source.put({ sessions: [session("a", { title: "Finished task", state: "idle" })] }));
+    await waitFor(() => expect(titles()).not.toContain("Compact the conversation"));
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBe(dialog);
+  });
+
+  test("the command menu archives the open session, never preselected, with Undo in the sidebar, and snoozes it for a chosen time, with Undo", async () => {
+    const { user, archive, unarchive, snooze } = startWith([
+      session("a", { title: "Finished task" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
+    const dialog = await openPalette(user);
+    expect(options(dialog, "This session")).toContain("Archive this session");
+    await waitFor(() => expect(highlighted()).toBeTruthy());
+    expect(highlighted()).not.toBe("Archive this session");
+    act(() => toggleSidebar());
+    expect(getLayout().state.sidebar).toBe(false);
+    await user.paste("archive this");
+    await waitFor(() => expect(highlighted()).toBe("Archive this session"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(archive).toHaveBeenCalledWith("a"));
+    expect(getLayout().state.sidebar).toBe(true);
+    expect(await screen.findByText("Session archived")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(unarchive).toHaveBeenCalledWith("a"));
+
+    await openPalette(user);
+    await user.paste("snooze this");
+    await user.keyboard("{Enter}");
+    await screen.findByRole("option", { name: /For 1 hour/ });
+    const before = Date.now();
+    await user.paste("1 hour");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(snooze).toHaveBeenCalledOnce());
+    const [id, until] = snooze.mock.lastCall!;
+    expect(id).toBe("a");
+    expect(until).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(until).toBeLessThan(before + 3_660_000);
+    expect(await screen.findByText("Session snoozed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+});
+
+describe("second steps", () => {
+  test("New session in… lists projects, Backspace steps back, and choosing one starts there", async () => {
+    const { user } = start();
+    const dialog = await openPalette(user);
+    await user.paste("new session in");
+    await user.keyboard("{Enter}");
+    const field = within(dialog).getByRole("combobox", { name: "New session in…" });
+    expect(document.activeElement).toBe(field);
+    expect(options(dialog, "Projects")).toEqual(["whaleshark", "api-gateway"]);
+    await user.keyboard("{Backspace}");
+    expect(
+      within(dialog).getByRole("combobox", { name: "Search commands and sessions" }),
+    ).toBeTruthy();
+    expect(groupLabels(dialog)).toContain("Commands");
+    await user.paste("new session in");
+    await user.keyboard("{Enter}");
+    await user.paste("api");
+    expect(options(dialog, "Projects")).toEqual(["api-gateway"]);
+    await user.keyboard("{Enter}");
+    await closed();
+    expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("api-gateway");
+  });
+});
+
+describe("a kept highlight", () => {
+  interface ListControls {
+    moveOnItsOwn: (index: number) => void;
+  }
+
+  type Announce = (key: string | null, reason: string) => void;
+
+  function Announcer({ announce }: { announce: () => void }) {
+    useLayoutEffect(announce);
+    return null;
+  }
+
+  function FakeList({
+    keys,
+    takesPointer,
+    announcesFirst,
+    controls,
+    noted,
+  }: {
+    keys: string[];
+    takesPointer: boolean;
+    announcesFirst: boolean;
+    controls: ListControls;
+    noted: Announce;
+  }) {
+    const list = useRef<HTMLDivElement>(null);
+    const [active, setActive] = useState(0);
+    const highlight = useKeptHighlight(list, "query");
+    controls.moveOnItsOwn = setActive;
+    const announce = () => {
+      noted(keys[active] ?? null, "none");
+      highlight(keys[active] ?? null, "none");
+    };
+    useLayoutEffect(() => {
+      if (!announcesFirst) announce();
+    });
+    return (
+      <div ref={list}>
+        {announcesFirst ? <Announcer announce={announce} /> : null}
+        {keys.map((key, index) => (
+          <div
+            key={key}
+            data-key={key}
+            data-highlighted={index === active ? "" : undefined}
+            onMouseMove={() => {
+              if (!takesPointer) return;
+              setActive(index);
+              highlight(key, "pointer");
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  function shown(container: HTMLElement) {
+    return container.querySelector<HTMLElement>("[data-highlighted]")?.dataset.key;
+  }
+
+  test.each([true, false])(
+    "a list that announces its own highlight on every render, and will not take the kept one back, settles on its own highlight (announced before the palette looks: %s)",
+    (announcesFirst) => {
+      const controls: ListControls = { moveOnItsOwn: () => {} };
+      const noted = vi.fn<Announce>();
+      const { container } = render(
+        <FakeList
+          keys={["a", "b", "c"]}
+          takesPointer={false}
+          announcesFirst={announcesFirst}
+          controls={controls}
+          noted={noted}
+        />,
+      );
+      noted.mockClear();
+      act(() => controls.moveOnItsOwn(1));
+      expect(shown(container)).toBe("b");
+      expect(noted.mock.calls.length).toBeLessThan(5);
+    },
+  );
+
+  test.each([true, false])(
+    "a list that moves its highlight on its own is moved back to the kept item (announced before the palette looks: %s)",
+    (announcesFirst) => {
+      const controls: ListControls = { moveOnItsOwn: () => {} };
+      const { container } = render(
+        <FakeList
+          keys={["a", "b", "c"]}
+          takesPointer
+          announcesFirst={announcesFirst}
+          controls={controls}
+          noted={() => {}}
+        />,
+      );
+      act(() => controls.moveOnItsOwn(2));
+      expect(shown(container)).toBe("a");
+    },
+  );
+});
+
+describe("what was used recently", () => {
+  test("sessions are kept most recent first without repeats, and unreadable storage reads as nothing", () => {
+    noteSession("a", 1);
+    noteSession("b", 2);
+    noteSession("a", 3);
+    expect(openedSessions()).toEqual([
+      { id: "a", at: 3 },
+      { id: "b", at: 2 },
+    ]);
+    localStorage.setItem("whaleshark.palette.sessions", "{not json");
+    expect(openedSessions()).toEqual([]);
+  });
+
+  test("commands run most often come first, the rest keep their order", () => {
+    noteCommand("c");
+    noteCommand("c");
+    noteCommand("b");
+    expect(byUse([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]).map((c) => c.id)).toEqual([
+      "c",
+      "b",
+      "a",
+      "d",
+    ]);
+  });
+
+  test("recent sessions leave out the open one and the ones no longer known", () => {
+    const opened = [
+      { id: "c", at: 4 },
+      { id: "gone", at: 3 },
+      { id: "a", at: 2 },
+      { id: "b", at: 1 },
+    ];
+    const sessions = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(
+      recentSessions(sessions, opened, "c").map(({ session, at }) => [session.id, at]),
+    ).toEqual([
+      ["a", 2],
+      ["b", 1],
+    ]);
+    expect(recentSessions(sessions, opened, undefined, 1).map(({ session }) => session.id)).toEqual(
+      ["c"],
+    );
   });
 });

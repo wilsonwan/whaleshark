@@ -29,20 +29,21 @@ test("the smoke check wants exactly the smoke session's row, and none from the s
   expect(onlySmokeSessionShown(page(sidebar("<p>No sessions yet</p>")))).toBe(false);
   const other = sessionsList(smokeLabel("Idle"), `${sampleRowTitle}, whaleshark, Idle`);
   expect(onlySmokeSessionShown(page(sidebar(other)))).toBe(false);
-  const needsYou = `<ul aria-label="Needs you">${rowOf("Other, whaleshark, Idle")}</ul>`;
-  expect(sessionRowCount(page(sidebar(sessionsList(smokeLabel("Idle")) + needsYou)))).toBe(2);
+  expect(sessionRowCount(page(sidebar(other)))).toBe(2);
   expect(sampleRowShown(page(sidebar(other)))).toBe(true);
   expect(sampleRowShown(only)).toBe(false);
 });
 
 const conversation = (inner: string) => `<section aria-label="Conversation">${inner}</section>`;
 const article = (label: string, text: string) => `<article aria-label="${label}">${text}</article>`;
+const changed = (heading: string) => `<article><button>${heading}</button></article>`;
 const defaultTurn = [
   article("You", "default"),
-  '<button aria-label="Thought">Thought</button>',
+  '<button aria-label="Reasoning summary">Reasoning summary</button>',
   '<button aria-label="Ran pnpm test">pnpm test</button>',
-  article("Edited 2 files", "a.ts b.ts"),
+  "<article><button><span>Edit</span><span>a.ts</span></button></article>",
   article("Fake agent", "Done."),
+  changed("2 files changed"),
 ];
 
 test("the smoke check needs Provided before the hash in the last reply", () => {
@@ -64,15 +65,20 @@ test("the smoke check says what a finished default turn still lacks", () => {
   expect(defaultTurnMissing(page(conversation(defaultTurn.join(""))))).toBeNull();
   const without = (index: number) => defaultTurn.filter((_, at) => at !== index).join("");
   expect(defaultTurnMissing(page(conversation(without(0))))).toMatch(/user message/);
-  expect(defaultTurnMissing(page(conversation(without(1))))).toMatch(/thinking/);
+  expect(defaultTurnMissing(page(conversation(without(1))))).toMatch(/reasoning/);
   expect(defaultTurnMissing(page(conversation(without(2))))).toMatch(/command/);
-  expect(defaultTurnMissing(page(conversation(without(3))))).toMatch(/edit/);
+  expect(defaultTurnMissing(page(conversation(without(3))))).toMatch(/edit line/);
   expect(defaultTurnMissing(page(conversation(without(4))))).toMatch(/closing/);
-  const before = [defaultTurn[4], ...defaultTurn.slice(0, 4)].join("");
-  expect(defaultTurnMissing(page(conversation(before)))).toMatch(/closing/);
+  expect(defaultTurnMissing(page(conversation(without(5))))).toMatch(/changed files/);
+  const moved = (at: number, to: number) => {
+    const parts = defaultTurn.filter((_, index) => index !== at);
+    parts.splice(to, 0, defaultTurn[at]!);
+    return defaultTurnMissing(page(conversation(parts.join(""))));
+  };
+  expect(moved(4, 0)).toMatch(/closing/);
+  expect(moved(5, 3)).toMatch(/changed files/);
   expect(defaultTurnMissing(page(defaultTurn.join("")))).toMatch(/user message/);
-  const single = article("Edited 1 file", "a.ts");
-  const one = [...defaultTurn.slice(0, 3), single, defaultTurn[4]].join("");
+  const one = [...defaultTurn.slice(0, 5), changed("1 file changed")].join("");
   expect(defaultTurnMissing(page(conversation(one)))).toBeNull();
 });
 

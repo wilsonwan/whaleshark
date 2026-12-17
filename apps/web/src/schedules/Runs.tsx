@@ -2,7 +2,10 @@ import type { ScheduleRun } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import { SessionLink } from "./Links";
+import { agoText } from "../sessions/time";
+import { useSessionReference, useSource } from "../sessions/data";
+import { useMinuteClock } from "../sessions/SessionLists";
+import { SessionLink, whole } from "./Links";
 import { mergeRuns, type Row, type Schedules } from "./source";
 
 export const outcomes = {
@@ -18,7 +21,45 @@ export const outcomes = {
 export const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function Runs({ store, row, manual }: { store: Schedules; row: Row; manual?: ScheduleRun }) {
+const sessionEndings = {
+  working: "Running",
+  "needs-you": "Needs you",
+  done: "Done",
+  error: "Error",
+  stopped: "Stopped",
+} as const;
+
+function RunTime({ at }: { at: number }) {
+  const now = useMinuteClock();
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return <>Unknown time</>;
+  return (
+    <time dateTime={date.toISOString()} title={when(at)}>
+      {agoText(at, now)}
+    </time>
+  );
+}
+
+function RunOutcome({ run }: { run: ScheduleRun }) {
+  const scope = useSource();
+  const key = run.outcome === "started" && run.session ? whole(scope, run.session) : null;
+  const { state } = useSessionReference(key);
+  const session = key ? state?.sessions.find((candidate) => candidate.id === key) : undefined;
+  const ending = session && session.state !== "idle" ? sessionEndings[session.state] : null;
+  return <>{ending ?? outcomes[run.outcome]}</>;
+}
+
+export function Runs({
+  store,
+  row,
+  name,
+  manual,
+}: {
+  store: Schedules;
+  row: Row;
+  name: string | undefined;
+  manual?: ScheduleRun;
+}) {
   const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
   const [request, load] = useState<{ row?: Row; before?: string }>({});
   const [error, fail] = useState("");
@@ -50,26 +91,46 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
   }, [store, row, request, before, manual]);
   const runs = mergeRuns(manual ? [manual] : [], page.runs);
   return (
-    <section aria-label="Run history" className="min-w-0 flex-1 overflow-y-auto p-3">
-      <h2 className="font-semibold">Run history</h2>
+    <section
+      aria-label="Run history"
+      className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-lg bg-surface p-2"
+    >
+      <h2 className="truncate px-2 py-1.5 font-medium">
+        Runs
+        {name ? (
+          <span className="text-muted">
+            {" "}
+            · <Revealed text={name} />
+          </span>
+        ) : null}
+      </h2>
       {runs.map((run) => (
         <div
           key={run.id}
           className={
-            "border-b border-line py-2 wrap-anywhere " +
+            " rounded-md px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
             (run.outcome === "no-work" ? "text-subtle" : "")
           }
         >
           <p>
-            {when(run.startedAt)} · {run.manual ? "Manual" : "Scheduled"} · {outcomes[run.outcome]}
+            <RunTime at={run.startedAt} /> · {run.manual ? "Manual" : "Scheduled"} ·{" "}
+            <RunOutcome run={run} />
           </p>
           {run.reason && (
             <p>
               <Revealed text={run.reason} controls />
             </p>
           )}
-          {run.checkMs !== undefined && <>Check {run.checkMs} ms </>}
-          {run.checkExit !== undefined && <>Exit {run.checkExit} </>}
+          {(run.checkMs !== undefined || run.checkExit !== undefined) && (
+            <p className="text-muted">
+              {[
+                run.checkMs !== undefined && `Check took ${run.checkMs} ms`,
+                run.checkExit !== undefined && `exit code ${run.checkExit}`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </p>
+          )}
           {run.session && <SessionLink id={run.session} />}
           {run.output !== undefined && (
             <details>
@@ -89,7 +150,7 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
           <Button onClick={() => load({ ...request })}>Retry</Button>
         </p>
       ) : !runs.length ? (
-        <p>No runs yet.</p>
+        <p className="px-2 py-1.5 text-small text-muted">No runs yet</p>
       ) : (
         page.cursor &&
         runs.length < 200 && (

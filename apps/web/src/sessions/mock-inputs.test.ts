@@ -171,7 +171,7 @@ describe("sample uploads", () => {
     value(await source.send("a", "Go", "start"));
     value(await source.send("a", "Later", "queue", [first.id]));
     expect(await source.upload("extra", file, signal)).toMatchObject({
-      failure: { code: "storage_full", message: "The machine has no room for this attachment." },
+      failure: { code: "storage_full", message: "The server has no room for this attachment." },
     });
     await vi.runAllTimersAsync();
     expect(await upload(bytes)).toMatchObject({ size: maxFileBytes });

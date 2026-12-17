@@ -7,25 +7,16 @@ import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { Switch } from "../ui/Switch";
 import { BasePicker, BasesStatus, defaultsChanged, useBases } from "../worktrees/Bases";
 
-export function ProjectWorktrees({ project, nameId }: { project: string; nameId: string }) {
-  const [open, setOpen] = useState(false);
-
+export function ProjectWorktrees({ project }: { project: string }) {
+  const { bases, failure, reload } = useBases(project, "settings");
   return (
     <div className="px-3.5 pb-3 text-small">
-      <Button aria-expanded={open} aria-describedby={nameId} onClick={() => setOpen(!open)}>
-        Worktrees
-      </Button>
-      {open && <OpenedGroup project={project} />}
+      {bases ? (
+        <WorktreeFields project={project} bases={bases} />
+      ) : (
+        <BasesStatus failure={failure} reload={reload} />
+      )}
     </div>
-  );
-}
-
-function OpenedGroup({ project }: { project: string }) {
-  const { bases, failure, reload } = useBases(project, "settings");
-  return bases ? (
-    <WorktreeFields project={project} bases={bases} />
-  ) : (
-    <BasesStatus failure={failure} reload={reload} />
   );
 }
 

@@ -9,7 +9,14 @@ import {
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
+import {
+  connectedState,
+  fakeServer,
+  machine,
+  onLocal,
+  result as resultOf,
+  type FakeServer,
+} from "../test/server";
 import { chooseSource } from "./choose";
 import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
@@ -379,6 +386,59 @@ describe("projects", () => {
       { machine: "local", id: "p2", name: "Two", path: "/code/p2", trust: null },
     ]);
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ removedProjects: ["p1"] }));
+  });
+});
+
+describe("a removed project", () => {
+  test("its tombstone drops the project and its sessions, and keeps the others", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 4,
+      reset: true,
+      entities: [
+        projectEntity("p1", "One", 1),
+        projectEntity("p2", "Two", 2),
+        sessionEntity("s1", 3),
+        sessionEntity("s2", 4, { project: "p2" }),
+      ],
+    });
+    await flush();
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 4, 5, [{ kind: "project", id: "p1", seq: 5, data: { removed: true } }]);
+    expect(source.getState()?.projects.map((project) => project.id)).toEqual(["p2"]);
+    expect(source.getState()?.sessions.map((session) => session.id)).toEqual(["s2"]);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        removedProjects: ["p1"],
+        removedOnServer: ["p1"],
+        removedSessions: ["s1"],
+      }),
+    );
+  });
+
+  test("removal sends projects.removal and projects.remove, and gives the kept worktrees", async () => {
+    const { fake, source } = await connected();
+    fake.requests.length = 0;
+    const counted = source.projectRemoval("p1");
+    expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
+    const removal = {
+      sessions: 2,
+      running: 0,
+      terminals: 0,
+      automations: 0,
+      variables: 0,
+      worktrees: 0,
+      kept: { count: 0, listed: [] },
+    };
+    fake.reply({ outcome: "result", connection: 1, result: removal });
+    expect(await counted).toEqual({ ok: true, value: removal });
+    const removed = source.removeProject("p1");
+    expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
+    const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
+    fake.reply({ outcome: "result", connection: 1, result: { kept } });
+    expect(await removed).toEqual({ ok: true, value: kept });
   });
 });
 
@@ -1158,6 +1218,32 @@ describe("the queue, models, compaction and the session's new fields", () => {
     message = "The server's own text.",
   ) => fake.reply({ outcome: "error", code, message });
 
+  test("a session's plan comes from the directory, a state not known reading as to do", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 2,
+      reset: true,
+      entities: [
+        machine("forge", 1),
+        sessionEntity("s1", 2, {
+          plan: [
+            { text: "Read the code", state: "done" },
+            { text: "Wait for review", state: "blocked" },
+          ],
+        }),
+        sessionEntity("s2", 3),
+      ],
+    });
+    await flush();
+    const [first, second] = source.getState()!.sessions;
+    expect(first!.plan).toEqual([
+      { text: "Read the code", state: "done" },
+      { text: "Wait for review", state: "todo" },
+    ]);
+    expect(second).not.toHaveProperty("plan");
+  });
+
   test("a session's queue, model, thinking level and context come from the directory", async () => {
     const { fake, source } = await connected();
     fake.subscribed(1, {
@@ -1250,6 +1336,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
               subagents: true,
               stopSubagent: true,
               relayedServers: true,
+              audio: true,
             },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
@@ -1273,6 +1360,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         subagents: true,
         stopSubagent: true,
         relayedServers: true,
+        audio: true,
       },
       {
         steer: true,
@@ -1288,6 +1376,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         subagents: false,
         stopSubagent: false,
         relayedServers: false,
+        audio: false,
       },
       noCapabilities,
     ]);
@@ -1391,7 +1480,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
     });
   });
 
-  test("listing models maps each model, with the slow-call timeout", async () => {
+  test("listing models maps each model, with whether it hears recordings, with the slow-call timeout", async () => {
     const { fake, result } = await call((source) => source.listModels("fake"));
     expect(fake.requests[0]).toMatchObject({
       method: "agents.models",
@@ -1412,12 +1501,14 @@ describe("the queue, models, compaction and the session's new fields", () => {
           id: "fake-large",
           name: "Fake large",
           description: "The larger one",
+          provider: "Fake cloud",
           default: true,
           thinkingLevels: [
             { id: "low", name: "Low" },
             { id: "high", name: "High" },
           ],
           defaultThinkingLevel: "low",
+          audio: true,
         },
       ],
     });
@@ -1429,14 +1520,49 @@ describe("the queue, models, compaction and the session's new fields", () => {
           id: "fake-large",
           name: "Fake large",
           description: "The larger one",
+          provider: "Fake cloud",
           isDefault: true,
           levels: [
             { id: "low", name: "Low" },
             { id: "high", name: "High" },
           ],
+          defaultLevel: "low",
+          audio: true,
         },
       ],
     });
+  });
+
+  test("a recording uploads asked for as audio, and reading one gives back its bytes", async () => {
+    const attachment = {
+      id: "r1",
+      kind: "audio",
+      name: "Recording.wav",
+      size: 3,
+      mediaType: "audio/wav",
+      durationMs: 1000,
+    };
+    const bytes = Uint8Array.of(1, 2, 3);
+    const signal = new AbortController().signal;
+    const { fake, source } = await connected();
+    fake.upload.mockResolvedValueOnce(resultOf({ attachment }));
+    expect(await source.uploadRecording("Recording.wav", bytes, signal)).toEqual({
+      ok: true,
+      value: attachment,
+    });
+    expect(fake.upload).toHaveBeenCalledWith(
+      { name: "Recording.wav", size: 3, audio: true },
+      bytes,
+      signal,
+    );
+
+    const read = await call((source) => source.readRecording("r1"));
+    expect(read.fake.requests[0]).toMatchObject({
+      method: "attachments.read",
+      params: { id: "r1" },
+    });
+    reply(read.fake, { mediaType: "audio/wav", data: "AQID" });
+    expect(await read.result).toEqual({ ok: true, value: Uint8Array.of(1, 2, 3) });
   });
 
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {

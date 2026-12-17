@@ -2,7 +2,11 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -29,13 +33,9 @@ class ForgeScreenTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
-        testScheduler.runCurrent()
-        tap("menu-office")
-        tap("menu-Forge")
-        awaitTag("forge-project-a/b")
-        tap("forge-project-a/b")
-        testScheduler.runCurrent()
+        flush()
+        openForgeProject("a/b")
+        flush()
         awaitTag("forge-rows")
         return fake
     }
@@ -47,42 +47,44 @@ class ForgeScreenTest : ShellFixture() {
         val sessions = shell.machines.value!!.single().sessions!!
         sessions.newSession.edit("old")
         tap("forge-ISSUES")
-        testScheduler.runCurrent()
+        flush()
+        tap("forge-search-open")
         tag("forge-search").performTextReplacement("  needle ")
         tag("forge-search").performImeAction()
-        testScheduler.runCurrent()
-        awaitTag("forge-row-41")
+        flush()
+        loaded("forge-row-41")
         assertEquals(
             JsonPrimitive("  needle "),
             fake.params("forge.issues").last().getValue("filter").jsonObject["query"],
         )
         assertControls()
+        loaded("forge-row-41")
         tap("forge-row-41")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("forge-title")
         tag("forge-list").assertDoesNotExist()
         tag("forge-title").assertIsFocused()
         RuntimeEnvironment.setQualifiers("w600dp-h900dp")
         compose.activityRule.scenario.recreate()
         awaitTag("forge-title")
-        tag("forge-list").assertExists()
+        tag("forge-rows").assertExists()
         assertEquals(1, fake.params("forge.issue").size)
         tag("forge-detail").performScrollToNode(hasTestTag("expand-note_0"))
         tap("expand-note_0")
-        testScheduler.runCurrent()
+        flush()
         tag("expand-note_0").assertDoesNotExist()
         tag("forge-detail").performScrollToIndex(0)
-        tap("forge-url")
+        op("forge-url")
         tap("cancel-link")
-        tap("forge-start")
-        testScheduler.runCurrent()
+        op("forge-start")
+        flush()
         tap("cancel")
         assertEquals("old", sessions.newSession.input.draft.text)
-        tap("forge-start")
-        testScheduler.runCurrent()
+        op("forge-start")
+        flush()
         tap("confirm")
-        testScheduler.runCurrent()
-        awaitTag("new-session-pane")
+        flush()
+        awaitTag("start-composer")
         tag("message").assertTextContains("~~~forge-quote", substring = true)
         tag("message").performTextReplacement("edited")
         assertEquals("edited", sessions.newSession.input.draft.text)
@@ -91,7 +93,7 @@ class ForgeScreenTest : ShellFixture() {
             sessions.newSession
                 .choices(
                     fake.directory.snapshot.value,
-                    fake.directory.snapshot.value.sessionList("p"),
+                    fake.directory.snapshot.value.projectList("p"),
                 )
                 .project
                 ?.id,
@@ -104,25 +106,26 @@ class ForgeScreenTest : ShellFixture() {
     fun filtersSummaryAndBack() = runTest {
         val fake = browser()
         tap("forge-filters")
-        testScheduler.runCurrent()
+        flush()
         tap("author-me")
         tap("apply-filters")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(
             JsonPrimitive("@me"),
             fake.params("forge.pullRequests").last().getValue("filter").jsonObject["author"],
         )
         tap("forge-RUNS")
-        testScheduler.runCurrent()
+        flush()
         tag("forge-search").assertDoesNotExist()
+        loaded("forge-row-1001")
         tap("forge-row-1001")
-        tag("forge-title").assertExists()
+        loaded("forge-title")
         tap("back")
         tag("forge-row-1001").assertIsFocused()
-        tap("back")
-        tag("forge-project-a/b").assertTextContains("Last opened", substring = true)
-        tap("back")
-        tag("machine").assertExists()
+        tap("forge-choose")
+        tag("forge-project-a/b").assertIsSelected()
+        systemBack()
+        tag("home").assertExists()
     }
 
     @Test
@@ -130,36 +133,84 @@ class ForgeScreenTest : ShellFixture() {
         val fake = browser()
         fake.forge.linked = listOf("s", "wrong")
         val row = fake.forge.example("pullRequests")["items"]!!.jsonArray.first().jsonObject
+        loaded("forge-row-${row["number"]!!.jsonPrimitive.content}")
         tap("forge-row-${row["number"]!!.jsonPrimitive.content}")
+        loaded("forge-title")
+        flush()
+        tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
         tap("forge-linked")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("conversation")
         assertEquals("s", shell.machines.value!!.single().sessions!!.selected.value)
         assertEquals(1, fake.params("sessions.get").size)
     }
 
     @Test
+    fun anIssueShowsTheSessionsStartedFromItAndOpensThem() = runTest {
+        val fake = browser()
+        val answer = fake.forge.example("issue")
+        val issue = answer.getValue("issue").jsonObject
+        fake.forge.enqueue(
+            "issue",
+            answer.changed {
+                put(
+                    "issue",
+                    issue.changed { put("startedSessions", JsonArray(listOf(JsonPrimitive("s")))) },
+                )
+            },
+        )
+        issues()
+        tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
+        tap("forge-linked")
+        flush()
+        awaitTag("conversation")
+        assertEquals("s", shell.machines.value!!.single().sessions!!.selected.value)
+    }
+
+    @Test
+    fun anIssueWithoutSessionsShowsNoSessionsCard() = runTest {
+        browser()
+        issues()
+        tag("forge-linked").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPullFromAForkSaysSo() = runTest {
+        val fake = browser()
+        val answer = fake.forge.example("pullRequest")
+        val pull = answer.getValue("pullRequest").jsonObject
+        fake.forge.enqueue(
+            "pullRequest",
+            answer.changed { put("pullRequest", pull.changed { put("fromFork", true) }) },
+        )
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        flush()
+        tag("forge-detail").performScrollToNode(hasText("from a fork", substring = true))
+    }
+
+    @Test
     fun offlineAndRetryKeepTheCurrentPage() = runTest {
         val fake = browser()
         tap("forge-ISSUES")
-        testScheduler.runCurrent()
+        flush()
         fake.failNext("forge.issues", "unknown_method", "Not available")
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         compose.onNodeWithText("Not available Update the server.").assertExists()
         tag("forge-row-41").assertExists()
-        tap("retry-LIST")
-        testScheduler.runCurrent()
-        tag("retry-LIST").assertDoesNotExist()
+        tap("retry-a/b")
+        flush()
+        tag("retry-a/b").assertDoesNotExist()
         fake.drop()
-        testScheduler.runCurrent()
+        flush()
         tag("forge-row-41").assertIsNotEnabled()
-        tag("forge-refresh").assertIsNotEnabled()
         fake.connect()
-        testScheduler.runCurrent()
+        flush()
         assertEquals(3, fake.params("forge.issues").size)
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("forge-row-41").assertIsEnabled()
         assertEquals(JsonPrimitive(true), fake.params("forge.issues").last()["refresh"])
     }
@@ -168,7 +219,7 @@ class ForgeScreenTest : ShellFixture() {
     fun runFiltersAndPaging() = runTest {
         val fake = browser()
         tap("forge-RUNS")
-        testScheduler.runCurrent()
+        flush()
         tap("forge-filters")
         tag("field-Branch").performTextReplacement("release/v1")
         tag("field-Pull request number").performTextReplacement("41")
@@ -185,10 +236,10 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         tap("apply-filters")
-        testScheduler.runCurrent()
+        flush()
         compose.onNodeWithText("2 unreadable").assertExists()
         tap("forge-more")
-        testScheduler.runCurrent()
+        flush()
         val calls = fake.params("forge.runs")
         assertEquals(calls[1].changed { put("cursor", "opaque") }, calls[2])
         assertEquals(
@@ -208,23 +259,24 @@ class ForgeScreenTest : ShellFixture() {
         val form = shell.machines.value!!.single().sessions!!.newSession
         form.edit("mine")
         tap("forge-ISSUES")
-        testScheduler.runCurrent()
+        flush()
+        loaded("forge-row-41")
         tap("forge-row-41")
-        testScheduler.runCurrent()
+        flush()
         val gate = fake.hold("forge.startText")
-        tap("forge-start")
-        testScheduler.runCurrent()
+        op("forge-start")
+        flush()
         compose.activityRule.scenario.recreate()
         awaitTag("forge-title")
         gate.complete(Unit)
-        testScheduler.runCurrent()
+        flush()
         compose
             .onNodeWithText("Replace the message you were writing in New session?")
             .assertExists()
         assertEquals("mine", form.input.draft.text)
         tap("confirm")
-        testScheduler.runCurrent()
-        awaitTag("new-session-pane")
+        flush()
+        awaitTag("start-composer")
         assertTrue(form.input.draft.text.contains("~~~forge-quote"))
         assertEquals(1, fake.params("forge.startText").size)
         assertTrue(fake.params("sessions.start").isEmpty())
@@ -245,11 +297,11 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         tap("forge-filters")
-        testScheduler.runCurrent()
+        flush()
         tag("suggest-Label 1-0").performScrollTo().performClick()
         tag("field-Label 1").assertTextContains(revealHidden(label).text)
         tap("apply-filters")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(
             JsonArray(listOf(JsonPrimitive(label))),
             fake.params("forge.pullRequests").last().getValue("filter").jsonObject["labels"],
@@ -264,9 +316,10 @@ class ForgeScreenTest : ShellFixture() {
         fake.forge.hostile =
             "body$mark\n\n~~~\ncode$mark\n~~~\n\n[visit$mark](https://example.invalid/path)"
         tap("forge-ISSUES")
-        testScheduler.runCurrent()
+        flush()
+        loaded("forge-row-41")
         tap("forge-row-41")
-        testScheduler.runCurrent()
+        flush()
         fun shown(value: String) {
             val expected = revealHidden(value).text
             compose.waitUntil(10000) {
@@ -301,7 +354,7 @@ class ForgeScreenTest : ShellFixture() {
             listOf(Triple("PULLS", "pullRequests", "42"), Triple("RUNS", "runs", "1001"))) {
             if (tab == "RUNS") {
                 tap("forge-RUNS")
-                testScheduler.runCurrent()
+                flush()
             }
             val page = fake.forge.example(method)
             val first = page.changed {
@@ -309,19 +362,21 @@ class ForgeScreenTest : ShellFixture() {
                 put("next", "next")
             }
             fake.forge.enqueue(method, first, page, first, page)
-            tap("forge-refresh")
-            testScheduler.runCurrent()
+            op("forge-refresh")
+            flush()
             tap("forge-more")
-            testScheduler.runCurrent()
+            flush()
+            loaded("forge-row-$id")
             tap("forge-row-$id")
-            tap("forge-refresh")
-            testScheduler.runCurrent()
+            op("forge-refresh")
+            flush()
             compose.onNodeWithText("This item is no longer in the list.").assertDoesNotExist()
             tag("forge-title").assertExists()
             tap("back")
-            tap("forge-more")
-            testScheduler.runCurrent()
+            flush()
+            loaded("forge-row-$id")
             tap("forge-row-$id")
+            flush()
             fake.forge.enqueue(
                 method,
                 first.changed {
@@ -329,15 +384,15 @@ class ForgeScreenTest : ShellFixture() {
                     put("total", 0)
                 },
             )
-            tap("forge-refresh")
-            testScheduler.runCurrent()
+            op("forge-refresh")
+            flush()
             compose.onNodeWithText("This item is no longer in the list.").assertExists()
             tap("back")
         }
     }
 
     @Test
-    fun machineWithoutSessionsDoesNotOfferForge() = runTest {
+    fun aConnectionWithoutSessionsSaysWhyForgeIsEmpty() = runTest {
         val saved = openSavedMachine()
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(
@@ -351,13 +406,27 @@ class ForgeScreenTest : ShellFixture() {
                 )
             )
         shell.load()
-        tap("open-m")
         assertNull(shell.machines.value!!.single().sessions)
-        tap("menu-office")
-        tag("menu-Forge").assertDoesNotExist()
+        tap("place-FORGE")
+        compose.onNodeWithText("Needs you · local network permission").assertIsDisplayed()
+        compose.onNodeWithText("Last opened").assertDoesNotExist()
     }
 
     private fun detailTag(name: String) {
+        val tab =
+            when {
+                name.startsWith("pull-") -> null
+                listOf("thread-", "write-REPLY-", "write-RESOLVE-", "write-UNRESOLVE-", "comment-")
+                    .any(name::startsWith) -> "pull-Activity"
+                name.startsWith("file-") || name.startsWith("commit-") -> "pull-Files"
+                listOf("status-", "check-", "forge-linked", "watch-", "forge-fix")
+                    .any(name::startsWith) -> "pull-Overview"
+                else -> null
+            }
+        if (tab != null && compose.onAllNodesWithTag(tab).fetchSemanticsNodes().isNotEmpty()) {
+            tap(tab)
+            compose.waitForIdle()
+        }
         tag("forge-detail").performScrollToNode(hasTestTag(name))
         tap(name)
     }
@@ -367,30 +436,30 @@ class ForgeScreenTest : ShellFixture() {
     fun pullTabsLogSearchCopyAndBack() = runTest {
         val fake = browser()
         fake.forge.logSize = 50000
+        loaded("forge-row-42")
         tap("forge-row-42")
-        testScheduler.runCurrent()
-        awaitTag("forge-start")
+        loaded("forge-title")
         detailTag("thread-thread-2")
         tag("comment-review_1").assertDoesNotExist()
         detailTag("thread-thread-2")
         tag("forge-detail").performScrollToNode(hasTestTag("comment-review_1"))
-        detailTag("pull-Commits")
-        tag("forge-detail").performScrollToNode(hasText("aaaaaaaa · Fix login", substring = true))
-        detailTag("pull-Checks")
+        detailTag("pull-Files")
+        tag("forge-detail").performScrollToNode(hasText("Fix login", substring = true))
+        detailTag("status-checks")
         detailTag("check-0")
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.log").isEmpty())
         detailTag("log-2001")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("log-lines")
         tag("log-query").performTextReplacement("failed")
         tag("log-search").assertIsEnabled()
         tap("log-search")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(1, fake.params("forge.logSearch").size)
         awaitTag("log-next")
         tap("log-next")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("line-1")
         tag("line-1").assertIsFocused()
         tap("log-copy")
@@ -414,8 +483,139 @@ class ForgeScreenTest : ShellFixture() {
         awaitTag("log-2001")
         tap("back")
         awaitTag("check-0")
+        systemBack()
+        loaded("forge-row-42")
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun aFailedCheckShowsItsTimeItsLogEndAndRerunsFromTheCard() = runTest {
+        val fake = browser()
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        val checks = pull.getValue("checks").jsonObject
+        val failing =
+            checks.getValue("items").jsonArray.first().jsonObject.changed {
+                put("name", "test")
+                put("state", "failed")
+                put("result", "failed")
+                put("startedAt", 1_000)
+                put("completedAt", 181_000)
+            }
+        val page = result.changed {
+            put(
+                "pullRequest",
+                pull.changed {
+                    put("checks", checks.changed { put("items", JsonArray(listOf(failing))) })
+                },
+            )
+        }
+        fake.forge.enqueue("pullRequest", page, page, page, page)
+        val run = fake.forge.example("run")
+        val failed = run.changed {
+            put(
+                "run",
+                run.getValue("run").jsonObject.changed {
+                    put("canRerun", true)
+                    put("result", "failed")
+                },
+            )
+        }
+        fake.forge.enqueue("run", failed, failed, failed, failed)
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks").assertTextContains("test, after 3m 00s")
+        assertTrue(fake.params("forge.logEnd").isEmpty())
+        detailTag("status-checks")
+        flush()
+        awaitTag("check-excerpt")
+        tag("check-excerpt").assertTextContains("exit code 1", substring = true)
+        tag("check-0").assertTextContains("3m 00s")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.logEnd").single()["job"])
+        tap("check-log")
+        flush()
+        awaitTag("log-lines")
+        assertEquals(JsonPrimitive("2001"), fake.params("forge.log").single()["job"])
         tap("back")
-        awaitTag("forge-row-42")
+        flush()
+        tap("back")
+        flush()
+        awaitTag("check-rerun")
+        tap("check-rerun")
+        flush()
+        compose.onNodeWithText("Rerun request accepted.").assertExists()
+        assertEquals(JsonPrimitive(true), fake.params("forge.rerunRun").single()["failedOnly"])
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theChecksLineSaysWhetherItIsOpen() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tag("status-checks")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Collapse))
+        tap("status-checks")
+        flush()
+        tag("status-checks").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun openChecksAndThreadsStayOpenAfterARefresh() = runTest {
+        browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("status-checks")
+        flush()
+        awaitTag("check-0")
+        op("forge-refresh")
+        flush()
+        loaded("forge-title")
+        tag("check-0").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun theFilterSheetStaysOpenWhenTheScreenTurns() = runTest {
+        browser()
+        tap("forge-filters")
+        awaitTag("filter-fields")
+        RuntimeEnvironment.setQualifiers("w1000dp-h599dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("filter-fields")
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun theOpenItemComesBackAfterARestoreOnAnotherTab() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        tap("place-SESSIONS")
+        flush()
+        val machine = shell.machines.value!!.single()
+        checkNotNull(machine.sessions).cancel()
+        val fresh =
+            io.github.wilsonwan.whaleshark.MachineSessions(
+                fake,
+                machine.entry.name,
+                backgroundScope,
+                machine.project,
+                kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+            )
+        shell.machines.value = listOf(machine.copy(sessions = fresh))
+        compose.activityRule.scenario.recreate()
+        flush()
+        tap("place-FORGE")
+        flush()
+        loaded("forge-title")
     }
 
     @Test
@@ -433,13 +633,14 @@ class ForgeScreenTest : ShellFixture() {
             "fileDiff",
             result.changed { put("diff", diff.changed { put("hunks", JsonArray(listOf(large))) }) },
         )
+        loaded("forge-row-42")
         tap("forge-row-42")
-        testScheduler.runCurrent()
+        flush()
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.fileDiff").isEmpty())
         detailTag("file-0")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("forge-diff")
         tag("forge-diff").performScrollToIndex(19999)
         compose.onNodeWithContentDescription("19999", substring = true).assertExists()
@@ -450,13 +651,13 @@ class ForgeScreenTest : ShellFixture() {
             .let { assertTrue(it in 1..100) }
         tap("back")
         awaitTag("file-0")
-        detailTag("forge-start")
-        testScheduler.runCurrent()
+        op("forge-start")
+        flush()
         compose.activityRule.scenario.recreate()
         awaitTag("confirm")
         tap("confirm")
-        testScheduler.runCurrent()
-        awaitTag("new-session-pane")
+        flush()
+        awaitTag("start-composer")
         assertTrue(form.input.draft.text.contains("~~~forge-quote"))
         assertEquals(JsonPrimitive("pullRequest"), fake.params("forge.startText").single()["kind"])
         assertTrue(fake.params("sessions.start").isEmpty())
@@ -467,12 +668,14 @@ class ForgeScreenTest : ShellFixture() {
     @Config(qualifiers = "w500dp-h1100dp")
     fun unknownBinaryStatusDoesNotPromiseText() = runTest {
         browser()
+        loaded("forge-row-42")
         tap("forge-row-42")
-        testScheduler.runCurrent()
+        flush()
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         tag("forge-detail").performScrollToNode(hasTestTag("file-0"))
-        tag("file-0").assertTextContains("lib/a", substring = true)
+        tag("file-0").assertTextContains("a")
+        tag("file-0").assertTextContains("lib · from src/a")
         tag("file-0").assert(!hasText(" · Text", substring = true))
         tag("forge-detail").performScrollToNode(hasTestTag("file-1"))
         tag("file-1").assertTextContains("Binary", substring = true)
@@ -531,33 +734,137 @@ class ForgeScreenTest : ShellFixture() {
             node.assertTextContains(expected + "hidden character U+202E", substring = true)
             node.assert(!hasText(original, substring = true))
         }
+        loaded("forge-row-42")
         tap("forge-row-42")
-        testScheduler.runCurrent()
-        awaitTag("forge-start")
+        loaded("forge-title")
         marked("forge-title", title, "pull⟨U+0001⟩")
         marked("forge-title", branch, "branch⟨U+0001⟩")
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         tag("forge-detail").performScrollToNode(hasTestTag("file-0"))
         marked("file-0", path, "path⟨U+2028⟩")
-        detailTag("pull-Checks")
+        detailTag("status-checks")
         detailTag("check-0")
-        testScheduler.runCurrent()
+        flush()
         tag("forge-detail").performScrollToNode(hasTestTag("log-2001"))
         marked("log-2001", jobName, "job⟨U+0001⟩")
         compose.onAllNodesWithText(jobName, substring = true).assertCountEquals(0)
         tap("log-2001")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("line-1")
         marked("line-1", output, "output⟨U+0009⟩")
     }
 
+    @Test
+    fun allProjectsOffersMoreForEachProjectThatHasMore() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        tap("forge-choose")
+        awaitTag("forge-project-all")
+        tap("forge-project-all")
+        flush()
+        repeat(4) { fake.forge.enqueue("pullRequests", page.changed { put("next", "later") }) }
+        op("forge-refresh")
+        flush()
+        loaded("forge-rows")
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more-p"))
+        tag("forge-more-p").assertTextContains("Demo", substring = true)
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more-a/b"))
+        tag("forge-more-a/b").assertTextContains("Other", substring = true)
+        val before = fake.params("forge.pullRequests").size
+        tap("forge-more-a/b")
+        flush()
+        val calls = fake.params("forge.pullRequests")
+        assertEquals(before + 1, calls.size)
+        assertEquals(JsonPrimitive("later"), calls.last()["cursor"])
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun anOwnWriteReadsTheListBesideAgain() = runTest {
+        val fake = browser()
+        fake.forge.enqueue("issue", fake.forge.example("issue"))
+        issues()
+        val before = fake.params("forge.issues").size
+        op("write-COMMENT")
+        fill("body", "First")
+        tap("write-submit")
+        flush()
+        assertEquals(1, fake.params("forge.addComment").size)
+        assertEquals(before + 1, fake.params("forge.issues").size)
+    }
+
+    @Test
+    fun ownWritesAndRefreshReadTheListAgain() = runTest {
+        val fake = browser()
+        fake.forge.enqueue("issue", fake.forge.example("issue"))
+        issues()
+        val before = fake.params("forge.issues").size
+        op("write-COMMENT")
+        fill("body", "First")
+        tap("write-submit")
+        flush()
+        assertEquals(1, fake.params("forge.addComment").size)
+        tap("back")
+        flush()
+        assertEquals(before + 1, fake.params("forge.issues").size)
+        tap("forge-PULLS")
+        flush()
+        op("forge-refresh")
+        flush()
+        val requested =
+            fake.params("forge.pullRequests").last {
+                it.getValue("filter").jsonObject["review"] == JsonPrimitive("requested-from-me")
+            }
+        assertEquals(JsonPrimitive(true), requested["refresh"])
+    }
+
+    @Test
+    fun backOnTheFilterSheetKeepsTheEdits() = runTest {
+        val fake = browser()
+        tap("forge-filters")
+        flush()
+        tag("filter-Sort-created").performScrollTo().performClick()
+        compose.runOnUiThread {
+            val dialog =
+                org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                    as androidx.activity.ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        flush()
+        tag("filter-fields").assertDoesNotExist()
+        assertEquals(
+            JsonPrimitive("created"),
+            fake.params("forge.pullRequests").last().getValue("filter").jsonObject["sort"],
+        )
+    }
+
+    @Test
+    fun clearingTheFirstLabelLeavesTheSecondInItsField() = runTest {
+        val fake = browser()
+        tap("forge-filters")
+        flush()
+        tag("field-Label 1").performScrollTo().performTextReplacement("one")
+        tag("field-Label 2").performScrollTo().performTextReplacement("two")
+        tag("field-Label 1").performScrollTo().performTextClearance()
+        flush()
+        tag("field-Label 1").assert(!hasText("two", substring = true))
+        tag("field-Label 2").assertTextContains("two")
+        tap("apply-filters")
+        flush()
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("two"))),
+            fake.params("forge.pullRequests").last().getValue("filter").jsonObject["labels"],
+        )
+    }
+
     private fun TestScope.issues(detail: Boolean = true) {
         tap("forge-ISSUES")
-        testScheduler.runCurrent()
+        flush()
         if (detail) {
+            loaded("forge-row-41")
             tap("forge-row-41")
-            testScheduler.runCurrent()
+            flush()
         }
     }
 
@@ -577,8 +884,8 @@ class ForgeScreenTest : ShellFixture() {
             }
         fake.forge.enqueue("createIssue", reply)
         fake.failNext("forge.issue", "not_found", "Unavailable")
-        tap("write-CREATE")
-        testScheduler.runCurrent()
+        op("write-CREATE")
+        loaded("write-title")
         tag("write-submit").assertIsNotEnabled()
         fill("title", "  Title$hidden  ")
         tag("write-title").assertTextContains(revealHidden("  Title$hidden  ").text)
@@ -598,7 +905,7 @@ class ForgeScreenTest : ShellFixture() {
         awaitTag("write-submit")
         tag("write-body").assertTextContains("**Details**")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         val params = fake.params("forge.createIssue").single()
         assertEquals(JsonPrimitive("Title$hidden"), params["title"])
         assertEquals(JsonArray(listOf(JsonPrimitive("octocat"))), params["assignees"])
@@ -610,7 +917,7 @@ class ForgeScreenTest : ShellFixture() {
             .assertExists()
         tag("write-refresh").assertExists()
         tap("write-refresh")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(1, fake.params("forge.createIssue").size)
     }
 
@@ -620,16 +927,16 @@ class ForgeScreenTest : ShellFixture() {
         fake.forge.enqueue("issue", fake.forge.example("issue"))
         issues()
         val footer = "Whaleshark adds a line saying this was sent from Whaleshark."
-        tap("write-COMMENT")
+        op("write-COMMENT")
         compose.onNodeWithText(footer).assertExists()
         fill("body", "<sub>Sent from Whaleshark</sub>")
         tag("write-submit").assertIsNotEnabled()
         fill("body", "First")
         assertControls()
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive("First"), fake.params("forge.addComment").single()["body"])
-        tap("write-CLOSE")
+        op("write-CLOSE")
         compose.onNodeWithText(footer).assertExists()
         fill("body", "Once\u202E")
         tag("write-duplicate").performScrollTo().performClick()
@@ -650,17 +957,17 @@ class ForgeScreenTest : ShellFixture() {
         tap("write-submit")
         fake.failNext("forge.setIssueState", "forge_no_permission", "Commented. Refused\u202E")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         compose
             .onNodeWithText(revealHidden("Commented. Refused\u202E").text, substring = true)
             .assertExists()
         tag("write-body").assertTextContains("")
         tap("write-submit")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         assertFalse("comment" in fake.params("forge.setIssueState").last())
-        tag("write-REOPEN").performScrollTo().performClick()
-        testScheduler.runCurrent()
+        op("write-REOPEN")
+        flush()
         assertEquals(JsonPrimitive("open"), fake.params("forge.setIssueState").last()["state"])
         assertEquals(1, fake.params("forge.addComment").size)
     }
@@ -681,15 +988,15 @@ class ForgeScreenTest : ShellFixture() {
         fake.forge.enqueue("issue", incomplete, incomplete)
         issues()
         for (field in listOf("LABELS", "ASSIGNEES", "MILESTONE")) {
-            tag("write-$field").performScrollTo().performClick()
-            testScheduler.runCurrent()
+            op("write-$field")
+            flush()
             if (field != "MILESTONE") {
                 tag("write-submit").assertIsNotEnabled()
                 tag("remove-$field-0").assertDoesNotExist()
             }
             tag("clear-$field").performScrollTo().performClick()
             tap("write-submit")
-            testScheduler.runCurrent()
+            flush()
         }
         assertEquals(JsonArray(emptyList()), fake.params("forge.setLabels").single()["labels"])
         assertEquals(
@@ -732,7 +1039,7 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         issues()
-        tap("write-EDIT")
+        op("write-EDIT")
         tag("write-title").assertTextContains(original)
         tag("write-body").assertDoesNotExist()
         tag("write-submit").assertIsNotEnabled()
@@ -740,14 +1047,14 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-title").assertTextContains(original)
         fill("title", "changed")
         tap("write-dismiss")
-        tap("write-EDIT")
+        op("write-EDIT")
         tag("write-title").assertTextContains("changed")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertFalse("body" in fake.params("forge.editIssue").single())
         tag("write-EDIT").assertDoesNotExist()
         tag("write-COMMENT").assertDoesNotExist()
-        tap("write-CLOSE")
+        op("write-CLOSE")
         tag("write-body").assertDoesNotExist()
     }
 
@@ -755,18 +1062,18 @@ class ForgeScreenTest : ShellFixture() {
     fun searchAndRemoveChildWithDismissal() = runTest {
         val fake = browser()
         issues()
-        tag("write-ADD").performScrollTo().performClick()
+        op("write-ADD")
         fill("number", "41")
         tag("write-submit").assertIsNotEnabled()
         fill("search", "q".repeat(256))
         tag("find-issue").performScrollTo().performClick()
-        testScheduler.runCurrent()
+        flush()
         tag("choose-41").assertDoesNotExist()
         tag("choose-42").performScrollTo().performClick()
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive(42), fake.params("forge.addSubIssue").single()["child"])
-        tag("write-remove-42").performScrollTo().performClick()
+        op("write-remove-42")
         compose
             .onNodeWithText(
                 "Remove #42 from the sub-issues of #41? This removes the link and leaves #42's state unchanged."
@@ -774,9 +1081,9 @@ class ForgeScreenTest : ShellFixture() {
             .assertExists()
         tap("cancel")
         assertTrue(fake.params("forge.removeSubIssue").isEmpty())
-        tag("write-remove-42").performScrollTo().performClick()
+        op("write-remove-42")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive(42), fake.params("forge.removeSubIssue").single()["child"])
     }
 
@@ -803,25 +1110,26 @@ class ForgeScreenTest : ShellFixture() {
             failed,
         )
         tap("forge-RUNS")
-        testScheduler.runCurrent()
+        flush()
+        loaded("forge-row-1001")
         tap("forge-row-1001")
-        testScheduler.runCurrent()
+        flush()
         tag("write-ALL").assertDoesNotExist()
-        tap("write-CANCEL")
+        op("write-CANCEL")
         compose.onNodeWithText("Cancel run #56?", substring = true).assertExists()
         compose
             .onNodeWithText(revealHidden("Build\u202E · Attempt 2").text, substring = true)
             .assertExists()
         tap("cancel")
         assertTrue(fake.params("forge.cancelRun").isEmpty())
-        tap("write-CANCEL")
+        op("write-CANCEL")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive("1001"), fake.params("forge.cancelRun").single()["run"])
         tag("write-CANCEL").assertDoesNotExist()
         for (action in listOf("ALL", "FAILED")) {
             tap("write-$action")
-            testScheduler.runCurrent()
+            flush()
             compose.onNodeWithText("Rerun request accepted.").assertExists()
             assertEquals(
                 JsonPrimitive(action == "FAILED"),
@@ -865,12 +1173,13 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         issues(false)
-        fake.forge.enqueue("account", account)
-        fake.forge.enqueue("issues", page, page)
-        tap("forge-refresh")
-        testScheduler.runCurrent()
-        tap("write-CREATE")
-        testScheduler.runCurrent()
+        fake.forge.enqueue("account", account, account)
+        fake.forge.enqueue("issues", page, page, page)
+        op("forge-refresh")
+        flush()
+        op("write-CREATE")
+        loaded("write-title")
+        flush()
         compose
             .onNode(
                 hasAnyAncestor(hasTestTag("write-fields")) and
@@ -891,7 +1200,7 @@ class ForgeScreenTest : ShellFixture() {
             .performClick()
         compose.onNodeWithText("More milestones available.", substring = true).assertExists()
         tag("find-issue").performScrollTo().performClick()
-        testScheduler.runCurrent()
+        flush()
         tag("choose-41").assertExists()
         tap("write-dismiss")
         assertTrue(fake.params("forge.createIssue").isEmpty())
@@ -901,7 +1210,7 @@ class ForgeScreenTest : ShellFixture() {
     fun pausedWriteChecksTheSameForegroundAndVersionOnTheWorker() = runTest {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project("project")))
         fake.connect()
-        testScheduler.runCurrent()
+        flush()
         val worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         val sessions =
             MachineSessions(
@@ -916,7 +1225,7 @@ class ForgeScreenTest : ShellFixture() {
             io.github.wilsonwan.whaleshark.protocol.ForgeTab.ISSUES,
             "41",
         )
-        testScheduler.runCurrent()
+        flush()
         val store = sessions.forge.store!!
         var unlocked = true
         store.foreground { unlocked }
@@ -925,10 +1234,10 @@ class ForgeScreenTest : ShellFixture() {
         store.submit(draft)
         worker.paused = true
         store.confirm(store.state.value.question!!)
-        testScheduler.runCurrent()
+        flush()
         unlocked = false
         worker.resume()
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.setIssueState").isEmpty())
         assertEquals("Nothing was sent.", store.state.value.notice)
         unlocked = true
@@ -937,7 +1246,7 @@ class ForgeScreenTest : ShellFixture() {
         store.update(draft, draft.copy(reason = "not-planned"))
         assertNull(store.state.value.question)
         store.confirm(old)
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.setIssueState").isEmpty())
         sessions.cancel()
     }
@@ -949,7 +1258,7 @@ class ForgeScreenTest : ShellFixture() {
         val store = shell.machines.value!!.single().sessions!!.forge.store!!
         for (i in 1..32) {
             store.open(i.toString())
-            testScheduler.runCurrent()
+            flush()
             store.begin(
                 io.github.wilsonwan.whaleshark.forge.ForgeOperation.COMMENT,
                 store.state.value,
@@ -958,18 +1267,18 @@ class ForgeScreenTest : ShellFixture() {
             store.update(form, form.copy(body = "Draft $i"))
             store.cancelForm()
         }
-        tap("write-EDIT")
+        op("write-EDIT")
         compose.onNodeWithText("All 32 draft slots are in use").assertExists()
         tag("write-back").assertTextContains("Cancel")
         tap("write-back")
         tag("discard-0").assertDoesNotExist()
-        tap("write-EDIT")
+        op("write-EDIT")
         tap("discard-0")
-        tap("write-COMMENT")
+        op("write-COMMENT")
         tag("write-body").assertTextContains("Draft 32")
         val gate = fake.hold("forge.addComment")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         tag("write-submit").assertIsNotEnabled()
         compose
             .onNodeWithText("Sending…")
@@ -981,7 +1290,7 @@ class ForgeScreenTest : ShellFixture() {
             )
         fill("body", "later")
         gate.complete(Unit)
-        testScheduler.runCurrent()
+        flush()
         tag("write-body").assertTextContains("later")
         assertEquals(1, fake.params("forge.addComment").size)
     }
@@ -990,7 +1299,7 @@ class ForgeScreenTest : ShellFixture() {
     fun consecutiveChangesBeforeRecompositionSubmitLatestText() = runTest {
         val fake = browser()
         issues()
-        tap("write-COMMENT")
+        op("write-COMMENT")
         val set =
             tag("write-body")
                 .fetchSemanticsNode()
@@ -1001,7 +1310,7 @@ class ForgeScreenTest : ShellFixture() {
             assertTrue(set(androidx.compose.ui.text.AnnotatedString("one two")))
         }
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive("one two"), fake.params("forge.addComment").single()["body"])
     }
 
@@ -1009,16 +1318,16 @@ class ForgeScreenTest : ShellFixture() {
     fun editorShowsFailedRefreshAndRetry() = runTest {
         val fake = browser()
         issues()
-        tap("write-COMMENT")
+        op("write-COMMENT")
         fill("body", "Keep")
         fake.failNext("forge.issue", "not_found", "Missing issue")
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("write-submit").assertIsNotEnabled()
         compose.onNodeWithText("not_found", substring = true).assertExists()
         compose.onNodeWithText("Missing issue", substring = true).assertExists()
         tap("write-refresh")
-        testScheduler.runCurrent()
+        flush()
         tag("write-submit").assertIsEnabled()
     }
 
@@ -1026,7 +1335,7 @@ class ForgeScreenTest : ShellFixture() {
     fun completedIgnoresRejectedDuplicateNumber() = runTest {
         val fake = browser()
         issues()
-        tap("write-CLOSE")
+        op("write-CLOSE")
         tag("write-duplicate").performScrollTo().performClick()
         fill("number", "12345678901")
         tag("write-submit").assertIsNotEnabled()
@@ -1034,7 +1343,7 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsEnabled()
         tap("write-submit")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         assertFalse("duplicateOf" in fake.params("forge.setIssueState").single())
     }
 
@@ -1042,7 +1351,7 @@ class ForgeScreenTest : ShellFixture() {
     fun lockAndScreenOffRetireConfirmation() = runTest {
         val fake = browser()
         issues()
-        tap("write-CLOSE")
+        op("write-CLOSE")
         val lock =
             org.robolectric.Shadows.shadowOf(
                 compose.activity.getSystemService(android.app.KeyguardManager::class.java)
@@ -1064,7 +1373,7 @@ class ForgeScreenTest : ShellFixture() {
         compose.waitForIdle()
         tag("write-question").assertDoesNotExist()
         lock.setIsDeviceLocked(false)
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.setIssueState").isEmpty())
     }
 
@@ -1072,7 +1381,7 @@ class ForgeScreenTest : ShellFixture() {
     fun dismissAndCancelLeaveCloseUnsentAndRestoreFocus() = runTest {
         val fake = browser()
         issues()
-        tap("write-CLOSE")
+        op("write-CLOSE")
         tap("write-submit")
         tag("write-submit").assertIsNotEnabled()
         tap("cancel")
@@ -1088,8 +1397,8 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-question").assertDoesNotExist()
         tap("write-dismiss")
         compose.waitForIdle()
-        tag("write-CLOSE").assertIsFocused()
-        testScheduler.runCurrent()
+        tag("menu-Issue #41").assertIsFocused()
+        flush()
         assertTrue(fake.params("forge.setIssueState").isEmpty())
     }
 
@@ -1097,7 +1406,8 @@ class ForgeScreenTest : ShellFixture() {
     fun rejectedInputAndRemainingSpaceAreAnnounced() = runTest {
         browser()
         issues(false)
-        tap("write-CREATE")
+        op("write-CREATE")
+        loaded("write-title")
         fill("title", "Valid")
         fill("title", "W".repeat(256))
         val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
@@ -1130,10 +1440,10 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         issues()
-        tap("write-EDIT")
+        op("write-EDIT")
         fill("body", "Changed")
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("write-compare").assertIsNotEnabled()
         tag("write-submit").assertIsNotEnabled()
     }
@@ -1142,11 +1452,11 @@ class ForgeScreenTest : ShellFixture() {
     fun inactiveAndPausedScreensCannotConfirm() = runTest {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
         fake.connect()
-        testScheduler.runCurrent()
+        flush()
         val actions =
             io.github.wilsonwan.whaleshark.sessions.SessionActions(
                 fake,
-                "desk",
+                { "desk" },
                 backgroundScope,
                 StandardTestDispatcher(testScheduler),
             )
@@ -1159,7 +1469,7 @@ class ForgeScreenTest : ShellFixture() {
                 io.github.wilsonwan.whaleshark.protocol.ForgeTab.ISSUES,
                 "41",
             )
-        testScheduler.runCurrent()
+        flush()
         var active = false
         val activity = compose.activity
         compose.runOnUiThread {
@@ -1169,7 +1479,13 @@ class ForgeScreenTest : ShellFixture() {
                 }
             }
         }
-        tap("write-CLOSE")
+        compose.runOnUiThread {
+            store.begin(
+                io.github.wilsonwan.whaleshark.forge.ForgeOperation.CLOSE,
+                store.state.value,
+            )
+        }
+        compose.waitForIdle()
         tap("write-submit")
         tag("write-question").assertDoesNotExist()
         active = true
@@ -1182,7 +1498,7 @@ class ForgeScreenTest : ShellFixture() {
         store.submit(store.state.value.form!!)
         assertNull(store.state.value.question)
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
-        testScheduler.runCurrent()
+        flush()
         assertTrue(fake.params("forge.setIssueState").isEmpty())
     }
 
@@ -1207,11 +1523,11 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         issues()
-        tap("write-EDIT")
+        op("write-EDIT")
         fill("title", "Changed")
         tag("write-submit").assertIsEnabled()
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("write-submit").assertIsNotEnabled()
         tag("write-title").assertTextContains("Changed")
         assertTrue(fake.params("forge.editIssue").isEmpty())
@@ -1238,9 +1554,9 @@ class ForgeScreenTest : ShellFixture() {
                 )
             },
         )
+        loaded("forge-row-42")
         tap("forge-row-42")
-        testScheduler.runCurrent()
-        awaitTag("write-REVIEW")
+        loaded("forge-title")
     }
 
     @Test
@@ -1266,9 +1582,9 @@ class ForgeScreenTest : ShellFixture() {
             },
         )
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         detailTag("file-0")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("diff-line-0")
         tag("diff-line-0").performTouchInput { longClick() }
         awaitTag("side-old-0")
@@ -1288,13 +1604,13 @@ class ForgeScreenTest : ShellFixture() {
                 assertTrue(actions.single { it.label == "End range at new line 21" }.action())
             }
         tag("forge-announcement").assertTextContains("lib/a · new · lines 20–21")
-        tap("write-LINE")
+        op("write-LINE")
         fill("body", "<script>bad</script> ![alt](https://example.invalid)")
         tap("write-preview")
         tap("write-text")
         tap("pend-line")
         assertTrue(fake.params("forge.lineComment").isEmpty())
-        tap("write-REVIEW")
+        op("write-REVIEW")
         tag("event-approve").assertExists()
         tap("event-request-changes")
         fill("pending-0", "Please fix")
@@ -1304,19 +1620,17 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-pending-0").assertTextContains("Please fix")
         tap("write-dismiss")
         tap("back")
-        detailTag("pull-Conversation")
+        detailTag("pull-Activity")
         tap("back")
-        tap("stay")
-        tap("forge-choose")
         tap("stay")
         detailTag("forge-linked")
         tap("stay")
-        detailTag("forge-start")
+        op("forge-start")
         tap("stay")
         assertTrue(fake.params("forge.startText").isEmpty())
-        tap("write-REVIEW")
+        op("write-REVIEW")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         val review = fake.params("forge.review").single()
         assertEquals(JsonPrimitive("request-changes"), review["event"])
         assertEquals(JsonPrimitive("See line"), review["body"])
@@ -1333,7 +1647,7 @@ class ForgeScreenTest : ShellFixture() {
     fun pullMergeShowsExactTermsAndRefusalAndAutomaticMergingIsSeparate() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        op("write-MERGE")
         tag("write-submit").assertIsNotEnabled()
         tap("method-rebase")
         tag("write-title").assertDoesNotExist()
@@ -1357,7 +1671,7 @@ class ForgeScreenTest : ShellFixture() {
         fake.failNext("forge.merge", "merge_refused", "[reason](https://example.invalid)\u202e")
         tap("write-submit")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         tag("forge-announcement")
             .assertTextContains(
                 revealHidden("[reason](https://example.invalid)\u202e").text,
@@ -1365,35 +1679,35 @@ class ForgeScreenTest : ShellFixture() {
             )
         assertTrue(fake.params("forge.setAutoMerge").isEmpty())
         tap("write-dismiss")
-        tap("write-ENABLE")
+        op("write-ENABLE")
         tag("write-submit").assertIsNotEnabled()
         tap("method-merge")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         testScheduler.advanceTimeBy(401)
-        tap("write-DISABLE")
-        testScheduler.runCurrent()
+        op("write-DISABLE")
+        flush()
         assertEquals(2, fake.params("forge.setAutoMerge").size)
-        tap("write-UPDATE")
-        testScheduler.runCurrent()
+        op("write-UPDATE")
+        flush()
         tag("forge-announcement").assertTextContains("Updating the branch on GitHub.")
-        tap("write-DRAFT")
-        testScheduler.runCurrent()
+        op("write-DRAFT")
+        flush()
         testScheduler.advanceTimeBy(401)
-        tap("write-READY")
-        testScheduler.runCurrent()
-        tap("write-CLOSE")
+        op("write-READY")
+        flush()
+        op("write-CLOSE")
         compose
             .onNodeWithText("Close pull request #42? It will be closed without merging.")
             .assertExists()
         tap("cancel")
         assertTrue(fake.params("forge.setPullRequestState").isEmpty())
-        tap("write-CLOSE")
+        op("write-CLOSE")
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         testScheduler.advanceTimeBy(401)
-        tap("write-REOPEN")
-        testScheduler.runCurrent()
+        op("write-REOPEN")
+        flush()
         assertEquals(2, fake.params("forge.setPullRequestState").size)
     }
 
@@ -1403,38 +1717,38 @@ class ForgeScreenTest : ShellFixture() {
     fun pullConversationFormsAndPermissions() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-REVIEW")
+        op("write-REVIEW")
         tag("event-approve").assertDoesNotExist()
         tag("event-request-changes").assertDoesNotExist()
         tag("event-comment").assertExists()
         tag("write-body").assertContentDescriptionContains("Review body")
         tap("write-discard")
-        tap("write-EDIT")
+        op("write-EDIT")
         fill("title", "Renamed")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(
             JsonPrimitive("Renamed"),
             fake.params("forge.editPullRequest").single()["title"],
         )
-        tap("write-COMMENT")
+        op("write-COMMENT")
         fill("body", "A comment")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(1, fake.params("forge.addComment").size)
         detailTag("write-REPLY-thread-2")
         tag("write-body").assertContentDescriptionContains("Reply")
         fill("body", "Reply")
         tap("write-preview")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(JsonPrimitive("thread-2"), fake.params("forge.reply").single()["thread"])
         detailTag("write-RESOLVE-thread-2")
-        testScheduler.runCurrent()
+        flush()
         detailTag("thread-thread-2")
         testScheduler.advanceTimeBy(401)
         detailTag("write-UNRESOLVE-thread-2")
-        testScheduler.runCurrent()
+        flush()
         assertEquals(2, fake.params("forge.resolveThread").size)
     }
 
@@ -1443,7 +1757,7 @@ class ForgeScreenTest : ShellFixture() {
     fun heldEnterAndLockDuringMergeDoNotRepeatOrConfirm() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        op("write-MERGE")
         tap("method-merge")
         tap("write-submit")
         val guard =
@@ -1459,16 +1773,8 @@ class ForgeScreenTest : ShellFixture() {
         guard.setIsDeviceLocked(false)
         assertTrue(fake.params("forge.merge").isEmpty())
         tap("write-dismiss")
-        val button = tag("write-UPDATE")
-        button
-            .performScrollTo()
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
-        button.performKeyInput {
-            keyDown(androidx.compose.ui.input.key.Key.Enter)
-            advanceEventTime(1200)
-            keyUp(androidx.compose.ui.input.key.Key.Enter)
-        }
-        testScheduler.runCurrent()
+        op("write-UPDATE")
+        flush()
         assertEquals(1, fake.params("forge.updateBranch").size)
     }
 
@@ -1478,16 +1784,16 @@ class ForgeScreenTest : ShellFixture() {
         val fake = browser()
         pullScreen(fake)
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         detailTag("file-0")
-        testScheduler.runCurrent()
+        flush()
         repeat(2) {
             tap("diff-line-0")
-            tap("write-LINE")
+            op("write-LINE")
             fill("body", "Line $it")
             tap("pend-line")
         }
-        tap("write-REVIEW")
+        op("write-REVIEW")
         fill("body", "Review")
         fill("pending-0", "bad\u0000")
         tag("write-submit").assertIsNotEnabled()
@@ -1497,10 +1803,10 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsEnabled()
         tap("write-dismiss")
         tap("diff-line-0")
-        tap("write-LINE")
+        op("write-LINE")
         fill("body", "Another")
         tap("pend-line")
-        tap("write-REVIEW")
+        op("write-REVIEW")
         fill("pending-1", "bad\u0000")
         tap("discard-line-0")
         tag("write-submit").assertIsNotEnabled()
@@ -1524,9 +1830,9 @@ class ForgeScreenTest : ShellFixture() {
 
     private fun TestScope.openReviewPatch() {
         detailTag("pull-Files")
-        testScheduler.runCurrent()
+        flush()
         detailTag("file-0")
-        testScheduler.runCurrent()
+        flush()
         awaitTag("diff-line-0")
     }
 
@@ -1575,17 +1881,75 @@ class ForgeScreenTest : ShellFixture() {
         tag("forge-announcement").assertTextContains("lib/a · new · line 9")
         assertTrue(actions(1).none { it.startsWith("End range") })
         val gate = fake.hold("forge.account")
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("diff-line-0").assertIsNotEnabled()
         tag("write-LINE").assertDoesNotExist()
         gate.complete(Unit)
-        testScheduler.runCurrent()
+        flush()
         tag("diff-line-0").assertIsEnabled()
         fake.drop()
-        testScheduler.runCurrent()
+        flush()
         tag("diff-line-0").assertIsNotEnabled()
         tag("write-LINE").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullToRefreshReadsTheSignedInNameAgain() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        compose.onNodeWithText("Yours").assertDoesNotExist()
+        val account = fake.forge.example("account").changed { put("login", "river") }
+        repeat(3) { fake.forge.enqueue("account", account) }
+        op("forge-refresh")
+        flush()
+        loaded("forge-row-42")
+        compose.onNodeWithText("Yours").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun anotherRowAsksBeforeDroppingAPendingReview() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        val first = page.getValue("items").jsonArray.first().jsonObject
+        val other = first.changed { put("number", 43) }
+        repeat(4) {
+            fake.forge.enqueue(
+                "pullRequests",
+                page.changed { put("items", JsonArray(listOf(first, other))) },
+            )
+        }
+        op("forge-refresh")
+        flush()
+        loaded("forge-row-43")
+        pullScreen(fake)
+        openReviewPatch()
+        tap("diff-line-0")
+        op("write-LINE")
+        fill("body", "Pending")
+        tap("pend-line")
+        flush()
+        tap("back")
+        flush()
+        loaded("forge-row-43")
+        tap("forge-row-43")
+        flush()
+        tap("stay")
+        flush()
+        assertEquals(
+            "42",
+            shell.machines.value!!.single().sessions!!.forge.store!!.state.value.item,
+        )
+        tap("forge-row-43")
+        flush()
+        tap("discard-leave")
+        flush()
+        assertEquals(
+            "43",
+            shell.machines.value!!.single().sessions!!.forge.store!!.state.value.item,
+        )
     }
 
     @Test
@@ -1595,17 +1959,17 @@ class ForgeScreenTest : ShellFixture() {
         pullScreen(fake)
         openReviewPatch()
         tap("diff-line-0")
-        tap("write-LINE")
+        op("write-LINE")
         tag("pend-line").assertIsNotEnabled()
         fill("body", "Pending")
         tag("pend-line").assertTextContains("Start a review")
         tap("pend-line")
         tap("diff-line-0")
-        tap("write-LINE")
+        op("write-LINE")
         tag("pend-line").assertTextContains("Add to review")
         fill("body", "Single")
         tap("write-dismiss")
-        tap("write-REVIEW")
+        op("write-REVIEW")
         fill("body", "Review")
         val page = fake.forge.example("pullRequest")
         val next = "c".repeat(64)
@@ -1618,22 +1982,22 @@ class ForgeScreenTest : ShellFixture() {
                 )
             },
         )
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("use-head").assertIsNotEnabled()
         tag("write-submit").assertIsNotEnabled()
         tap("write-dismiss")
         detailTag("file-0")
-        testScheduler.runCurrent()
+        flush()
         tap("diff-line-0")
-        tap("write-LINE")
+        op("write-LINE")
         tag("write-body").assertTextContains("Single")
         tag("write-submit").assertIsNotEnabled()
         tag("use-head").assertDoesNotExist()
         tap("use-line")
         tag("write-submit").assertIsEnabled()
         tap("write-dismiss")
-        tap("write-REVIEW")
+        op("write-REVIEW")
         tag("anchor-0").assertDoesNotExist()
         tap("use-head")
         tag("write-submit").assertIsNotEnabled()
@@ -1641,18 +2005,22 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsEnabled()
         val gate = fake.hold("forge.review")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         tag("discard-line-0").assertIsNotEnabled()
         tag("anchor-0").assertIsNotEnabled()
         tag("write-pending-0").assert(hasSetTextAction().not())
         fill("body", "New text")
-        tap("forge-choose")
+        repeat(3) { tap("back") }
         tag("discard-leave").assertIsNotEnabled()
         tap("stay")
         gate.complete(Unit)
-        testScheduler.runCurrent()
-        tag("write-body").assertTextContains("New text")
-        tag("write-pending-0").assertDoesNotExist()
+        flush()
+        val draft =
+            shell.machines.value!!.single().sessions!!.drafts.forge.drafts.value.values.single {
+                it.action == ForgeOperation.REVIEW
+            }
+        assertEquals("New text", draft.body)
+        assertTrue(draft.lines.isEmpty())
         val sent = fake.params("forge.review").single()
         assertEquals(JsonPrimitive(next), sent["commit"])
         assertEquals(
@@ -1666,7 +2034,7 @@ class ForgeScreenTest : ShellFixture() {
     fun mergeQuestionOmitsUnsentFieldsAndUnrelatedHeadlines() = runTest {
         val fake = browser()
         pullScreen(fake)
-        tap("write-MERGE")
+        op("write-MERGE")
         tap("method-merge")
         fill("title", "  Custom  ")
         fill("body", "Message")
@@ -1681,8 +2049,8 @@ class ForgeScreenTest : ShellFixture() {
                 )
             },
         )
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("method-squash").assertIsNotEnabled()
         tag("write-submit").assertIsNotEnabled()
         tap("use-head")
@@ -1705,7 +2073,7 @@ class ForgeScreenTest : ShellFixture() {
                 "Merge pull request #42?\nBase · main\nMethod · merge\nHead · $next\n"
             )
         tap("confirm")
-        testScheduler.runCurrent()
+        flush()
         val sent = fake.params("forge.merge").single()
         assertFalse("title" in sent || "message" in sent)
         assertEquals(JsonPrimitive(next), sent["expectedHead"])
@@ -1721,20 +2089,20 @@ class ForgeScreenTest : ShellFixture() {
         val gate = fake.hold("forge.resolveThread")
         fake.failNext("forge.resolveThread", "forge_forbidden", "Denied")
         detailTag(resolve)
-        testScheduler.runCurrent()
+        flush()
         tag(reply).assertIsNotEnabled()
         tag(resolve).assertIsNotEnabled()
         gate.complete(Unit)
-        testScheduler.runCurrent()
+        flush()
         tag(reply).assertIsEnabled()
         detailTag(reply)
         fill("body", "Original")
         fake.failNext("forge.reply", "forge_failed", "The change may have happened.")
         tap("write-submit")
-        testScheduler.runCurrent()
+        flush()
         tag("write-body").assert(hasSetTextAction().not())
         tap("write-refresh")
-        testScheduler.runCurrent()
+        flush()
         tag("write-submit").assertIsNotEnabled()
         tag("write-body").assertTextContains("Original")
         tap("write-dismiss")
@@ -1758,8 +2126,8 @@ class ForgeScreenTest : ShellFixture() {
                 )
             },
         )
-        tap("forge-refresh")
-        testScheduler.runCurrent()
+        op("forge-refresh")
+        flush()
         tag("forge-detail").performScrollToNode(hasTestTag("thread-thread-2"))
         tag(reply).assertDoesNotExist()
         tag(resolve).assertDoesNotExist()

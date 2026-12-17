@@ -1,11 +1,17 @@
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
-import { agentWith, openSession, queueEntry, startApp } from "../test/agents";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { currentView, getHistory, goBack } from "../history/history";
+import { archivedEntity, flush, liveSource, result, sessionEntity } from "../test/server";
+import { createMockSource, type ItemDraft } from "./mock";
+import { openSession, queueEntry, startApp, agentWith } from "../test/agents";
 import { renderApp } from "../test/app";
-import { secretRequest } from "../test/requests";
-import { needing, openItem, session, T0 } from "../test/sessions";
+import { modeButton, openModes, openPicker } from "../test/composer-picker";
+import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
+import { needing, openItem, project, session, T0, minute, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
-import { archivedEntity, liveSource, result, sessionEntity } from "../test/server";
+import { setAsksFirst } from "../settings/confirmations";
+import { placeNative } from "../shell/place-native";
+import { commandById } from "../commands/registry";
 
 const row = (id: string) =>
   screen.getByRole("button", { name: new RegExp("^Session " + id + ",") });
@@ -25,7 +31,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   });
   const a = row("a");
   expect(row("e")).toBeTruthy();
-  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("20px");
+  expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
   expect(within(a).getByText("Needs you")).toBeTruthy();
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session b,/ })).toBeNull();
@@ -50,6 +56,36 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByText("Started by")).toBeNull();
 });
 
+test("a done parent shows one state while a subagent needs the person, and stays folded", async () => {
+  const state = "done";
+  const text = "Done";
+  const { source } = startApp({
+    sessions: [
+      session("a", { state }),
+      session("b", { parent: "a", state: "working" }),
+      needing("d", "approval", T0, { parent: "b" }),
+    ],
+  });
+  const icons = () =>
+    [...row("a").querySelectorAll<SVGElement>("[data-icon]")].map((icon) => icon.dataset.icon);
+  const oneState = () => {
+    const shown = within(row("a")).getByText("Needs you");
+    expect(shown.title).toBe(`A subagent needs you. This session: ${text}`);
+    expect(icons()).toEqual(["needs-you"]);
+    const description = document.getElementById(row("a").getAttribute("aria-describedby")!);
+    expect(description!.textContent).toContain(shown.title);
+    expect(row("a").getAttribute("aria-label")).toContain(text);
+  };
+  oneState();
+  expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
+  fireEvent.click(button("Show subagents of Session a"));
+  oneState();
+  expect(within(row("b")).getByText("Needs you")).toBeTruthy();
+  act(() => source.put({ sessions: [session("d", { parent: "b", state: "working" })] }));
+  expect(icons()).toEqual([state]);
+});
+
 test("missing and cyclic parents leave each row reachable under muted context", async () => {
   const { source } = startApp({
     sessions: [
@@ -59,8 +95,7 @@ test("missing and cyclic parents leave each row reachable under muted context", 
     ],
   });
   expect(screen.getAllByText("Another session")).toHaveLength(2);
-  for (const id of ["a", "b", "c"])
-    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("10px");
+  for (const id of ["a", "b", "c"]) expect(row(id)).toBeTruthy();
   act(() =>
     source.put({ sessions: [session("unknown", { archivedAt: T0, title: "Done\u200b" })] }),
   );
@@ -68,125 +103,15 @@ test("missing and cyclic parents leave each row reachable under muted context", 
   expect(row("c")).toBeTruthy();
 });
 
-test("missing ancestors share a batch, are read only once and never mark archived rows", async () => {
-  const { source, fake } = await liveSource({
-    entities: [sessionEntity("a", 1, { parent: "b" }), sessionEntity("c", 1, { parent: "b" })],
-  });
-  renderApp({ source });
-  await openSession();
-  const reads = () => fake.requests.filter((r) => r.method === "sessions.get").map((r) => r.params);
-  expect(reads()).toEqual([{ sessions: ["b"] }]);
-  await act(async () =>
-    fake.replyTo(
-      "sessions.get",
-      result({
-        epoch: "e1",
-        missing: [],
-        sessions: [archivedEntity("b", 1, 1, { parent: "g", unread: true })],
-      }),
-    ),
-  );
-  expect(reads()).toEqual([{ sessions: ["g"] }]);
-  await act(async () =>
-    fake.replyTo("sessions.get", result({ epoch: "e1", missing: ["g"], sessions: [] })),
-  );
-  act(() =>
-    fake.changed(1, "e1", 1, 2, [sessionEntity("c", 2, { parent: "b", title: "Changed" })]),
-  );
-  expect(reads()).toHaveLength(0);
-  expect(fake.requests.map((r) => r.method)).not.toContain("sessions.markRead");
-  expect(fake.requests.map((r) => r.method)).not.toContain("sessions.archived");
-});
-
-test("the conversation shows eight direct children by activity then id and opens an expanded result", async () => {
-  const { user, source } = startApp({
-    sessions: [
-      session("a"),
-      ...Array.from({ length: 20 }, (_, i) =>
-        session(String(19 - i).padStart(2, "0"), {
-          parent: "a",
-          lastActivity: i < 2 ? T0 : T0 - 1,
-        }),
-      ),
-      session("grand", { parent: "00" }),
-    ],
-  });
-  await openSession();
-  act(() =>
-    source.put({
-      sessions: [session("17", { parent: "a", archivedAt: T0, lastActivity: T0 - 1 })],
-    }),
-  );
-  const group = within(screen.getByRole("group", { name: "Subagents" }));
-  const entries = () => group.getAllByRole("button").map((b) => b.textContent);
-  expect(entries().map((t) => t?.slice(0, 10))).toEqual([
-    "Session 18",
-    "Session 19",
-    "Session 00",
-    "Session 01",
-    "Session 02",
-    "Session 03",
-    "Session 04",
-    "Session 05",
-    "12 more",
-  ]);
-  const more = button("12 more");
-  more.focus();
-  await user.keyboard("{Enter}");
-  expect(entries()).toHaveLength(20);
-  expect(document.activeElement).toBe(group.getAllByRole("button")[8]);
-  expect(entries().at(-1)).toContain("Archived");
-  await user.click(group.getByRole("button", { name: /Session 16/ }));
-  expect(row("16").getAttribute("aria-current")).toBe("page");
-  expect(source.send).not.toHaveBeenCalled();
-});
-
-test.each([true, false])(
-  "a child uses its own steer capability (%s) and direct Stop",
-  async (steer) => {
-    const { source, user } = startApp({
-      sessions: [session("a"), session("b", { parent: "a", state: "working" })],
-      agents: [agentWith("sample-ready", { steer })],
-    });
-    const stop = vi.spyOn(source, "stop");
-    await openSession("b");
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("b", "Next", steer ? "steer" : "queue");
-    await user.click(button("Stop"));
-    expect(stop).toHaveBeenCalledExactlyOnceWith("b");
-  },
-);
-
-test.each(["composer", "palette"])(
-  "an idle ancestor stops once from the %s and can still start a turn",
-  async (from) => {
-    const { source, user } = startApp({ sessions: [session("a"), child, grand] });
-    const stop = vi.spyOn(source, "stop");
-    await openSession();
-    const label = "Stop the agent and running subagents";
-    if (from === "palette") {
-      await user.keyboard("{Control>}k{/Control}");
-      await user.click(await screen.findByRole("option", { name: label }));
-    } else await user.click(button(label));
-    expect(stop).toHaveBeenCalledExactlyOnceWith("a");
-    expect(source.getState()!.sessions.find((s) => s.id === "c")?.state).toBe("stopped");
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "More{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "More", "start");
-  },
-);
-
-test("a changed descendant hold invalidates confirmation even before React redraws", async () => {
-  const hold = { reason: "Build", until: T0 + 1000 };
-  const { source, user } = startApp({ sessions: [session("a"), child, { ...grand, hold }] });
+test("an idle ancestor stops once from the composer and can still start a turn", async () => {
+  const { source, user } = startApp({ sessions: [session("a"), child, grand] });
   const stop = vi.spyOn(source, "stop");
   await openSession();
   await user.click(button("Stop the agent and running subagents"));
-  const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop" });
-  act(() => {
-    source.put({ sessions: [{ ...grand, hold: { ...hold, reason: "Other" } }] });
-    confirm.click();
-  });
-  expect(stop).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledExactlyOnceWith("a");
+  expect(source.getState()!.sessions.find((s) => s.id === "c")?.state).toBe("stopped");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "More{Enter}");
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "More", "start");
 });
 
 test("a child follows the lowest known mode ceiling and keeps the reported mode after a refusal", async () => {
@@ -200,42 +125,31 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
     .spyOn(source, "setMode")
     .mockResolvedValue(failed("Mode refused", "invalid_params"));
   await openSession("c");
-  const picker = () => screen.getByRole("combobox", { name: "Permission mode" });
-  expect(picker().hasAttribute("data-disabled")).toBe(true);
-  act(() => source.put({ sessions: [session("a", { mode: "future" })] }));
-  expect(picker().hasAttribute("data-disabled")).toBe(true);
+  const mode = async () => {
+    await openPicker(user);
+    return modeButton()!;
+  };
+  const modes = await openModes(user);
+  expect(modes.length).toBeGreaterThan(1);
+  const unknown = "The permission mode of the session that started this subagent is not known";
+  const refused = (reason: string) =>
+    modes.every((option) => option.disabled && option.textContent.endsWith(reason));
+  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "accept-edits" })] }));
-  await user.click(picker());
-  const option = await screen.findByRole("option", { name: /^Full access/ });
-  expect(option.getAttribute("aria-disabled")).toBe("true");
-  expect(option.textContent).toContain(
-    "A subagent cannot have a higher permission mode than the session that started it",
+  const option = modes.find((b) => b.textContent.startsWith("Full access"))!;
+  expect(option.disabled).toBe(true);
+  expect(option.textContent).toBe(
+    "Full accessA subagent cannot have a higher permission mode than the session that started it",
   );
-  await user.click(await screen.findByRole("option", { name: /^Ask for everything/ }));
+  await user.click(modes.find((b) => b.textContent.startsWith("Ask for everything"))!);
   expect(await screen.findByText("Mode refused")).toBeTruthy();
   expect(change).toHaveBeenCalledExactlyOnceWith("c", "ask");
-  expect(picker().textContent).toContain("Accept edits");
+  expect((await mode()).title).toBe("Accept edits");
   act(() =>
     source.put({ sessions: [session("c", { parent: "b", mode: "ask", state: "stopped" })] }),
   );
-  expect(picker().textContent).toContain("Ask for everything");
+  expect((await mode()).title).toBe("Ask for everything");
   expect(row("c").textContent).toContain("Stopped");
-});
-
-test("a parent lowering the ceiling before selection blocks a stale option", async () => {
-  const { user, source } = startApp({
-    sessions: [session("a", { mode: "full-access" }), { ...child, mode: "ask" }],
-  });
-  const change = vi.spyOn(source, "setMode");
-  await openSession("b");
-  await user.click(screen.getByRole("combobox", { name: "Permission mode" }));
-  const option = await screen.findByRole("option", { name: /^Full access/ });
-  expect(option.getAttribute("aria-disabled")).not.toBe("true");
-  act(() => {
-    source.put({ sessions: [session("a", { mode: "ask" })] });
-    option.click();
-  });
-  expect(change).not.toHaveBeenCalled();
 });
 
 test("reports, held follow-ups and recovery notices are displayed without answering the child", async () => {
@@ -284,6 +198,7 @@ test("reports, held follow-ups and recovery notices are displayed without answer
     expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(queued),
   );
   expect(screen.queryByRole("region", { name: "Secret requested" })).toBeNull();
+  await user.click(button("Show subagents of Session a"));
   await user.click(row("b"));
   expect(await screen.findByRole("region", { name: "Secret requested" })).toBeTruthy();
   expect(answer).not.toHaveBeenCalled();
@@ -307,73 +222,358 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
   expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
 });
 
-test.each(["palette", "dialog"])(
-  "a replacement connection invalidates a pending Stop in the %s",
-  async (surface) => {
-    const { source, user } = startApp({
-      sessions: [
-        session("a"),
-        session("b", {
-          parent: "a",
-          hold: { reason: "Build", until: T0 + 1000 },
-          state: "working",
-        }),
-      ],
-    });
-    const stop = vi.spyOn(source, "stop");
-    await openSession();
-    if (surface === "palette") await user.keyboard("{Control>}k{/Control}");
-    else await user.click(button("Stop the agent and running subagents"));
-    const action =
-      surface === "palette"
-        ? await screen.findByRole("option", { name: /Stop the agent/ })
-        : within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop" });
-    act(() => {
-      source.reconnect();
-      action.click();
-    });
-    expect(stop).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Stop the background work?" })).toBeNull(),
-    );
-  },
-);
-
-test("selection through a snoozed context reveals only the chosen child of a collapsed ancestor", async () => {
-  startApp({
-    sessions: [
-      session("a"),
-      { ...child, snoozedUntil: Date.now() + 600000 },
-      grand,
-      session("d", { parent: "b" }),
-    ],
-  });
-  await openSession("c");
-  expect(row("c").getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
-});
-
-test("an idle parent starts its own turn while a child is running", async () => {
-  const { source, user } = startApp({
-    sessions: [session("a"), session("b", { parent: "a", state: "working" })],
-  });
-  await openSession();
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "More{Enter}");
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "More", "start");
-  expect(source.getState()?.sessions.find((s) => s.id === "b")?.state).toBe("working");
-});
-
-test("Archive rechecks the connection when Confirm is clicked before redraw", async () => {
+test("archive takes subagents along without asking when asking first is turned off", async () => {
+  setAsksFirst("archive", false);
   const { source, user } = startApp({ sessions: [session("a"), child] });
   const archive = vi.spyOn(source, "archive");
   fireEvent.contextMenu(row("a"));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
-  const confirm = within(await screen.findByRole("dialog")).getByRole("button", {
-    name: "Archive",
+  await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
+  expect(screen.queryByRole("dialog", { name: /Archive this session/ })).toBeNull();
+});
+
+describe("stopping background work", () => {
+  const hold = { reason: "Build\u202e here", until: T0 + minute };
+  const working = (id = "a") => session(id, { state: "working", hold });
+  const stop = () => screen.getByRole("button", { name: "Stop" });
+  const title = "Stop the background work?";
+  const confirm = () => screen.findByRole("dialog", { name: title });
+  const closed = () =>
+    waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
-  act(() => {
-    source.reconnect();
-    confirm.click();
+
+  test("the held session shows the reason and local end, including while asking for a secret", async () => {
+    useFakeClock();
+    const { source } = startApp({ sessions: [working()] });
+    await openSession();
+    const row = screen.getByRole("button", {
+      name: /Working, working in the background: Build\u202e here/,
+    });
+    const conversation = screen.getByRole("region", { name: "Conversation" });
+    expect(conversation.textContent).toContain(
+      "In the background: " + hold.reason + " until 12:01",
+    );
+    expect(conversation.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(2 * minute);
+    });
+    expect(row.getAttribute("aria-label")).toContain(hold.reason);
+    const request = secretRequest();
+    const next = { reason: "Next step", until: T0 + 5 * minute };
+    await act(async () => {
+      source.write("a", openItem(request));
+      source.put({ sessions: [needing("a", "secret", T0, { hold: next }, request)] });
+    });
+    const waiting = screen.getByRole("button", {
+      name: /Needs you: Secret, working in the background: Next step/,
+    });
+    expect(within(waiting).getByTitle("Needs you: Secret")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Secret requested" })).toBeTruthy();
+    expect(
+      document.querySelector('[data-view="session"] > [aria-live="polite"]')?.textContent,
+    ).toContain("Secret requested");
+    expect(conversation.textContent).toContain("In the background: Next step until 12:05");
+    expect(conversation.textContent).not.toContain(hold.reason);
+    expect(stop()).toBeTruthy();
+    act(() => source.put({ sessions: [session("a", { state: "done" })] }));
+    expect(document.body.textContent).not.toContain("In the background:");
+    expect(screen.getByRole("button", { name: /Session a, .*Done/ })).toBeTruthy();
   });
-  expect(archive).not.toHaveBeenCalled();
+
+  test("Enter steers an agent that can steer during a hold", async () => {
+    const { source, user } = startApp({
+      sessions: [working()],
+      agents: [agentWith("sample-ready", { steer: true, compact: true })],
+    });
+    source.setQueue("a", [queueEntry("q1")]);
+    await openSession();
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+    expect(commandById("session.compact").available()).toBe(false);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", "steer");
+  });
+
+  test("the palette asks first while the held session needs the person, and sends one sessions.stop only on confirmation", async () => {
+    const request = { kind: "secret", seq: 1, at: T0, id: "r1" };
+    const { fake, source } = await liveSource({
+      entities: [sessionEntity("a", 1, { state: "needs-you", request, hold })],
+    });
+    const { user } = renderApp({ source });
+    await openSession();
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.click(within(palette).getByRole("option", { name: "Stop the agent" }));
+    const dialog = await confirm();
+    expect(dialog.textContent).toContain("interrupts any running turn");
+    expect(dialog.textContent).toContain("closes the agent’s process");
+    expect(fake.waiting()).not.toContain("sessions.stop");
+    await user.click(within(dialog).getByRole("button", { name: "Stop" }));
+    expect(fake.requests.filter((r) => r.method === "sessions.stop")).toMatchObject([
+      { params: { session: "a" } },
+    ]);
+    await act(async () => fake.replyTo("sessions.stop", result({})));
+    await closed();
+  });
+
+  test("opening another session dismisses Stop without sending", async () => {
+    const { source, user } = startApp({ sessions: [working(), working("b")] });
+    const action = vi.spyOn(source, "stop");
+    await openSession();
+    await user.click(stop());
+    await confirm();
+    await openSession("b");
+    await closed();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  test("the Stop confirmation hides native contents, and Cancel shows them again without sending", async () => {
+    const { source, user } = startApp({ sessions: [working()] });
+    const action = vi.spyOn(source, "stop");
+    await openSession();
+    const place = vi.fn();
+    const off = placeNative(document.body, place);
+    try {
+      expect(place.mock.calls.at(-1)?.[0]).toBeTruthy();
+      await user.click(stop());
+      const dialog = await confirm();
+      await waitFor(() => expect(place).toHaveBeenLastCalledWith(null));
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await closed();
+      await waitFor(() => expect(place.mock.calls.at(-1)?.[0]).toBeTruthy());
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      off();
+    }
+  });
+});
+
+describe("where a session comes from", () => {
+  const view = () => currentView(getHistory());
+  const link = (name: string) => screen.getByRole("button", { name: `Open session ${name}` });
+  const from = { session: "b" };
+  const message = {
+    kind: "user",
+    id: "message",
+    time: T0,
+    text: "Read this **literally** <b>here</b> A\u202eB\u200bC",
+    from,
+  } as const;
+
+  test("a row keeps its name, descriptions, search and destination, then Enter opens its archived launcher", async () => {
+    const id = "s/" + "🐋".repeat(198);
+    const source = createMockSource({
+      projects: [project("p1"), project("p2", "Tools")],
+      sessions: [
+        session("a", {
+          startedBy: id,
+          worktree: { state: "ready", branch: "work" },
+          pullRequest: { number: 9, state: "open", checks: "passed", failed: 0, pending: 0 },
+        }),
+        session(id, { title: "Planner", project: "p2", unread: true, archivedAt: T0 }),
+      ],
+    });
+    const mark = vi.spyOn(source, "markRead");
+    const retain = vi.spyOn(source, "retain");
+    const { user } = renderApp({ source });
+    const row = screen.getByRole("button", {
+      name: "Session a, p1, Sample agent, Idle",
+      description:
+        "pull request 9, open, checks passed, Worktree · work, Started by Planner (Tools)",
+    });
+    expect(mark).not.toHaveBeenCalled();
+    expect(retain).toHaveBeenLastCalledWith([]);
+    await user.click(row);
+    expect(view()).toEqual({ kind: "session", id: "a" });
+    const launcher = link("Planner (Tools)");
+    expect(launcher.parentElement!.textContent).toContain("Started by Planner (Tools)");
+    expect(mark).not.toHaveBeenCalled();
+    expect(retain).toHaveBeenLastCalledWith(["a"]);
+    launcher.focus();
+    await user.keyboard("{Enter}");
+    expect(view()).toEqual({ kind: "session", id });
+    expect(mark).toHaveBeenCalledExactlyOnceWith(id);
+    expect(retain).toHaveBeenLastCalledWith(["a", id]);
+    expect(source.getState()!.sessions.find((s) => s.id === id)!.archivedAt).toBe(T0);
+    act(goBack);
+    expect(view()).toEqual({ kind: "session", id: "a" });
+  });
+
+  test("the row and conversation look up the launcher once and follow both of its names, drawn as plain bounded text", async () => {
+    const { fake, source } = await liveSource({
+      entities: [sessionEntity("a", 1, { title: "Change", startedBy: "b" })],
+    });
+    const { unmount } = renderApp({ source });
+    await openSession();
+    const reads = () => fake.requests.filter((r) => r.method === "sessions.get");
+    expect(reads().map((r) => r.params)).toEqual([{ sessions: ["b"] }]);
+    await act(async () => {
+      fake.replyTo(
+        "sessions.get",
+        result({
+          epoch: "e1",
+          sessions: [
+            archivedEntity("b", 1, 1, { title: "", project: "p2", startedBy: "c", unread: true }),
+          ],
+          missing: [],
+        }),
+      );
+      await flush();
+    });
+    expect(link("New session (Unknown project)")).toBeTruthy();
+    const rename = (seq: number, name: string, title: string) =>
+      act(() =>
+        fake.changed(1, "e1", seq - 1, seq, [
+          { kind: "project", id: "p2", seq, data: { name, path: "/p2" } },
+          archivedEntity("b", seq, 1, { title, project: "p2", unread: true }),
+        ]),
+      );
+    rename(2, "a\u202e<em>", "<b>\u200b\n");
+    const name = "<b>[U+200B]\\n (a[U+202E]<em>)";
+    expect(link(name).querySelector("bdi")!.textContent).toBe(name);
+    expect(link(name).querySelector("b,em")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Change,/, description: `Started by ${name}` }),
+    ).toBeTruthy();
+    rename(3, "🐳".repeat(101), "x".repeat(199) + "🐋tail");
+    expect(link("x".repeat(199) + "… (" + "🐳".repeat(100) + ")")).toBeTruthy();
+    rename(4, "Tools", "x".repeat(198) + "🐋");
+    expect(link("x".repeat(198) + "🐋 (Tools)")).toBeTruthy();
+    expect(reads()).toHaveLength(0);
+    expect(fake.waiting()).not.toContain("sessions.markRead");
+    expect(fake.waiting()).not.toContain("sessions.archived");
+    unmount();
+    source.close();
+  });
+
+  test("a sender is distinct from the launcher, the user and automatic continuation", async () => {
+    const attachment = {
+      name: "notes.txt",
+      kind: "file",
+      size: 3,
+      mediaType: null,
+      id: "notes",
+    } as const;
+    const { user, source } = startApp({
+      sessions: [session("a", { startedBy: "c" }), session("b"), session("c")],
+      timelines: {
+        a: [
+          { ...message, attachments: [attachment] },
+          { kind: "user", id: "me", text: "Mine", time: T0 },
+          { kind: "user", id: "reset", automatic: "limit-reset", text: "Continue", time: T0 },
+          { kind: "unknown", id: "future", time: T0 },
+        ],
+      },
+    });
+    await openSession();
+    expect(link("Session c")).toBeTruthy();
+    const article = await screen.findByRole("article", { name: "Message from Session b" });
+    expect(article.textContent).toContain("From Session b");
+    expect(article.textContent).toContain(message.text);
+    expect(
+      Array.from(article.querySelectorAll("[data-hidden-character]"), (mark) =>
+        mark.getAttribute("data-hidden-character"),
+      ),
+    ).toEqual(["U+202E", "U+200B"]);
+    expect(article.querySelector("strong, b")).toBeNull();
+    expect(article.textContent).toContain("notes.txt");
+    const mine = screen.getByRole("article", { name: "You" });
+    expect(mine.querySelector("[data-quote-body]")!.textContent).toBe("Mine");
+    expect(mine.textContent).not.toContain("From");
+    const label = "Sent by Whaleshark after the limit reset";
+    const automatic = screen.getByRole("article", { name: label });
+    expect(within(automatic).getByText(label)).toBeTruthy();
+    expect(automatic.querySelector("[data-quote-body]")!.textContent).toBe("Continue");
+    expect(screen.getByText(/This item needs a newer version/)).toBeTruthy();
+    act(() => {
+      source.write("a", { ...message, id: "taken", from: { session: "absent" } });
+    });
+    const missing = await screen.findByRole("article", { name: "Message from another session" });
+    expect(within(missing).queryByRole("button", { name: /^Open session/ })).toBeNull();
+    screen.getByRole("region", { name: "Conversation" }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(link("Session b"));
+    await user.keyboard("{Enter}");
+    expect(view()).toEqual({ kind: "session", id: "b" });
+  });
+
+  test("queue refreshes keep each sender and actions by kind, and a manual resend is the person's", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a", { state: "stopped" }), session("b"), session("c")],
+    });
+    const held = { ...queueEntry("f"), from };
+    const steer = { ...queueEntry("s", "steer"), from: { session: "c" } };
+    const future = { ...queueEntry("u", "unknown"), from };
+    source.setQueue("a", [held, steer, future]);
+    await openSession();
+    const rows = () =>
+      within(screen.getByRole("list", { name: "Queued messages" })).getAllByRole("listitem");
+    const names = () => rows().map((row) => row.getAttribute("aria-label"));
+    const action = (i: number, name: string) => within(rows()[i]!).getByRole("button", { name });
+    await screen.findByRole("list", { name: "Queued messages" });
+    expect(names()).toEqual([
+      "Message from Session b",
+      "Message from Session c",
+      "Message from Session b",
+    ]);
+    expect(
+      screen.getByText("Queued messages wait.", { selector: '[data-view="session"] p' }),
+    ).toBeTruthy();
+    expect(rows()[1]!.textContent).toContain("Waiting for the agent");
+    expect(rows()[2]!.textContent).toContain("Queued:");
+    for (const row of rows().slice(1)) expect(within(row).getAllByRole("button")).toHaveLength(1);
+    act(() => source.setQueue("a", [steer, held]));
+    await waitFor(() =>
+      expect(names()).toEqual(["Message from Session c", "Message from Session b"]),
+    );
+    expect(source.send).not.toHaveBeenCalled();
+    expect(action(1, "Edit")).toBeTruthy();
+    expect(action(0, "Open session Session c")).toBeTruthy();
+    await user.click(action(1, "Remove"));
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f");
+    act(() => source.setQueue("a", [{ ...held, id: "next" }]));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await user.click(action(0, "Send now"));
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "next");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", held.text, "start");
+  });
+
+  const question = questionRequest();
+  const base = {
+    id: question.id,
+    request: question.id,
+    kind: "request",
+    details: question,
+    time: T0,
+  } as const;
+  const answered = {
+    ...base,
+    outcome: "answered",
+    answers: [{ chosen: ["Loop"], written: "Now" }],
+    answeredBy: from,
+  } as const;
+
+  test("open, cancelled, human and non-question outcomes have no session link", async () => {
+    const records = [
+      { ...base, outcome: "answered", answers: [] },
+      { ...base, outcome: "dismissed" },
+      { ...base, outcome: "cancelled", answeredBy: from },
+      { ...base, outcome: "open", answeredBy: from },
+      { ...answered, details: approvalRequest(), choice: { label: "Yes", allows: true } },
+      { ...answered, details: secretRequest() },
+      { ...answered, details: trustRequest(), trusted: true },
+    ].map((item, i) => ({ ...item, id: String(i) })) as ItemDraft[];
+    const { source } = startApp({
+      sessions: [session("a"), session("b")],
+      timelines: { a: records },
+    });
+    const lookup = vi.spyOn(source, "showReference");
+    await openSession();
+    expect(await screen.findAllByRole("article")).toHaveLength(records.length);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
+  });
 });

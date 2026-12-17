@@ -187,8 +187,14 @@ export class Timeline {
   }
 
   /** Adds the user's message. The caller runs it through `commit`, while no turn runs. */
-  addUser(text: string, now: number, attachments: readonly Attachment[] = []): void {
+  addUser(
+    text: string,
+    now: number,
+    attachments: readonly Attachment[] = [],
+    turn?: Extract<ItemContent, { kind: "user" }>["turn"],
+  ): void {
     const content = userContent(text, attachments, this.#sender);
+    if (turn && content.kind === "user") content.turn = turn;
     this.#write([this.#version(this.#entry(undefined, content, now), now)]);
   }
 

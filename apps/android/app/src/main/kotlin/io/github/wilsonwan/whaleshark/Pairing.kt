@@ -10,7 +10,7 @@ import java.util.Base64
 
 internal const val MAX_CODE_BYTES = 2048
 internal const val MAX_MACHINES = 32
-internal const val FULL = "You can save up to 32 machines."
+internal const val FULL = "You can save up to 32 connections."
 internal const val NOT_PAIRING = "This is not a Whaleshark code."
 private val userPattern = Regex("[a-z_][a-z0-9_.-]{0,31}")
 private val hostPattern = Regex("[A-Za-z0-9._:%-]{1,$MAX_HOST_BYTES}")
@@ -30,7 +30,7 @@ private val controls = Regex("[\\p{Cc}]")
 internal fun String.oneLine() = replace(controls, " ")
 
 private fun validName(name: String) =
-    name.none { it.isISOControl() } && name.trim().run { codePointCount(0, length) in 1..64 }
+    name.none { it.isISOControl() } && name.trim().run { codePointCount(0, length) in 1..MAX_NAME }
 
 internal data class Endpoint(val host: String = "", val port: String = "22") {
     constructor(address: Address) : this(address.host, address.port.toString())
@@ -46,18 +46,26 @@ internal fun Address.same(other: Address) = port == other.port && host.equals(ot
 
 internal data class FieldError(val field: String, val message: String)
 
+private const val MAX_NAME = 64
+
+/** Without a [name], the connection goes by its first host until its server says its name. */
 internal data class Form(
     val name: String = "",
     val user: String = "",
     val endpoints: List<Endpoint> = listOf(Endpoint()),
 ) {
-    constructor(entry: MachineEntry) : this(entry.name, entry.user, entry.addresses.map(::Endpoint))
+    constructor(
+        entry: MachineEntry
+    ) : this(
+        if (entry.name == entry.addresses.first().host.take(MAX_NAME)) "" else entry.name,
+        entry.user,
+        entry.addresses.map(::Endpoint),
+    )
 
-    fun error(others: List<MachineEntry>): FieldError? {
-        if (!validName(name))
-            return FieldError("name", "Use 1 to 64 characters with no control characters.")
-        if (others.any { it.name.equals(name.trim(), true) })
-            return FieldError("name", "That name is already in use.")
+    val valid
+        get() = (name.isEmpty() || validName(name)) && error() == null
+
+    fun error(): FieldError? {
         if (!userPattern.matches(user))
             return FieldError(
                 "user",
@@ -77,7 +85,11 @@ internal data class Form(
         return null
     }
 
-    fun entry(id: String) = MachineEntry(id, name.trim(), user, endpoints.map { it.address() })
+    fun entry(id: String): MachineEntry {
+        val addresses = endpoints.map { it.address() }
+        val own = name.trim().ifEmpty { addresses.first().host.take(MAX_NAME) }
+        return MachineEntry(id, own, user, addresses)
+    }
 
     fun duplicate(entries: List<MachineEntry>) = entries.find {
         it.user == user && it.addresses.first().same(endpoints.first().address())

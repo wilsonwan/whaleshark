@@ -26,8 +26,8 @@ export interface IconButtonProps extends Omit<
 }
 
 const base = cx(
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md border text-muted transition-colors",
-  "[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
+  "inline-flex size-(--icon-button-size) shrink-0 items-center justify-center rounded-(--icon-button-radius) border text-muted transition-colors",
+  "[&_svg]:size-(--icon-button-icon) [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
   "not-data-disabled:not-data-pressed:hover:bg-hover not-data-disabled:hover:text-primary",
   "data-pressed:border-accent-border data-pressed:bg-accent-soft data-pressed:text-accent",
   "not-data-disabled:data-pressed:hover:text-accent",

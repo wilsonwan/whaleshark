@@ -64,7 +64,7 @@ class ModelStateTest {
         get() = owner.newSession
 
     private val choices
-        get() = fake.directory.snapshot.value.let { form.choices(it, it.sessionList(null)) }
+        get() = fake.directory.snapshot.value.let { form.choices(it, it.projectList(null)) }
 
     private suspend fun TestScope.open(
         link: (FakeMachine) -> MachineLink = { it },
@@ -607,8 +607,13 @@ class ModelStateTest {
         choose(ModelChoice("a", "high"))
         assertEquals("high", choices.choice.level)
         form.close()
+        openForm()
+        assertEquals("high", choices.choice.level)
+        form.close()
+        form.edit("")
         val held = fake.hold("agents.models")
         openForm()
+        form.edit("first")
         assertEquals(ModelChoice(), choices.choice)
         assertNull(owner.models.offered(connection, "fake"))
         form.start(connection, choices)

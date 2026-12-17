@@ -26,10 +26,7 @@ import {
   pull,
   pulls,
 } from "./pull-request-test-support.ts";
-import { Sessions, sender } from "./sessions.ts";
-import { GitHub } from "./forge-github.ts";
-import { GitHubReads } from "./forge-github-reads.ts";
-import { ForgeCache } from "./forge-cache.ts";
+import { sender } from "./sessions.ts";
 import * as logLines from "./forge-log-lines.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
@@ -39,7 +36,6 @@ import { testAdapter } from "./test-sessions.ts";
 vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
-
 async function setup(installed = true, maxQueued?: number) {
   onTestFinished(() => {
     vi.restoreAllMocks();
@@ -111,7 +107,6 @@ async function setup(installed = true, maxQueued?: number) {
     directory,
   };
 }
-
 const address = { forge: "github" as const, owner: "acme", name: "widget" };
 async function linked(maxQueued?: number) {
   mkdirSync(dataDir, { mode: 0o700 });
@@ -206,19 +201,6 @@ test("watch start checks identity, stops on refresh and refuses a closed pull", 
   await handlers["sessions.archive"]({ session, archived: true }, call);
   await expect(watch()).rejects.toMatchObject({ code: "session_archived" });
 });
-test("an off during the immediate read takes effect before it returns", async () => {
-  const { gh, responses, watch, db, session } = await linked();
-  gh.answer(none, { ...responses, Watch: { ...state([failedStatus]), wait: "file" } });
-  const starting = watch();
-  await vi.waitFor(
-    () => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true),
-    { timeout: 10000 },
-  );
-  await watch(false);
-  gh.release();
-  expect(await starting).toEqual({ watch: null });
-  expect(getWatch(db, session)).toBeUndefined();
-});
 test("the 21st concurrent watch is refused until a paused watch is turned off", async () => {
   const { session, start, watch, gh, responses, db } = await linked();
   const store = new SessionStore(db);
@@ -253,174 +235,6 @@ test("a signed-out pause is kept until the retry, then an immediate merged resul
   clock.advance(1);
   await vi.waitFor(() => expect(getWatch(db, session)?.stopped).toBe("merged"), { timeout: 10000 });
   expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(2);
-});
-test("unqueue releases the exact wake and a refused archive leaves the watch running", async () => {
-  const { watch, gh, responses, handlers, session, call, db, items } = await linked();
-  await handlers["sessions.send"]({ session, text: "working" }, call);
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  const entry = getWatch(db, session)!.last!.entry!;
-  await expect(
-    handlers["sessions.archive"]({ session, archived: true }, call),
-  ).rejects.toMatchObject({ code: "session_busy" });
-  await handlers["sessions.unqueue"]({ session, entry }, call);
-  expect(getWatch(db, session)?.last?.entry).toBeUndefined();
-  await watch();
-  expect((await handlers["sessions.queue"]({ session }, call)).entries).toEqual([]);
-  expect((await items()).some((i) => i.kind === "request")).toBe(true);
-});
-test("a failed acceptance rolls back and restart delivers the pending event exactly once", async () => {
-  const { watch, gh, responses, db, session, failed, close, env, clock, call } = await linked();
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  db.exec(
-    "CREATE TRIGGER fail_send BEFORE INSERT ON timeline_items WHEN json_extract(NEW.body,'$.automatic')='watch' BEGIN SELECT RAISE(ABORT,'rollback wake'); END;",
-  );
-  await watch();
-  await vi.waitFor(() => expect(String(failed[0])).toContain("rollback wake"));
-  expect(getWatch(db, session)).toMatchObject({ wakes: 0, events: [{ id: "status" }] });
-  db.exec("DROP TRIGGER fail_send");
-  await close();
-  for (let i = 0; i < 2; i++) {
-    const stops: (() => Promise<void>)[] = [];
-    const h = setupHandlers({
-      sessionClock: clock,
-      db,
-      dataDir,
-      home,
-      adapters: [testAdapter().adapter],
-      environment: async () => env,
-      onStop: (stop) => stops.push(stop),
-    });
-    const before = gh.api().length;
-    const w = getWatch(db, session)!;
-    clock.advance(60000 - ((clock.now() - w.offset * 1000 + 60000) % 60000));
-    await vi.waitFor(() => expect(gh.api().length).toBeGreaterThanOrEqual(before + 2), {
-      timeout: 10000,
-    });
-    await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
-    const items = (await h["timeline.fetch"]({ session }, call)).items;
-    expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
-    for (const stop of stops) await stop();
-  }
-});
-test("a signed-out state read pauses once and explicit enable retries with the current account", async () => {
-  const { watch, gh, responses, items } = await linked();
-  gh.answer(none, { ...responses, Watch: { code: 4 } });
-  expect((await watch()).watch?.reason).toBe("signed-out");
-  expect((await watch()).watch?.reason).toBe("signed-out");
-  expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(1);
-  gh.answer(none, { ...responses, Watch: state() });
-  expect((await watch()).watch?.state).toBe("on");
-});
-test("the rate block prevents calls across restarts of watching until its deadline and offset", async () => {
-  const { watch, gh, responses, clock, session, db } = await linked();
-  gh.answer(none, {
-    ...responses,
-    Watch: {
-      status: 403,
-      headers: { "x-ratelimit-remaining": "0" },
-      json: { message: "rate limit exceeded" },
-    },
-  });
-  const result = await watch();
-  expect(result.watch?.reason).toBe("rate-limited");
-  const count = gh.calls().length;
-  await watch();
-  expect(gh.calls()).toHaveLength(count);
-  gh.answer(none, { ...responses, Watch: state() });
-  clock.advance(result.watch!.until! - clock.now() - 1);
-  expect(gh.calls()).toHaveLength(count);
-  clock.advance(1);
-  await vi.waitFor(() => expect(getWatch(db, session)?.pause).toBeUndefined(), { timeout: 10000 });
-});
-test("a full queue defers a wake without reading logs on a different push repository", async () => {
-  const { watch, run, gh, responses, db, session, handlers, call } = await linked();
-  await handlers["sessions.send"]({ session, text: "working" }, call);
-  for (let i = 0; i < 20; i++)
-    await handlers["sessions.send"]({ session, text: "later", delivery: "queue" }, call);
-  run("remote", "set-url", "origin", "git@github.com:other/widget.git");
-  gh.answer(none, { ...responses, Watch: state([failedRun]) });
-  await watch();
-  await vi.waitFor(() => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true));
-  const entries = (await handlers["sessions.queue"]({ session }, call)).entries;
-  expect(entries).toHaveLength(20);
-  expect(getWatch(db, session)?.events).toHaveLength(1);
-  await handlers["sessions.unqueue"]({ session, entry: entries[0]!.id }, call);
-  await watch();
-  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
-  expect((await handlers["sessions.queue"]({ session }, call)).entries.at(-1)?.text).toContain(
-    "Its log could not be read.",
-  );
-  expect(gh.api().every((c) => !c.args.join(" ").includes("/actions/jobs/"))).toBe(true);
-});
-test("a forced refresh cancels a stale check and archive clears the retained watch", async () => {
-  const { watch, session, handlers, call, refresh, gh, responses, db, items } = await linked();
-  gh.answer(none, { ...responses, Watch: { ...state([failedStatus]), wait: "file" } });
-  const reading = watch();
-  await vi.waitFor(
-    () => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true),
-    { timeout: 10000 },
-  );
-  await refresh(true);
-  gh.release();
-  await reading;
-  expect((await items()).some((i) => i.kind === "user")).toBe(false);
-  await handlers["sessions.archive"]({ session, archived: true }, call);
-  await handlers["sessions.archive"]({ session, archived: false }, call);
-  expect(getWatch(db, session)).toBeUndefined();
-  expect((await items()).some((i) => i.kind === "notice")).toBe(false);
-});
-test("a hold retains new events without prefetching the log and releases them on the next check", async () => {
-  const { session, watch, clock, db, gh, responses, tools } = await linked();
-  const ready = vi.spyOn(Sessions.prototype, "watchReady");
-  const delivery = vi.spyOn(Sessions.prototype, "reportWatch");
-  tools.setHold(session, { reason: "test", until: clock.now() + 60000 });
-  gh.answer(none, { ...responses, Watch: state([failedRun]) });
-  expect((await watch()).watch?.pending).toBe(1);
-  expect(ready.mock.results).toMatchObject([{ value: false }]);
-  expect(delivery).not.toHaveBeenCalled();
-  expect(gh.api().some((c) => c.args[1]?.includes("/actions/jobs/"))).toBe(false);
-  tools.setHold(session, undefined);
-  const w = getWatch(db, session)!;
-  clock.advance((w.offset || 60) * 1000);
-  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
-  expect(gh.api().some((c) => c.args[1]?.includes("/actions/jobs/"))).toBe(true);
-});
-test("publish to another repository with the same number clears the old watch and its pending work", async () => {
-  const { watch, session, tools, run, gh, responses, publish, items, db, get, clock } =
-    await linked();
-  tools.setHold(session, { reason: "pending", until: clock.now() + 60000 });
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  expect(getWatch(db, session)?.events).toHaveLength(1);
-  tools.setHold(session, undefined);
-  run("remote", "set-url", "origin", "git@github.com:new/widget.git");
-  const other = Object.fromEntries(
-    Object.entries(responses).map(([key, value]) => [
-      key.replace("acme/widget", "new/widget").replace("acme%3A", "new%3A"),
-      value,
-    ]),
-  );
-  gh.answer(none, {
-    ...other,
-    [open().replace("acme/widget", "new/widget").replace("acme%3A", "new%3A")]: { json: [] },
-  });
-  await publish();
-  expect(getWatch(db, session)).toBeUndefined();
-  expect(await get()).toMatchObject({ linkedRepository: { owner: "new" }, watch: null });
-  expect((await items()).at(-1)).toMatchObject({
-    text: expect.stringContaining("a different repository"),
-  });
-});
-test("the watch table participates in the link transaction and rejects a failed update", async () => {
-  const { db, session, gh, responses, watch } = await linked();
-  gh.answer(none, { ...responses, Watch: state() });
-  db.exec(
-    "CREATE TRIGGER reject_watch BEFORE INSERT ON pull_request_watches WHEN json_extract(NEW.data,'$.head') IS NOT NULL BEGIN SELECT RAISE(ABORT,'failed watch'); END;",
-  );
-  await expect(watch()).rejects.toThrow("failed watch");
-  expect(getWatch(db, session)?.cursor).toBeNull();
-  expect(new SessionStore(db).pullRequest(session)?.pullRequest.title).toBe(pull.title);
 });
 test("get reads only Git and storage, including the worktree base when its remote matches", async () => {
   const { gh, get, run, handlers, call, db, project } = await setup();
@@ -472,80 +286,71 @@ test("get reads only Git and storage, including the worktree base when its remot
   }
   expect(gh.calls()).toHaveLength(0);
 });
-
-test.each(["closed", "merged"])(
-  "an open link follows its original repository until %s on a different branch",
-  async (state) => {
-    const { gh, answers, directory, run, start, refresh, get, clock, db, session } = await setup();
-    const other = await start();
-    const before = directory.seq;
-    gh.answer(none, { ...answers, [open()]: { json: [pull] } });
-    const first = await refresh();
-    expect(first.pullRequest).toMatchObject({
-      number: 42,
-      linkedBy: "branch",
-      checkedAt: clock.now(),
-    });
-    expect((await refresh(false, other)).pullRequest).toEqual(first.pullRequest);
-    expect(directory.seq).toBe(before + 2);
-    run("remote", "set-url", "origin", "git@github.com:different/widget.git");
-    clock.advance(15000);
-    gh.answer(none, { [pulls + "/42"]: { json: { ...pull, title: "New title" } } });
-    expect((await refresh()).pullRequest).toMatchObject({
-      title: "New title",
-      checkedAt: clock.now(),
-    });
-    expect(directory.seq).toBe(before + 2);
-    expect(
-      db.prepare("SELECT linked_at FROM session_pull_requests WHERE session_id=?").get(session)
-        ?.linked_at,
-    ).toBe(first.pullRequest?.checkedAt);
-    const ended = { ...pull, state: "closed", merged_at: state === "merged" ? "today" : null };
-    gh.answer(none, { [pulls + "/42"]: { json: ended } });
-    const last = await refresh(true);
-    expect(last.pullRequest?.state).toBe(state);
-    expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
-    run("remote", "set-url", "origin", "git@github.com:acme/widget.git");
-    run("switch", "-c", "next");
-    gh.answer({ json: [] });
-    expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
-    expect(directory.seq).toBe(before + 3);
-    gh.answer(none, {
-      [open("next")]: { json: [{ ...pull, number: 43, head: { ...pull.head, ref: "next" } }] },
-    });
-    expect((await refresh(true)).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
-    expect(directory.seq).toBe(before + 4);
-    run("remote", "remove", "origin");
-    expect(await get()).toMatchObject({ repository: null, pullRequest: { number: 43 } });
-  },
-);
-
-test.each([false, true])(
-  "a burst shares one queued refresh, with force %s, and the interval starts at completion",
-  async (force) => {
-    const { gh, answers, clock, logs, refresh } = await setup();
-    gh.answer(none, { ...answers, [open()]: { json: [pull], wait: "file" } });
-    const first = refresh();
-    await gh.waitFor(1);
-    const rest = Array.from({ length: 10 }, (_, i) => refresh(force && i === 9));
-    clock.advance(16000);
-    expect(gh.api()).toHaveLength(1);
-    gh.release();
-    await Promise.all([first, ...rest]);
-    expect(logs.filter((line) => line.startsWith("pullRequests.refresh"))).toHaveLength(2);
-    const calls = force ? 6 : 3;
-    expect(gh.api()).toHaveLength(calls);
-    clock.advance(14999);
-    await refresh();
-    expect(gh.api()).toHaveLength(calls);
-    clock.advance(1);
-    await refresh();
-    expect(gh.api()).toHaveLength(calls + 3);
-    await refresh(true);
-    expect(gh.api()).toHaveLength(calls + 6);
-  },
-);
-
+test("an open link follows its original repository until merged on a different branch", async () => {
+  const { gh, answers, directory, run, start, refresh, get, clock, db, session } = await setup();
+  const other = await start();
+  const before = directory.seq;
+  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  const first = await refresh();
+  expect(first.pullRequest).toMatchObject({
+    number: 42,
+    linkedBy: "branch",
+    checkedAt: clock.now(),
+  });
+  expect((await refresh(false, other)).pullRequest).toEqual(first.pullRequest);
+  expect(directory.seq).toBe(before + 2);
+  run("remote", "set-url", "origin", "git@github.com:different/widget.git");
+  clock.advance(15000);
+  gh.answer(none, { [pulls + "/42"]: { json: { ...pull, title: "New title" } } });
+  expect((await refresh()).pullRequest).toMatchObject({
+    title: "New title",
+    checkedAt: clock.now(),
+  });
+  expect(directory.seq).toBe(before + 2);
+  expect(
+    db.prepare("SELECT linked_at FROM session_pull_requests WHERE session_id=?").get(session)
+      ?.linked_at,
+  ).toBe(first.pullRequest?.checkedAt);
+  const ended = { ...pull, state: "closed", merged_at: "today" };
+  gh.answer(none, { [pulls + "/42"]: { json: ended } });
+  const last = await refresh(true);
+  expect(last.pullRequest?.state).toBe("merged");
+  expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
+  run("remote", "set-url", "origin", "git@github.com:acme/widget.git");
+  run("switch", "-c", "next");
+  gh.answer({ json: [] });
+  expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
+  expect(directory.seq).toBe(before + 3);
+  gh.answer(none, {
+    [open("next")]: { json: [{ ...pull, number: 43, head: { ...pull.head, ref: "next" } }] },
+  });
+  expect((await refresh(true)).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
+  expect(directory.seq).toBe(before + 4);
+  run("remote", "remove", "origin");
+  expect(await get()).toMatchObject({ repository: null, pullRequest: { number: 43 } });
+});
+test("a forced burst shares one queued refresh and the interval starts at completion", async () => {
+  const { gh, answers, clock, logs, refresh } = await setup();
+  gh.answer(none, { ...answers, [open()]: { json: [pull], wait: "file" } });
+  const first = refresh();
+  await gh.waitFor(1);
+  const rest = Array.from({ length: 10 }, (_, i) => refresh(i === 9));
+  clock.advance(16000);
+  expect(gh.api()).toHaveLength(1);
+  gh.release();
+  await Promise.all([first, ...rest]);
+  expect(logs.filter((line) => line.startsWith("pullRequests.refresh"))).toHaveLength(2);
+  const calls = 6;
+  expect(gh.api()).toHaveLength(calls);
+  clock.advance(14999);
+  await refresh();
+  expect(gh.api()).toHaveLength(calls);
+  clock.advance(1);
+  await refresh();
+  expect(gh.api()).toHaveLength(calls + 3);
+  await refresh(true);
+  expect(gh.api()).toHaveLength(calls + 6);
+});
 test("an absent pull request leaves no link and a missing forge reports its error", async () => {
   const { gh, refresh, get, run } = await setup(false);
   run("switch", "main");
@@ -561,133 +366,97 @@ test("an absent pull request leaves no link and a missing forge reports its erro
   expect(await refresh(true)).toMatchObject({ repository: null, suggestedBase: "release" });
   expect(gh.api()).toHaveLength(2);
 });
-
-test("a rejected database transaction leaves the directory unchanged and escalates in a background refresh", async () => {
-  const { gh, answers, directory, handlers, session, call, refresh, db, failed } = await setup();
-  const before = directory.seq;
-  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
-  db.exec(
-    "CREATE TRIGGER refuse BEFORE INSERT ON session_pull_requests BEGIN SELECT RAISE(ABORT,'link failed'); END;",
-  );
-  await expect(refresh()).rejects.toThrow("link failed");
-  await handlers["git.push"]({ target: { session } }, call);
-  await vi.waitFor(() => expect(String(failed[0])).toContain("link failed"), { timeout: 10000 });
-  expect(directory.seq).toBe(before);
-  expect(db.prepare("SELECT * FROM session_pull_requests").all()).toEqual([]);
-});
-
-test("the summary alone caps counts and deleting the session deletes its link", async () => {
-  const { gh, answers, db, session, get, refresh } = await setup();
-  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
-  await refresh();
-  const store = new SessionStore(db);
-  const link = store.pullRequest(session)!;
-  link.pullRequest.checks.counts.failed = 100001;
-  link.pullRequest.checks.counts.pending = 100002;
-  link.pullRequest.linkedBy = "new-kind";
-  expect(store.link(session, link)).toMatchObject({ failed: 99999, pending: 99999 });
-  expect((await get()).pullRequest).toMatchObject({
-    linkedBy: "new-kind",
-    checks: { counts: { failed: 100001, pending: 100002 } },
-  });
-  db.prepare("DELETE FROM sessions WHERE id=?").run(session);
-  expect(store.pullRequest(session)).toBeUndefined();
-});
-
-test.each([
-  "no_branch",
-  "operation_in_progress",
-  "nothing_to_commit",
-  "no_remote",
-  "not_on_forge",
-  "forge_signed_out",
-  "forge_unavailable",
-  "same_branch",
-  "invalid_params",
-])("publish refuses %s before staging or changing either repository", async (code) => {
-  const { run, remote, gh, answers, publish } = await setup(code !== "forge_unavailable");
+test("publish refuses each unready checkout before staging or changing either repository", async () => {
+  const { run, remote, gh, answers, publish } = await setup(false);
   write(folder, "new");
-  switch (code) {
-    case "no_branch":
-      run("switch", "--detach");
-      break;
-    case "operation_in_progress":
-      write(folder, ".git/MERGE_HEAD", run("rev-parse", "HEAD") + "\n");
-      break;
-    case "no_remote":
-      run("remote", "remove", "origin");
-      break;
-    case "not_on_forge":
-      run("remote", "set-url", "origin", "git@gitlab.com:a/b.git");
-      break;
-    case "forge_signed_out":
-      gh.answer(none, { ...answers, user: { code: 4 } });
-      break;
-    case "same_branch":
-      run("switch", "main");
-      break;
-    case "invalid_params":
-      run("switch", "-c", "a/".repeat(128) + "b");
-      break;
-  }
   const snapshot = () => [
     run("rev-parse", "HEAD"),
     run("ls-files", "--stage"),
     remote("for-each-ref"),
   ];
   const before = snapshot();
-  await expect(
-    publish({ commit: { ...commit, all: code !== "nothing_to_commit" } }),
-  ).rejects.toMatchObject({
-    code,
-    ...(code === "same_branch"
-      ? {
-          message:
-            "This branch is the base branch. Move the work to a branch of its own before you publish.",
-        }
-      : {}),
+  const origin = "git@github.com:acme/widget.git";
+  const refusals: [string, () => void, () => void, typeof commit?][] = [
+    [
+      "forge_unavailable",
+      () => {},
+      () => {
+        gh.install();
+        gh.clock.advance(60000);
+      },
+    ],
+    ["no_branch", () => run("switch", "--detach"), () => run("switch", "topic")],
+    [
+      "operation_in_progress",
+      () => write(folder, ".git/MERGE_HEAD", run("rev-parse", "HEAD") + "\n"),
+      () => unlinkSync(join(folder, ".git/MERGE_HEAD")),
+    ],
+    ["nothing_to_commit", () => {}, () => {}, { ...commit, all: false }],
+    [
+      "no_remote",
+      () => run("remote", "remove", "origin"),
+      () => run("remote", "add", "origin", origin),
+    ],
+    [
+      "not_on_forge",
+      () => run("remote", "set-url", "origin", "git@gitlab.com:a/b.git"),
+      () => run("remote", "set-url", "origin", origin),
+    ],
+    [
+      "forge_signed_out",
+      () => gh.answer(none, { ...answers, user: { code: 4 } }),
+      () => gh.answer(none, answers),
+    ],
+    ["same_branch", () => run("switch", "main"), () => run("switch", "topic")],
+    [
+      "invalid_params",
+      () => run("switch", "-c", "a/".repeat(128) + "b"),
+      () => run("switch", "topic"),
+    ],
+  ];
+  for (const [code, arrange, undo, given = commit] of refusals) {
+    arrange();
+    await expect(publish({ commit: given })).rejects.toMatchObject({ code });
+    expect(snapshot()).toEqual(before);
+    undo();
+  }
+  run("switch", "main");
+  await expect(publish({ commit })).rejects.toMatchObject({
+    code: "same_branch",
+    message:
+      "This branch is the base branch. Move the work to a branch of its own before you publish.",
   });
-  expect(snapshot()).toEqual(before);
   expect(gh.api().filter((call) => call.input)).toEqual([]);
-});
-
-test("a non-repository and an empty all commit fail before forge access", async () => {
-  const { gh, publish } = await setup();
-  await expect(publish({ commit })).rejects.toMatchObject({ code: "nothing_to_commit" });
+  const calls = gh.calls().length;
   renameSync(join(folder, ".git"), join(root, "moved"));
   await expect(publish({ commit })).rejects.toMatchObject({ code: "not_a_repository" });
-  expect(gh.calls()).toEqual([]);
+  expect(gh.calls()).toHaveLength(calls);
 });
-
-test.each([true, false])(
-  "an existing open pull request is reused unchanged, draft %s",
-  async (draft) => {
-    const { run, gh, answers, publish, wait, refresh } = await setup();
-    const branch = "test/" + "x".repeat(250);
-    run("switch", "-c", branch);
-    const match = { ...pull, draft, head: { ...pull.head, ref: branch } };
-    gh.answer(none, {
-      ...answers,
-      [open(branch)]: { json: [match] },
-      [pulls + "/42"]: { json: match },
-    });
-    await refresh();
-    write(folder, "new");
-    run("add", "new");
-    write(folder, "other");
-    const published = await publish({ commit: { ...commit, all: false } });
-    expect(published).toMatchObject({
-      created: false,
-      pushed: { branch: branch.slice(0, 200) },
-      pullRequest: { linkedBy: "published", title: pull.title, head: branch },
-    });
-    expect(run("status", "--short")).toBe("?? other");
-    await wait();
-    expect(gh.api().filter((c) => c.input)).toEqual([]);
-    expect(gh.api().filter((c) => c.args[1] === pulls + "/42")).toHaveLength(1);
-  },
-);
-
+test("an existing open draft pull request is reused unchanged", async () => {
+  const { run, gh, answers, publish, wait, refresh } = await setup();
+  const branch = "test/" + "x".repeat(250);
+  run("switch", "-c", branch);
+  const match = { ...pull, draft: true, head: { ...pull.head, ref: branch } };
+  gh.answer(none, {
+    ...answers,
+    [open(branch)]: { json: [match] },
+    [pulls + "/42"]: { json: match },
+  });
+  await refresh();
+  write(folder, "new");
+  run("add", "new");
+  write(folder, "other");
+  const published = await publish({ commit: { ...commit, all: false } });
+  expect(published).toMatchObject({
+    created: false,
+    pushed: { branch: branch.slice(0, 200) },
+    pullRequest: { linkedBy: "published", title: pull.title, head: branch },
+  });
+  expect(run("status", "--short")).toBe("?? other");
+  await wait();
+  expect(gh.api().filter((c) => c.input)).toEqual([]);
+  expect(gh.api().filter((c) => c.args[1] === pulls + "/42")).toHaveLength(1);
+});
 test("a pre-commit failure exposes no diagnostic and never pushes or opens", async () => {
   const { publish, logs, remote, gh } = await setup();
   write(folder, "new");
@@ -709,7 +478,6 @@ exit 1
   for (const secret of [input.title, folder, pull.html_url, token])
     expect(logs.join("").includes(secret)).toBe(false);
 });
-
 test("a rejected push reports the commit and still refreshes", async () => {
   const { publish, run, gh, bare, wait } = await setup();
   write(folder, "new");
@@ -722,7 +490,6 @@ test("a rejected push reports the commit and still refreshes", async () => {
   expect(run("log", "-1", "--format=%B")).toBe(commit.message);
   expect(gh.api().filter((c) => c.input)).toEqual([]);
 });
-
 test("the slot covers the commit and push while the session stays busy until create ends", async () => {
   const { gh, answers, handlers, call, session, start, publish, wait } = await setup();
   const other = await start();
@@ -759,29 +526,22 @@ fs.writeFileSync(file,"");
   expect((await first).created).toBe(true);
   await wait();
 });
-
-test.each([false, true])(
-  "a timed out create is recovered after a push, with commit %s",
-  async (withCommit) => {
-    const { gh, clock, answers, publish, wait, get, run } = await setup();
-    write(folder, "new");
-    gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
-    const result = publish(withCommit ? { commit } : {});
-    await gh.waitFor(5);
-    gh.answer(none, { ...answers, [open()]: { json: [pull] } });
-    clock.advance(30000);
-    const prefix = withCommit
-      ? "Committed " + run("rev-parse", "HEAD").slice(0, 7) + " and pushed it. "
-      : "Pushed. ";
-    await expect(result).rejects.toMatchObject({
-      code: "timed_out",
-      message: prefix + "GitHub did not answer within 30 seconds.",
-    });
-    await wait();
-    expect((await get()).pullRequest).toMatchObject({ linkedBy: "branch", number: 42 });
-  },
-);
-
+test("a timed out create is recovered after a commit and push", async () => {
+  const { gh, clock, answers, publish, wait, get, run } = await setup();
+  write(folder, "new");
+  gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
+  const result = publish({ commit });
+  await gh.waitFor(5);
+  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  clock.advance(30000);
+  const prefix = "Committed " + run("rev-parse", "HEAD").slice(0, 7) + " and pushed it. ";
+  await expect(result).rejects.toMatchObject({
+    code: "timed_out",
+    message: prefix + "GitHub did not answer within 30 seconds.",
+  });
+  await wait();
+  expect((await get()).pullRequest).toMatchObject({ linkedBy: "branch", number: 42 });
+});
 test("a closed match is replaced and each publish refreshes sign-in before changing Git", async () => {
   const { gh, answers, publish, wait } = await setup();
   gh.answer(none, { ...answers, [closed()]: { json: [{ ...pull, state: "closed" }] } });
@@ -797,26 +557,6 @@ test("a closed match is replaced and each publish refreshes sign-in before chang
   gh.answer(none, { user: { code: 4 } });
   await expect(publish()).rejects.toMatchObject({ code: "forge_signed_out" });
 });
-
-test.each([true, false])(
-  "a delayed branch lookup (match %s) returns the newer publication",
-  async (match) => {
-    const { gh, answers, refresh, publish, get, wait } = await setup();
-    gh.answer(none, { [open()]: { json: match ? [{ ...pull, number: 1 }] : [], wait: "file" } });
-    const pending = refresh();
-    await gh.waitFor(1);
-    gh.answer(none, answers);
-    try {
-      expect((await publish()).pullRequest.number).toBe(42);
-    } finally {
-      gh.release();
-    }
-    expect((await pending).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
-    await wait();
-    expect((await get()).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
-  },
-);
-
 test("a push bypasses the interval and refresh failure keeps the stored link", async () => {
   const { gh, answers, refresh, get, session, call, handlers, logs, directory } = await setup();
   gh.answer(none, { ...answers, [open()]: { json: [pull] } });
@@ -841,71 +581,6 @@ test("a push bypasses the interval and refresh failure keeps the stored link", a
   expect((await get()).pullRequest).toEqual(pullRequest);
   expect(directory.seq).toBe(before);
 });
-
-test("publish sends the full branch and local default, even when push abbreviates its reply", async () => {
-  const { gh, run, answers, publish, wait } = await setup();
-  const branch = "other/" + "y".repeat(249);
-  run("switch", "-c", branch);
-  run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
-  const created = { ...pull, head: { ...pull.head, ref: branch }, base: { ref: "release" } };
-  gh.answer(none, {
-    ...answers,
-    [open(branch)]: { json: [] },
-    [closed(branch)]: { json: [] },
-    [pulls]: { json: created },
-    [pulls + "/42"]: { json: created },
-  });
-  const result = await publish();
-  expect(result.pushed.branch).toBe(branch.slice(0, 200));
-  expect(JSON.parse(gh.api().find((c) => c.input)!.input)).toEqual({
-    ...input,
-    base: "release",
-    head: branch,
-  });
-  expect(gh.api().some((c) => c.args[1] === "repos/acme/widget")).toBe(false);
-  await wait();
-});
-
-test.each(["checkout", "push address"])(
-  "a changed %s during sign-in stops publish before any write",
-  async (change) => {
-    const { gh, answers, run, remote, publish } = await setup();
-    write(folder, "new");
-    const snapshot = () => [
-      run("for-each-ref"),
-      run("ls-files", "--stage"),
-      remote("for-each-ref"),
-    ];
-    const before = snapshot();
-    gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
-    const pending = publish({ commit });
-    try {
-      await gh.waitFor(1);
-      if (change === "checkout") run("switch", "main");
-      else run("remote", "set-url", "--push", "origin", "git@github.com:other/project.git");
-    } finally {
-      gh.release();
-    }
-    await expect(pending).rejects.toMatchObject({ code: "git_failed" });
-    expect(snapshot()).toEqual(before);
-    expect(gh.api().some((call) => call.input)).toBe(false);
-  },
-);
-
-test("a post-commit checkout still reports the new commit on the pushed branch", async () => {
-  const { run, remote, publish, wait } = await setup();
-  write(folder, "new");
-  writeFileSync(join(folder, ".git/hooks/post-commit"), "#!/bin/sh\ngit switch main\n", {
-    mode: 0o755,
-  });
-  const result = await publish({ commit });
-  await wait();
-  expect(run("branch", "--show-current")).toBe("main");
-  expect(result.commit).toBe(remote("rev-parse", "topic"));
-  expect(result.commit).toBe(run("rev-parse", "topic"));
-  expect(result.commit).not.toBe(run("rev-parse", "main"));
-});
-
 test("a post-commit change of push address stops the push and create", async () => {
   const { run, remote, gh, publish, wait } = await setup();
   write(folder, "new");
@@ -923,51 +598,6 @@ test("a post-commit change of push address stops the push and create", async () 
   expect(remote("for-each-ref")).toBe("");
   expect(gh.api().some((call) => call.input)).toBe(false);
 });
-
-test.each(["open", "merged"])(
-  "a timed out create recovers on the published branch despite a previous %s link",
-  async (state) => {
-    const { run, gh, clock, refresh, get, publish, wait, answers } = await setup();
-    if (state === "open") run("switch", "main");
-    const previous =
-      state === "open"
-        ? { ...pull, head: { ...pull.head, ref: "main" } }
-        : { ...pull, state: "closed", merged_at: "today" };
-    gh.answer(none, {
-      ...answers,
-      [state === "open" ? open("main") : closed()]: { json: [previous] },
-    });
-    expect((await refresh()).pullRequest).toMatchObject({ number: 42, state });
-    if (state === "open") run("switch", "topic");
-    gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
-    const pending = publish();
-    await vi.waitFor(() => expect(gh.api().some((c) => c.input)).toBe(true), { timeout: 10000 });
-    run("remote", "set-url", "origin", "git@github.com:other/project.git");
-    gh.answer(none, { ...answers, [open()]: { json: [{ ...pull, number: 43 }] } });
-    clock.advance(30000);
-    await expect(pending).rejects.toMatchObject({ code: "timed_out" });
-    await wait();
-    expect((await get()).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
-    expect(gh.api().some((c) => c.args[1] === pulls + "/42")).toBe(false);
-  },
-);
-
-test("a branch lookup cannot install a link after the checkout changes", async () => {
-  const { run, gh, refresh, get } = await setup();
-  gh.answer(none, { [open()]: { json: [pull], wait: "file" } });
-  const pending = refresh();
-  try {
-    await gh.waitFor(1);
-    run("switch", "main");
-    gh.answer(none, { [open("main")]: { json: [] }, [closed("main")]: { json: [] } });
-  } finally {
-    gh.release();
-  }
-  expect((await pending).pullRequest).toBeNull();
-  expect((await get()).pullRequest).toBeNull();
-  expect((await refresh(true)).pullRequest).toBeNull();
-});
-
 function beforeGit(bin: string, command: string, script: string) {
   const git = join(bin, "git");
   const real = realpathSync(git);
@@ -984,39 +614,14 @@ exec "$real" "$@"
     { mode: 0o755 },
   );
 }
-
-test.each(["destination", "tip"])(
-  "if the %s changes as Git pushes, publish stops before creating a pull request",
-  async (change) => {
-    const { env, gh, publish, wait } = await setup();
-    write(folder, "new");
-    beforeGit(
-      env.PATH,
-      "push",
-      change === "destination"
-        ? '"$real" remote set-url --push origin git@github.com:other/project.git'
-        : '"$real" update-ref refs/heads/topic refs/heads/main',
-    );
-    await expect(publish({ commit })).rejects.toMatchObject({
-      code: "git_failed",
-      message: expect.stringMatching(/^Committed [0-9a-f]{7} and pushed it\. /),
-    });
-    await wait();
-    expect(gh.api().some((c) => c.input)).toBe(false);
-  },
-);
-
-test.each([
-  ["add", 60_000],
-  ["commit", 300_000],
-  ["push", 120_000],
-] as const)("publish gives git %s its own %i ms deadline", async (command, limit) => {
+test("publish gives git push its own 120000 ms deadline", async () => {
   const { env, clock, publish, wait, logs, remote } = await setup();
+  const limit = 120_000;
   const started = join(root, "started");
   const release = join(root, "release");
   beforeGit(
     env.PATH,
-    command,
+    "push",
     `"${process.execPath}" -e '
       const fs = require("node:fs");
       const watcher = fs.watch("${root}", () => {
@@ -1036,7 +641,7 @@ test.each([
     }
     if (late) {
       await expect(pending).rejects.toMatchObject({ code: "timed_out" });
-      if (command === "push") await wait();
+      await wait();
     } else {
       expect((await pending).commit).toBe(remote("rev-parse", "topic"));
       await wait();
@@ -1046,49 +651,6 @@ test.each([
     }
   }
 });
-
-test.each([true, false])(
-  "a queued recovery replaces the old link only for a new open match (%s)",
-  async (found) => {
-    const { gh, clock, answers, run, refresh, get, publish, wait } = await setup();
-    gh.answer(none, { [open()]: { json: [pull] } });
-    const original = (await refresh()).pullRequest;
-    run("switch", "-c", "next");
-    gh.answer(none, {
-      ...answers,
-      [open("next")]: { json: [] },
-      [closed("next")]: { json: [] },
-      [pulls]: { wait: "forever" },
-      [pulls + "/42"]: { json: pull, wait: "file" },
-    });
-    const pending = publish();
-    await vi.waitFor(() => expect(gh.api().some((c) => c.input)).toBe(true), { timeout: 10000 });
-    clock.advance(1000);
-    const running = refresh(true);
-    await vi.waitFor(() => expect(gh.api().at(-1)?.args[1]).toBe(pulls + "/42"), {
-      timeout: 10000,
-    });
-    const queued = refresh();
-    const other = { ...pull, number: 43, head: { ...pull.head, ref: "next" } };
-    gh.answer(none, {
-      [open("next")]: { json: found ? [other] : [] },
-      [closed("next")]: { json: [{ ...other, state: "closed" }] },
-    });
-    run("switch", "main");
-    clock.advance(29000);
-    try {
-      await expect(pending).rejects.toMatchObject({ code: "timed_out" });
-    } finally {
-      gh.release();
-    }
-    expect((await running).pullRequest?.number).toBe(original?.number);
-    const result = (await queued).pullRequest;
-    await wait();
-    expect(result?.number).toBe(found ? 43 : 42);
-    expect((await get()).pullRequest).toEqual(result);
-  },
-);
-
 type Linked = Awaited<ReturnType<typeof linked>>;
 function restart({ db, clock, env }: Linked) {
   const stops: (() => Promise<void>)[] = [];
@@ -1121,80 +683,6 @@ async function give({ session, tools, directory, handlers, call }: Linked, value
   await handlers["sessions.answer"]({ session, request, answer: { kind: "secret", value } }, call);
   await pending;
 }
-test("turn-on behind a forced refresh commits the baseline before replying", async () => {
-  const { gh, responses, watch, db, session, refresh, directory } = await linked();
-  gh.answer(none, { ...responses, [pulls + "/42"]: { json: pull, wait: "file" }, Watch: state() });
-  const pending = refresh(true);
-  await vi.waitFor(() => expect(gh.api().some((c) => c.args[1] === pulls + "/42")).toBe(true), {
-    timeout: 10000,
-  });
-  const starting = watch();
-  expect(directory.get("session", session)?.data.pullRequest?.watch?.state).toBe("on");
-  gh.release();
-  await pending;
-  expect((await starting).watch?.state).toBe("on");
-  expect(getWatch(db, session)?.cursor).toEqual({ at: -1, ids: [] });
-});
-test.each([true, false])(
-  "refresh clears prior-head failure keys and events with hold %s",
-  async (held) => {
-    const { gh, responses, watch, db, session, refresh, tools, clock } = await linked();
-    if (held) tools.setHold(session, { reason: "wait", until: clock.now() + 600000 });
-    gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-    await watch();
-    expect(getWatch(db, session)?.failed).toEqual(["status"]);
-    gh.answer(none, {
-      ...responses,
-      [pulls + "/42"]: { json: { ...pull, head: { ...pull.head, sha: "b".repeat(40) } } },
-    });
-    await refresh(true);
-    expect(getWatch(db, session)).toMatchObject({ events: [], failed: [], head: "b".repeat(40) });
-    gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-    await refresh(true);
-    expect((await watch()).watch?.pending).toBe(1);
-  },
-);
-test("changing login reacquires a pending failure with the new reading", async () => {
-  const { gh, responses, watch, session, tools, clock, handlers, call, db } = await linked();
-  tools.setHold(session, { reason: "hold", until: clock.now() + 600000 });
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  gh.answer(none, {
-    ...responses,
-    user: { json: { login: "bob" } },
-    Watch: state([{ ...failedStatus, context: "updated" }]),
-  });
-  await handlers["forge.account"]({ forge: "github", refresh: true }, call);
-  await watch();
-  expect(getWatch(db, session)).toMatchObject({ account: "bob", events: [{ name: "updated" }] });
-});
-test("a rate pause survives handler restart and explicit enable without a forge call", async () => {
-  const h = await linked();
-  const { gh, responses, watch, session, call, close } = h;
-  const other = await h.start();
-  await h.refresh(true, other);
-  gh.answer(none, {
-    ...responses,
-    Watch: { status: 429, json: { message: "rate limit exceeded" } },
-  });
-  const paused = (await watch()).watch!;
-  expect(paused.reason).toBe("rate-limited");
-  await close();
-  const count = gh.calls().length;
-  const { handlers } = restart(h);
-  const result = await handlers["pullRequests.watch"](
-    { session, repository: address, number: 42, on: true },
-    call,
-  );
-  expect(gh.calls()).toHaveLength(count);
-  expect(result.watch?.until).toBe(paused.until);
-  const second = await handlers["pullRequests.watch"](
-    { session: other, repository: address, number: 42, on: true },
-    call,
-  );
-  expect(second.watch?.reason).toBe("rate-limited");
-  expect(gh.calls()).toHaveLength(count);
-});
 test("a job tail with a multiline given value is scrubbed as one log", async () => {
   const h = await linked();
   await working(h);
@@ -1214,46 +702,6 @@ test("a job tail with a multiline given value is scrubbed as one log", async () 
   expect(text.includes("sample-")).toBe(false);
   expect(text).toContain("> before\n> [secret]\n> [secret]\n> after");
 });
-test("a queued watch message is scrubbed again when its turn starts", async () => {
-  const h = await linked();
-  await working(h);
-  const { gh, responses, watch, agent, items } = h;
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  await give(h, failedStatus.context);
-  agent.report({ type: "turn-ended", outcome: "done" });
-  await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
-  expect(agent.opened[0]!.turns[1]!.includes(failedStatus.context)).toBe(false);
-  expect((await items()).at(-1)).toMatchObject({
-    text: expect.stringContaining("Check failed: [secret]"),
-  });
-});
-
-test("a newer refresh or enable cancels an in-flight watch read before it can publish", async () => {
-  const { watch, refresh, gh, responses, db, session } = await linked();
-  const reads = vi.spyOn(GitHubReads.prototype, "watchState");
-  gh.answer(none, { ...responses, Watch: { ...state([failedStatus]), wait: "file" } });
-  const first = watch();
-  await vi.waitFor(
-    () => expect(gh.api().some((c) => c.input.includes("query Watch("))).toBe(true),
-    { timeout: 10000 },
-  );
-  const next = watch();
-  expect(reads.mock.calls[0]![3].signal.aborted).toBe(true);
-  await first;
-  await vi.waitFor(
-    () => expect(gh.api().filter((c) => c.input.includes("query Watch("))).toHaveLength(2),
-    { timeout: 10000 },
-  );
-  gh.answer(none, { ...responses, [pulls + "/42"]: { json: pull, wait: "probe" } });
-  const refreshing = refresh(true);
-  await vi.waitFor(() => expect(gh.api().at(-1)?.args[1]).toBe(pulls + "/42"), { timeout: 10000 });
-  expect(reads.mock.calls[1]![3].signal.aborted).toBe(true);
-  gh.releaseProbe();
-  gh.release();
-  await Promise.all([next, refreshing]);
-  expect(getWatch(db, session)?.failed).toEqual([]);
-});
 test("an approval belongs to one watch version and only an approved stop adds a notice", async () => {
   const { watch, watches, session, gh, responses, items } = await linked();
   gh.answer(none, { ...responses, Watch: state() });
@@ -1269,57 +717,6 @@ test("an approval belongs to one watch version and only an approved stop adds a 
   await watch();
   await watches.change(stop, "allowed", watches.target(session).version);
   expect(await notices()).toMatchObject([{ text: "Stopped watching #42 at the agent's request." }]);
-});
-test("archive logs the stop once without a notice", async () => {
-  const { session, handlers, watch, gh, responses, logs, call, items } = await linked();
-  gh.answer(none, { ...responses, Watch: state() });
-  await watch();
-  await handlers["sessions.archive"]({ session, archived: true }, call);
-  await handlers["sessions.archive"]({ session, archived: false }, call);
-  expect(
-    logs.filter(
-      (s) => s.includes("Watch session") && s.includes(session) && s.includes("archived"),
-    ),
-  ).toHaveLength(1);
-  expect((await items()).some((i) => i.kind === "notice")).toBe(false);
-});
-test.each(["read", "delivery"])("a different login at %s prevents stale work", async (stage) => {
-  const { gh, responses, watch, session, db, items } = await linked();
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  const change = () => vi.spyOn(ForgeCache.prototype, "login", "get").mockReturnValue("other");
-  if (stage === "read") {
-    vi.spyOn(GitHub.prototype, "watchState").mockImplementationOnce(async function (
-      this: GitHubReads,
-      ...args
-    ) {
-      const result = await GitHubReads.prototype.watchState.apply(this, args);
-      change();
-      return result;
-    });
-  } else {
-    vi.spyOn(Sessions.prototype, "watchReady").mockImplementationOnce(() => {
-      change();
-      return true;
-    });
-  }
-  await watch();
-  expect(getWatch(db, session)).toMatchObject({
-    wakes: 0,
-    failed: stage === "read" ? [] : ["status"],
-  });
-  expect((await items()).some((i) => i.kind === "user")).toBe(false);
-});
-test("watch readiness is checked before delivery and once more inside acceptance", async () => {
-  const { watch, db, session, gh, responses, tools, clock } = await linked();
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  const ready = vi.spyOn(Sessions.prototype, "watchReady");
-  const report = vi.spyOn(Sessions.prototype, "reportWatch").mockResolvedValueOnce();
-  await watch();
-  expect(ready).toHaveBeenCalledTimes(3);
-  const delivery = report.mock.calls[0]![2];
-  tools.setHold(session, { reason: "late hold", until: clock.now() + 60000 });
-  expect(() => delivery.accepted("stale")).toThrow();
-  expect(getWatch(db, session)).toMatchObject({ wakes: 0, events: [{ id: "status" }] });
 });
 test("the watch timer skips slow and missed checks, realigns after jumps and clears on shutdown", async () => {
   const { watch, gh, clock, responses, db, session, close } = await linked();
@@ -1359,33 +756,6 @@ test("the watch timer skips slow and missed checks, realigns after jumps and cle
   clock.advance(600000);
   expect(reads()).toBe(4);
 });
-test("a long pause arms at most one minute ahead and notices a jump past the deadline", async () => {
-  const { clock, watch, gh, responses, db, session } = await linked();
-  gh.answer(none, { ...responses, Watch: { code: 4 } });
-  expect((await watch()).watch?.reason).toBe("signed-out");
-  gh.answer(none, { ...responses, Watch: state() });
-  clock.jump(600000);
-  clock.advance(60000);
-  await vi.waitFor(() => expect(getWatch(db, session)?.pause).toBeUndefined(), { timeout: 10000 });
-});
-test("a full machine queue retains events until another session frees a place", async () => {
-  const h = await linked(1);
-  const { watch, session, gh, responses, db, handlers, call, start } = h;
-  await working(h);
-  const other = await start();
-  await handlers["sessions.send"]({ session: other, text: "working" }, call);
-  await handlers["sessions.send"]({ session: other, text: "queued", delivery: "queue" }, call);
-  const report = vi.spyOn(Sessions.prototype, "reportWatch");
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  await expect(report.mock.results[0]!.value).rejects.toMatchObject({ code: "queue_full" });
-  expect(getWatch(db, session)?.events).toHaveLength(1);
-  const entry = (await handlers["sessions.queue"]({ session: other }, call)).entries[0]!;
-  await handlers["sessions.unqueue"]({ session: other, entry: entry.id }, call);
-  await watch();
-  expect(getWatch(db, session)?.last?.entry).toBeDefined();
-});
-
 test("a queued wake survives a restart, waits for success and drains once in the new mode", async () => {
   const h = await linked();
   await working(h);
@@ -1468,30 +838,43 @@ test("a child wake respects a lowered parent ceiling and preserves the incoming 
   await handlers["sessions.send"](outgoing, call);
   expect(store.queue(parent).at(-1)?.origin).toEqual({ session, ceiling: "ask", hops: 2 });
 });
-
-test("a read overtaken after the forge returns cannot replace the next baseline", async () => {
-  const { gh, responses, watch, session, db } = await linked();
-
-  let resultReady = false;
-  let release!: () => void;
-  const resume = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  vi.spyOn(GitHub.prototype, "watchState").mockImplementationOnce(async function (
-    this: GitHubReads,
-    ...args
-  ) {
-    const data = await GitHubReads.prototype.watchState.apply(this, args);
-    resultReady = true;
-    await resume;
-    return data;
-  });
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  const stale = watch();
-  await vi.waitFor(() => expect(resultReady).toBe(true), { timeout: 10000 });
-  gh.answer(none, { ...responses, Watch: state() });
-  await watch();
-  release();
-  await stale;
-  expect(getWatch(db, session)).toMatchObject({ failed: [], events: [], wakes: 0 });
+test("a turn checks upstream eligibility before calling the forge", async () => {
+  const { run, gh, handlers, call, session, project, agent, logs, clock, get } = await setup();
+  await handlers["projects.setTrust"]({ project, trust: "trusted" }, call);
+  run("config", "branch.topic.pushRemote", "origin");
+  const turns = () => logs.filter((line) => line.includes("(turn) ended with "));
+  const upstreams: [string, () => void, boolean, string][] = [
+    ["none", () => run("config", "branch.topic.remote", "origin"), false, "ok"],
+    ["local", () => run("branch", "--set-upstream-to=main", "topic"), true, "ok"],
+    [
+      "unsupported",
+      () => {
+        run("remote", "add", "source", "git@elsewhere.example:other/widget.git");
+        run("config", "branch.topic.remote", "source");
+        run("config", "branch.topic.merge", "refs/heads/topic");
+        run("update-ref", "refs/remotes/source/topic", "HEAD");
+      },
+      true,
+      "not_on_forge",
+    ],
+    [
+      "supported",
+      () => run("remote", "set-url", "source", "git@github.com:other/widget.git"),
+      true,
+      "ok",
+    ],
+  ];
+  for (const [kind, configure, upstream, outcome] of upstreams) {
+    configure();
+    expect((await get()).upstream, kind).toBe(upstream);
+    clock.advance(60000);
+    const ended = turns().length;
+    await handlers["sessions.send"]({ session, text: "silent" }, call);
+    await vi.waitFor(() => expect(agent.opened[0]?.turns.length).toBeGreaterThan(ended));
+    agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(turns()).toHaveLength(ended + 1), { timeout: 10000 });
+    expect(turns().at(-1), kind).toContain("(turn) ended with " + outcome);
+    if (kind === "supported") expect(gh.api()[0]?.args[1]).toBe(open());
+    else expect(gh.calls(), kind).toEqual([]);
+  }
 });

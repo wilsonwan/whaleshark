@@ -149,6 +149,7 @@ export interface MockDictationSource extends DictationSource {
 
 export function createMockDictationSource({
   ticker,
+  engines = true,
   initial = sampleDictation(),
   pieces = ["Check the connection", "and try again."],
   microphone = {
@@ -158,6 +159,8 @@ export function createMockDictationSource({
   },
 }: {
   ticker: Ticker;
+  /** Whether it takes an engine and terms on begin, as a newer server does. */
+  engines?: boolean;
   initial?: MachineDictation;
   microphone?: Microphone;
   pieces?: readonly string[];
@@ -174,7 +177,7 @@ export function createMockDictationSource({
     | undefined;
   let machine = initial;
   let unavailable: UnavailableReason | null = null;
-  let status: DictationStatus = { status: "available", state: machine };
+  let status: DictationStatus = { status: "available", state: machine, engines };
   let nextFailure: string | null = null;
   let stopTicking: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -182,7 +185,7 @@ export function createMockDictationSource({
   function publish() {
     status =
       unavailable === null
-        ? { status: "available", state: machine }
+        ? { status: "available", state: machine, engines }
         : { status: "unavailable", reason: unavailable };
     for (const listener of listeners) listener();
   }
@@ -222,7 +225,7 @@ export function createMockDictationSource({
       return Promise.resolve(failed(message));
     }
     if (unavailable !== null) {
-      return Promise.resolve(failed("The app is not connected to the machine"));
+      return Promise.resolve(failed("The app is not connected"));
     }
     return Promise.resolve(run());
   }
@@ -232,7 +235,10 @@ export function createMockDictationSource({
   }
 
   const noModel = (id: string) =>
-    failed<void>(`This machine has no dictation model with the id ${id}`, errorCode.invalidParams);
+    failed<void>(
+      `This connection has no dictation model with the id ${id}`,
+      errorCode.invalidParams,
+    );
 
   function clearRecording() {
     recording?.stop();
@@ -294,7 +300,7 @@ export function createMockDictationSource({
         if (!dictationBeginParamsSchema.safeParse({ ...params, agent }).success)
           return failed("Invalid project or agent", errorCode.invalidParams);
         if (machine.dictating) return failed("Already in use", errorCode.dictationBusy);
-        const provider = machine.cloud?.provider ?? "local";
+        const provider = (engines && params.engine) || (machine.cloud?.provider ?? "local");
         const model = find(machine.model);
         if (provider === "local") {
           if (model?.download.state !== "ready")

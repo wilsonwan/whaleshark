@@ -24,7 +24,8 @@ import { codexAdapter, type CodexProgram } from "./codex.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
-import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
+import { fakeDictation, placeTestModels, testDictation } from "./dictation/test-dictation.ts";
+import { testReadAloud } from "./read-aloud/test-voice.ts";
 import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
@@ -91,6 +92,8 @@ export type StandInFlag =
   | "mcp-omitted"
   | "mcp-missing"
   | "mcp-needs-auth"
+  | "states-settings"
+  | "states-general-settings"
   | "mute";
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
@@ -109,6 +112,7 @@ export type AcpStandInCapability =
   | "check"
   | "resume"
   | "load"
+  | "audio"
   | "close"
   | "deaf-close"
   | "modes-only"
@@ -246,8 +250,23 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "clones.subscribe": noProjects,
     "clones.cancel": noProjects,
     "projects.rename": noProjects,
+    "projects.icon": noProjects,
     "projects.setTrust": noProjects,
+    "projects.setVariables": noProjects,
+    "projects.setSecret": noProjects,
+    "projects.removal": noProjects,
+    "projects.remove": noProjects,
     "settings.update": noSettings,
+    "agents.setSecret": noSettings,
+    "readAloud.subscribe": noSettings,
+    "readAloud.download": noSettings,
+    "readAloud.cancelDownload": noSettings,
+    "readAloud.deleteModel": noSettings,
+    "readAloud.start": noSettings,
+    "readAloud.next": noSettings,
+    "readAloud.stop": noSettings,
+    "favorites.add": noSettings,
+    "favorites.remove": noSettings,
     "mcp.add": noSettings,
     "mcp.update": noSettings,
     "mcp.remove": noSettings,
@@ -298,6 +317,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "timeline.unsubscribe": noSessions,
     "git.status": noProjects,
     "git.diff": noProjects,
+    "git.baseFiles": noProjects,
     "git.stage": noProjects,
     "git.unstage": noProjects,
     "git.commit": noProjects,
@@ -352,6 +372,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.spendReset": noSessions,
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
+    "attachments.read": noAttachments,
     "files.find": noProjects,
     "forge.lineComment": noProjects,
     "forge.reply": noProjects,
@@ -371,6 +392,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "schedules.runNow": noSessions,
     "forge.log": noProjects,
     "forge.logSearch": noProjects,
+    "forge.logEnd": noProjects,
+    "forge.markSeen": noProjects,
   };
 };
 
@@ -573,15 +596,34 @@ function onlyOpenCode(
   );
 }
 
-function diskFull(): number {
-  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-}
-
 export const filesOnlyAdapter: AgentAdapter = {
   ...fakeAdapter,
   id: "filesonly",
   name: "Files only",
   capabilities: { ...fakeAdapter.capabilities, images: false },
+};
+
+/** Signed in only while `KEYED_TOKEN` starts with `good-`. It repeats a token it refuses. */
+export const keyedAdapter: AgentAdapter = {
+  ...fakeAdapter,
+  id: "keyed",
+  name: "Keyed",
+  async check({ env }) {
+    const token = env.KEYED_TOKEN;
+    if (token === undefined)
+      return { state: "signed-out", version: "1.0.0", message: "Set KEYED_TOKEN to sign in." };
+    if (!token.startsWith("good-"))
+      return {
+        state: "signed-out",
+        version: "1.0.0",
+        message: `Keyed refused the token ${token}.`,
+      };
+    return { state: "ready", version: "1.0.0" };
+  },
+  async listModels({ env }) {
+    if (!env.KEYED_TOKEN?.startsWith("good-")) throw new Error("Keyed is signed out");
+    return fakeModels;
+  },
 };
 
 export const refusedModel = {
@@ -613,6 +655,28 @@ function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock)
         dictation: fakeDictation,
         tools: firstTools(),
         sessionClock: clock,
+      }),
+    hostName: systemHostName,
+  };
+}
+
+/** The held output, per connection and in total, past which the `small-output` setups cut. */
+export const smallOutputLimits = { connection: 2 * 1024 * 1024, total: 4 * 1024 * 1024 };
+
+function withOutputLimits(outputLimits: NonNullable<ServerSetup["outputLimits"]>): ServerSetup {
+  return {
+    migrations,
+    outputLimits,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: testTools(),
       }),
     hostName: systemHostName,
   };
@@ -692,17 +756,6 @@ function onlyCodex(
       }),
     hostName: systemHostName,
   };
-}
-
-function onlyCodexChanging(
-  before: () => CodexProgram | undefined,
-  after: () => CodexProgram | undefined,
-  cacheMs?: number,
-): ServerSetup {
-  return onlyCodex(
-    (dataDir) => () => (existsSync(programChangedFile(dataDir)) ? after() : before()),
-    { cacheMs },
-  );
 }
 
 export function piStandIn(version = "1.10.0", auth = 0, script = "normal") {
@@ -806,6 +859,34 @@ function grokClockSetup(): ServerSetup {
   };
 }
 
+const agentsByCheckState: Record<string, readonly AgentAdapter[]> = {
+  outdated: [
+    codexAdapter({ locate: () => codexStandIn(oldCodexVersion) }),
+    openCodeAdapter({ locate: () => openCodeStandIn("normal", "1.9.0") }),
+    ...acpAgents(() => acpStandIn({ version: acpOldStandInVersion })),
+    claudeCodeAdapter({ locate: () => standIn(oldStandInVersion) }),
+    piAdapter(() => piStandIn("1.8.0")),
+  ],
+  missing: [
+    codexAdapter({ locate: () => undefined }),
+    openCodeAdapter({ locate: () => undefined }),
+    ...acpAgents(() => undefined),
+    claudeCodeAdapter({ locate: () => undefined }),
+    piAdapter(() => undefined),
+  ],
+  unknown: [
+    codexAdapter({ locate: () => codexStandIn("unreadable") }),
+    openCodeAdapter({ locate: () => openCodeStandIn("normal", "unreadable") }),
+    ...acpAgents(() => acpStandIn({ version: "unreadable" })),
+    claudeCodeAdapter({ locate: () => standIn("unreadable") }),
+  ],
+  "signed-out": [
+    codexAdapter({ locate: () => codexStandIn(codexStandInVersion, "signed-out") }),
+    ...acpAgents((version) => acpStandIn({ version, signInExit: 1 })),
+    claudeCodeAdapter({ locate: () => standIn(standInVersion, "signed-out") }),
+  ],
+};
+
 export const testSetups: Record<string, ServerSetup> = {
   "count-reads": {
     migrations,
@@ -902,8 +983,6 @@ export const testSetups: Record<string, ServerSetup> = {
   "titles-unpriced": withAdapters([piAdapter(() => piStandIn(undefined, 0, "unpriced"))]),
   "pi-failed-start": withAdapters([piAdapter(() => piStandIn(undefined, 0, "failed-start"))]),
   "pi-tools-refused": withAdapters([piAdapter(() => piStandIn(undefined, 0, "tools-refused"))]),
-  "pi-missing": withAdapters([piAdapter(() => undefined)]),
-  "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
   "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
@@ -973,22 +1052,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "disk-full": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-        attachments: { write: diskFull },
-      }),
-    hostName: systemHostName,
-  },
   "switch-agent": withAdapters([
     fakeAdapter,
     { ...fakeAdapterWith({}), id: "other", name: "Other agent" },
@@ -996,6 +1059,7 @@ export const testSetups: Record<string, ServerSetup> = {
     openCodeAdapter({ locate: () => openCodeStandIn() }),
   ]),
   "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
+  keyed: withAdapters([keyedAdapter]),
   idle: {
     migrations,
     handlers: (parts) =>
@@ -1011,34 +1075,11 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "gone-references": {
-    migrations,
-    handlers: (parts) => {
-      parts.db.exec("UPDATE sessions SET agent_reference = 'gone-' || id");
-      return createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      });
-    },
-    hostName: systemHostName,
-  },
   "real-four": withMigrations(migrations.slice(0, 4)),
-  "real-five": withMigrations(migrations.slice(0, 5)),
   "real-six": withMigrations(migrations.slice(0, 6)),
-  "real-seven": withMigrations(migrations.slice(0, 7)),
-  "real-eight": withMigrations(migrations.slice(0, 8)),
   "real-nine": withMigrations(migrations.slice(0, 9)),
-  "real-ten": withMigrations(migrations.slice(0, 10)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
-  "real-twelve": withMigrations(migrations.slice(0, 12)),
-  "real-fourteen": withMigrations(migrations.slice(0, 14)),
-  // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
+  // A database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
     handlers: (parts) => {
@@ -1075,37 +1116,8 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "few-sessions": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions: fewSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      }),
-    hostName: systemHostName,
-  },
-  "few-queued": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        maxQueued: fewQueued,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      }),
-    hostName: systemHostName,
-  },
+  "small-output": withOutputLimits({ maxHeldOutputBytes: smallOutputLimits.connection }),
+  "small-total-output": withOutputLimits({ maxHeldBytes: smallOutputLimits.total }),
   dictation: {
     migrations,
     handlers: (parts) =>
@@ -1119,6 +1131,24 @@ export const testSetups: Record<string, ServerSetup> = {
         dictation: testDictation({ name: "stream" }),
         tools: firstTools(),
       }),
+    hostName: systemHostName,
+  },
+  voice: {
+    migrations,
+    handlers: (parts) => {
+      placeTestModels(parts.dataDir);
+      return createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: testDictation({ name: "echo" }),
+        readAloud: testReadAloud(),
+        tools: testTools(),
+      });
+    },
     hostName: systemHostName,
   },
   ...Object.fromEntries(
@@ -1181,39 +1211,18 @@ export const testSetups: Record<string, ServerSetup> = {
         acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),
     }),
   ]),
-  "acp-load": onlyAcp({ capabilities: ["load", "close"] }),
-  "acp-neither": onlyAcp({ capabilities: [] }),
-  "acp-modes-only": onlyAcp({ capabilities: ["resume", "close", "modes-only"] }),
   "acp-no-close": onlyAcp({ capabilities: ["resume"] }),
   "acp-missing": onlyAcp(null),
   "acp-old": onlyAcp({ version: acpOldStandInVersion }),
-  "acp-unreadable": onlyAcp({ version: "unreadable" }),
-  "acp-hanging-version": onlyAcp({ version: "hang" }),
   "acp-signed-out": onlyAcp({ signInExit: 1 }),
-  "acp-unknown-sign-in": onlyAcp({ signInExit: 2 }),
-  "acp-hanging-sign-in": onlyAcp({ signInExit: "hang" }),
-  "acp-missing-later": onlyAcpChanging(() => undefined),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
-  "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
-  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
-  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
-  "opencode-models-hang": onlyOpenCode("models-hang", "2.5.1", undefined, scaledClock(10)),
-  "opencode-old": onlyOpenCode("normal", "1.9.0"),
-  "opencode-unknown": onlyOpenCode("normal", "unreadable"),
-  "opencode-missing": onlyOpenCode("missing"),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
   "opencode-never": onlyOpenCode("never"),
-  "opencode-foreground": onlyOpenCode("foreground", "2.5.1", undefined, scaledClock(10)),
   "opencode-starting": onlyOpenCode("starting", "2.5.1", undefined, scaledClock(10)),
   "opencode-taken": onlyOpenCode("taken"),
-  "claude-code-hold-usage": onlyClaudeCode(
-    () => () => standIn(standInVersion, "hold-usage"),
-    checkCacheMs,
-    scaledClock(10),
-  ),
   "claude-code-ignore-usage-term": onlyClaudeCode(
     () => () => standIn(standInVersion, "ignore-usage-term"),
     checkCacheMs,
@@ -1221,69 +1230,14 @@ export const testSetups: Record<string, ServerSetup> = {
   ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
-  "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
   "claude-code-signed-out": onlyClaudeCode(() => () => standIn(standInVersion, "signed-out")),
-  "claude-code-unreadable-status": onlyClaudeCode(
-    () => () => standIn(standInVersion, "unreadable"),
-  ),
-  "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
-  "claude-code-no-cancel": onlyClaudeCode(() => () => standIn(standInVersion, "no-cancel")),
-  "claude-code-keeps-queued": onlyClaudeCode(() => () => standIn(standInVersion, "keeps-queued")),
-  "claude-code-mcp-not-applied": onlyClaudeCode(
-    () => () => standIn(standInVersion, "mcp-not-applied"),
-  ),
-  "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
-  "claude-code-silent-context": onlyClaudeCode(
-    () => () => standIn(standInVersion, "silent-context"),
-    checkCacheMs,
-    scaledClock(10),
-  ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
-  "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
-    () => undefined,
-    shortCheckCacheMs,
-  ),
   "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
-  "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
   codex: onlyCodex(() => () => codexStandIn(codexStandInVersion)),
-  "codex-idle": onlyCodex(() => () => codexStandIn(codexStandInVersion), { idleMs: shortIdleMs }),
-  "codex-missing": onlyCodex(() => () => undefined),
-  "codex-old": onlyCodex(() => () => codexStandIn(oldCodexVersion)),
-  "codex-unreadable": onlyCodex(() => () => codexStandIn("unreadable")),
-  "codex-hanging-version": onlyCodex(() => () => codexStandIn("hang")),
-  "codex-signed-out": onlyCodex(() => () => codexStandIn(codexStandInVersion, "signed-out")),
-  "codex-hanging-status": onlyCodex(() => () => codexStandIn(codexStandInVersion, "hang")),
-  "codex-missing-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => undefined,
-  ),
-  "codex-old-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn(oldCodexVersion),
-  ),
-  "codex-unreadable-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn("unreadable"),
-  ),
-  "codex-hanging-version-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn("hang"),
-  ),
-  "codex-installed-later-short-cache": onlyCodexChanging(
-    () => undefined,
-    () => codexStandIn(codexStandInVersion),
-    shortCheckCacheMs,
-  ),
   "acp-usage": withAdapters([
     acpAdapter(usageHooks, {
       versions: acpVersions,
       locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
-    }),
-  ]),
-  "acp-usage-load": withAdapters([
-    acpAdapter(usageHooks, {
-      versions: acpVersions,
-      locate: () => acpStandIn({ capabilities: ["load", "close", "conversation"] }),
     }),
   ]),
   "acp-conversation": withScaledClock((clock) => [
@@ -1294,39 +1248,52 @@ export const testSetups: Record<string, ServerSetup> = {
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-conversation-load": withScaledClock((clock) => [
-    acpAdapter(conversationHooks, {
-      versions: acpVersions,
-      clock,
-      locate: () =>
-        acpStandIn({ capabilities: ["load", "close", "conversation", "delete", "image"] }),
-    }),
-  ]),
-  "acp-steer-keep": withScaledClock((clock) => [
-    acpAdapter(
-      { ...conversationHooks, steer: undefined },
-      {
-        versions: acpVersions,
-        clock,
-        locate: () =>
-          acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
-      },
-    ),
-  ]),
   "acp-tools": withAcpTools("resume"),
-  "acp-tools-load": withAcpTools("load"),
   "acp-tools-no-http": withAcpTools("no-http"),
   "acp-tools-no-origin": withAcpTools("no-origin"),
-  "acp-tools-missing": withAcpTools("missing"),
   ...Object.fromEntries(
     acpTitleAnswers.map((answer) => ["acp-title-" + answer, withAcpTitle(answer)]),
   ),
   "acp-title-no-model": withAcpTitle("normal", { ...titleHooks, titleModel: undefined }),
   "acp-title-no-setup": withAcpTitle("normal", { ...titleHooks, titleSetup: undefined }),
   "acp-title-no-removal": withAcpTitle("normal", { ...titleHooks, titleDelete: undefined }),
+  "every-agent": withAdapters([
+    codexAdapter({ locate: () => codexStandIn(codexStandInVersion) }),
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+    acpAdapter(antigravity, { locate: () => acpStandIn() }),
+    acpAdapter(conversationHooks, {
+      versions: acpVersions,
+      locate: () =>
+        acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
+    }),
+    acpAdapter(copilot, {
+      locate: () =>
+        acpStandIn({
+          version: copilotStandInVersion,
+          capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
+        }),
+    }),
+    acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
+    claudeCodeAdapter({ locate: () => standIn(standInVersion) }),
+    piAdapter(() => piStandIn()),
+  ]),
+  ...Object.fromEntries(
+    Object.entries(agentsByCheckState).map(([state, adapters]) => [
+      `agents-${state}`,
+      withAdapters(adapters),
+    ]),
+  ),
 };
 
-for (const name of ["sessions", "acp", "codex", "opencode", "pi"]) {
+for (const name of [
+  "sessions",
+  "acp",
+  "codex",
+  "opencode",
+  "pi",
+  "small-output",
+  "small-total-output",
+]) {
   const setup = testSetups[name]!;
   testSetups["flood-" + name] = {
     ...setup,

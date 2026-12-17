@@ -2,6 +2,7 @@ import { methods, type Params, type PullRequestSummary } from "@whaleshark/proto
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Outcome } from "../sessions/project-actions";
 import { viewVisit } from "../history/history";
+import { inSentence } from "../machines/name";
 import { actionState, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Session } from "../sessions/model";
@@ -20,7 +21,7 @@ function watchPosition(summary: Session["pullRequest"]) {
   const watch = summary?.watch;
   return JSON.stringify([summary?.state, watch?.state, watch?.reason, watch?.wakes, watch?.until]);
 }
-function line(watch: State) {
+function line(watch: State, machine: string) {
   if (!watch) return null;
   const { state, wakes, reason, until } = watch;
   if (state === "on" && !reason)
@@ -32,7 +33,7 @@ function line(watch: State) {
   if (state === "paused") {
     if (reason === "rate-limited" && until != null)
       return `Paused: GitHub's rate limit is used up ${untilText(until, until)}.`;
-    if (reason === "signed-out") return "Paused: gh is not signed in on this machine.";
+    if (reason === "signed-out") return `Paused: gh is not signed in on ${machine}.`;
     if (reason === "unavailable")
       return "Paused: the pull request could not be checked. Trying again.";
   }
@@ -128,8 +129,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   const offline = target.offline || !ready(connection);
   const disabled =
     offline || !!busy || target.stale || (!!watch && !on && watch.state !== "stopped");
-  const name =
-    source.getState()?.machines.find((m) => m.id === session.machine)?.name ?? session.machine;
+  const name = inSentence(
+    source.getState()?.machines.find((m) => m.id === session.machine)?.name ?? session.machine,
+  );
   async function change(next: boolean) {
     const version = generation.current;
     const before = revision.current;
@@ -240,7 +242,7 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
           </span>
         </>
       )}
-      <span aria-live="polite">{line(watch)}</span>
+      <span aria-live="polite">{line(watch, name)}</span>
       {offline && open && (
         <span>
           Not connected to <Revealed controls text={name} />.

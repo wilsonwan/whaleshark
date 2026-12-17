@@ -107,7 +107,7 @@ function Question({
       {prompt.kind === "host-key" ? (
         <>
           <p className="font-code [overflow-wrap:anywhere]">{prompt.fingerprint}</p>
-          <p>Check that this fingerprint matches the machine's before you trust it.</p>
+          <p>Check that this fingerprint matches the one on {name} before you trust it.</p>
         </>
       ) : null}
       {path ? (

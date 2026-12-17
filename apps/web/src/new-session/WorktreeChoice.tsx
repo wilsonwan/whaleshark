@@ -1,11 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useFetchBeforeWorktree } from "../worktrees/fetch-before-start";
+import { useEffect } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
 import { useSource, useConnection, type Base, type Bases } from "../sessions/data";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
@@ -44,7 +44,6 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
           checked: true,
           fromDefault: true,
           base: null,
-          branch: "",
         },
       });
     } else if (byDefault === false && choice?.fromDefault) {
@@ -54,12 +53,9 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
   const checked = choice?.checked ?? byDefault ?? false;
   const selected =
     choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
-  const base =
-    selected?.kind === "remote" ? { ...selected, fetch: selected.fetch !== false } : selected;
-  const name = choice?.branch ?? "";
-  const branch = name.trim();
-  const field = useRef<HTMLInputElement>(null);
-  const worktree = checked && base ? { base, ...(branch && { branch }) } : undefined;
+  const fetchBeforeWorktree = useFetchBeforeWorktree();
+  const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
+  const worktree = checked && base ? { base } : undefined;
   const error = worktree && startFailure(worktree);
   const usable = bases && base && (base.kind !== "current" || bases.current.commit !== null);
   const ready = checked ? !!usable && !error : !!(bases || failure);
@@ -71,7 +67,6 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
         machine,
         checked,
         base: choice?.base ?? null,
-        branch: name,
         ...change,
       },
     });
@@ -95,37 +90,20 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
       ) : checked && base ? (
         <>
           <BasePicker
+            searchable
             bases={bases}
             value={base}
             disabled={starting}
             onChange={(base) => update({ base })}
           />
-          {base.kind === "remote" && (
-            <Checkbox
-              label="Fetch first"
-              checked={base.fetch !== false}
-              disabled={starting}
-              onCheckedChange={(fetch) => update({ base: { ...base, fetch } })}
-            />
+          {error && (
+            <span role="alert" className="text-small text-error">
+              {error.message}
+            </span>
           )}
-          <div className="flex w-56 max-w-full flex-col">
-            <WorktreeInput
-              ref={field}
-              aria-label="Branch"
-              placeholder="Named from your message"
-              value={name}
-              readOnly={starting}
-              onChange={(e) => update({ branch: e.currentTarget.value })}
-            />
-            {error && (
-              <span role="alert" className="text-small text-error">
-                {error.message}
-              </span>
-            )}
-          </div>
         </>
       ) : null}
     </>
   );
-  return { controls, worktree, ready, field, choice, connection, bases };
+  return { controls, worktree, ready, fetchBeforeWorktree, choice, connection, bases };
 }

@@ -1,3 +1,4 @@
+import { planAccount } from "./usage/identity.ts";
 import { limitsCommand } from "./limits-command.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -27,7 +28,7 @@ const model = z.object({
 });
 const reply = z.object({
   data: z.object({
-    workspace: z.object({ id: z.string().min(1) }),
+    workspace: z.object({ id: z.string().min(1), name: z.string().optional() }),
     go: z
       .object({
         rolling: z.unknown().optional(),
@@ -45,7 +46,7 @@ const goWindows = [
 ] as const;
 
 function limits(value: unknown): Limits {
-  const { go, budgets } = reply.parse(value).data;
+  const { go, budgets, workspace } = reply.parse(value).data;
   const windows = new Map<string, LimitWindow>();
   let dropped = 0;
   function add(window: LimitWindow) {
@@ -114,7 +115,12 @@ function limits(value: unknown): Limits {
   }
   if (dropped) log(`Dropped ${dropped} invalid or excess OpenCode plan windows`);
   if (!windows.size) throw new Error(failed);
-  return { plan: go ? "OpenCode Go" : null, banked: null, windows: [...windows.values()] };
+  return {
+    ...planAccount(workspace.name, workspace.id),
+    plan: go ? "OpenCode Go" : null,
+    banked: null,
+    windows: [...windows.values()],
+  };
 }
 
 export async function readOpenCodeLimits(

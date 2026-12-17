@@ -312,3 +312,51 @@ test("a failed connection cannot interrupt the next subscriber or remove the sta
     result: { epoch: directory.epoch, notifications: [event.data.notification] },
   });
 });
+
+const scheduleId = "a".repeat(22);
+function schedule(lastRun: { outcome: string; at: number } | null) {
+  return {
+    kind: "schedule" as const,
+    id: scheduleId,
+    data: { enabled: true, nextDueAt: null, updatedAt: 1, lastRun },
+  } as Parameters<Directory["put"]>[0];
+}
+
+test("a failed automation run makes a notification about the automation, and its next run ends it", () => {
+  const { put, sent, snapshot, logs } = setup();
+  put(schedule({ outcome: "failed", at: 1 }));
+  expect(sent).toEqual([]);
+  put(schedule({ outcome: "starting", at: 2 }));
+  put(schedule({ outcome: "failed", at: 2 }));
+  expect(sent).toEqual([
+    {
+      id: expect.any(String),
+      schedule: scheduleId,
+      cause: "automation-failed",
+      request: null,
+      at: expect.any(Number),
+    },
+  ]);
+  expect(snapshot(true).notifications).toEqual(sent);
+  expect(snapshot(false).notifications).toEqual([]);
+  expect(logs).toEqual([
+    `Made notification ${sent[0]!.id} for schedule ${scheduleId}, cause automation-failed, request none`,
+  ]);
+  put(schedule({ outcome: "failed", at: 2 }));
+  expect(sent).toHaveLength(1);
+  put(schedule({ outcome: "starting", at: 3 }));
+  expect(snapshot(true).notifications).toHaveLength(1);
+  put(schedule({ outcome: "started", at: 3 }));
+  expect(snapshot(true).notifications).toEqual([]);
+});
+
+test("removing an automation ends its notification", () => {
+  const { put, snapshot } = setup();
+  put(schedule(null));
+  put(schedule({ outcome: "failed", at: 2 }));
+  expect(snapshot(true).notifications).toHaveLength(1);
+  put({ kind: "schedule", id: scheduleId, data: { removed: true } } as Parameters<
+    Directory["put"]
+  >[0]);
+  expect(snapshot(true).notifications).toEqual([]);
+});

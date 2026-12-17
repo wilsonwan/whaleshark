@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
         else Text("Signing in on another device.")
         return
     }
+    val name = agent.displayName.marked()
     for (action in SetupAction.entries) {
         if (!agent.offers(action)) continue
         val tag = "setup-${action.wire}-${agent.id}"
@@ -65,7 +68,13 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
         if (action == SIGN_IN && agent.state == AgentState.READY) {
             var expanded by remember { mutableStateOf(false) }
             Box {
-                Action("Menu", "setup-menu-${agent.id}") { expanded = true }
+                Action(
+                    "Menu",
+                    "setup-menu-${agent.id}",
+                    Modifier.semantics { contentDescription = "More for $name" },
+                ) {
+                    expanded = true
+                }
                 DropdownMenu(expanded, { expanded = false }) {
                     DropdownMenuItem(
                         text = { Text("Sign in again") },
@@ -80,12 +89,15 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                 }
             }
         } else
-            Action(
-                if (action == INSTALL) agent.installLabel else "Sign in",
-                tag,
-                reason == null,
-                review,
-            )
+            (if (action == INSTALL) agent.installLabel else "Sign in").let { label ->
+                Action(
+                    label,
+                    tag,
+                    Modifier.semantics { contentDescription = "$label $name" },
+                    enabled = reason == null,
+                    onClick = review,
+                )
+            }
         if (reason != null) Text(reason)
     }
 }
@@ -162,8 +174,7 @@ internal fun AgentSetupScreen(
     )
     BackHandler { setups.back() }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-        Column(Modifier.fillMaxSize().imePadding().testTag("agent-setup")) {
-            Header(title, setups::back)
+        Page(title, setups::back, Modifier.testTag("agent-setup")) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -173,8 +184,7 @@ internal fun AgentSetupScreen(
                     Text(
                         if (target.action == SIGN_IN)
                             "The connection was interrupted. A sign-in stops when its connection closes."
-                        else
-                            "The connection was interrupted. Installations continue on the machine."
+                        else "The connection was interrupted. Installations continue on $name."
                     )
                 target.error?.let { MessageLine(it) }
                 SetupFailure(setups)
@@ -189,7 +199,7 @@ internal fun AgentSetupScreen(
                     else -> Text("Setup changed. Review the action again.")
                 }
                 if (!target.starting && run?.running != true)
-                    Action("Done", "setup-done", onClick = setups::back)
+                    Action("Done", "setup-done", look = Look.FILLED, onClick = setups::back)
             }
         }
     }
@@ -238,7 +248,7 @@ private fun RunDetails(
             Action(
                 if (setups.stopping(run.id)) "Stopping…" else "Stop",
                 "setup-stop",
-                !setups.stopping(run.id),
+                enabled = !setups.stopping(run.id),
             ) {
                 setups.stop(target, run.id)
             }
@@ -248,7 +258,7 @@ private fun RunDetails(
                     onDismissRequest = { target.confirmStop = false },
                     title = { Text("Stop signing in?") },
                     confirmButton = {
-                        Action("Stop", "setup-confirm") {
+                        Action("Stop", "setup-confirm", look = Look.DANGER) {
                             setups.stop(target, run.id)
                         }
                     },
@@ -294,7 +304,7 @@ private fun ReviewCommand(
     review.docs?.let {
         SetupLink(it, "Open documentation", "setup-docs") { setups.view === target && review.valid }
     }
-    Action("Start", "setup-start", review.accepts(provider)) {
+    Action("Start", "setup-start", enabled = review.accepts(provider), look = Look.FILLED) {
         setups.start(target, provider) { input.text.toString() == provider }
     }
     Action("Cancel", "setup-cancel", onClick = setups::back)
@@ -332,7 +342,12 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
     var visible by remember { mutableStateOf(false) }
     PrivateField(input, "Type into $agent", "setup-input", visible, ::validSetupInput)
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
-    Action("Send", "setup-send", !setups.sending(id) && validSetupInput(input.text.toString())) {
+    Action(
+        "Send",
+        "setup-send",
+        enabled = !setups.sending(id) && validSetupInput(input.text.toString()),
+        look = Look.FILLED,
+    ) {
         val line = input.text.toString()
         input.clearText()
         input = TextFieldState()
@@ -344,7 +359,7 @@ private fun SetupInput(setups: AgentSetups, target: SetupView, id: String, agent
             Action(
                 key.wire.replaceFirstChar { it.uppercase() },
                 "setup-${key.wire}",
-                !setups.sending(id),
+                enabled = !setups.sending(id),
             ) {
                 setups.send(target, id, key)
             }
@@ -410,7 +425,7 @@ private fun SetupResult(machine: MachineSessions, run: SetupRun, connection: Con
                     !machine.setups.unsupported
             ) {
                 val reason = machine.setups.blocked(agent.id, SIGN_IN)
-                Action("Sign in", "setup-again", reason == null) {
+                Action("Sign in", "setup-again", enabled = reason == null, look = Look.FILLED) {
                     machine.setups.review(connection, agent, SIGN_IN)
                 }
                 if (reason != null) Text(reason)

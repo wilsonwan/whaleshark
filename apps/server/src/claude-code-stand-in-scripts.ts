@@ -78,6 +78,10 @@ export interface StandInPlayer {
   readonly content: unknown;
   model(): string;
   effort(): string | undefined;
+  ultracode(): boolean;
+  fastMode(): boolean;
+  /** Whether the host asked for prompt suggestions in its `initialize` request. */
+  promptSuggestions(): boolean;
   contextTokens(): number;
   /** Claude Code 2.1.345 starts a `/compact` before it writes that run's `init`. */
   readonly compactsAfterInit: boolean;
@@ -128,8 +132,6 @@ export const askSessionText = "The session command is done.";
 export const askAbandonedText = "The turn ended with a prompt still open.";
 export const withdrawText = "The question went away.";
 export const subagentAskText = "The subagent asked and finished.";
-export const ruleDeniedText = "Permission to use Bash has been denied by a rule: Bash(rm:*).";
-export const ruleDeniedClosingText = "The rule refused the command.";
 export const autoRefusedText = "Auto mode could not check this action, and nobody was asked.";
 export const withdrawnResultText = "The permission request was cancelled.";
 export const modeRefusedText = "This turn runs in a mode nobody chose.";
@@ -153,10 +155,6 @@ export const sessionSuggestions = [
     behavior: "allow",
     destination: "session",
   },
-];
-export const sessionModeSuggestions = [
-  sessionSuggestions[1],
-  { type: "setMode", mode: "bypassPermissions", destination: "session" },
 ];
 export const questions = [
   {
@@ -224,25 +222,44 @@ export const plainCapabilities = ["interrupt_receipt_v1"];
 export const standInModels = [
   {
     value: "default",
+    resolvedModel: "stand-in-large-1[1m]",
     displayName: "Default (recommended)",
     description: "The stand-in's own choice",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
   },
   {
+    value: "stand-in-large",
+    resolvedModel: "stand-in-large-1",
+    displayName: "Stand-in large",
+    description: "The stand-in's largest model",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
     value: "stand-in-small",
+    resolvedModel: "stand-in-small-1",
     displayName: "Stand-in small",
     description: "",
     supportsEffort: false,
   },
   {
     value: "stand-in-refused",
+    resolvedModel: "stand-in-refused-1",
     displayName: "Stand-in refused",
     description: "A model the stand-in will not switch to",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "ultra"],
   },
 ];
+/** What the person saved, for a stand-in that states its settings. */
+export const savedModel = "stand-in-refused";
+export const savedEfforts: Readonly<Record<string, { effortLevel: string }>> = {
+  "stand-in-refused-1": { effortLevel: "low" },
+  "stand-in-small-1": { effortLevel: "max" },
+};
+/** A saved model that can be switched to, and a level for the models without their own. */
+export const generalSettings = { model: "stand-in-small-1", effortLevel: "medium" };
 export const refusedModel = "stand-in-refused";
 export const refusedModelText = "The model stand-in-refused is not available to this account.";
 
@@ -1309,11 +1326,6 @@ export const standInScripts: Record<string, StandInScript> = {
     );
   },
 
-  async "mcp-ask-first"(player) {
-    await loadTool(player, "test_turn_wait");
-    await closeWith(player, await callWhaleshark(player, "test_turn_wait", {}));
-  },
-
   "mcp-pending": (player) => closeWith(player, "Waiting for tools."),
   async "mcp-stream"(player) {
     const { token } = await player.tools();
@@ -1426,6 +1438,21 @@ export const standInScripts: Record<string, StandInScript> = {
     await closing.text([subagentClosingText]);
     await closing.end();
     await success(player, subagentClosingText);
+  },
+
+  async suggest(player) {
+    const asked = player.promptSuggestions();
+    const text = asked ? "Suggestions asked." : "Suggestions not asked.";
+    const message = new Assistant(player, { partial: true });
+    await message.text([text]);
+    await message.end();
+    await success(player, text);
+    if (asked)
+      await player.write({
+        type: "prompt_suggestion",
+        suggestion: "Run the tests",
+        ...envelope(player),
+      });
   },
 
   async fail(player) {
@@ -1592,14 +1619,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, `${askSessionText}\nUpdates: ${JSON.stringify(updates)}`);
   },
 
-  async "ask-session-mode"(player) {
-    const message = new Assistant(player, { partial: true });
-    const id = await message.tool(askCall.name, askCall.input);
-    await message.end();
-    await settleCall(player, id, askCall, bypass, { suggestions: sessionModeSuggestions });
-    await closeWith(player, askSessionText);
-  },
-
   async "ask-duplicate"(player) {
     const message = new Assistant(player, { partial: true });
     const id = await message.tool(askCall.name, askCall.input);
@@ -1641,7 +1660,7 @@ export const standInScripts: Record<string, StandInScript> = {
     const id = await message.tool(askCall.name, askCall.input);
     await message.end();
     const { id: request } = await asked(player, id, askCall, false, {});
-    await player.sleep(1000);
+    await player.sleep(100);
     await player.cancel(request);
     await toolResult(player, id, { text: withdrawnResultText, isError: true });
     await closeWith(player, withdrawText);
@@ -1671,22 +1690,6 @@ export const standInScripts: Record<string, StandInScript> = {
       structured: { status: "completed", content: [{ type: "text", text: subagentReportText }] },
     });
     await closeWith(player, subagentAskText);
-  },
-
-  async "rule-denied"(player) {
-    const message = new Assistant(player, { partial: true });
-    const id = await message.tool("Bash", { command: "rm -rf build" });
-    await message.end();
-    await player.write({
-      type: "system",
-      subtype: "permission_denied",
-      tool_name: "Bash",
-      tool_use_id: id,
-      message: ruleDeniedText,
-      ...envelope(player),
-    });
-    await toolResult(player, id, { text: ruleDeniedText, isError: true });
-    await closeWith(player, ruleDeniedClosingText);
   },
 
   async mode(player) {
@@ -1745,7 +1748,7 @@ export const standInScripts: Record<string, StandInScript> = {
       const id = await message.tool(call.name, call.input);
       await message.end();
       await settleCall(player, id, call, bypass);
-      await player.sleep(1000);
+      await player.sleep(200);
     }
     const replies = player.takeSteers().map((steered) => steerReply(steered.text));
     await closeWith(player, [...replies, steerClosingText].join("\n"));
@@ -1763,7 +1766,10 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async models(player) {
-    await closeWith(player, `model: ${player.model()}\neffort: ${player.effort() ?? "default"}`);
+    await closeWith(
+      player,
+      `model: ${player.model()}\neffort: ${player.effort() ?? "default"}${player.ultracode() ? " + Ultracode" : ""}${player.fastMode() ? " + Fast" : ""}`,
+    );
   },
 
   async compact(player) {

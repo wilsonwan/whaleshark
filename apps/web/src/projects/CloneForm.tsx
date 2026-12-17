@@ -30,7 +30,8 @@ import {
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
-import { CloneNotice, CloneRow, useMachineName } from "./Clones";
+import { useMachineName } from "../machines/name";
+import { CloneNotice, CloneRow } from "./Clones";
 
 function fieldOf(code?: string) {
   switch (code) {
@@ -90,7 +91,7 @@ export function CloneForm({
   const source = useSource();
   const connection = useConnection();
   const sample = useMachinesStore()?.sample;
-  const machine = useMachineName();
+  const machine = useMachineName() ?? "this connection";
   const directory = useSourceState();
   const snapshot = useClones();
   const current = useMemory();

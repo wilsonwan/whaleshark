@@ -74,6 +74,7 @@ describe("agents.list", () => {
       steer: true,
       images: false,
       files: false,
+      audio: false,
     };
     expect(agentSchema.parse({ ...entry, capabilities: { steer: true, fork: true } })).toEqual({
       ...entry,
@@ -156,6 +157,7 @@ describe("capabilities", () => {
       steer: true,
       images: false,
       files: false,
+      audio: false,
     });
   });
 
@@ -174,6 +176,7 @@ describe("capabilities", () => {
       steer: false,
       images: true,
       files: true,
+      audio: false,
     };
     expect(agentCapabilitiesSchema.parse(capabilities)).toEqual(capabilities);
     expect(agentCapabilitiesSchema.safeParse({ steer: true, models: "yes" }).success).toBe(false);
@@ -227,6 +230,13 @@ describe("agents.models", () => {
   test("is in the method table with these schemas", () => {
     expect(methods["agents.models"].params).toBe(agentsModelsParamsSchema);
     expect(methods["agents.models"].result).toBe(agentsModelsResultSchema);
+  });
+
+  test("a model can name its provider", () => {
+    expect(agentModelSchema.parse(model({ provider: "OpenAI" })).provider).toBe("OpenAI");
+    expect(agentModelSchema.parse(model())).not.toHaveProperty("provider");
+    for (const provider of ["", null, "x".repeat(201)])
+      expect(accepts(model({ provider }))).toBe(false);
   });
 
   test("takes an agent's id", () => {

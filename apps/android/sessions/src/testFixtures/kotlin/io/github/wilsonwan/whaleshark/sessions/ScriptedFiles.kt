@@ -25,6 +25,93 @@ class ScriptedFiles {
     }
     var search: (JsonObject) -> JsonObject = { matches() }
 
+    /** The status of every session's folder; null when it is not in a repository. */
+    var status: JsonObject? = status()
+
+    /** Diffs by side and path, such as `unstaged:src/a.ts`. */
+    val diffs = mutableMapOf<String, JsonObject>()
+
+    fun status(
+        vararg entries: JsonObject,
+        folder: String = "/work/app",
+        root: String = "/work/app",
+    ) = buildJsonObject {
+        put("folder", folder)
+        putJsonObject("repository") {
+            put("root", root)
+            put("branch", "main")
+            put("head", "a".repeat(40))
+            put("upstream", JsonNull)
+            put("operation", JsonNull)
+            put("entries", JsonArray(entries.toList()))
+            putJsonObject("counts") {
+                put(
+                    "conflicted",
+                    entries.count { it["kind"]?.jsonPrimitive?.content == "conflicted" },
+                )
+                put(
+                    "staged",
+                    entries.count { it["staged"].let { s -> s != null && s != JsonNull } },
+                )
+                put(
+                    "unstaged",
+                    entries.count { it["unstaged"].let { s -> s != null && s != JsonNull } },
+                )
+                put(
+                    "untracked",
+                    entries.count { it["kind"]?.jsonPrimitive?.content == "untracked" },
+                )
+            }
+            put("complete", true)
+            put("truncated", false)
+            put("unlisted", 0)
+        }
+    }
+
+    fun changed(path: String, staged: String? = null, unstaged: String? = "modified") =
+        buildJsonObject {
+            put("kind", "changed")
+            put("path", path)
+            put("staged", staged)
+            put("unstaged", unstaged)
+            put("submodule", false)
+        }
+
+    fun untracked(path: String) = buildJsonObject {
+        put("kind", "untracked")
+        put("path", path)
+        put("submodule", false)
+    }
+
+    fun diff(path: String, added: List<String>, removed: List<String> = emptyList()) =
+        buildJsonObject {
+            putJsonObject("diff") {
+                put("change", if (removed.isEmpty() && added.isNotEmpty()) "added" else "modified")
+                put("path", path)
+                put("binary", false)
+                putJsonArray("hunks") {
+                    addJsonObject {
+                        put("oldStart", 1)
+                        put("newStart", 1)
+                        putJsonArray("lines") {
+                            for (line in removed) addJsonObject {
+                                put("kind", "removed")
+                                put("text", line)
+                            }
+                            for (line in added) addJsonObject {
+                                put("kind", "added")
+                                put("text", line)
+                            }
+                        }
+                    }
+                }
+                put("linesOmitted", 0)
+            }
+            put("shown", true)
+            put("added", added.size)
+            put("removed", removed.size)
+        }
+
     fun listing(path: String, names: List<String>? = null) = buildJsonObject {
         put("path", path)
         val entries = buildJsonArray {

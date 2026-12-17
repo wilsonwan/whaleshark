@@ -65,4 +65,36 @@ describe("the desktop interface", () => {
     stop();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
+
+  test("forwards screen locks without what the shell passes, when the shell reports them", () => {
+    expect(readDesktop({ window: fullWindow() }).window!.onScreenLock).toBeUndefined();
+    let forward: (value?: unknown) => void = () => {};
+    const unsubscribe = vi.fn();
+    const window = readDesktop({
+      window: {
+        ...fullWindow(),
+        onScreenLock: (listener: (value?: unknown) => void) => {
+          forward = listener;
+          return unsubscribe;
+        },
+      },
+    }).window!;
+    const listener = vi.fn();
+    const stop = window.onScreenLock!(listener);
+    forward("anything");
+    expect(listener.mock.calls).toEqual([[]]);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+});
+
+test("the logs folder is read only when it can be opened, and a failure is always text", async () => {
+  expect(readDesktop({ logs: { open: "no" } }).logs).toBeUndefined();
+  const logs = readDesktop({ logs: { open: async () => 7 } }).logs;
+  expect(await logs?.open()).toBe("The logs folder could not be opened.");
+  expect(await readDesktop({ logs: { open: async () => "" } }).logs?.open()).toBe("");
+  const refused = readDesktop({
+    logs: { open: () => Promise.reject(new Error("The folder could not be made")) },
+  }).logs;
+  expect(await refused?.open()).toBe("The logs folder could not be opened.");
 });

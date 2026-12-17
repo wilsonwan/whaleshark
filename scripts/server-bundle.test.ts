@@ -2,6 +2,7 @@ import { checkPiExtension } from "./pi-extension-check.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -17,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parseManifest, readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
-import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
 import {
@@ -31,10 +32,12 @@ import {
   machinePlatform,
   parseBundleArgs,
   replaceFolder,
+  stripProgram,
   testModules,
   writeManifest,
   type BuiltFile,
 } from "./server-bundle.ts";
+import type { PackOptions } from "./server-tarball.ts";
 
 let root: string;
 beforeEach(() => {
@@ -115,6 +118,7 @@ describe("the modules only tests use", () => {
     "dictation/engine-test-support.ts",
     "fake-agent.ts",
     "dictation/fake-backend.ts",
+    "read-aloud/fake-voice.ts",
     "claude-code-stand-in.ts",
     "claude-code-stand-in-scripts.ts",
     "codex-stand-in.ts",
@@ -141,6 +145,7 @@ describe("the modules only tests use", () => {
   const entries: BuiltFile[] = [
     { fileName: "main.js", type: "chunk", isEntry: true, moduleIds: [`${src}/main.ts`] },
     { fileName: "engine-program.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "voice-program.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "pi-extension.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
@@ -182,30 +187,51 @@ test("the server build refuses an invalid shipped price table", async () => {
   );
 });
 
-describe("the built server", () => {
-  let lib: string;
-  beforeEach(async () => {
-    lib = join(root, "lib");
-    await buildLib(checkoutRoot, lib, "x64");
-  });
+test("the files the server never loads are documentation, native sources, types and maps", () => {
+  for (const path of [
+    "README.md",
+    "CHANGELOG.markdown",
+    "doc/index.html",
+    "docs/a.js",
+    "vendor/node-api-headers/LICENSE",
+    "lib/include/x.js",
+    "node-pty/third_party/x.js",
+    "index.d.ts",
+    "dist/esm/index.d.mts",
+    "lib/inference-session.ts",
+    "lib/index.js.map",
+    "src/a.cc",
+    "src/a.h",
+    "src/a.hpp",
+    "src/primitives.inc",
+    "src/abi/x64sysv_asm.S",
+    "src/abi/x64win_asm.asm",
+    "src/uv.def",
+    "binding.gyp",
+    "src/koffi/CMakeLists.txt",
+  ])
+    expect(isUnloaded(path), path).toBe(true);
+  for (const path of [
+    "index.js",
+    "src/koffi/index.cjs",
+    "lib/a.mjs",
+    "bin/napi-v6/linux/x64/onnxruntime_binding.node",
+    "libggml-cpu-zen4.so",
+    "package.json",
+    "LICENSE.md",
+    "licenses/LICENSE.ggml",
+    "NOTICE.md",
+  ])
+    expect(isUnloaded(path), path).toBe(false);
+});
 
-  test("holds its programs beside each other, and the stand-in for the fake backend", async () => {
-    const names = readdirSync(lib);
-    expect(names).toContain("main.js");
-    expect(names).toContain("engine-program.js");
-    expect(names).toContain("host-main.js");
-    await checkPiExtension(join(lib, "pi-extension.js"), root);
-    expect(names.every((name) => name.endsWith(".js"))).toBe(true);
-    const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
-    expect(code).toContain("The fake speech backend is not part of the server bundle");
-    expect(code).not.toContain("fake-1.0.0");
-    expect(code).not.toContain("scripted stand-in");
-  });
-
-  test("leaves the kept packages as imports", () => {
-    const name = readdirSync(lib).find((entry) => entry.startsWith("real-backend-")) ?? "";
-    expect(readFileSync(join(lib, name), "utf8")).toContain('from "transcribe-cpp"');
-  });
+test("stripping keeps a program that runs, and a file that is not a program fails", async () => {
+  const program = join(root, "true");
+  copyFileSync("/usr/bin/true", program);
+  await stripProgram(program);
+  expect(() => execFileSync(program)).not.toThrow();
+  put(root, { script: "#!/bin/sh\n" });
+  await expect(stripProgram(join(root, "script"))).rejects.toThrow();
 });
 
 describe("the kept packages", () => {
@@ -215,6 +241,12 @@ describe("the kept packages", () => {
     put(join(root, "store", "a", "node_modules", "a"), {
       "package.json": '{"name":"a"}',
       "index.js": "a",
+      "index.d.ts": "types",
+      "index.js.map": "map",
+      "README.md": "readme",
+      "LICENSE.md": "licence",
+      "doc/guide.html": "guide",
+      "src/a.cc": "source",
       "sub/x.js": "x",
       "node_modules/nested/package.json": "{}",
     });
@@ -245,7 +277,7 @@ describe("the kept packages", () => {
       readdirSync(join(into, "node_modules", name), { recursive: true }).toSorted((a, b) =>
         a < b ? -1 : 1,
       );
-    expect(files("a")).toEqual(["index.js", "package.json", "sub", "sub/x.js"]);
+    expect(files("a")).toEqual(["LICENSE.md", "index.js", "package.json", "sub", "sub/x.js"]);
     expect(files("b")).toEqual(["b.node", "linux", "linux/b.node", "package.json"]);
     expect(lstatSync(join(into, "node_modules", "b")).isSymbolicLink()).toBe(false);
     expect(statSync(join(into, "node_modules", "a", "index.js")).mode & 0o777).toBe(0o644);
@@ -289,6 +321,19 @@ describe("the kept packages", () => {
       true,
     );
     expect(readdirSync(join(into, "node_modules", "node-pty", "prebuilds"))).toEqual(["linux-x64"]);
+    const onnx = join(into, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux", "x64");
+    expect(readdirSync(onnx)).toEqual(["onnxruntime_binding.node"]);
+    expect(existsSync(join(into, "node_modules", "koffi", "src", "koffi", "index.cjs"))).toBe(true);
+    expect(readdirSync(join(into, "node_modules", "koffi")).sort()).toEqual([
+      "LICENSE.txt",
+      "cnoke.cjs",
+      "index.cjs",
+      "index.js",
+      "indirect.cjs",
+      "indirect.js",
+      "package.json",
+      "src",
+    ]);
   });
 
   test("for arm64 are the arm64 platform packages, and node-pty keeps only its arm64 prebuild", () => {
@@ -299,6 +344,8 @@ describe("the kept packages", () => {
       "koffi",
       "@koromix/koffi-linux-arm64",
       "@transcribe-cpp/linux-arm64-cpu-vulkan",
+      "onnxruntime-node",
+      "onnxruntime-common",
       "node-pty",
       "@xterm/headless",
       "@xterm/addon-serialize",
@@ -420,10 +467,13 @@ describe("building the whole bundle", () => {
     };
   }
 
-  test("holds exactly Node, the licences, lib, the kept packages, package.json and the manifest", async () => {
+  test("holds exactly Node, the licences, lib with its programs beside each other, the kept packages, package.json and the manifest", async () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
+    const stripped: string[] = [];
+    const packed: PackOptions[] = [];
+    const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
     const result = await buildServerBundle({
       checkout: checkoutRoot,
       outDir,
@@ -431,7 +481,16 @@ describe("building the whole bundle", () => {
       buildId: "abc123",
       node,
       cacheDir,
+      strip: (path) => {
+        stripped.push(readFileSync(path, "utf8"));
+        return Promise.resolve();
+      },
+      pack: (options) => {
+        packed.push(options);
+        return Promise.resolve(packedPath);
+      },
     });
+    expect(stripped).toEqual(["#!/bin/sh\necho v1.2.3\n"]);
     expect(result.version).toMatch(/^\d+\.\d+\.\d+\+abc123$/);
     expect(readdirSync(outDir).sort()).toEqual([
       "DOUBLE-METAPHONE-LICENSE",
@@ -442,9 +501,11 @@ describe("building the whole bundle", () => {
       "node_modules",
       "package.json",
     ]);
-    const tarball = `whaleshark-server-${result.version}-linux-x64.tar.gz`;
-    expect(result.tarball).toBe(join(root, "dist", "bundle", tarball));
-    expect(readdirSync(join(root, "dist", "bundle")).sort()).toEqual(["linux-x64", tarball]);
+    expect(packed).toEqual([
+      { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
+    ]);
+    expect(result.tarball).toBe(packedPath);
+    expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);
     expect(readFileSync(join(outDir, "DOUBLE-METAPHONE-LICENSE"))).toEqual(
       readFileSync(join(checkoutRoot, "apps/server/node_modules/double-metaphone/license")),
     );
@@ -473,11 +534,35 @@ describe("building the whole bundle", () => {
       "@xterm",
       "koffi",
       "node-pty",
+      "onnxruntime-common",
+      "onnxruntime-node",
       "transcribe-cpp",
     ]);
     expect(readdirSync(join(outDir, "node_modules", "node-pty", "prebuilds"))).toEqual([
       "linux-x64",
     ]);
+    expect(readdirSync(join(outDir, "node_modules", "onnxruntime-node", "bin", "napi-v6"))).toEqual(
+      ["linux"],
+    );
+    expect(
+      readdirSync(join(outDir, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux")),
+    ).toEqual(["x64"]);
+
+    const lib = join(outDir, "lib");
+    const names = readdirSync(lib);
+    expect(names).toContain("main.js");
+    expect(names).toContain("engine-program.js");
+    expect(names).toContain("host-main.js");
+    expect(names).toContain("voice-program.js");
+    await checkPiExtension(join(lib, "pi-extension.js"), root);
+    expect(names.every((name) => name.endsWith(".js"))).toBe(true);
+    const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
+    expect(code).toContain("The fake speech backend is not part of the server bundle");
+    expect(code).toContain("The fake voice is not part of the server bundle");
+    expect(code).not.toContain("fake-1.0.0");
+    expect(code).not.toContain("scripted stand-in");
+    const backend = names.find((entry) => entry.startsWith("real-backend-")) ?? "";
+    expect(readFileSync(join(lib, backend), "utf8")).toContain('from "transcribe-cpp"');
   }, 60_000);
 
   test("a bundle over the size limit fails and leaves the old output and no temporary folder", async () => {
@@ -493,6 +578,7 @@ describe("building the whole bundle", () => {
         node,
         cacheDir,
         maxBytes: 1000,
+        strip: () => Promise.resolve(),
       }),
     ).rejects.toThrow("over the limit of 1000");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);

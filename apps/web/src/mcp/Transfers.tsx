@@ -1,3 +1,4 @@
+import { inSentence } from "../machines/name";
 import { maxMcpServers, methods, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
@@ -280,10 +281,10 @@ export function Transfers({
           footer={<Button onClick={close}>{phase.kind === "done" ? "Done" : "Cancel"}</Button>}
         >
           <p>
-            Destination <Text value={name} /> · Machine default off, no overrides.
+            Destination <Text value={name} /> · Default off, no overrides.
           </p>
           {phase.kind === "source" && !choices.length && (
-            <p role="status">No other connected machine is available.</p>
+            <p role="status">No other connection is on.</p>
           )}
           {phase.kind === "source" &&
             choices.map((m) => (
@@ -306,15 +307,15 @@ export function Transfers({
           {"batch" in phase &&
             (copying ? (
               <p>
-                The displayed plain values, arguments, URLs, manual client ID and secret names cross
-                machines. Sign in again and enter secrets on this machine.
+                The displayed plain values, arguments, URLs, manual client ID and secret names are
+                copied between connections. Sign in again and enter secrets on {inSentence(name)}.
               </p>
             ) : (
               <p>
-                Only formats supported by this machine’s adapters appear. An agent’s own
-                configuration still loads and is never written. Import reads it again and stores
-                current non-empty environment and header values as secrets here. Hidden values may
-                change after review. The machine keeps up to 200 choices for ten minutes.
+                Only formats that {inSentence(name)} supports appear. An agent’s own configuration
+                still loads and is never written. Import reads it again and stores current non-empty
+                environment and header values as secrets here. Hidden values may change after
+                review. The server keeps up to 200 choices for ten minutes.
               </p>
             ))}
           {phase.kind === "choose" && (

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   maxModelDescriptionLength,
   maxModelNameLength,
+  maxModels,
   maxThinkingLevelNameLength,
   maxThinkingLevels,
   modelIdSchema,
@@ -15,9 +16,12 @@ import { killProcessGroup } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import { fields, OpenCodeError, readEvents, type OpenCodeHttp } from "./opencode-http.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
+import { providerName } from "./provider-names.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const levels = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
+/** The variant OpenCode runs when none is set. A model can define it, and few do. */
+const unsetVariant = "default";
 export const modelRefusal = "OpenCode could not use the requested model and thinking level.";
 export class ModelRefused extends OpenCodeError {
   constructor() {
@@ -85,7 +89,7 @@ export function openCodeModels(rows: unknown[], initial: unknown, config: unknow
     )
       continue;
     const thinkingLevels = variants(row.variants);
-    const level = primary === id ? preferred : undefined;
+    const level = (primary === id ? preferred : undefined) ?? unsetVariant;
     result.push({
       model: {
         id,
@@ -106,6 +110,37 @@ export function openCodeModels(rows: unknown[], initial: unknown, config: unknow
     });
   }
   return result;
+}
+
+/**
+ * Each model with its provider's name, in the order OpenCode lists its providers, as its order of
+ * models differs between runs. A provider missing from the reply comes last, by name.
+ */
+export function nameProviders(models: readonly AgentModel[], reply: unknown): AgentModel[] {
+  const names = new Map<string, string>();
+  if (fields(reply) && Array.isArray(reply.data))
+    for (const row of reply.data as unknown[])
+      if (fields(row) && typeof row.id === "string")
+        names.set(
+          row.id,
+          typeof row.name === "string" && row.name
+            ? label(row.name, maxModelNameLength)
+            : providerName(row.id),
+        );
+  const order = [...names.keys()];
+  const place = (id: string) => (names.has(id) ? order.indexOf(id) : order.length);
+  return models
+    .slice(0, maxModels)
+    .map((model) => {
+      const id = model.id.slice(0, model.id.indexOf("/"));
+      return { place: place(id), model: { ...model, provider: names.get(id) ?? providerName(id) } };
+    })
+    .sort(
+      (a, b) =>
+        a.place - b.place ||
+        (a.place === order.length ? a.model.provider.localeCompare(b.model.provider) : 0),
+    )
+    .map(({ model }) => model);
 }
 
 export class OpenCodeModels {
@@ -164,8 +199,7 @@ export class OpenCodeModels {
     const slash = choice.model.id.indexOf("/");
     const providerID = choice.model.id.slice(0, slash);
     const id = choice.model.id.slice(slash + 1);
-    const variant =
-      level ?? (model === null ? choice.model.defaultThinkingLevel : null) ?? "default";
+    const variant = level ?? choice.model.defaultThinkingLevel ?? unsetVariant;
     const path = "/session/" + session;
     try {
       await this.#http.empty(path + "/model", { model: { providerID, id, variant } });
@@ -181,7 +215,7 @@ export class OpenCodeModels {
       !fields(data.model) ||
       data.model.id !== id ||
       data.model.providerID !== providerID ||
-      (data.model.variant ?? "default") !== variant ||
+      (data.model.variant ?? unsetVariant) !== variant ||
       !current()
     )
       throw new OpenCodeError("OpenCode did not confirm the model and thinking level.");
@@ -243,7 +277,8 @@ export async function listOpenCodeModels(
     )
       .catch(() => {})
       .finally(() => models.updated());
-    return (await models.list()).map((row) => row.model);
+    const listed = (await models.list()).map((row) => row.model);
+    return nameProviders(listed, await http.get("/provider").catch(() => undefined));
   } finally {
     signal.removeEventListener("abort", abort);
     abort();

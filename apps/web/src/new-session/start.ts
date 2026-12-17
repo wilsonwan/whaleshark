@@ -1,3 +1,4 @@
+import { linkIssue } from "../sessions/issue-link";
 import {
   clearNewSessionAttachments,
   draftFor,
@@ -79,11 +80,16 @@ export async function startNewSession(
   const connection = source.getConnection();
   const machine = machineOf(connection);
   const draft = draftFor(newSessionKey, machine);
+  const { issue, from } = draft.read();
   const files = readyFiles(draft.read().chips);
   remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
   try {
-    outcome = await source.startSession(request);
+    outcome = await source.startSession(
+      from?.project === request.project
+        ? { ...request, from: { kind: from.kind, number: from.number } }
+        : request,
+    );
   } catch (error) {
     if (mine === attempt) remember({ starting: false });
     throw error;
@@ -104,6 +110,7 @@ export async function startNewSession(
   const failure = outcome.outcome === "not-sent" ? outcome.failure : null;
   if (failure !== null) draft.update({ failure: failure.message, chips: uploaded(files, failure) });
   const id = outcome.session;
+  if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
   stopWaiting = whenListed(
     source,
     id,
@@ -129,7 +136,7 @@ export async function startNewSession(
       }
       if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
       else clearNewSessionAttachments();
-      remember({ starting: false, draft: "", choice: undefined });
+      remember({ starting: false, draft: "", choice: undefined, prepared: false });
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);
       focusComposer(id);

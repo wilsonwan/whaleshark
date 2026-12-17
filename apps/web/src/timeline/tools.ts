@@ -29,11 +29,14 @@ const changeVerbs: Record<ChangeKind, readonly [string, string]> = {
   renamed: ["Renaming", "Renamed"],
 };
 
-/** The verb on a tool line: one while it runs, another after. Other tools show their name. */
+/**
+  The verb on a tool line: one while it runs, another after, and "Declined" or "Cancelled" for
+  a call that never finished. Other tools show their name.
+*/
 export function toolVerb(tool: Tool, status: ToolStatus): string {
   if (tool.kind === "other") return tool.name;
   if (tool.kind === "edit") return status === "running" ? "Editing" : "Edited";
-  return verbs[tool.kind][status === "running" ? 0 : 1];
+  return endedWords[status] ?? verbs[tool.kind][status === "running" ? 0 : 1];
 }
 
 export function changeVerb(change: ChangeKind, status: ToolStatus): string {
@@ -67,9 +70,11 @@ export function toolSubject(tool: Exclude<Tool, { kind: "edit" }>): SubjectPart[
   }
 }
 
-/** The subject of an edit card: the path, or "<old path> → <path>" for a rename. */
-export function changeSubject(change: FileChange): string {
-  return change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
+/** The subject of an edit card: the path, or "<old path> → <path>" for a rename, each shown by `show`. */
+export function changeSubject(change: FileChange, show = (path: string) => path): string {
+  return change.change === "renamed"
+    ? `${show(change.oldPath)} → ${show(change.path)}`
+    : show(change.path);
 }
 
 /** "12 results", "1 result" or "No results". */
@@ -139,7 +144,7 @@ export function toolLineEnd(call: ToolCall & { tool: Exclude<Tool, { kind: "edit
     parts.push({ kind: "results", text: resultCount(tool.results) });
   }
   const ended = endedWords[status];
-  if (ended) parts.push({ kind: "ended", text: ended });
+  if (ended && tool.kind === "other") parts.push({ kind: "ended", text: ended });
   if (duration !== null && status !== "running") {
     parts.push({ kind: "duration", text: formatDuration(duration) });
   }
@@ -148,7 +153,7 @@ export function toolLineEnd(call: ToolCall & { tool: Exclude<Tool, { kind: "edit
 
 /**
   The accessible name of a tool line: the verb, the subject, the status in words, and what
-  the line shows at its right end. "Declined" and "Cancelled" are said once, as the status.
+  the line shows at its right end. "Declined" and "Cancelled" are said once.
 */
 export function toolLineName(call: ToolCall & { tool: Exclude<Tool, { kind: "edit" }> }): string {
   const subject = toolSubject(call.tool)
@@ -158,7 +163,8 @@ export function toolLineName(call: ToolCall & { tool: Exclude<Tool, { kind: "edi
   const end = toolLineEnd(call)
     .filter((part) => part.kind !== "ended")
     .map((part) => part.text);
-  return [subject ? `${verb} ${subject}` : verb, statusWords[call.status], ...end].join(", ");
+  const status = verb === endedWords[call.status] ? [] : [statusWords[call.status]];
+  return [subject ? `${verb} ${subject}` : verb, ...status, ...end].join(", ");
 }
 
 export const outputLineLimit = 2000;

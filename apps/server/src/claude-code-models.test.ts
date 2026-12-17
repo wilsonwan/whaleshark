@@ -29,15 +29,18 @@ describe("claudeCodeModel", () => {
   test("its value, display name and description, with every effort level named, in Claude Code's order", () => {
     const model = claudeCodeModel(
       row({
+        supportsFastMode: true,
         supportsEffort: true,
         supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
       }),
+      false,
     );
     expect(model).toEqual({
       id: "claude-x",
       name: "Claude X",
       description: "A model",
       default: false,
+      fast: true,
       thinkingLevels: [
         { id: "low", name: "Low" },
         { id: "medium", name: "Medium" },
@@ -50,14 +53,10 @@ describe("claudeCodeModel", () => {
     expect(agentModelSchema.safeParse(model).success).toBe(true);
   });
 
-  test("the row whose value is default is the default, an empty description is null, and a model with no levels has none", () => {
-    expect(
-      claudeCodeModel(
-        row({ value: "default", displayName: "Default (recommended)", description: "" }),
-      ),
-    ).toEqual({
-      id: "default",
-      name: "Default (recommended)",
+  test("a default model says so, an empty description is null, and a model with no levels has none", () => {
+    expect(claudeCodeModel(row({ description: "" }), true)).toEqual({
+      id: "claude-x",
+      name: "Claude X",
       description: null,
       default: true,
       thinkingLevels: [],
@@ -74,7 +73,7 @@ describe("claudeCodeModel", () => {
       "",
       "low",
     ] as ModelInfo["supportedEffortLevels"];
-    expect(claudeCodeModel(row({ supportedEffortLevels: levels })).thinkingLevels).toEqual([
+    expect(claudeCodeModel(row({ supportedEffortLevels: levels }), false).thinkingLevels).toEqual([
       { id: "high", name: "High" },
       { id: "ultra", name: "ultra" },
       { id: "low", name: "Low" },
@@ -85,30 +84,31 @@ describe("claudeCodeModel", () => {
     const levels = Array.from({ length: maxThinkingLevels + 3 }, (_, index) => `l${index}`);
     const model = claudeCodeModel(
       row({ supportedEffortLevels: levels as ModelInfo["supportedEffortLevels"] }),
+      false,
     );
     expect(model.thinkingLevels).toHaveLength(maxThinkingLevels);
     expect(agentModelSchema.safeParse(model).success).toBe(true);
   });
 
-  test("a long name and description are cut to the protocol's lengths", () => {
+  test("a long name and description are cut to the protocol's lengths, and control characters in them become spaces", () => {
     const name = "n".repeat(maxModelNameLength + 10);
     const description = "d".repeat(maxModelDescriptionLength + 10);
-    const model = claudeCodeModel(row({ displayName: name, description }));
+    const model = claudeCodeModel(row({ displayName: name, description }), false);
     expect(model).toMatchObject({
       name: cutString(name, maxModelNameLength),
       description: cutString(description, maxModelDescriptionLength),
     });
     expect(agentModelSchema.safeParse(model).success).toBe(true);
-  });
-
-  test("control characters in a name and a description become spaces", () => {
     expect(
-      claudeCodeModel(row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" })),
+      claudeCodeModel(
+        row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" }),
+        false,
+      ),
     ).toMatchObject({ name: "Claude [31m X ", description: "one two" });
   });
 
   test("a value that breaks the id rule is passed on as it is, for the server to drop", () => {
-    const model = claudeCodeModel(row({ value: "has space" }));
+    const model = claudeCodeModel(row({ value: "has space" }), false);
     expect(model.id).toBe("has space");
     expect(agentModelSchema.safeParse(model).success).toBe(false);
   });
@@ -118,6 +118,61 @@ describe("claudeCodeModel", () => {
     const models = claudeCodeModels(list);
     expect(models).toHaveLength(maxModels);
     expect(models.at(-1)?.id).toBe(`m${maxModels - 1}`);
+  });
+});
+
+describe("the default model of a listing", () => {
+  const pointer = (resolvedModel?: string) => row({ value: "default", resolvedModel });
+  const opus = row({ value: "opus", resolvedModel: "claude-opus-5-5" });
+  const wide = row({ value: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]" });
+  const sonnet = row({ value: "sonnet", resolvedModel: "claude-sonnet-5-5" });
+  const listed = (...list: ModelInfo[]) =>
+    claudeCodeModels(list).map((model) => `${String(model.id)}${model.default ? " *" : ""}`);
+
+  test("the default entry is left out, and the model it resolves to, or a model listed by that id, is the default, the same context window first", () => {
+    expect(listed(pointer("claude-opus-5-5"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
+    expect(listed(sonnet, opus, pointer("claude-sonnet-5-5"))).toEqual(["sonnet *", "opus"]);
+    expect(listed(pointer("claude-x"), sonnet, row({}))).toEqual(["sonnet", "claude-x *"]);
+    expect(listed(pointer("claude-opus-5-5[1m]"), opus, wide)).toEqual(["opus", "opus[1m] *"]);
+    expect(listed(pointer("claude-opus-5-5"), wide, opus)).toEqual(["opus[1m]", "opus *"]);
+    expect(listed(pointer("claude-opus-5-5[1m]"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
+  });
+
+  test("no model is the default when the entry names none, an unlisted one, or one of several", () => {
+    expect(listed(pointer(), opus, sonnet)).toEqual(["opus", "sonnet"]);
+    expect(listed(pointer("claude-opus-5"), opus, sonnet)).toEqual(["opus", "sonnet"]);
+    expect(listed(pointer("claude-opus-5-5[2m]"), opus, wide)).toEqual(["opus", "opus[1m]"]);
+    expect(listed(opus, sonnet)).toEqual(["opus", "sonnet"]);
+  });
+});
+
+describe("what Claude Code says is in effect", () => {
+  const effort: Partial<ModelInfo> = { supportedEffortLevels: ["low", "medium", "high"] };
+  const list = [
+    row({ value: "default", resolvedModel: "claude-opus-5-5" }),
+    row({ value: "opus", resolvedModel: "claude-opus-5-5", ...effort }),
+    row({ value: "sonnet", resolvedModel: "claude-sonnet-5-5", ...effort }),
+    row({ value: "haiku", resolvedModel: "claude-haiku-4-5" }),
+  ];
+  const listed = (levels: Record<string, string>, model?: string) =>
+    claudeCodeModels(list, { model, levels: new Map(Object.entries(levels)) }).map(
+      ({ id, default: isDefault, defaultThinkingLevel }) => [id, isDefault, defaultThinkingLevel],
+    );
+
+  test("each model has its own level, and a saved model wins over the default entry", () => {
+    expect(listed({ opus: "medium", sonnet: "high" }, "claude-sonnet-5-5")).toEqual([
+      ["opus", false, "medium"],
+      ["sonnet", true, "high"],
+      ["haiku", false, null],
+    ]);
+  });
+
+  test("a level the model does not offer, or that is not stated, stays unknown", () => {
+    expect(listed({ opus: "max", haiku: "low" })).toEqual([
+      ["opus", true, null],
+      ["sonnet", false, null],
+      ["haiku", false, null],
+    ]);
   });
 });
 
@@ -159,7 +214,7 @@ describe("listClaudeCodeModels", () => {
         { id: "weekly", percentUsed: null, resetsAt: null, lengthMs: 604800000 },
         { id: "weekly-sonnet", percentUsed: 100, resetsAt: null, scope: "Sonnet" },
         { id: "weekly-oauth-apps", scope: "OAuth apps" },
-        { scope: "Fable", percentUsed: 29.4 },
+        { scope: "Fable", percentUsed: 29.4, weeklyShare: 15 },
       ],
     });
     await expect(read("no-limits")).rejects.toThrow(
@@ -202,11 +257,26 @@ describe("listClaudeCodeModels", () => {
 
   test("reads the stand-in's three models, then its process is gone, its folder removed, and no conversation recorded", async () => {
     const { listing, pids } = list(new AbortController().signal);
-    expect(await listing).toEqual(standInModels.map((info) => claudeCodeModel(info as ModelInfo)));
+    expect(await listing).toEqual(
+      standInModels
+        .slice(1)
+        .map((info) => claudeCodeModel(info as ModelInfo, info.value === "stand-in-large")),
+    );
     expect(pids).toHaveLength(1);
     expect(isRunning(pids[0] as number)).toBe(false);
     expect(readdirSync(root)).toEqual(["home"]);
     expect(existsSync(join(home, ".claude-stand-in"))).toBe(false);
+  });
+
+  test("the model and the levels the person saved are the defaults, and other levels are Claude Code's own", async () => {
+    const { listing } = list(new AbortController().signal, "states-settings");
+    expect(
+      (await listing).map((model) => [model.id, model.default, model.defaultThinkingLevel]),
+    ).toEqual([
+      ["stand-in-large", false, "high"],
+      ["stand-in-small", false, null],
+      ["stand-in-refused", true, "low"],
+    ]);
   });
 
   test("a listing that does not answer rejects when aborted, and its process is gone and its folder removed", async () => {
@@ -227,8 +297,14 @@ describe("listClaudeCodeModels", () => {
     const script = join(root, "long.mjs");
     writeFileSync(
       script,
-      `process.stdin.once("data", (data) => {
+      `let first = true;
+      process.stdin.on("data", (data) => {
         const { request_id } = JSON.parse(String(data).split("\\n")[0]);
+        if (!first)
+          return process.stdout.write(JSON.stringify({ type: "control_response", response: {
+            subtype: "error", request_id, error: "Not supported",
+          } }) + "\\n");
+        first = false;
         const answer = (value, displayName) =>
           process.stdout.write(JSON.stringify({ type: "control_response", response: {
             subtype: "success", request_id,

@@ -27,7 +27,7 @@ internal fun PageScreen(machine: MachineSessions, viewer: PageViewer) {
             Box(Modifier.weight(1f).heightIn(max = 80.dp).verticalScroll(rememberScrollState())) {
                 ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(viewer.title) }
             }
-            Action("Reload", "page-reload", connection != null) { viewer.reload() }
+            Action("Reload", "page-reload", enabled = connection != null) { viewer.reload() }
             key(connection, viewer) { PagesMenu(machine, viewer, connection) }
         }
         HorizontalDivider()
@@ -73,7 +73,7 @@ internal fun PageScreen(machine: MachineSessions, viewer: PageViewer) {
 private fun PagesMenu(machine: MachineSessions, viewer: PageViewer, connection: Connected?) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Action("Pages", "pages", connection != null) { open = true }
+        Action("Pages", "pages", enabled = connection != null) { open = true }
         if (open && connection != null) {
             var result by remember { mutableStateOf<SessionResult<List<PageRecord>>?>(null) }
             val timeline by viewer.store.snapshot.collectAsState()

@@ -32,7 +32,8 @@ data class Request(val id: Long, val method: String, val params: JsonElement) : 
 
     override fun toString() =
         "Request(id=$id, method=$method, params=" +
-            (if (secret) "[redacted]" else params.toString()) +
+            (if (secret || method == SessionMethods.setProjectSecret.name) "[redacted]"
+            else params.toString()) +
             ")"
 }
 
@@ -73,6 +74,10 @@ object ErrorCodes {
     const val TOO_MANY_SESSIONS = "too_many_sessions"
     const val TOO_MANY_SUBSCRIPTIONS = "too_many_subscriptions"
     const val GIT_UNAVAILABLE = "git_unavailable"
+    const val LIMIT_REACHED = "limit_reached"
+    const val WORKTREE_MISSING = "worktree_missing"
+    const val WORKTREE_REMOVED = "worktree_removed"
+    const val FETCH_FAILED = "fetch_failed"
     const val NOT_A_REPOSITORY = "not_a_repository"
     const val GIT_BUSY = "git_busy"
     const val GIT_FAILED = "git_failed"

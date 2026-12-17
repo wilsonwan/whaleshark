@@ -44,6 +44,8 @@ class ManifestTest {
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.POST_PROMOTED_NOTIFICATIONS",
+                "android.permission.USE_BIOMETRIC",
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
                 "android.permission.CAMERA",
                 "android.permission.RECORD_AUDIO",
@@ -64,7 +66,10 @@ class ManifestTest {
                 .also {
                     assertEquals("false", it.getAttributeNS(ANDROID, "exported"))
                 }
-        assertEquals("activity-alias", component("NoticeTap").tagName)
+        val tap = component("NoticeTap")
+        assertEquals("activity-alias", tap.tagName)
+        assertTrue(tap.getAttributeNS(ANDROID, "targetActivity").endsWith(".TapActivity"))
+        assertEquals("activity", component("TapActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
         val service = component("WatchService")
         assertEquals("service", service.tagName)
@@ -76,7 +81,7 @@ class ManifestTest {
                         "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
             }
         assertEquals(
-            "Keeps the SSH connections to the user's own machines open while an agent session runs there, to notify the user when it needs them or finishes.",
+            "Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes.",
             property.getAttributeNS(ANDROID, "value"),
         )
     }

@@ -292,7 +292,7 @@ test("the fence is longer than any sequence in the report", () => {
     const content = "`".repeat(size);
     const fence = "`".repeat(Math.max(3, size + 1));
     expect(report("go", content)).toBe(
-      "go\n\nThe schedule's check script reported:\n" + fence + "text\n" + content + "\n" + fence,
+      "go\n\nThe automation's check script reported:\n" + fence + "text\n" + content + "\n" + fence,
     );
   }
 });

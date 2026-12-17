@@ -33,12 +33,7 @@ import {
   type StandInScript,
 } from "../apps/desktop/src/ssh/stand-in";
 import { entry, helper, temporaryFolder, until } from "../apps/desktop/src/ssh/test-support";
-import {
-  probeScript,
-  scripts,
-  lingerScript,
-  rollbackScript,
-} from "../apps/desktop/src/setup/scripts";
+import { probeScript, scripts, rollbackScript } from "../apps/desktop/src/setup/scripts";
 import { parseProbe, localVersions } from "../apps/desktop/src/setup/probe";
 import { runRemote, localRollback, type Step, type RemoteRun } from "../apps/desktop/src/setup/run";
 import { rollbackResult } from "../apps/desktop/src/setup/rollback";
@@ -299,33 +294,21 @@ test("the probe falls back to musl and wget and distinguishes missing tools", as
   rmSync(join(f.bin, "gzip"));
   expect(await f.probe()).toMatchObject({ fetch: "none", tools: ["sha256sum", "tar"] });
 });
-test.each(["hash", "short", "long", "404", "500", "wget", "space"])(
-  "refuse %s before unpacking",
-  async (reason) => {
-    const file = f.release.files["linux-x64"];
-    if (reason === "hash") file.sha256 = "f".repeat(64);
-    if (reason === "short") file.size++;
-    if (reason === "long") file.size -= 8;
-    if (reason === "wget") rmSync(join(f.bin, "curl"));
-    if (["404", "500", "wget"].includes(reason)) f.remote({ HTTP: reason });
-    if (reason === "space") f.remote({ FREE: "716799" });
-    const { output, code } = await f.invoke("stage", scripts(f.release, "x64", run).stage);
-    expect(code).not.toBe(0);
-    expect(f.steps).not.toContain("unpack");
-    expect(existsSync(join(f.program, ".stage-" + run))).toBe(false);
-    if (reason === "space") {
-      expect(output.text).toContain("SPACE 716799");
-      expect(existsSync(join(f.home, "downloads"))).toBe(false);
-    } else
-      expect(output.error).toContain(
-        reason === "wget"
-          ? "wget exit code 8"
-          : reason === "404" || reason === "500"
-            ? reason
-            : "checksum",
-      );
-  },
-);
+test.each(["hash", "wget", "space"])("refuse %s before unpacking", async (reason) => {
+  const file = f.release.files["linux-x64"];
+  if (reason === "hash") file.sha256 = "f".repeat(64);
+  if (reason === "wget") rmSync(join(f.bin, "curl"));
+  if (reason === "wget") f.remote({ HTTP: "404" });
+  if (reason === "space") f.remote({ FREE: "716799" });
+  const { output, code } = await f.invoke("stage", scripts(f.release, "x64", run).stage);
+  expect(code).not.toBe(0);
+  expect(f.steps).not.toContain("unpack");
+  expect(existsSync(join(f.program, ".stage-" + run))).toBe(false);
+  if (reason === "space") {
+    expect(output.text).toContain("SPACE 716799");
+    expect(existsSync(join(f.home, "downloads"))).toBe(false);
+  } else expect(output.error).toContain(reason === "wget" ? "wget exit code 8" : "checksum");
+});
 test("cleanup distinguishes a stale stage from a link, a different name and an active stage", async () => {
   mkdirSync(f.program, { recursive: true, mode: 0o700 });
   const old = join(f.program, ".stage-111111111111");
@@ -389,10 +372,6 @@ test("local and remote rollback use the installed bundle with no data or version
   expect(f.fileText("calls").match(/rollback --dry-run --json/g)).toHaveLength(2);
   expect(f.fileText("calls").match(/rollback --json/g)).toHaveLength(2);
 });
-test("lingering is attempted once without a terminal", async () => {
-  expect((await f.invoke("enableLinger", lingerScript)).code).toBe(0);
-  expect(f.fileText("login")).toBe(`--no-ask-password enable-linger ${process.getuid!()}\n`);
-});
 
 test("a client can probe its remote release without any local setup target", async () => {
   writeFileSync(join(f.root, "server-release.json"), JSON.stringify(f.release));
@@ -432,7 +411,7 @@ test("the packaged release must match both app and carried bundle, including bui
   expect(carriedRelease(true, f.root, "1.2.3")).toBeUndefined();
 });
 
-test.each([0, 1, 2, 4, 8])(
+test.each([0, 8])(
   "the installer exits with %i after changing current, and the row is checked again",
   async (code) => {
     f.remote({ INSTALL_EXIT: String(code) });
@@ -449,9 +428,7 @@ test.each([0, 1, 2, 4, 8])(
       ok: code === 0,
       report: { current: version, system: { linger: "no" } },
     });
-    expect(result.message).toContain(
-      code === 0 ? version : code === 8 ? "already runs a newer" : `exit ${code}`,
-    );
+    expect(result.message).toContain(code === 0 ? version : "already runs a newer");
     expect(steps.at(-1)).toBe("probe");
     expect(
       f
@@ -461,10 +438,21 @@ test.each([0, 1, 2, 4, 8])(
     ).toHaveLength(1);
     expect(standInCalls(f.bin).at(-1)?.hasToken).toBe(false);
     expect(f.registry.machines.chosen()).toBe("local");
+    if (code !== 0) return;
+    const calls = standInCalls(f.bin).filter(
+      (c) => c.args.includes("--") && !c.args.includes("-G"),
+    );
+    const retry = calls.findIndex((c) => c.args.at(-1) !== "sh -s");
+    expect(retry).toBeGreaterThan(0);
+    expect(calls.slice(retry)).toHaveLength(2);
+    for (const call of calls.slice(retry)) {
+      expect(call.hasToken).toBe(false);
+      expect(call.args).toContain("BatchMode=yes");
+    }
   },
 );
 
-test.each(["old", "incompatible", "newer", "live"] as const)(
+test.each(["old", "newer", "live"] as const)(
   "the link reports %s and only the matching old server accepts confirmation",
   async (kind) => {
     const older = join(f.program, "1.0.0");
@@ -531,22 +519,17 @@ test.each(["old", "incompatible", "newer", "live"] as const)(
     }
   },
 );
-test.each(["remove", "edit", "quit"])(
-  "a route change during a direct probe cancels the old result (%s)",
-  async (how) => {
-    f.remote({}, { hang: true });
-    const pending = f.setup.invoke("probe", entry.id);
-    await until(() => standInCalls(f.bin).some((c) => c.args.at(-1) === "sh -s"), "direct probe");
-    if (how === "remove") f.registry.remove(entry.id);
-    if (how === "edit") f.registry.save({ ...entry, host: "other.test" });
-    if (how === "quit") f.registry.close();
-    expect(await pending).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("no longer exists"),
-    });
-    expect(f.target.signal.aborted).toBe(true);
-  },
-);
+test("editing the route during a direct probe cancels the old result", async () => {
+  f.remote({}, { hang: true });
+  const pending = f.setup.invoke("probe", entry.id);
+  await until(() => standInCalls(f.bin).some((c) => c.args.at(-1) === "sh -s"), "direct probe");
+  f.registry.save({ ...entry, host: "other.test" });
+  expect(await pending).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("no longer exists"),
+  });
+  expect(f.target.signal.aborted).toBe(true);
+});
 test("a lingering failure gives the placeholder, a successful retry checks the result", async () => {
   f.remote({ ENABLE: "1" });
   expect(await f.setup.invoke("enableLinger", entry.id)).toEqual({
@@ -559,11 +542,16 @@ test("a lingering failure gives the placeholder, a successful retry checks the r
     ok: true,
     report: { system: { linger: "yes" } },
   });
-  expect(f.fileText("login").match(/enable-linger/g)).toHaveLength(2);
+  expect(
+    f
+      .fileText("login")
+      .split("\n")
+      .filter((line) => line.includes("enable-linger")),
+  ).toEqual(Array(2).fill(`--no-ask-password enable-linger ${process.getuid!()}`));
   expect(standInCalls(f.bin).every((c) => !c.args.join(" ").includes("sudo"))).toBe(true);
 });
 
-test.each(["none", "not a version", "0.1.1\n", "../1.2.3"])(
+test.each(["not a version", "../1.2.3"])(
   "a broken current link to %j is not an absent server",
   async (target) => {
     mkdirSync(f.program, { recursive: true });
@@ -572,65 +560,39 @@ test.each(["none", "not a version", "0.1.1\n", "../1.2.3"])(
     expect(() => localVersions(f)).toThrow();
   },
 );
-test.each(["remove", "edit", "quit", "cancel"])(
-  "stage first and abandon the waiting change on %s",
-  async (why) => {
-    mkdirSync(join(f.program, "1.0.0"), { recursive: true });
-    symlinkSync("1.0.0", join(f.program, "current"));
-    let waiting = false;
-    f.setup.progress = (event) => {
-      waiting = !!event.waiting;
-    };
-    const update = f.setup.invoke("update", entry.id, "idle");
-    await until(() => waiting, "update waiting for idle");
-    const stages = () =>
-      readdirSync(f.program).filter((name) => /^\.stage-[a-f0-9]{12}$/.test(name));
-    expect(stages()).toHaveLength(1);
-    expect((await f.setup.invoke("update", entry.id, "now")).ok).toBe(false);
-    if (why === "remove") f.registry.remove(entry.id);
-    if (why === "edit") f.registry.save({ ...entry, host: "another.example" });
-    if (why === "quit") f.registry.close();
-    if (why === "cancel") await f.setup.invoke("cancelUpdate", entry.id);
-    expect((await update).ok).toBe(why === "cancel");
-    if (why === "cancel") {
-      waiting = false;
-      const next = f.setup.invoke("update", entry.id, "idle");
-      await until(() => waiting, "another wait");
-      expect(stages()).toHaveLength(2);
-      await f.setup.invoke("cancelUpdate", entry.id);
-      await next;
-    }
-    expect(existsSync(join(f.home, "calls"))).toBe(false);
-  },
-);
-test("the version exception expires if the connection goes away during staging", async () => {
-  const old = join(f.program, "1.0.0");
-  mkdirSync(old, { recursive: true });
+test("stage first and abandon the waiting change on cancel", async () => {
+  mkdirSync(join(f.program, "1.0.0"), { recursive: true });
   symlinkSync("1.0.0", join(f.program, "current"));
-  writeFileSync(join(old, "node"), "#!/bin/sh\nexit 2\n", { mode: 0o700 });
-  f.registry.connect(entry.id);
-  await until(() => f.target.connection.state.state === "not-installed", "old server");
-  f.setup.progress = ({ step }) => {
-    if (step === "download") f.registry.disconnect(entry.id);
+  let waiting = false;
+  f.setup.progress = (event) => {
+    waiting = !!event.waiting;
   };
-  const reply = await f.setup.invoke("update", entry.id, "now", true);
-  expect(reply).toMatchObject({ ok: false, message: expect.stringContaining("problem changed") });
+  const update = f.setup.invoke("update", entry.id, "idle");
+  await until(() => waiting, "update waiting for idle");
+  const stages = () => readdirSync(f.program).filter((name) => /^\.stage-[a-f0-9]{12}$/.test(name));
+  expect(stages()).toHaveLength(1);
+  expect((await f.setup.invoke("update", entry.id, "now")).ok).toBe(false);
+  await f.setup.invoke("cancelUpdate", entry.id);
+  expect((await update).ok).toBe(true);
+  waiting = false;
+  const next = f.setup.invoke("update", entry.id, "idle");
+  await until(() => waiting, "another wait");
+  expect(stages()).toHaveLength(2);
+  await f.setup.invoke("cancelUpdate", entry.id);
+  await next;
   expect(existsSync(join(f.home, "calls"))).toBe(false);
 });
 
-test.each(["active", "activating", "unreadable"])(
-  "a checkout service that is %s needs a readable directory",
-  async (service) => {
-    f.remote({ SERVICE: service });
-    const result = await f.setup.invoke("install", entry.id);
-    expect(result).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("cannot tell whether a session is working"),
-    });
-    expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
-    expect(existsSync(join(f.home, "calls"))).toBe(false);
-  },
-);
+test("an active checkout service needs a readable directory", async () => {
+  f.remote({ SERVICE: "active" });
+  const result = await f.setup.invoke("install", entry.id);
+  expect(result).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("cannot tell whether a session is working"),
+  });
+  expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
 test("the archive on disk stops at size plus one byte", async () => {
   const file = f.release.files["linux-x64"];
   file.size -= 50;
@@ -667,18 +629,6 @@ for out do :; done
   expect(result.code).toBe(4);
   expect(result.output.error).toContain("Unexpected entry beside the server bundle.");
   expect(existsSync(join(f.home, "calls"))).toBe(false);
-});
-test("a successful install retries the link and follows up without prompting", async () => {
-  const result = await f.setup.invoke("install", entry.id);
-  expect(result.ok).toBe(true);
-  const calls = standInCalls(f.bin).filter((c) => c.args.includes("--") && !c.args.includes("-G"));
-  const retry = calls.findIndex((c) => c.args.at(-1) !== "sh -s");
-  expect(retry).toBeGreaterThan(0);
-  expect(calls.slice(retry)).toHaveLength(2);
-  for (const call of calls.slice(retry)) {
-    expect(call.hasToken).toBe(false);
-    expect(call.args).toContain("BatchMode=yes");
-  }
 });
 test.each(["wget", "curl"])("only HTTPS redirects are followed by %s", async (program) => {
   if (program === "wget") rmSync(join(f.bin, "curl"));

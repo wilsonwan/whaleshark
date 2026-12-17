@@ -239,7 +239,9 @@ export function createCloudTranscriber(options: CloudOptions): CloudTranscriber 
           throw new ProviderError(`${name} did not answer within 30 seconds.`);
         if (error instanceof MethodError || error instanceof ProviderError) throw error;
         if (isSystemError(error) && error.code.startsWith("HPE_")) throw unreadable(name);
-        throw new ProviderError(`Could not reach ${name}. Check this machine's network.`);
+        throw new ProviderError(
+          `Could not reach ${name}. Check the network of this connection's computer.`,
+        );
       } finally {
         clock.clearTimeout(timer);
         response?.destroy();

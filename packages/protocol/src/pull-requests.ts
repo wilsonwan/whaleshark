@@ -13,6 +13,15 @@ import { codePointsUpTo, byteLength, isBranchName, maxBaseNameBytes } from "./wo
 const ref = z.string().refine((name) => byteLength(name) <= maxBaseNameBytes);
 export const pullRequestBranchSchema = ref.refine(isBranchName, "expected a valid branch name");
 const address = boundedText(2000).nullable();
+export const forgeResultSchema = z.enum([
+  "passed",
+  "failed",
+  "cancelled",
+  "skipped",
+  "timed-out",
+  "needs-action",
+  "neutral",
+]);
 const check = z
   .object({
     name: codePointsUpTo(200),
@@ -20,6 +29,9 @@ const check = z
     url: address,
     run: forgeRunIdSchema.optional(),
     job: forgeJobIdSchema.optional(),
+    result: forgeResultSchema.nullable().optional(),
+    startedAt: safeCount().nullable().optional(),
+    completedAt: safeCount().nullable().optional(),
   })
   .refine(({ run, job }) => (run === undefined) === (job === undefined));
 const { number, state, checks } = pullRequestSummarySchema.shape;

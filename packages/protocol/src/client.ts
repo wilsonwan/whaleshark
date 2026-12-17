@@ -13,6 +13,7 @@ import {
   type BrowserReadParams,
   type BrowserReadResult,
 } from "./client-methods.ts";
+import { unreadableEntities, type Entity } from "./directory.ts";
 import { ForwardStreams, type ForwardEndpoint, type ForwardHandle } from "./forward-streams.ts";
 import { encodeDataFrame, maxDataBytes, preamble } from "./frame.ts";
 import {
@@ -107,10 +108,22 @@ export interface ClientOptions {
   app: { name: string; version: string };
   /**
    * Reports an event this side knows, with its data checked against the event table. Events of
-   * other names are ignored. A known event whose data fails its schema ends the connection with a
-   * protocol error.
+   * other names are ignored, and so is a known event whose data fails its schema: that goes to
+   * `onUnreadableEvent` and the connection stays.
    */
   onEvent?(event: KnownEvent): void;
+  /**
+   * Reports a known event whose data this side cannot read, such as a value from a newer server.
+   * The event is dropped. A client that follows what the event changes reads it again.
+   */
+  onUnreadableEvent?(name: KnownEvent["name"], problem: string): void;
+  /**
+   * Reports how many directory entities of a known kind a `directory.changed` event or a
+   * `directory.subscribe` result left out because their `data` could not be read, such as a value
+   * from a newer server. Called only with a count above zero, before the event or result is
+   * reported.
+   */
+  onUnreadableEntities?(count: number): void;
   /**
    * Called with each data frame, in order with events. Without it, data frames are skipped. An
    * invalid data frame ends the connection with a protocol error.
@@ -452,8 +465,10 @@ export class ClientConnection {
           return;
         }
         const parsed = methods[call.method].result.safeParse(message.result);
-        if (parsed.success) call.resolve(parsed.data);
-        else {
+        if (parsed.success) {
+          if (call.method === "directory.subscribe") this.#leftOut(message.result, parsed.data);
+          call.resolve(parsed.data);
+        } else {
           call.reject(
             new CallError({
               kind: "invalid_result",
@@ -478,14 +493,25 @@ export class ClientConnection {
         if (!schema) return;
         const parsed = schema.safeParse(message.data);
         if (!parsed.success) {
-          return this.#protocolError(
+          this.#options.onUnreadableEvent?.(
+            message.name as KnownEvent["name"],
             `a ${message.name} event is invalid: ${describeIssue(parsed.error, "data")}`,
           );
+          return;
         }
+        if (message.name === "directory.changed") this.#leftOut(message.data, parsed.data);
         this.#options.onEvent?.({ name: message.name, data: parsed.data } as KnownEvent);
         return;
       }
     }
+  }
+
+  #leftOut(received: unknown, read: unknown): void {
+    const count = unreadableEntities(
+      (received as { entities?: unknown }).entities,
+      (read as { entities: readonly Entity[] }).entities,
+    );
+    if (count > 0) this.#options.onUnreadableEntities?.(count);
   }
 
   #lastRequest = -1;

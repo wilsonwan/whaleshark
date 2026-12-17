@@ -1,5 +1,5 @@
 import { piProviders } from "./agent-setup/pi-providers.ts";
-import { piTitle } from "./pi-title.ts";
+import { piBranchName, piTitle } from "./pi-title.ts";
 import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
@@ -46,12 +46,18 @@ export function piAdapter(
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     async title(options) {
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piTitle(checked.program, options, clock);
+    },
+    async branchName(options) {
+      const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
+      if (checked.state !== "ready") throw new Error(checked.message);
+      return piBranchName(checked.program, options, clock);
     },
     async listModels(options) {
       const program = locate(options.env);
@@ -163,11 +169,11 @@ async function startPi(
     controller.abort();
     conversation.close();
     process.extraPipe?.destroy();
-    const timer = setTimeout(() => {
+    const timer = clock.setTimeout(() => {
       if (process.pid !== undefined) killProcessGroup(process.pid);
     }, killGraceMs);
     await ended;
-    clearTimeout(timer);
+    clock.clearTimeout(timer);
     await process.close();
   }
 

@@ -1,7 +1,12 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
-import { Machine, machineName, systemHostName } from "./machine.ts";
-import { hostname } from "node:os";
+import {
+  Machine,
+  machineName,
+  readMachineName,
+  systemHostName,
+  type NameSources,
+} from "./machine.ts";
 
 function setup(first: string | Error) {
   let current: string | Error = first;
@@ -39,8 +44,47 @@ describe("the machine's name", () => {
     expect(machineName(`${"🐋".repeat(254)}\u3000🐋`)).toBe("🐋".repeat(254));
   });
 
-  test("production reads the operating system's host name, at least once a minute", () => {
-    expect(systemHostName.read("/ignored")).toBe(hostname());
+  const named = (change: Partial<NameSources>) =>
+    readMachineName({
+      platform: "linux",
+      hostName: () => "box.example.net",
+      computerName: () => "Ada's laptop\n",
+      machineInfo: () => {
+        throw new Error("ENOENT");
+      },
+      ...change,
+    });
+  const info = (text: string) => named({ machineInfo: () => text });
+
+  test("is the host name without its domain when the person gave none", () => {
+    expect(named({})).toBe("box");
+    expect(named({ hostName: () => "box" })).toBe("box");
+    expect(named({ hostName: () => "192.168.1.20" })).toBe("192.168.1.20");
+    expect(named({ hostName: () => "" })).toBe("");
+    expect(info("CHASSIS=desktop\n")).toBe("box");
+    expect(info('PRETTY_HOSTNAME=""\n')).toBe("box");
+  });
+
+  test("is the pretty host name on Linux when one is set", () => {
+    expect(info('CHASSIS=desktop\nPRETTY_HOSTNAME="Ada\'s \\"big\\" box"\n')).toBe(
+      'Ada\'s "big" box',
+    );
+    expect(info("PRETTY_HOSTNAME='Work box'")).toBe("Work box");
+    expect(info("PRETTY_HOSTNAME=Workbox\n")).toBe("Workbox");
+  });
+
+  test("is the computer name on macOS, and the host name when it cannot be read", () => {
+    const platform = "darwin";
+    expect(named({ platform })).toBe("Ada's laptop");
+    const computerName = () => {
+      throw new Error("no scutil");
+    };
+    expect(named({ platform, computerName })).toBe("box");
+    expect(named({ platform: "win32" })).toBe("box");
+  });
+
+  test("production reads the machine's own name, at least once a minute", () => {
+    expect(systemHostName.read("/ignored")).toBe(readMachineName());
     expect(systemHostName.checkIntervalMs).toBeGreaterThan(0);
     expect(systemHostName.checkIntervalMs).toBeLessThanOrEqual(60_000);
   });
@@ -55,7 +99,7 @@ describe("the machine entity", () => {
       kind: "machine",
       id: machine.id,
       seq: 1,
-      data: { name: "workstation" },
+      data: { name: "workstation", hostName: "workstation", icon: "" },
     });
     expect(machine.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(setup("x").machine.id).not.toBe(machine.id);
@@ -66,10 +110,20 @@ describe("the machine entity", () => {
     const { directory, machine, held, setHostName } = setup("workstation");
     machine.start(3);
     expect(directory.seq).toBe(1);
-    expect(held()?.data).toEqual({ name: "workstation", archivedSessions: 3 });
+    expect(held()?.data).toEqual({
+      name: "workstation",
+      hostName: "workstation",
+      icon: "",
+      archivedSessions: 3,
+    });
     setHostName("laptop");
     machine.check();
-    expect(held()?.data).toEqual({ name: "laptop", archivedSessions: 3 });
+    expect(held()?.data).toEqual({
+      name: "laptop",
+      hostName: "laptop",
+      icon: "",
+      archivedSessions: 3,
+    });
   });
 
   test("a changed name gives one change with a new seq, and one log line", () => {
@@ -81,7 +135,84 @@ describe("the machine entity", () => {
     expect(machine.check()).toBe(true);
     expect(held()).toMatchObject({ seq: 2, data: { name: "workstation.lan" } });
     expect(changes).toEqual([2]);
-    expect(logs).toEqual([`The machine's name changed from "workstation" to "workstation.lan"`]);
+    expect(logs).toEqual([
+      `The machine's host name changed from "workstation" to "workstation.lan"`,
+    ]);
+  });
+
+  test("a display name shows in place of the host name, which stays beside it", () => {
+    const { directory, machine, held, logs } = setup("workstation");
+    machine.start(3);
+    machine.setDisplay({ name: "Studio" });
+    expect(machine.name).toBe("Studio");
+    expect(held()).toMatchObject({
+      seq: 2,
+      data: { name: "Studio", hostName: "workstation", icon: "", archivedSessions: 3 },
+    });
+    machine.setDisplay({ name: "Studio" });
+    expect(directory.seq).toBe(2);
+    machine.setDisplay({ name: "" });
+    expect(held()).toMatchObject({
+      seq: 3,
+      data: { name: "workstation", hostName: "workstation", icon: "" },
+    });
+    expect(logs).toEqual([]);
+  });
+
+  test("a chosen icon stands beside the detected one, and is put with the name at once", () => {
+    const directory = new Directory();
+    const machine = new Machine({
+      directory,
+      log: () => {},
+      readHostName: () => "box",
+      detectIcon: () => "desktop",
+    });
+    machine.start();
+    const data = () => directory.get("machine", machine.id)?.data;
+    expect(data()).toEqual({ name: "box", hostName: "box", icon: "", detectedIcon: "desktop" });
+    machine.setDisplay({ name: "Studio", icon: "laptop" });
+    expect(directory.seq).toBe(2);
+    machine.setDisplay({ name: "Desk" });
+    expect(data()).toMatchObject({ name: "Desk", icon: "laptop", detectedIcon: "desktop" });
+    machine.setDisplay({ icon: "" });
+    expect(data()).toMatchObject({ name: "Desk", icon: "" });
+  });
+
+  test("a detection that fails leaves the detected icon out", () => {
+    const directory = new Directory();
+    const machine = new Machine({
+      directory,
+      log: () => {},
+      readHostName: () => "box",
+      detectIcon: () => {
+        throw new Error("no");
+      },
+    });
+    machine.start();
+    expect(directory.get("machine", machine.id)?.data).toEqual({
+      name: "box",
+      hostName: "box",
+      icon: "",
+    });
+  });
+
+  test("a check with a display name set changes only the host name", () => {
+    const { machine, held, setHostName } = setup("workstation");
+    machine.start();
+    machine.setDisplay({ name: "Studio" });
+    expect(machine.check()).toBe(false);
+    setHostName("laptop");
+    expect(machine.check()).toBe(true);
+    expect(held()?.data).toEqual({ name: "Studio", hostName: "laptop", icon: "" });
+    machine.setArchivedSessions(1);
+    expect(held()?.data).toEqual({
+      name: "Studio",
+      hostName: "laptop",
+      icon: "",
+      archivedSessions: 1,
+    });
+    machine.setDisplay({ name: "" });
+    expect(held()?.data.name).toBe("laptop");
   });
 
   test("an unchanged name gives no change", () => {
@@ -113,7 +244,7 @@ describe("the machine entity", () => {
     machine.start();
     setHostName("b\u001b[2Jforged");
     machine.check();
-    expect(logs).toEqual([`The machine's name changed from "a" to "b\\u001b[2Jforged"`]);
+    expect(logs).toEqual([`The machine's host name changed from "a" to "b\\u001b[2Jforged"`]);
   });
 
   test("a host name that cannot be read is unknown at start, and changes nothing later", () => {

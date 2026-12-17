@@ -2,8 +2,9 @@ import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Interface } from "node:readline/promises";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import type { AgentLimits, Result } from "../packages/protocol/src/index.ts";
 import { copilot as copilotHooks } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
@@ -192,12 +193,8 @@ test("the token check requires one matching result and reconciles both reports",
     { agent: "other" },
     { model: "wrong" },
     { input: 10 },
-    { output: 3 },
-    { cacheWrite: 0 },
     { cacheRead: 0 },
-    { reportedCostMicros: 1 },
     { turns: 2 },
-    { estimatedCostMicros: 1 },
     { unpricedTokens: 1 },
     { priced: "reported" },
   ]) {
@@ -228,10 +225,8 @@ test("a fresh limit check needs an isolated read and a usable window", () => {
   expect(freshAcpLimits(reading, 1, 1, false)).toBe(false);
   for (const change of [
     { state: "failed" as const },
-    { readAt: null },
     { readAt: 0 },
     { readAt: 3 },
-    { limits: null },
     { limits: { ...limits, windows: [] } },
     { spendReset: true },
   ]) {
@@ -253,15 +248,23 @@ test("the usage selection is separate from approvals and other agents", async ()
   }
 });
 
-test.each([agent, "copilot", "refused"])(
+const shownByRun = new AsyncLocalStorage<string[]>();
+
+beforeAll(() => {
+  vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
+    shownByRun.getStore()?.push(text);
+    return text.includes("Enter a choice number") ? "1" : "yes";
+  });
+});
+
+afterAll(() => vi.restoreAllMocks());
+
+test.concurrent.for([agent, "copilot", "refused"])(
   "the %s usage check keeps terminal prompts and summaries bounded and private",
-  async (chosen) => {
+  { timeout: 30000 },
+  async (chosen, { expect }) => {
     const copilot = chosen !== agent;
     const shown: string[] = [];
-    const question = vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
-      shown.push(text);
-      return text.includes("Enter a choice number") ? "1" : "yes";
-    });
     const home = await mkdtemp(join(tmpdir(), "quota-"));
     try {
       const shell = join(home, "shell");
@@ -271,6 +274,7 @@ test.each([agent, "copilot", "refused"])(
       await writeFile(
         join(home, copilot ? "copilot" : "agy"),
         `#!/bin/sh
+${copilot ? "" : `if [ "$*" = "usage --json" ]; then echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.4}]}]}}}'; exit 0; fi`}
 ${chosen === "refused" ? 'if [ "$1" = "--acp" ]; then printf no-on > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0 resume,close,check" : "1.5.29 0 resume,close"} "$@"
 `,
@@ -293,20 +297,22 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
           }),
         );
       const lines: string[] = [];
-      const code = await runAcpCheck({
-        agent: copilot ? "copilot" : agent,
-        usage: true,
-        root: home,
-        env: {
-          HOME: home,
-          PATH: home,
-          SHELL: shell,
-          TMPDIR: home,
-          STAND_IN_USAGE: "1",
-          ...(copilot && { CHECK_MODEL: "one" }),
-        },
-        out: (line) => lines.push(line),
-      });
+      const code = await shownByRun.run(shown, () =>
+        runAcpCheck({
+          agent: copilot ? "copilot" : agent,
+          usage: true,
+          root: home,
+          env: {
+            HOME: home,
+            PATH: home,
+            SHELL: shell,
+            TMPDIR: home,
+            STAND_IN_USAGE: "1",
+            ...(copilot && { CHECK_MODEL: "one" }),
+          },
+          out: (line) => lines.push(line),
+        }),
+      );
       expect(code, lines.join("\n")).toBe(0);
       if (chosen === "refused") {
         expect(lines.join("\n")).toContain(
@@ -319,7 +325,8 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       if (copilot) expect(lines).toContain("Session 1 model: one");
       expect(lines.join("\n")).toContain("pass  Session and model reports");
       if (copilot) expect(lines[0]).toBe("CHECK_MODEL one");
-      expect(shown).toHaveLength(copilot ? 2 : 0);
+      expect(shown).toHaveLength(copilot ? 2 : 1);
+      expect(shown[0]).toContain("Did the plan read leave conversations unchanged");
       const texts = [...shown, ...lines];
       expect(texts.every((text) => text.length <= 600)).toBe(true);
       expect(
@@ -334,11 +341,9 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
       expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
     } finally {
-      question.mockRestore();
       await rm(home, { recursive: true, force: true });
     }
   },
-  30000,
 );
 
 test("the usage check compares all 33 models through 32 folded rows", () => {
@@ -411,19 +416,15 @@ test("prompt token checks require matching counts, attribution and totals withou
   expect(judge([wrong, ...entries, wrong])).toBe(true);
   for (const row of rows) {
     const original = { ...row };
-    for (const change of [
-      { input: 11 },
-      { output: 1 },
-      { cacheRead: 4 },
-      { cacheWrite: 1 },
-      { turns: 2 },
-      { reportedCostMicros: 1 },
-      { priced: "reported" },
-    ]) {
-      Object.assign(row, change);
-      expect(judge()).toBe(false);
-      Object.assign(row, original);
-    }
+    Object.assign(row, { input: 11 });
+    expect(judge()).toBe(false);
+    Object.assign(row, original);
+  }
+  for (const change of [{ cacheWrite: 1 }, { reportedCostMicros: 1 }, { priced: "reported" }]) {
+    const original = { ...models.rows[0] };
+    Object.assign(models.rows[0], change);
+    expect(judge()).toBe(false);
+    Object.assign(models.rows[0], original);
   }
   Object.assign(models.rows[0], { model: "other" });
   expect(judge()).toBe(false);

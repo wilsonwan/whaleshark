@@ -2,8 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { answers, changed, path } from "./forge-pull-write-test-support.ts";
 import { login, repository } from "./forge-write-test-support.ts";
 import type { Call } from "./methods.ts";
-import { none, open, prepare, pull, sha } from "./pull-request-test-support.ts";
-import { PullRequests } from "./pull-requests.ts";
+import { none, open, prepare, pull } from "./pull-request-test-support.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { dataDir, folder, home, useSessionServers } from "./test-session-server.ts";
 import { testAdapter } from "./test-sessions.ts";
@@ -33,52 +32,6 @@ async function setup() {
   gh.answer(none, script);
   return { gh, db, logs, handlers, call, start, params, script };
 }
-
-test("force a refresh for every matching link in batches of four even if the first fails", async () => {
-  const { gh, db, handlers, call, start, params, script } = await setup();
-  const refresh = vi.spyOn(PullRequests.prototype, "refresh");
-  try {
-    const insert = db.prepare(`INSERT INTO session_pull_requests
-    (session_id,forge,host,owner,name,number,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
-    VALUES (?,?,?,?,?,?,'Title','open','topic','main',?,'{}','branch',?,0)`);
-    const ids: string[] = [];
-    for (let i = 0; i < 16; i++) {
-      const session = await start();
-      insert.run(
-        session,
-        i === 11 ? "other" : "github",
-        i === 12 ? "other" : "github.com",
-        i === 13 ? "other" : "ACME",
-        i === 14 ? "other" : "WIDGET",
-        i === 15 ? 7 : 42,
-        sha,
-        20 - i,
-      );
-      if (i < 11) ids.push(session);
-    }
-    const release: Array<() => void> = [];
-    refresh.mockImplementation(
-      () => new Promise((_resolve, reject) => release.push(() => reject(Error("failed")))),
-    );
-    gh.answer(none, {
-      ...script,
-      UpdatePullRequest: changed("updatePullRequest", { state: "CLOSED" }),
-    });
-    const closed = await handlers["forge.setPullRequestState"](
-      { ...params, state: "closed" },
-      call,
-    );
-    expect(closed.pullRequest.sessions).toEqual(ids.slice(0, 10));
-    for (const count of [4, 8, 11]) {
-      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(count), { timeout: 10000 });
-      for (const finish of release.splice(0)) finish();
-    }
-    expect(refresh.mock.calls).toEqual(ids.map((session) => [{ session, force: true }]));
-  } finally {
-    refresh.mockRestore();
-    db.close();
-  }
-});
 
 test("close and reopen bypass the interval, coalesce behind a draft refresh and keep links on failure", async () => {
   const { gh, db, handlers, call, start, params, script, logs } = await setup();

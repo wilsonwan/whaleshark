@@ -6,6 +6,7 @@ export interface ResizeHandleProps {
   label: string;
   /** The orientation of the line the handle sits on. */
   orientation: "vertical" | "horizontal";
+  edge?: "leading" | "trailing";
   value: number;
   min: number;
   max: number;
@@ -23,13 +24,10 @@ const keys = {
   horizontal: ["ArrowUp", "ArrowDown"],
 } as const;
 
-/**
-  The drag handle on a pane's leading edge: the tools pane's left edge or the bottom
-  pane's top edge. Moving it back, left or up, makes the pane larger.
-*/
 export function ResizeHandle({
   label,
   orientation,
+  edge = "leading",
   value,
   min,
   max,
@@ -47,6 +45,7 @@ export function ResizeHandle({
     last: number;
     moved: boolean;
   } | null>(null);
+  const direction = edge === "trailing" ? 1 : -1;
   const vertical = orientation === "vertical";
   const position = (event: PointerEvent) => (vertical ? event.clientX : event.clientY);
 
@@ -86,7 +85,7 @@ export function ResizeHandle({
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
     const { min: low, max: high } = latest.current;
-    const next = clamp(current.size + current.start - position(event), low, high);
+    const next = clamp(current.size + direction * (position(event) - current.start), low, high);
     if (next === current.last) return;
     current.last = next;
     current.moved = true;
@@ -96,7 +95,8 @@ export function ResizeHandle({
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!(keys[orientation] as readonly string[]).includes(event.key)) return;
     event.preventDefault();
-    const next = clamp(value + (back[event.key] ? handleStep : -handleStep), min, max);
+    const delta = back[event.key] ? -handleStep : handleStep;
+    const next = clamp(value + direction * delta, min, max);
     onResize(next, true);
   }
 

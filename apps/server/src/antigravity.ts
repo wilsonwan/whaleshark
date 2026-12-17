@@ -1,3 +1,4 @@
+import { antigravityPlan } from "./usage/cli-plans.ts";
 import { isObject } from "./acp-updates.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 
@@ -5,6 +6,7 @@ const commandField = "CommandLine";
 
 export const antigravity: AcpHooks = {
   id: "antigravity",
+  readLimits: antigravityPlan,
   name: "Antigravity",
   setup: {
     signIn: { args: ["login", "--no-browser"] },

@@ -1,56 +1,36 @@
-import { Dialog } from "../ui/Dialog";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { commandById, runCommand } from "../commands/registry";
 import { Button } from "../ui/Button";
-import { useLayoutEffect, useMemo, useState, useRef } from "react";
-import {
-  blockViewChange,
-  currentView,
-  getHistory,
-  replaceView,
-  showView,
-  viewVisit,
-} from "../history/history";
+import { useContext, useLayoutEffect, useMemo, useState, useRef } from "react";
+import { ForgePicker } from "./ListParts";
+import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
 import { connectionSummary } from "../connection/status";
 import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
-import { Select } from "../ui/Select";
-import { Tabs } from "../ui/Tabs";
+import { Select } from "../ui/SearchSelect";
+import { AllList } from "./AllList";
 import {
+  allView,
   eligible,
   forgeFocus,
   listView,
-  listFor,
-  tabs,
+  projectLabel,
   type ForgeView,
   type ForgeNavigation,
-  type Tab,
 } from "./navigation";
 import { ForgeContext } from "./reads";
 import { List } from "./List";
 import { createdNotices } from "./work";
 import { Item, type WatchLinks } from "./Item";
 import { Watch } from "../git/Watch";
-import { ReviewBinding, type ReviewWork } from "./review-guard";
+import { ReviewLeaveGuard } from "./LeaveGuard";
 
 let nextRoute = 0;
+const allProjects = "*";
 export function Forge({ view, navigation }: { view: ForgeView; navigation: ForgeNavigation }) {
   const state = useSourceState();
   const visit = viewVisit();
-  const [binding, bind] = useState<ReviewWork>();
-  const [leave, setLeave] = useState<() => void>();
-  useLayoutEffect(() => {
-    setLeave(undefined);
-    if (binding?.visit !== visit) return;
-    return blockViewChange((proceed) => {
-      const work = navigation.projectMemory(view.project).work;
-      const draft = work.get(binding.key)?.drafts.get("review");
-      if (draft?.form === "review" && draft.draft.comments.length) {
-        setLeave(() => proceed);
-        return;
-      }
-      proceed();
-    });
-  }, [binding, visit, view, navigation]);
   const skipFocus = useRef<ForgeView>(undefined);
   function redirect(next: ForgeView) {
     if (!document.activeElement?.closest("[data-forge]")) skipFocus.current = next;
@@ -66,118 +46,115 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
   const options = eligible(state);
   const first = options[0];
   useLayoutEffect(() => {
-    if (!view.project && first && currentView(getHistory()) === view)
+    if (!view.project && !view.all && first && currentView(getHistory()) === view)
       replaceView(listView(first, view.tab));
   }, [view, first]);
-  const machines = new Map(state?.machines.map((m) => [m.id, m.name]));
-  const items = (project && !options.includes(project) ? [project, ...options] : options).map(
-    (p) => ({ value: p.id, label: p.name + " · " + (machines.get(p.machine) ?? p.machine) }),
-  );
+
+  const listed = project && !options.includes(project) ? [project, ...options] : options;
+  const items = [
+    ...(options.length > 1 ? [{ value: allProjects, label: "All projects" }] : []),
+    ...listed.map((p) => ({
+      value: p.id,
+      label: projectLabel(p, listed, state?.machines),
+      icon: <ProjectIcon project={p.id} name={p.name} />,
+    })),
+  ];
   const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
   const remember = useMemo(
     () => (links?: WatchLinks) => setLast(links ? { source, visit, links } : undefined),
     [source, visit],
   );
+  const picker = items.length > 0 && (
+    <div className="w-52">
+      <Select
+        aria-label="Project"
+        icon={project && <ProjectIcon project={project.id} name={project.name} />}
+        items={items}
+        value={view.all ? allProjects : (project?.id ?? null)}
+        placeholder="Choose a project"
+        onValueChange={(id) => {
+          if (id === allProjects) return showView(allView(view.tab));
+          const p = options.find((row) => row.id === id);
+          if (p) showView(listView(p, view.tab));
+        }}
+      />
+    </div>
+  );
   const offlineLinks = last?.source === source && last.visit === visit ? last.links : undefined;
   const online = ready(connection) && (!source.forMachine || source.machineId === view.machine);
+  const barShown = !!view.all || (!!project && online);
   const { key } = useMemo(() => ({ connection, source, key: ++nextRoute }), [connection, source]);
   return (
-    <section
-      data-forge=""
-      aria-label="Forge"
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 wrap-anywhere"
-    >
-      <Dialog
-        title="Leave with pending review comments?"
-        open={!!leave}
-        onOpenChange={(open) => {
-          if (!open) setLeave(undefined);
-        }}
-        footer={
-          <>
-            <Button onClick={() => setLeave(undefined)}>Stay</Button>
-            <Button
-              onClick={() => {
-                setLeave(undefined);
-                leave?.();
-              }}
-            >
-              Leave
-            </Button>
-          </>
-        }
+    <ForgePicker.Provider value={picker}>
+      <section
+        data-forge=""
+        aria-label="Forge"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 wrap-anywhere"
       >
-        Unsubmitted comments will stay in this window.
-      </Dialog>
-      <div className="flex items-center gap-2">
-        Project
-        <Select
-          aria-label="Project"
-          items={items}
-          value={project?.id ?? null}
-          placeholder="Choose a project"
-          onValueChange={(id) => {
-            const p = options.find((row) => row.id === id);
-            if (p) showView(listView(p, view.tab));
-          }}
-        />
-      </div>
-      {createdNotices.has(view) && (
-        <p role="status">
-          <Revealed controls text={createdNotices.get(view)!} />
-        </p>
-      )}
-      {!project ? (
-        <p>No projects are available. Add a project or choose another machine.</p>
-      ) : !online ? (
-        <>
-          <p>
-            <Revealed
-              controls
-              text={
-                connection.source === "server" &&
-                connection.state.state === "connected" &&
-                !connection.tooOld &&
-                !connection.live
-                  ? "Waiting for the directory"
-                  : connectionSummary(connection).text
-              }
-            />
+        {!view.item && !barShown && picker}
+        {createdNotices.has(view) && (
+          <p role="status">
+            <Revealed controls text={createdNotices.get(view)!} />
           </p>
-          {offlineLinks?.sessions.map((id) => {
-            const session = state?.sessions.find((s) => s.id === id);
-            return (
-              session && (
-                <Watch
-                  key={id}
-                  session={session}
-                  target={{
-                    ...offlineLinks,
-                    identity: source,
-                    forge: true,
-                    offline: true,
-                    verify: null,
-                    current: () => false,
-                    refresh: () => {},
-                  }}
-                />
-              )
-            );
-          })}
-        </>
-      ) : (
-        <ReviewBinding.Provider value={bind}>
-          <Repository
-            key={visit + "/" + key}
-            view={view}
-            connection={connection}
-            redirect={redirect}
-            navigation={navigation}
-            remember={remember}
-          />
-        </ReviewBinding.Provider>
-      )}
-    </section>
+        )}
+        {view.all ? (
+          <AllList key={visit + "/" + view.tab + "/" + key} view={view} projects={options} />
+        ) : !project ? (
+          !items.length && (
+            <Button className="m-auto" onClick={() => runCommand(commandById("project.add"))}>
+              Add project
+            </Button>
+          )
+        ) : !online ? (
+          <>
+            <p>
+              <Revealed
+                controls
+                text={
+                  connection.source === "server" &&
+                  connection.state.state === "connected" &&
+                  !connection.tooOld &&
+                  !connection.live
+                    ? "Waiting for the directory"
+                    : connectionSummary(connection).text
+                }
+              />
+            </p>
+            {offlineLinks?.sessions.map((id) => {
+              const session = state?.sessions.find((s) => s.id === id);
+              return (
+                session && (
+                  <Watch
+                    key={id}
+                    session={session}
+                    target={{
+                      ...offlineLinks,
+                      identity: source,
+                      forge: true,
+                      offline: true,
+                      verify: null,
+                      current: () => false,
+                      refresh: () => {},
+                    }}
+                  />
+                )
+              );
+            })}
+          </>
+        ) : (
+          <ReviewLeaveGuard work={() => navigation.projectMemory(view.project).work}>
+            <Repository
+              key={visit + "/" + key}
+              view={view}
+              connection={connection}
+              redirect={redirect}
+              navigation={navigation}
+              remember={remember}
+            />
+          </ReviewLeaveGuard>
+        )}
+      </section>
+    </ForgePicker.Provider>
   );
 }
 
@@ -196,6 +173,7 @@ function Repository({
 }) {
   const source = useSource();
   const [message, unavailable] = useState<string>();
+  const picker = useContext(ForgePicker);
   const visit = viewVisit();
   const forge = useMemo(() => source.forge(view.project), [source, view.project]);
   const current = () =>
@@ -209,9 +187,12 @@ function Repository({
   const memory = navigation.projectMemory(view.project, forge.current);
   if (message)
     return (
-      <p role="alert">
-        <Revealed controls text={message} />
-      </p>
+      <>
+        {!view.item && picker}
+        <p role="alert">
+          <Revealed controls text={message} />
+        </p>
+      </>
     );
   return (
     <ForgeContext.Provider
@@ -225,12 +206,6 @@ function Repository({
         redirect,
       }}
     >
-      <Tabs
-        aria-label="Forge lists"
-        value={view.tab}
-        tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
-        onValueChange={(tab) => showView(listFor(view, tab))}
-      />
       {view.item ? <Item remember={remember} /> : <List memory={memory.filters} />}
     </ForgeContext.Provider>
   );

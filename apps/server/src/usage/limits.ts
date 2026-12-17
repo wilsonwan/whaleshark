@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentAdapter, CheckOptions, ReportedLimits } from "../adapter.ts";
 import type { AgentModelsOptions } from "../agent-models.ts";
+import { agentEnvironment, scrubbedError } from "../variables.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 
@@ -41,6 +42,7 @@ export function normaliseLimits(
     const percent = window?.percentUsed;
     const parsed = limitWindowSchema.safeParse({
       lengthMs: window?.lengthMs,
+      ...(window?.weeklyShare !== undefined && { weeklyShare: window.weeklyShare }),
       resetsAt: window?.resetsAt,
       id: typeof window?.id === "string" ? scrub(window.id) : undefined,
       label:
@@ -58,7 +60,11 @@ export function normaliseLimits(
     else windows.set(parsed.data.id, parsed.data);
   }
   if (dropped) log(`Dropped ${dropped} invalid plan windows`);
+  const account = limitsSchema.shape.account.safeParse(value.account).data;
+  const credits = limitsSchema.shape.credits.safeParse(value.credits).data;
   return {
+    ...(account && { account }),
+    ...(credits && { credits }),
     plan:
       typeof value.plan === "string" && value.plan
         ? display(scrub(value.plan), maxLimitText)
@@ -144,6 +150,7 @@ export class PlanLimits {
     }
     if (!changed && incoming.plan === null && incoming.banked === null) return;
     this.#accept(reading, {
+      ...old,
       plan: incoming.plan ?? old?.plan ?? null,
       banked: incoming.banked ?? old?.banked ?? null,
       windows: [...windows.values()],
@@ -186,10 +193,16 @@ export class PlanLimits {
     if (this.#closed || !adapter.capabilities.limits || !adapter.readLimits) return;
     if (reading.pending) return reading.pending;
     const now = this.#options.clock.now();
+    const { readAt, limits } = reading.value;
+    const reset =
+      readAt !== null &&
+      limits?.windows.some(
+        ({ resetsAt }) => resetsAt !== null && resetsAt > readAt && resetsAt <= now,
+      );
     if (
       maxAge !== undefined &&
       (now < reading.retryAt ||
-        (reading.value.readAt !== null && now - reading.value.readAt <= maxAge && !reading.delay))
+        (readAt !== null && now - readAt <= maxAge && !reading.delay && !reset))
     )
       return;
     reading.value = { ...reading.value, state: "waiting", message: null };
@@ -209,8 +222,14 @@ export class PlanLimits {
       else this.#active--;
     };
     try {
-      const value = await this.#run(adapter, (options) => adapter.readLimits!(options), release);
-      const limits = normaliseLimits(value, this.#options.log);
+      const { value, limits } = await this.#run(
+        adapter,
+        async (options, scrub) => {
+          const value = await adapter.readLimits!(options);
+          return { value, limits: normaliseLimits(value, this.#options.log, scrub) };
+        },
+        release,
+      );
       reading.lastRead = value.observed ?? nextLimitObservation();
       const windows = new Map(limits.windows.map((w) => [w.id, w]));
       const updates = new Map<string, number>();
@@ -230,7 +249,7 @@ export class PlanLimits {
     }
   }
 
-  async spend(agent: string) {
+  async spend(agent: string, accountKey?: string, handle?: string) {
     const adapter = this.#agents.find((candidate) => candidate.id === agent);
     const reading = this.#readings.get(agent);
     const log = (outcome: string) =>
@@ -243,8 +262,17 @@ export class PlanLimits {
         throw new MethodError(errorCode.unsupported, "This agent cannot spend a banked reset");
       if (reading.spending)
         throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
+      const limits = reading.value.state === "ok" ? reading.value.limits : null;
+      if (
+        (handle && !limits?.credits?.some((credit) => credit.handle === handle)) ||
+        (accountKey && (limits?.account?.key !== accountKey || (!handle && !limits.banked)))
+      )
+        throw new MethodError(
+          errorCode.failed,
+          "The account or reset balance changed. Refresh usage.",
+        );
       reading.spending = claimed = true;
-      await this.#run(adapter, (options) => adapter.spendReset!(options));
+      await this.#run(adapter, (options) => adapter.spendReset!(options, accountKey, handle));
       log("spent");
       await reading.pending;
       await this.#request(adapter);
@@ -261,10 +289,10 @@ export class PlanLimits {
 
   async #run<T>(
     adapter: AgentAdapter,
-    work: (options: CheckOptions) => Promise<T>,
+    work: (options: CheckOptions, scrub: (text: string) => string) => Promise<T>,
     release?: () => void,
   ) {
-    const { check, environment, clock } = this.#options;
+    const { check, environment, variables, clock } = this.#options;
     const controller = new AbortController();
     const { signal } = controller;
     let reject!: (reason: MethodError) => void;
@@ -287,9 +315,16 @@ export class PlanLimits {
       signal.throwIfAborted();
       if (status.state !== "ready")
         throw new MethodError(errorCode.agentUnavailable, display(status.message, maxLimitMessage));
-      const env = await environment();
+      const inherited = await environment();
       signal.throwIfAborted();
-      return work({ env, signal });
+      let scrub = (text: string) => text;
+      try {
+        const { env, scrub: hide } = agentEnvironment(inherited, adapter.id, variables);
+        scrub = hide;
+        return await work({ env, signal }, scrub);
+      } catch (error) {
+        throw scrubbedError(error, scrub);
+      }
     };
     const operation = run();
     const finished = () => {

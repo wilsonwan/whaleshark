@@ -113,7 +113,7 @@ export function SetupDialog({
               {local
                 ? "comes with this app"
                 : `will download on ${name} (${info.size?.toLocaleString()} bytes)`}
-              . It installs a user service that starts with the machine and can replace an existing
+              . It installs a user service that starts with the computer and can replace an existing
               service, including one running from a checkout.
             </p>
             <p>

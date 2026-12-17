@@ -26,6 +26,11 @@ import {
   type ReplyError,
   type Request,
 } from "@whaleshark/protocol";
+import {
+  audioFeature,
+  carriesAttachments,
+  withoutRecordings,
+} from "./attachments/older-clients.ts";
 import { restartForgeList } from "./forge-cache.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -111,6 +116,8 @@ export interface ConnectionOptions {
    * handle, such as a damaged database.
    */
   escalate?: (error: unknown) => void;
+  /** The most unsent output held for this connection: `maxHeldOutputBytes` unless a test says. */
+  maxHeldOutputBytes?: number;
 }
 
 export class ServerConnection {
@@ -132,6 +139,7 @@ export class ServerConnection {
   #handlers: Handlers;
   #disconnect?: () => void;
   #escalate: (error: unknown) => void;
+  #maxHeldOutputBytes: number;
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
   #transfers = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   #strayFrames = 0;
@@ -157,6 +165,7 @@ export class ServerConnection {
     this.#clock = options.clock ?? systemClock;
     this.#handlers = options.handlers;
     this.#escalate = options.escalate ?? (() => {});
+    this.#maxHeldOutputBytes = options.maxHeldOutputBytes ?? maxHeldOutputBytes;
     this.#hello = {
       type: "hello",
       protocol: protocolMajor,
@@ -406,6 +415,8 @@ export class ServerConnection {
       return failed(error);
     }
     const reply = (value: unknown) => {
+      if (!this.#features.includes(audioFeature) && carriesAttachments(method))
+        value = withoutRecordings(value);
       if (method === "browser.announce") {
         const parsed = methods[method].result.safeParse(value);
         if (!parsed.success) return failed();
@@ -469,7 +480,12 @@ export class ServerConnection {
     if (this.#state !== "open") return;
     let bytes: Uint8Array;
     try {
-      bytes = encodeEvent(name, data);
+      bytes = encodeEvent(
+        name,
+        !this.#features.includes(audioFeature) && carriesAttachments(name)
+          ? withoutRecordings(data)
+          : data,
+      );
     } catch {
       this.#fail("a message to the client could not be encoded");
       return;
@@ -516,9 +532,9 @@ export class ServerConnection {
     }
     if (this.#failed) return false;
     const unsent = this.#io.unsentBytes();
-    if (unsent > maxHeldOutputBytes) {
+    if (unsent > this.#maxHeldOutputBytes) {
       this.#fail(
-        `its unsent output of ${unsent} bytes passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
+        `its unsent output of ${unsent} bytes passed ${this.#maxHeldOutputBytes / (1024 * 1024)} MiB`,
         true,
       );
       return false;

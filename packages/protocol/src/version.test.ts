@@ -8,15 +8,33 @@ import {
 } from "./version.ts";
 
 describe("compatibility", () => {
-  test("a version 1 client announces dictation and schedule checks", () => {
+  test("a version 1 client announces each feature it supports", () => {
     expect(protocolMajor).toBe(1);
-    expect(supportedFeatures).toEqual(["dictation", "schedule-checks"]);
+    expect(supportedFeatures).toEqual([
+      "dictation",
+      "schedule-checks",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
+    ]);
   });
 
-  test("a current client and server negotiate schedule checks", () => {
+  test("a current client and server negotiate schedule checks and project icons", () => {
     expect(
       featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
-    ).toEqual(["dictation", "schedule-checks"]);
+    ).toEqual([
+      "dictation",
+      "schedule-checks",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
+    ]);
   });
 
   test("an older server cannot negotiate schedule checks", () => {
@@ -28,13 +46,19 @@ describe("compatibility", () => {
     ).toEqual(["dictation"]);
   });
 
-  test("a server announces dictation, forwarding and schedule checks", () => {
+  test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
       "dictation",
       "portForwardStreams",
       "schedule-checks",
       "clientRequests",
       "browserActions",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
     ]);
   });
 

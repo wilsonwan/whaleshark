@@ -22,7 +22,7 @@ class IssueProposalTest {
         get() = machine.newSession
 
     private fun choices() =
-        fake.directory.snapshot.value.let { form.choices(it, it.sessionList("p")) }
+        fake.directory.snapshot.value.let { form.choices(it, it.projectList("p")) }
 
     private suspend fun TestScope.issue(): IssueProposal {
         fake =
@@ -69,6 +69,13 @@ class IssueProposalTest {
         form.start(machine.connection!!, choices())
         testScheduler.runCurrent()
         assertEquals(JsonPrimitive("a/b"), fake.params("sessions.start").single()["project"])
+        assertEquals(
+            buildJsonObject {
+                put("kind", "issue")
+                put("number", 41)
+            },
+            fake.params("sessions.start").single()["from"],
+        )
         assertEquals(text, drafts[DraftKey("office", checkNotNull(form.destination))].text)
         assertTrue(drafts[key].empty)
     }
@@ -217,7 +224,7 @@ class IssueProposalTest {
         store.refresh()
         testScheduler.runCurrent()
         worker.paused = true
-        store.prepare { fail() }
+        store.prepare { _, _ -> fail() }
         testScheduler.runCurrent()
         fake.removeProject("p")
         testScheduler.runCurrent()
@@ -235,7 +242,7 @@ class IssueProposalTest {
         val store = machine.forge.store!!
         form.edit("keep")
         for (file in listOf(true, false)) {
-            store.section(if (file) PullTab.Files else PullTab.Checks)
+            store.section(if (file) PullTab.Files else PullTab.Activity)
             testScheduler.runCurrent()
             val proposal = IssueProposal(machine, store, { true }) { opened++ }
             proposal.prepare()

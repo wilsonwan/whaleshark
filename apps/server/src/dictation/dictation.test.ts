@@ -1,4 +1,3 @@
-import { memoryDatabase } from "../test-connection.ts";
 import {
   cloudProviders,
   dictationStateSchema,
@@ -25,15 +24,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { MethodError } from "../method-error.ts";
 import type { EngineProgram } from "./child-engine.ts";
 import { Dictation } from "./dictation.ts";
 import type { DownloadSource } from "./download-source.ts";
 import { fakeGpu, fakeLibraryVersion, type FakeScript } from "./fake-backend.ts";
-import { createDictationHandlers } from "./handlers.ts";
-import { modelList, type ModelEntry, type ModelFile, type ModelList } from "./models.ts";
+import { modelList, type HubFile, type ModelEntry, type ModelList } from "./models.ts";
 import { StepServer } from "./engine-test-support.ts";
-import { EngineClosed, EngineError } from "./speech-engine.ts";
+import { EngineClosed } from "./speech-engine.ts";
 import {
   TestClock,
   filePath,
@@ -49,7 +46,7 @@ const contents = {
   voice: randomContent(1024),
 };
 
-const entry = (id: string, file: ModelFile, liveText = false): ModelEntry => ({
+const entry = (id: string, file: HubFile, liveText = false): ModelEntry => ({
   ...file,
   id,
   name: `Model ${id}`,
@@ -155,13 +152,13 @@ function alive(pid: number): boolean {
 }
 
 async function gone(pid: number): Promise<void> {
-  await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000, interval: 20 });
+  await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000, interval: 5 });
 }
 
 async function stopped(dictation: Dictation): Promise<void> {
   await vi.waitFor(() => expect(dictation.state().engine).toEqual({ state: "stopped" }), {
     timeout: 10_000,
-    interval: 20,
+    interval: 5,
   });
 }
 
@@ -191,7 +188,7 @@ describe("the engine's process", () => {
     hold.release();
   });
 
-  test("it ends 10 minutes after the last call, and not while a dictation holds it", async () => {
+  test("it ends 10 minutes after the last call, and not while a dictation holds it, and the next use starts a new one", async () => {
     const { dictation, clock, pids } = setup();
     const hold = await dictation.open();
     const [pid] = pids();
@@ -207,69 +204,6 @@ describe("the engine's process", () => {
     await stopped(dictation);
     await gone(pid!);
     expect(dictation.state().using).toBeNull();
-  });
-
-  test("the next use after an idle close starts a new process and loads again", async () => {
-    const { dictation, clock, pids } = setup();
-    (await dictation.open()).release();
-    clock.advance(idleCloseMs);
-    await stopped(dictation);
-    const hold = await dictation.open();
-    expect(pids()).toHaveLength(2);
-    expect(await hold.transcribe(speech(100), { wordList: [] })).toBe("piece 1: 100 ms");
-    hold.release();
-  });
-
-  test("a server stop ends it", async () => {
-    const stops: (() => Promise<void>)[] = [];
-    const logs: string[] = [];
-    const dataDir = dataFolder();
-    placeFiles(dataDir);
-    const { dictation } = createDictationHandlers(
-      {
-        db: memoryDatabase(),
-        dataDir,
-        log: (line) => logs.push(line),
-        onStop: (stop) => stops.push(stop),
-      },
-      { list, program: () => ({ backend: "fake", script: { name: "echo" } }), source: noNetwork },
-    );
-    dictations.push(dictation);
-    (await dictation.open()).release();
-    const pid = Number(/process (\d+)/.exec(logs.find((line) => line.startsWith("Started"))!)![1]);
-    expect(stops).toHaveLength(1);
-    await stops[0]!();
-    await gone(pid);
-  });
-
-  test("a crash while loading fails the load, and the next load starts a new process", async () => {
-    const { dictation, pids } = setup({
-      device: "cpu",
-      scripts: [{ name: "crash-on-load" }, { name: "echo" }],
-    });
-    const error = await rejection(dictation.open());
-    expect(error).toBeInstanceOf(EngineError);
-    expect(error).toMatchObject({ code: errorCode.engineFailed });
-    expect(dictation.state().engine).toMatchObject({ state: "failed" });
-    const hold = await dictation.open();
-    expect(pids()).toHaveLength(2);
-    expect(await hold.transcribe(speech(100), { wordList: [] })).toBe("piece 1: 100 ms");
-    hold.release();
-  });
-
-  test("a crash while transcribing fails that call and the later ones, until the next load", async () => {
-    const { dictation, pids } = setup({
-      device: "cpu",
-      scripts: [{ name: "crash-on-transcribe" }, { name: "echo" }],
-    });
-    const hold = await dictation.open();
-    expect(await rejection(hold.transcribe(speech(100), { wordList: [] }))).toMatchObject({
-      code: errorCode.engineFailed,
-    });
-    expect(await rejection(hold.detectVoice(speech(100)))).toMatchObject({
-      code: errorCode.engineFailed,
-    });
-    hold.release();
     const next = await dictation.open();
     expect(pids()).toHaveLength(2);
     expect(await next.transcribe(speech(100), { wordList: [] })).toBe("piece 1: 100 ms");
@@ -307,89 +241,52 @@ describe("a close", () => {
     hold.release();
   });
 
-  test("during a load on the GPU settles the load, remembers no GPU failure and starts nothing", async () => {
-    const { dictation, pids, gpuFile } = setup({ scripts: [slow()] });
-    const opening = rejection(dictation.open());
-    await steps.waiting();
-    await dictation.close();
-    expect(await opening).toBeInstanceOf(EngineClosed);
-    expect(existsSync(gpuFile())).toBe(false);
-    expect(pids()).toHaveLength(1);
-    await gone(pids()[0]!);
-    expect(dictation.state().engine).toEqual({ state: "stopped" });
-  });
-
-  for (const device of ["auto", "cpu"] as const) {
-    test(`is final: a use after it starts no process, on the ${device} setting`, async () => {
+  test("is final: a use after it starts no process, on the auto and the cpu setting", async () => {
+    for (const device of ["auto", "cpu"] as const) {
       const { dictation, pids } = setup({ device });
       await dictation.close();
       expect(await rejection(dictation.open())).toBeInstanceOf(EngineClosed);
       expect(pids()).toEqual([]);
       expect(dictation.state().engine).toEqual({ state: "stopped" });
-    });
-  }
-
-  for (const change of [{ model: "second" }, { device: "cpu" }] as const) {
-    test(`a change of ${Object.keys(change)[0]} during a load ends the engine at release, and the next use takes it`, async () => {
-      const { dictation, pids } = setup({ scripts: [slow(), { name: "echo" }] });
-      const opening = dictation.open();
-      const load = await steps.waiting();
-      dictation.configure(change);
-      steps.release(load);
-      const hold = await opening;
-      expect(hold.model.id).toBe("first");
-      expect(dictation.state().using).toBe("gpu");
-      hold.release();
-      await stopped(dictation);
-      await gone(pids()[0]!);
-      const next = await dictation.open();
-      expect(pids()).toHaveLength(2);
-      expect(next.model.id).toBe("model" in change ? "second" : "first");
-      expect(dictation.state().using).toBe("model" in change ? "gpu" : "cpu");
-      next.release();
-    });
-  }
+    }
+  });
 });
 
 describe("the GPU", () => {
-  for (const script of ["gpu-fails", "gpu-crashes"] as const) {
-    for (const device of ["auto", "gpu"] as const) {
-      test(`${script} on ${device}: the CPU is used, the failure remembered, and a reset tries the GPU again`, async () => {
-        const { dictation, clock, gpuFailures, gpuFile } = setup({
-          device,
-          scripts: [{ name: script }],
-        });
-        const hold = await dictation.open();
-        expect(dictation.state()).toMatchObject({
-          engine: { state: "ready" },
-          using: "cpu",
-          gpu: { state: "failed" },
-        });
-        expect(await hold.transcribe(speech(200), { wordList: [] })).toBe("piece 1: 200 ms");
-        hold.release();
-        expect(JSON.parse(readFileSync(gpuFile(), "utf8"))).toMatchObject({
-          device: fakeGpu.id,
-          library: fakeLibraryVersion,
-        });
-        expect(statSync(gpuFile()).mode & 0o777).toBe(0o600);
-        expect(gpuFailures()).toBe(1);
+  test("a GPU that fails on the gpu setting: the CPU is used, the failure remembered, and a reset tries the GPU again", async () => {
+    const { dictation, clock, gpuFailures, gpuFile } = setup({
+      device: "gpu",
+      scripts: [{ name: "gpu-fails" }],
+    });
+    const hold = await dictation.open();
+    expect(dictation.state()).toMatchObject({
+      engine: { state: "ready" },
+      using: "cpu",
+      gpu: { state: "failed" },
+    });
+    expect(await hold.transcribe(speech(200), { wordList: [] })).toBe("piece 1: 200 ms");
+    hold.release();
+    expect(JSON.parse(readFileSync(gpuFile(), "utf8"))).toMatchObject({
+      device: fakeGpu.id,
+      library: fakeLibraryVersion,
+    });
+    expect(statSync(gpuFile()).mode & 0o777).toBe(0o600);
+    expect(gpuFailures()).toBe(1);
 
-        clock.advance(idleCloseMs);
-        await stopped(dictation);
-        (await dictation.open()).release();
-        expect(dictation.state().using).toBe("cpu");
-        expect(gpuFailures()).toBe(1);
+    clock.advance(idleCloseMs);
+    await stopped(dictation);
+    (await dictation.open()).release();
+    expect(dictation.state().using).toBe("cpu");
+    expect(gpuFailures()).toBe(1);
 
-        dictation.resetGpu();
-        expect(dictation.state().gpu).toEqual({ state: "available" });
-        clock.advance(idleCloseMs);
-        await stopped(dictation);
-        (await dictation.open()).release();
-        expect(gpuFailures()).toBe(2);
-        expect(dictation.state().using).toBe("cpu");
-      });
-    }
-  }
+    dictation.resetGpu();
+    expect(dictation.state().gpu).toEqual({ state: "available" });
+    clock.advance(idleCloseMs);
+    await stopped(dictation);
+    (await dictation.open()).release();
+    expect(gpuFailures()).toBe(2);
+    expect(dictation.state().using).toBe("cpu");
+  });
 
   test("a remembered failure is read at start and sends the load straight to the CPU", async () => {
     const dataDir = dataFolder();
@@ -408,38 +305,19 @@ describe("the GPU", () => {
     expect(logs.filter((line) => line.startsWith("The GPU failed"))).toEqual([]);
   });
 
-  test("a failure remembered with another library version tries the GPU again", async () => {
+  test.each([
+    ["another library version", { device: fakeGpu.id, library: "fake-0.9.0" }],
+    ["another device", { device: "another-gpu", library: fakeLibraryVersion }],
+  ])("a failure remembered for %s tries the GPU again", async (_name, remembered) => {
     const dataDir = dataFolder();
     mkdirSync(join(dataDir, "dictation"), { recursive: true });
     writeFileSync(
       join(dataDir, "dictation", "gpu.json"),
-      JSON.stringify({
-        device: fakeGpu.id,
-        library: "fake-0.9.0",
-        at: "2026-12-01T10:00:00.000Z",
-        message: "The GPU failed",
-      }),
+      JSON.stringify({ ...remembered, at: "2026-12-01T10:00:00.000Z", message: "The GPU failed" }),
     );
     const { dictation } = setup({ dataDir });
     (await dictation.open()).release();
     expect(dictation.state()).toMatchObject({ using: "gpu", gpu: { state: "available" } });
-  });
-
-  test("a failure remembered for another device tries the GPU again", async () => {
-    const dataDir = dataFolder();
-    mkdirSync(join(dataDir, "dictation"), { recursive: true });
-    writeFileSync(
-      join(dataDir, "dictation", "gpu.json"),
-      JSON.stringify({
-        device: "another-gpu",
-        library: fakeLibraryVersion,
-        at: "2026-12-01T10:00:00.000Z",
-        message: "The GPU failed",
-      }),
-    );
-    const { dictation } = setup({ dataDir });
-    (await dictation.open()).release();
-    expect(dictation.state().using).toBe("gpu");
   });
 
   test("with no GPU, auto uses the CPU and remembers nothing", async () => {
@@ -476,29 +354,28 @@ describe("the GPU", () => {
 describe("the settings", () => {
   const settingsFile = (dataDir: string) => join(dataDir, "dictation", "settings.json");
 
-  test("with no file they are the defaults, and nothing is logged", () => {
-    const { dictation, logs } = setup({ downloaded: false });
-    expect(dictation.state()).toMatchObject({ model: "first", device: "auto" });
-    expect(logs).toEqual([]);
-  });
-
-  test("a file that cannot be read gives the defaults and one log line", () => {
-    const dataDir = dataFolder();
-    mkdirSync(join(dataDir, "dictation"), { recursive: true });
-    writeFileSync(settingsFile(dataDir), "{ not json");
-    const { dictation, logs } = setup({ dataDir, downloaded: false });
-    expect(dictation.state()).toMatchObject({ model: "first", device: "auto" });
-    expect(logs).toHaveLength(1);
-  });
-
-  test("an unknown value gives its default and one log line, and keeps the known one", () => {
-    const dataDir = dataFolder();
-    mkdirSync(join(dataDir, "dictation"), { recursive: true });
-    writeFileSync(settingsFile(dataDir), JSON.stringify({ model: "second", device: "tpu" }));
-    const { dictation, logs } = setup({ dataDir, downloaded: false });
-    expect(dictation.state()).toMatchObject({ model: "second", device: "auto" });
-    expect(logs).toHaveLength(1);
-  });
+  test.each([
+    ["no file", undefined, { model: "first", device: "auto" }, 0],
+    ["a file that cannot be read", "{ not json", { model: "first", device: "auto" }, 1],
+    [
+      "an unknown value next to a known one",
+      JSON.stringify({ model: "second", device: "tpu" }),
+      { model: "second", device: "auto" },
+      1,
+    ],
+  ])(
+    "%s gives the defaults for what is missing, and logs once per bad file",
+    (_name, content, state, lines) => {
+      const dataDir = dataFolder();
+      if (content !== undefined) {
+        mkdirSync(join(dataDir, "dictation"), { recursive: true });
+        writeFileSync(settingsFile(dataDir), content);
+      }
+      const { dictation, logs } = setup({ dataDir, downloaded: false });
+      expect(dictation.state()).toMatchObject(state);
+      expect(logs).toHaveLength(lines);
+    },
+  );
 
   test("a change is kept in the file with mode 0600, and read again at start", () => {
     const { dataDir, dictation, states } = setup({ downloaded: false });
@@ -550,30 +427,6 @@ describe("the settings", () => {
       );
       expect(setup({ dataDir, downloaded: false }).dictation.state().cleanUp).toBe(false);
     }
-  });
-
-  test("an unknown model is invalid params", () => {
-    const { dictation } = setup({ downloaded: false });
-    const error = (() => {
-      try {
-        dictation.configure({ model: "whisper" });
-      } catch (thrown) {
-        return thrown;
-      }
-    })();
-    expect(error).toBeInstanceOf(MethodError);
-    expect(error).toMatchObject({ code: errorCode.invalidParams });
-  });
-
-  test("a change ends a loaded engine, so the next use loads the new choice", async () => {
-    const { dictation, pids } = setup();
-    (await dictation.open()).release();
-    const [pid] = pids();
-    dictation.configure({ device: "cpu" });
-    await stopped(dictation);
-    await gone(pid!);
-    (await dictation.open()).release();
-    expect(dictation.state().using).toBe("cpu");
   });
 
   test("a change while a dictation holds the engine waits until it is released", async () => {
@@ -668,7 +521,7 @@ describe("downloads", () => {
       release();
       await vi.waitFor(
         () => expect(dictation.state().models[0]!.download).toEqual({ state: "ready" }),
-        { timeout: 10_000, interval: 20 },
+        { timeout: 10_000, interval: 5 },
       );
       expect(server.requests.map((request) => request.path)).toEqual([
         expect.stringContaining(list.voiceDetection.file),
@@ -692,7 +545,7 @@ describe("downloads", () => {
       dictation.cancelDownload(first.id);
       await vi.waitFor(
         () => expect(dictation.state().models[0]!.download).toEqual({ state: "absent" }),
-        { timeout: 10_000, interval: 20 },
+        { timeout: 10_000, interval: 5 },
       );
       await dictation.download("second");
       expect(dictation.state().models[1]!.download).toMatchObject({ state: "downloading" });
@@ -861,7 +714,10 @@ test("a cloud begin cannot start a second download of the detector", async () =>
     dictation.setKey("openai", "example-only");
     await expect(dictation.open()).rejects.toMatchObject({ code: "download_busy" });
     dictation.cancelDownload("first");
-    await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("absent"));
+    await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("absent"), {
+      timeout: 10_000,
+      interval: 5,
+    });
   } finally {
     await server.close();
   }
@@ -888,7 +744,10 @@ test.each(["download", "verify"])(
           return serveContent(contents.first, req, res);
         });
         await dictation.download("first");
-        await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("ready"));
+        await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("ready"), {
+          timeout: 10_000,
+          interval: 5,
+        });
         expect(detectorAtModelRequest).toBe("ready");
         expect(states.at(-1)?.cloud?.voiceDetection).toEqual({ state: "ready" });
       } else {

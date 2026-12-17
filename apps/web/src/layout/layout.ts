@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const sidebarWidth = 296;
+export const sidebarWidths = { default: 296, min: 220 } as const;
 export const centreMinWidth = 400;
 export const toolsWidths = { default: 680, min: 320 } as const;
 export const bottomHeights = { default: 240, min: 120 } as const;
@@ -13,6 +13,7 @@ export type Drawer = (typeof drawers)[number];
 
 export interface LayoutState {
   sidebar: boolean;
+  sidebarWidth: number;
   tools: boolean;
   bottom: boolean;
   /** The width the user left the tools pane at. */
@@ -29,6 +30,7 @@ export interface WindowSize {
 
 export const defaultLayout: LayoutState = Object.freeze({
   sidebar: true,
+  sidebarWidth: sidebarWidths.default,
   tools: false,
   bottom: false,
   toolsWidth: toolsWidths.default,
@@ -43,8 +45,9 @@ export function clamp(value: number, min: number, max: number) {
 }
 
 /** True when the sidebar, the centre area at its minimum and the tools pane at its minimum fit. */
-export function fitsSidebarAndTools(windowWidth: number) {
-  return windowWidth >= sidebarWidth + centreMinWidth + toolsWidths.min;
+function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
+  const width = Math.min(state.sidebarWidth, sidebarWidths.default);
+  return window.width >= width + centreMinWidth + toolsWidths.min;
 }
 
 export interface Limits {
@@ -52,8 +55,12 @@ export interface Limits {
   max: number;
 }
 
-export function toolsLimits(state: LayoutState, window: WindowSize): Limits {
-  const left = state.sidebar ? sidebarWidth : 0;
+function sidebarLimits(state: LayoutState, window: WindowSize): Limits {
+  const max = window.width - centreMinWidth - (state.tools ? toolsWidths.min : 0);
+  return { min: sidebarWidths.min, max: Math.max(sidebarWidths.min, max) };
+}
+
+function toolsLimits(left: number, window: WindowSize): Limits {
   const max = window.width - left - centreMinWidth;
   return { min: toolsWidths.min, max: Math.max(toolsWidths.min, max) };
 }
@@ -64,6 +71,8 @@ export function bottomLimits(window: WindowSize): Limits {
 }
 
 export interface PaneSizes {
+  sidebarWidth: number;
+  sidebar: Limits;
   toolsWidth: number;
   tools: Limits;
   bottomHeight: number;
@@ -72,9 +81,13 @@ export interface PaneSizes {
 
 /** The sizes on screen: the stored sizes clamped to their limits for the window. */
 export function paneSizes(state: LayoutState, window: WindowSize): PaneSizes {
-  const tools = toolsLimits(state, window);
+  const sidebar = sidebarLimits(state, window);
+  const sidebarWidth = clamp(state.sidebarWidth, sidebar.min, sidebar.max);
+  const tools = toolsLimits(state.sidebar ? sidebarWidth : 0, window);
   const bottom = bottomLimits(window);
   return {
+    sidebar,
+    sidebarWidth,
     toolsWidth: clamp(state.toolsWidth, tools.min, tools.max),
     tools,
     bottomHeight: clamp(state.bottomHeight, bottom.min, bottom.max),
@@ -84,19 +97,19 @@ export function paneSizes(state: LayoutState, window: WindowSize): PaneSizes {
 
 /** Hides the sidebar when it and the tools pane are both shown and do not fit. */
 export function fitLayout(state: LayoutState, window: WindowSize): LayoutState {
-  if (state.sidebar && state.tools && !fitsSidebarAndTools(window.width)) {
+  if (state.sidebar && state.tools && !fitsSidebarAndTools(state, window)) {
     return { ...state, sidebar: false };
   }
   return state;
 }
 
 export function withSidebar(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
-  const hideTools = shown && state.tools && !fitsSidebarAndTools(window.width);
+  const hideTools = shown && state.tools && !fitsSidebarAndTools(state, window);
   return { ...state, sidebar: shown, tools: hideTools ? false : state.tools };
 }
 
 export function withTools(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
-  const hideSidebar = shown && state.sidebar && !fitsSidebarAndTools(window.width);
+  const hideSidebar = shown && state.sidebar && !fitsSidebarAndTools(state, window);
   return { ...state, tools: shown, sidebar: hideSidebar ? false : state.sidebar };
 }
 
@@ -123,6 +136,7 @@ export function parseLayout(raw: string | null | undefined): LayoutState {
     sidebar: flag(record.sidebar, defaultLayout.sidebar),
     tools: flag(record.tools, defaultLayout.tools),
     bottom: flag(record.bottom, defaultLayout.bottom),
+    sidebarWidth: size(record.sidebarWidth, defaultLayout.sidebarWidth, sidebarWidths.min),
     toolsWidth: size(record.toolsWidth, defaultLayout.toolsWidth, toolsWidths.min),
     bottomHeight: size(record.bottomHeight, defaultLayout.bottomHeight, bottomHeights.min),
     drawer: drawers.find((drawer) => drawer === record.drawer) ?? null,
@@ -176,6 +190,7 @@ function same(a: LayoutState, b: LayoutState) {
     a.sidebar === b.sidebar &&
     a.tools === b.tools &&
     a.bottom === b.bottom &&
+    a.sidebarWidth === b.sidebarWidth &&
     a.toolsWidth === b.toolsWidth &&
     a.bottomHeight === b.bottomHeight &&
     a.drawer === b.drawer
@@ -234,6 +249,10 @@ export function toggleSidebar() {
   updateLayout((state, window) => withSidebar(state, !state.sidebar, window));
 }
 
+export function showSidebar() {
+  updateLayout((state, window) => (state.sidebar ? state : withSidebar(state, true, window)));
+}
+
 export function toggleTools() {
   updateLayout((state, window) => withTools(state, !state.tools, window));
 }
@@ -244,6 +263,10 @@ export function toggleBottom() {
 
 export function hideBottom() {
   updateLayout((state) => ({ ...state, bottom: false }));
+}
+
+export function setSidebarWidth(width: number, options?: { persist?: boolean }) {
+  updateLayout((state) => ({ ...state, sidebarWidth: Math.round(width) }), options);
 }
 
 export function setToolsWidth(width: number, options?: { persist?: boolean }) {

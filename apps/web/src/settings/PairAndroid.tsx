@@ -5,6 +5,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { PairingQr } from "./PairingQr";
+import { SettingsRow } from "./SettingsGroup";
 
 const samplePairing: DesktopPairing = {
   async read(port) {
@@ -29,17 +30,24 @@ export function PairAndroid({ sample = false }: { sample?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!pairing)
     return (
-      <p>
-        To add a machine to your phone, open Whaleshark on that machine, or add it by hand in the
-        Android app.
+      <p className="px-3.5 py-1.5 text-small text-muted">
+        To add a connection to your phone, open Whaleshark on that computer, or add it by hand in
+        the Android app.
       </p>
     );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-elevated px-3.5 py-2.5">
-      <p>Android: show a code that adds this computer to your phone.</p>
-      <Button onClick={() => setOpen(true)}>Pair Android device…</Button>
+    <>
+      <SettingsRow
+        name="Android"
+        description={
+          <span className="whitespace-normal">
+            Show a code that adds this computer to your phone.
+          </span>
+        }
+        control={() => <Button onClick={() => setOpen(true)}>Pair Android device…</Button>}
+      />
       {open ? <PairingDialog pairing={pairing} onOpenChange={setOpen} /> : null}
-    </div>
+    </>
   );
 }
 

@@ -47,7 +47,7 @@ export function mockSchedules(session?: Session) {
     const key = "id" in params ? params.id : id();
     const current = records.get(key);
     if (!current && method !== "schedules.create")
-      return { code: "not_found", message: "No such schedule" };
+      return { code: "not_found", message: "No such automation" };
     const history = histories.get(key) ?? [];
     if (current) {
       if (method === "schedules.get") return { schedule: current };
@@ -82,7 +82,7 @@ export function mockSchedules(session?: Session) {
       }
     }
     if (!current && records.size >= 100)
-      return { code: "limit", message: "This machine already has 100 schedules." };
+      return { code: "limit", message: "This connection already has 100 automations." };
     const {
       script,
       approveScript: _approve,

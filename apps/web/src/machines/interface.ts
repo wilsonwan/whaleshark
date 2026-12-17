@@ -1,3 +1,4 @@
+import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
 import { callable } from "../desktop/callable";
 import { maxEntries, maxNameCharacters } from "./fields";
 import {
@@ -7,10 +8,14 @@ import {
   type DesktopServer,
   type MachineState,
 } from "../desktop/server";
+import { withDistinctNames } from "./distinct";
 
 export interface MachineSummary {
   id: string;
+  /** With the address after it when another connection has the same name. */
   name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -28,7 +33,6 @@ export interface MachineSummary {
 export interface MachineEntryInput {
   /** Set to edit a saved connection. */
   id?: string;
-  name: string;
   host: string;
   user?: string;
   port?: number;
@@ -36,7 +40,7 @@ export interface MachineEntryInput {
   connectAtStart: boolean;
 }
 
-export const entryFields = ["name", "host", "user", "port", "identityFile"] as const;
+export const entryFields = ["host", "user", "port", "identityFile"] as const;
 
 export type EntryField = (typeof entryFields)[number];
 
@@ -61,8 +65,19 @@ export interface DesktopMachines {
   choose(id: string | null): void;
   chosen(): Promise<string | null>;
   describe(id: string): Promise<MachineView>;
+  /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
+  check?(id: string, step: CheckStep): Promise<StepResult>;
   storeProblem(): Promise<string | null>;
 }
+
+export const checkSteps = ["ssh", "address", "port"] as const;
+export type CheckStep = (typeof checkSteps)[number];
+
+/** `detail` and `advice` are for a person, and hold no key, password or remote output. */
+export type StepResult =
+  | { outcome: "passed"; detail: string }
+  | { outcome: "failed"; detail: string; advice: string }
+  | { outcome: "skipped"; detail: string };
 
 export const unreadableResultText = "The desktop app gave an answer this page cannot read.";
 
@@ -112,6 +127,7 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const checked = record(summary.state)?.machine === id ? readState(summary.state) : undefined;
   const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
+  if (isMachineIcon(summary.icon)) read.icon = summary.icon;
   if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
     read.route = summary.route;
   if (
@@ -144,7 +160,7 @@ function readList(value: unknown, localServer: boolean): MachineSummary[] {
     seen.add(machine.id);
     machines.push(machine);
   }
-  return machines;
+  return withDistinctNames(machines);
 }
 
 const unreadableResult: MachineResult = { ok: false, message: unreadableResultText };
@@ -158,6 +174,18 @@ function readResult(value: unknown): MachineResult {
   if (result.ok !== false || !isText(result.message)) return unreadableResult;
   const field = entryFields.find((name) => name === result.field);
   return { ok: false, ...(field ? { field } : {}), message: result.message };
+}
+
+function readStep(value: unknown): StepResult {
+  const step = record(value);
+  const detail = step && isText(step.detail) ? cut(step.detail) : undefined;
+  if (step && detail !== undefined) {
+    if (step.outcome === "passed" || step.outcome === "skipped")
+      return { outcome: step.outcome, detail };
+    if (step.outcome === "failed" && isText(step.advice))
+      return { outcome: "failed", detail, advice: cut(step.advice) };
+  }
+  return { outcome: "skipped", detail: unreadableResultText };
 }
 
 function readView(value: unknown): MachineView {
@@ -186,7 +214,17 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
+  const check = source.check;
   return {
+    ...(typeof check === "function" && {
+      check: async (id: string, step: CheckStep) => {
+        try {
+          return readStep(await (check as (...args: unknown[]) => unknown).call(source, id, step));
+        } catch {
+          return { outcome: "skipped" as const, detail: unreadableResultText };
+        }
+      },
+    }),
     list: async () => {
       try {
         return readList(await raw.list!(), localServer);

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
+import { projectColours } from "../projects/tile";
 
 const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -7,8 +8,43 @@ const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8"
 );
 
 const colourTokens: Record<string, readonly [light: string, dark: string]> = {
+  "--github-open": ["#1a7f37", "#3fb950"],
+  "--github-merged": ["#8250df", "#ab7df8"],
+  "--github-closed": ["#cf222e", "#f85149"],
+  "--ultracode-1": ["#ae421c", "#ed8355"],
+  "--ultracode-2": ["#a53c91", "#d884ce"],
+  "--ultracode-3": ["#6844bb", "#a28bf8"],
+  "--ultracode-4": ["#00669d", "#53b4ee"],
+  "--ultracode-5": ["#00704e", "#48bf94"],
+  "--ultracode-6": ["#935d00", "#e5ac47"],
+  "--composer-shadow-1": ["rgb(0 0 0 / 0.04)", "rgb(0 0 0 / 0.167)"],
+  "--composer-shadow-2": ["rgb(0 0 0 / 0.053)", "rgb(0 0 0 / 0.187)"],
+  "--usage-claudecode": ["#b84d23", "#ef895d"],
+  "--usage-codex": ["#60646c", "#b7bdc6"],
+  "--usage-antigravity": ["#2165bc", "#67aaff"],
+  "--usage-grok": ["#08796d", "#47cbbb"],
+  "--usage-copilot": ["#7947bb", "#b797fa"],
+  "--usage-opencode": ["#986300", "#e8b74b"],
+  "--usage-pi": ["#ad3965", "#ea84ac"],
+  "--usage-input": ["#2f6fd6", "#6fa5f7"],
+  "--usage-output": ["#7a4fd0", "#b093f5"],
+  "--usage-cache-read": ["#1f8a5b", "#5fcf9a"],
+  "--usage-cache-write": ["#b9770a", "#ecb44e"],
   "--qr-light": ["#ffffff", "#ffffff"],
   "--qr-dark": ["#000000", "#000000"],
+  "--project-1": ["#cb3530", "#cb3530"],
+  "--project-2": ["#b25119", "#b25119"],
+  "--project-3": ["#8e670b", "#8e670b"],
+  "--project-4": ["#5c771d", "#5c771d"],
+  "--project-5": ["#1f7d41", "#1f7d41"],
+  "--project-6": ["#117b71", "#117b71"],
+  "--project-7": ["#1472b4", "#1472b4"],
+  "--project-8": ["#5163d6", "#5163d6"],
+  "--project-9": ["#8653c7", "#8653c7"],
+  "--project-10": ["#ab41ab", "#ab41ab"],
+  "--project-11": ["#c82f6e", "#c82f6e"],
+  "--project-12": ["#5d6f87", "#5d6f87"],
+  "--project-fg": ["#ffffff", "#ffffff"],
   "--bg-canvas": ["#ffffff", "#101216"],
   "--bg-surface": ["#f5f6f8", "#16191f"],
   "--bg-surface-2": ["#edeff3", "#1d222b"],
@@ -223,6 +259,8 @@ const thumbPairs = [
   ["--accent-fg", "--accent"],
 ] as const;
 
+const projectTiles = Array.from({ length: projectColours }, (_, index) => `--project-${index + 1}`);
+
 describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
     expect(contrast(hexChannels("#000000"), hexChannels("#ffffff"))).toBeCloseTo(21, 5);
@@ -255,6 +293,13 @@ describe("contrast", () => {
       expect(contrast(colour(foreground, mode), colour(background, mode))).toBeGreaterThanOrEqual(
         4.5,
       );
+    });
+
+    test.each(projectTiles)(`${mode}: the letter on %s reads, and the tile stands out`, (tile) => {
+      const fill = colour(tile, mode);
+      expect(contrast(colour("--project-fg", mode), fill)).toBeGreaterThanOrEqual(4.5);
+      for (const ground of ["--bg-surface", "--bg-active", "--bg-hover", "--bg-canvas"])
+        expect(contrast(fill, colour(ground, mode))).toBeGreaterThanOrEqual(3);
     });
 
     test.each(thumbPairs)(

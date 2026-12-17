@@ -1,13 +1,27 @@
-export interface ModelFile {
-  repository: string;
+/** A file of a model folder, by its name there. */
+export interface StoredFile {
   file: string;
-  revision: string;
   bytes: number;
   /** 64 lowercase hex characters. */
   sha256: string;
 }
 
-export interface ModelEntry extends ModelFile {
+/** A file of a Hugging Face repository. */
+export interface HubFile extends StoredFile {
+  repository: string;
+  /** Its path in the repository, when that is not `file`. */
+  path?: string;
+  revision: string;
+}
+
+/** A file at an https address of its own. */
+export interface AddressedFile extends StoredFile {
+  url: string;
+}
+
+export type ModelFile = HubFile | AddressedFile;
+
+export interface ModelEntry extends HubFile {
   id: string;
   name: string;
   licence: string;
@@ -21,7 +35,7 @@ export interface ModelEntry extends ModelFile {
 export interface ModelList {
   /** The first is the default. */
   models: readonly ModelEntry[];
-  voiceDetection: ModelFile;
+  voiceDetection: HubFile;
 }
 
 /**
@@ -132,5 +146,6 @@ export const modelList: ModelList = {
 };
 
 export function modelFileUrl(file: ModelFile): string {
-  return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.file}`;
+  if ("url" in file) return file.url;
+  return `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.path ?? file.file}`;
 }

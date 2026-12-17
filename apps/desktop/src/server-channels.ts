@@ -27,10 +27,12 @@ export const machinesChannels = {
   choose: "machines:choose",
   chosen: "machines:chosen",
   describe: "machines:describe",
+  check: "machines:check",
   storeProblem: "machines:store-problem",
 } as const;
 
 export const microphoneDeniedChannel = "microphone:denied";
+export const openLogsChannel = "logs:open";
 
 export interface Startup {
   update?: boolean;

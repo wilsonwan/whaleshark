@@ -51,7 +51,7 @@ export const unsupportedText = "The agent does not offer this.";
 
 export const expiredAttachmentText = "An attachment has expired. Attach it again.";
 export const tooManyUploadsText = "Too many uploads at once. Try again when one finishes.";
-export const storageFullText = "The machine has no room for this attachment.";
+export const storageFullText = "The server has no room for this attachment.";
 
 export const failureTexts: Readonly<Record<string, string>> = {
   [errorCode.queueFull]: queueFullText,

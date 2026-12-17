@@ -30,6 +30,7 @@ import {
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
 
 const id = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
+const kept = (list: unknown[]) => entityListSchema.parse(list).length === list.length;
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success;
 
@@ -259,7 +260,7 @@ describe("older shapes and the settings kind", () => {
 
   test("a session's mode is an open string of 1 to 64 characters", () => {
     const session = (mode: unknown) =>
-      accepts(entityListSchema, [
+      kept([
         {
           kind: "session",
           id: "s1",
@@ -299,8 +300,7 @@ describe("older shapes and the settings kind", () => {
   });
 
   test("a settings entity needs both settings", () => {
-    const settings = (data: unknown) =>
-      accepts(entityListSchema, [{ kind: "settings", id: "machine", seq: 1, data }]);
+    const settings = (data: unknown) => kept([{ kind: "settings", id: "machine", seq: 1, data }]);
     expect(settings({ defaultPermissionMode: "ask" })).toBe(false);
     expect(settings({ defaultProjectTrust: "ask" })).toBe(false);
   });

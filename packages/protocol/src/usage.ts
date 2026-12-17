@@ -6,12 +6,19 @@ import { maxTitleLength } from "./sessions.ts";
 export const usageReportParamsSchema = z
   .object({
     since: safeCount(),
+    scope: z.enum(["all", "whaleshark"]).optional(),
+    buckets: z.array(safeCount()).min(1).max(90).optional(),
     until: safeCount(),
     project: entityIdSchema.optional(),
     agent: agentIdSchema.optional(),
     by: z.enum(["model", "project", "session"]),
     offset: safeCount().max(100_000).default(0),
   })
+  .refine(
+    ({ buckets, since, until }) =>
+      !buckets ||
+      buckets.every((at, i) => at < until && (i === 0 ? at === since : at > buckets[i - 1]!)),
+  )
   .refine(
     ({ since, until }) => since < until && until - since <= 400 * 86_400_000,
     "Choose a time range longer than zero and no longer than 400 days.",
@@ -27,17 +34,34 @@ const figures = z.object({
   reportedCostMicros: amount,
   estimatedCostMicros: amount,
   unpricedTokens: amount,
+  /**
+   * What the cache reads of priced models would have cost at the input price, less what they cost
+   * at the cache read price, in millionths of a US dollar. Missing from older servers.
+   */
+  cacheSavingsMicros: amount.optional(),
   cacheHitRate: z.number().min(0).max(1).nullable(),
   priced: z.enum(["reported", "estimated", "mixed", "unpriced"]),
 });
 
 export const usageReportResultSchema = z.object({
   totals: figures,
+  /** How many sessions the totals cover. Missing from older servers. */
+  sessions: safeCount().optional(),
+  scanning: z.boolean().optional(),
+  trend: z
+    .array(z.object({ agent: agentIdSchema, values: z.array(z.tuple([amount, amount])).max(90) }))
+    .max(64)
+    .optional(),
   rows: z
     .array(
       z.union([
         figures.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
-        figures.extend({ project: entityIdSchema, name: boundedText(maxProjectNameLength) }),
+        figures.extend({
+          project: entityIdSchema,
+          name: boundedText(maxProjectNameLength),
+          /** True for a project that was removed. Absent otherwise, and from older servers. */
+          removed: z.literal(true).optional(),
+        }),
         figures.extend({
           session: entityIdSchema,
           title: z.union([z.literal(""), boundedText(maxTitleLength)]),

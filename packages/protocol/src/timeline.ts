@@ -447,6 +447,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("user"),
+      turn: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).optional(),
       from: sessionAttributionSchema.optional(),
       automatic: z.enum(["limit-reset", "schedule", "job-ended", "watch"]).optional(),
       automaticId: z

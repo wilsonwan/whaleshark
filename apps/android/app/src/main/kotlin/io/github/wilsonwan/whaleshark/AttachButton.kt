@@ -13,20 +13,20 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.core.content.FileProvider
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal const val ATTACH = "Attach files or images"
 
 private const val captureFlags =
     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -227,46 +227,30 @@ internal fun AttachButton(
         }
 
         Box {
-            Action("Attach files or images", "attach", picker.pending == null) {
+            IconAction(LineIcons.plus, ATTACH, "attach", enabled = picker.pending == null) {
                 if (current()) menu = true
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                CoverConversation()
-                if (images)
-                    DropdownMenuItem(
-                        text = { Text("Photo") },
-                        modifier = Modifier.testTag("attach-photo"),
-                        onClick = {
-                            open(Pick.Photo) {
-                                select(picker, files)
-                            }
-                        },
-                    )
-                DropdownMenuItem(
-                    text = { Text("File") },
-                    modifier = Modifier.testTag("attach-file"),
-                    onClick = {
-                        open(Pick.Documents) {
-                            select(picker, files)
-                        }
-                    },
-                )
-                if (images)
-                    DropdownMenuItem(
-                        text = { Text("Camera") },
-                        modifier = Modifier.testTag("attach-camera"),
-                        onClick = {
-                            val allowed =
-                                context.checkSelfPermission(Manifest.permission.CAMERA) ==
-                                    PackageManager.PERMISSION_GRANTED
-                            if (allowed) open(Pick.Prepare) {}
-                            else
-                                open(Pick.Permission) {
-                                    permission.launch(Manifest.permission.CAMERA)
-                                }
-                        },
-                    )
+            RoundMenu(menu, { menu = false }) {
+                if (images) {
+                    Source("Camera", "attach-camera", LineIcons.camera) {
+                        val allowed =
+                            context.checkSelfPermission(Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                        if (allowed) open(Pick.Prepare) {}
+                        else open(Pick.Permission) { permission.launch(Manifest.permission.CAMERA) }
+                    }
+                    Source("Photos", "attach-photo", LineIcons.image) {
+                        open(Pick.Photo) { select(picker, files) }
+                    }
+                }
+                Source("Files", "attach-file", LineIcons.file) {
+                    open(Pick.Documents) { select(picker, files) }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun Source(name: String, tag: String, icon: ImageVector, choose: () -> Unit) =
+    MenuItem(name, icon, tag, choose = choose)

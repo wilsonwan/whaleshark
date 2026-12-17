@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun fileLabel(text: String) =
@@ -61,67 +62,128 @@ internal fun FilesRoute(
     val title =
         directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)?.title ?: "Session"
     val files = retain(sessions, id, directory.cursor?.epoch) { SessionFiles(sessions, id) }
+    val changes = retain(sessions, id, directory.cursor?.epoch) { SessionChanges(sessions, id) }
     val connection = sessions.link.state.collectAsState().value as? Connected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(files, active, lifecycle, connection) {
-        fun observe() =
-            files.observe(
-                active && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
-                connection,
-            )
+        fun observe() {
+            val shown = active && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            files.observe(shown, connection)
+            changes.observe(shown, connection)
+        }
         val observer = LifecycleEventObserver { _, _ -> observe() }
         lifecycle.addObserver(observer)
         observe()
         onDispose {
             lifecycle.removeObserver(observer)
             files.observe(false, connection)
+            changes.observe(false, connection)
         }
     }
-    key(files) { FilesScreen(files, title, back) }
+    key(files, changes) { FilesScreen(files, title, changes, back) }
 }
 
 @Composable
-internal fun FilesScreen(files: SessionFiles, title: String, close: () -> Unit) {
+internal fun FilesScreen(
+    files: SessionFiles,
+    title: String,
+    changes: SessionChanges? = null,
+    close: () -> Unit,
+) {
     val book = files.book
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
-    val back = { if (!files.back()) close() }
-    BackHandler(book != null || files.view != FileView.BROWSE) { files.back() }
-    Column(Modifier.fillMaxSize().testTag("files").padding(horizontal = 8.dp).imePadding()) {
-        if (book != null) FileHeader(book.path, back)
-        else
-            when (files.view) {
-                FileView.BROWSE -> {
-                    Header("Files", back)
-                    Text(
-                        fileLabel(title.prefixPoints(100)),
-                        inlineContent = marks,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        Action("Search", "files-search") { files.show(FileView.SEARCH) }
-                        Action("Go to file", "files-find") { files.show(FileView.FIND) }
-                        Action("Refresh", "files-refresh") { files.browse(files.path, true) }
+    val change = changes?.opening
+    val tabs = changes != null && book == null && files.view == FileView.BROWSE && change == null
+    val listingChanges = tabs && changes.showing
+    val back = { if (changes?.close() != true && !files.back()) close() }
+    BackHandler(change != null || book != null || files.view != FileView.BROWSE) { back() }
+    val context = LocalContext.current
+    Page(
+        when {
+            change != null -> "Change"
+            book != null -> "File"
+            files.view == FileView.SEARCH -> "Search in files"
+            files.view == FileView.FIND -> "Go to file"
+            else -> "Files"
+        },
+        back,
+        Modifier.testTag("files"),
+        actions =
+            listOfNotNull(
+                book?.let {
+                    HeaderAction(LineIcons.copy, "Copy path", "copy-path") {
+                        context
+                            .getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("Path", it.path))
                     }
-                    Breadcrumbs(files)
                 }
-                else -> Query(files, back)
-            }
-        files.failure?.let {
+            ),
+        detail = {
+            val path = change?.path ?: book?.path
             Text(
-                files.message(it),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                fileLabel(path ?: title.prefixPoints(100)),
+                if (path == null) Modifier else Modifier.testTag("file-title"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                inlineContent = marks,
+                maxLines = 1,
+                overflow = if (path == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+                style = MaterialTheme.typography.bodySmall,
             )
-            Action("Try again", "files-retry") { files.retry() }
-        }
-        if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
-        if (book != null) key(book) { FileLines(files, book) }
+        },
+    ) {
+        if (change != null) ChangeDiff(changes)
         else
-            when (files.view) {
-                FileView.BROWSE -> Browser(files, browser)
-                else -> Results(files, results)
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                if (tabs)
+                    Segments(
+                        listOf(
+                            Segment("Changes", "tab-changes"),
+                            Segment("All files", "tab-all-files"),
+                        ),
+                        if (changes.showing) 0 else 1,
+                        Modifier.padding(top = 8.dp),
+                    ) {
+                        changes.showing = it == 0
+                    }
+                if (listingChanges) {
+                    ChangesList(changes)
+                    return@Column
+                }
+                if (book == null)
+                    when (files.view) {
+                        FileView.BROWSE -> {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState())
+                                    .padding(top = 8.dp),
+                                Arrangement.spacedBy(8.dp),
+                            ) {
+                                Action("Search", "files-search") { files.show(FileView.SEARCH) }
+                                Action("Go to file", "files-find") { files.show(FileView.FIND) }
+                                Action("Refresh", "files-refresh") {
+                                    files.browse(files.path, true)
+                                }
+                            }
+                            Breadcrumbs(files)
+                        }
+                        else -> Query(files)
+                    }
+                files.failure?.let {
+                    Text(
+                        files.message(it),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()),
+                    )
+                    Action("Try again", "files-retry") { files.retry() }
+                }
+                if (files.loading) Text("Loading…", Modifier.testTag("files-loading"))
+                if (book != null) key(book) { FileLines(files, book) }
+                else
+                    when (files.view) {
+                        FileView.BROWSE -> Browser(files, browser, changes)
+                        else -> Results(files, results)
+                    }
             }
     }
 }
@@ -153,8 +215,11 @@ private fun Breadcrumbs(files: SessionFiles) {
 }
 
 @Composable
-private fun Browser(files: SessionFiles, state: LazyListState) {
+private fun Browser(files: SessionFiles, state: LazyListState, changes: SessionChanges?) {
     val listing = files.listing
+    val path = files.path
+    val changed = changes?.status
+    val marked = remember(changed, path) { changes?.marks(path).orEmpty() }
     val keys =
         remember(listing) {
             val counts = mutableMapOf<String, Int>()
@@ -174,7 +239,7 @@ private fun Browser(files: SessionFiles, state: LazyListState) {
                     }
                 }
                 itemsIndexed(listing.entries, key = { index, _ -> keys[index] }) { index, entry ->
-                    Entry(entry, index) { files.enter(entry) }
+                    Entry(entry, index, marked[entry.name]) { files.enter(entry) }
                 }
             }
         }
@@ -198,7 +263,7 @@ private fun FileEntry.description() =
     }
 
 @Composable
-private fun Entry(entry: FileEntry, index: Int, open: () -> Unit) {
+private fun Entry(entry: FileEntry, index: Int, mark: FileMark?, open: () -> Unit) {
     val enabled =
         entry.kind == EntryKind.FOLDER ||
             entry.kind == EntryKind.FILE ||
@@ -214,7 +279,8 @@ private fun Entry(entry: FileEntry, index: Int, open: () -> Unit) {
     val name = fileLabel(entry.name)
     val detail =
         fileLabel(
-            entry.description() + (entry.link?.target?.let { " → " + it.ifEmpty { "Root" } } ?: "")
+            listOfNotNull(mark?.label, entry.description()).joinToString(" · ") +
+                (entry.link?.target?.let { " → " + it.ifEmpty { "Root" } } ?: "")
         )
     val ignored = entry.ignored == true
     val color =
@@ -251,9 +317,8 @@ private fun Entry(entry: FileEntry, index: Int, open: () -> Unit) {
 private fun Modifier.fileRow(tag: String) = fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
 
 @Composable
-private fun Query(files: SessionFiles, back: () -> Unit) {
+private fun Query(files: SessionFiles) {
     val search = files.view == FileView.SEARCH
-    Header(if (search) "Search in files" else "Go to file", back)
     OutlinedTextField(
         files.query,
         { files.change(it) },
@@ -326,26 +391,6 @@ private fun Results(files: SessionFiles, state: LazyListState) {
                 }
                 if (file.more > 0) item { Text("${file.more} more matching lines") }
             }
-        }
-    }
-}
-
-@Composable
-private fun FileHeader(path: String, back: () -> Unit) {
-    val context = LocalContext.current
-    Row(Modifier.fillMaxWidth()) {
-        Action("Back", "back", onClick = back)
-        Text(
-            fileLabel(path),
-            Modifier.weight(1f).testTag("file-title"),
-            inlineContent = marks,
-            maxLines = 1,
-            overflow = TextOverflow.StartEllipsis,
-        )
-        Action("Copy path", "copy-path") {
-            context
-                .getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("Path", path))
         }
     }
 }

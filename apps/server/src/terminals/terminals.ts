@@ -418,7 +418,7 @@ export class Terminals {
     if (entries.length >= maxTerminals) {
       throw new MethodError(
         errorCode.tooManyTerminals,
-        `The machine already has ${maxTerminals} terminals, its most. Close one first.`,
+        `This connection already has ${maxTerminals} terminals, its most. Close one first.`,
       );
     }
     if (ofTarget.length >= maxTerminalsPerTarget) {

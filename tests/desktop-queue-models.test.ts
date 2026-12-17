@@ -30,13 +30,13 @@ afterAll(removeIsolatedEnvironment);
 
 const wait = 60_000;
 
-async function setUp() {
+async function setUp(stepMs = 500) {
   const home = join(folder.path, "home");
   const dataDir = join(folder.path, "data");
   const projectFolder = join(home, "whale");
   await mkdir(projectFolder, { recursive: true });
   const server = startTestServer("sessions", ["run", "--data-dir", dataDir], {
-    env: { HOME: home },
+    env: { HOME: home, WHALESHARK_FAKE_PACED: "0", WHALESHARK_FAKE_STEP_MS: String(stepMs) },
   });
   await server.waitForLog(/^Listening on /m);
   desktop = connectDesktop(join(dataDir, "server.sock"));
@@ -104,7 +104,7 @@ async function setUp() {
 describe("the queue, models and compaction through a real server", () => {
   test("starts with a model and level, steers and queues during steps, removes an entry, switches the model and compacts", async () => {
     const { source, changes, start, entry, follow, timeline, users, said, queue, ok } =
-      await setUp();
+      await setUp(200);
 
     const agents = await source.listAgents();
     if (!agents.ok) throw new Error(agents.failure.message);
@@ -122,6 +122,7 @@ describe("the queue, models and compaction through a real server", () => {
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
+      audio: false,
     });
     expect(agents.value.find((agent) => agent.id === "claudecode")?.capabilities).toEqual({
       steer: true,
@@ -137,6 +138,7 @@ describe("the queue, models and compaction through a real server", () => {
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
+      audio: false,
     });
 
     expect(await source.listModels("fake")).toEqual({
@@ -153,15 +155,16 @@ describe("the queue, models and compaction through a real server", () => {
             { id: "medium", name: "Medium" },
             { id: "high", name: "High" },
           ],
+          defaultLevel: "medium",
         },
       ],
     });
     expect(await source.listModels("claudecode")).toMatchObject({
       ok: true,
-      value: standInModels.map((model) => ({
+      value: standInModels.slice(1).map((model) => ({
         id: model.value,
         name: model.displayName,
-        isDefault: model.value === "default",
+        isDefault: model.value === "stand-in-large",
       })),
     });
 

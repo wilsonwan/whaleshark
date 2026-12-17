@@ -1,6 +1,7 @@
+import { inSentence, useMachineName } from "../machines/name";
 import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useAgentList, useKnownAgent, type AgentList } from "../new-session/agents";
+import { useOfferedAgents, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { modeName } from "../permissions/modes";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
@@ -18,9 +19,13 @@ import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
-import { Select, type SelectItem } from "../ui/Select";
-import { Tooltip } from "../ui/Tooltip";
-import { descriptionLimit, nameLimit } from "./choices";
+import type { SelectItem } from "../ui/Select";
+import { ComposerPicker } from "../new-session/ComposerPicker";
+import { useModelList } from "../new-session/models";
+import { useSessionMode } from "../permissions/ModePicker";
+import { useSelectAction } from "../ui/useSelectAction";
+import { sessionDraft } from "../composer/drafts";
+import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
 import { registerAgentPicker } from "./picker";
 
 function options(list: AgentList, session: Session, known: Agent | null) {
@@ -64,9 +69,9 @@ function connectionId(status: ConnectionStatus) {
 const uncertain =
   "The server did not reply. The agent may have switched. Check the session before trying again.";
 
-function failureMessage(failure: Failure) {
+function failureMessage(failure: Failure, machine: string) {
   if (failure.code === errorCode.unknownMethod)
-    return "This machine's server cannot switch agents. Update the server.";
+    return `The server on ${inSentence(machine)} cannot switch agents. Update the server.`;
   if (
     !failure.code &&
     (failure.message === appFailures.timeout ||
@@ -95,7 +100,8 @@ function AncestorReference({ id }: { id: string }) {
 export function AgentPicker({ session }: { session: Session }) {
   const source = useSource();
   const connection = connectionId(useConnection());
-  const { list } = useAgentList(source);
+  const machine = useMachineName(session.machine);
+  const { list, reload } = useOfferedAgents(source, session.agent);
   const known = useKnownAgent(source, session.agent);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice>();
@@ -103,13 +109,30 @@ export function AgentPicker({ session }: { session: Session }) {
   const target = useKnownAgent(source, choice?.to.id ?? "");
   const state = useSourceState();
   const picker = useId();
-  const description = useId();
+  const models = useModelList(source, session.agent, !!known?.capabilities.models);
+  const permission = useSessionMode(session);
+  const trigger = () => document.getElementById(picker);
+  const action = useSelectAction(trigger);
+  function changeModel(model: string | null, level: string | null, fast?: boolean) {
+    const draft = sessionDraft(source, session.id);
+    draft.update({ failure: null });
+    const next = keptLevel(findModel(models.list, model), level);
+    void action
+      .run(() =>
+        fast === undefined
+          ? source.setModel(session.id, model, next)
+          : source.setModel(session.id, model, next, undefined, fast),
+      )
+      .then((outcome) => {
+        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
+      });
+  }
   const cancel = useRef<HTMLButtonElement>(null);
   const pending = !!choice?.pending;
   const items = options(list, session, known);
   const reason =
     connection === null
-      ? "This machine is not connected."
+      ? `${machine} is not connected.`
       : pending
         ? "Switching agent…"
         : (switchBlock(session)?.message ??
@@ -126,12 +149,8 @@ export function AgentPicker({ session }: { session: Session }) {
       return state?.sessions.find((row) => row.id === id);
     });
   const disabled = !!reason || !target || !canRun(target) || mode === null;
-  const trigger = () => document.getElementById(picker);
   useLayoutEffect(() => {
-    if (reason) {
-      setOpen(false);
-      return;
-    }
+    if (reason) return;
     return registerAgentPicker({
       source,
       session: session.id,
@@ -179,7 +198,7 @@ export function AgentPicker({ session }: { session: Session }) {
     setChoice((active) => {
       if (active !== request) return active;
       if (outcome.ok) return undefined;
-      return { ...choice, failure: failureMessage(outcome.failure) };
+      return { ...choice, failure: failureMessage(outcome.failure, machine) };
     });
   }
 
@@ -190,31 +209,41 @@ export function AgentPicker({ session }: { session: Session }) {
       {Array.from(ancestors, (id) => (
         <AncestorReference key={id} id={id} />
       ))}
-      <Tooltip content={reason ?? "Switch agent"} side="top">
-        <div
-          className="@container w-48 max-w-full min-w-0"
-          tabIndex={reason ? 0 : undefined}
-          aria-describedby={reason ? description : undefined}
-        >
-          <Select
-            id={picker}
-            aria-label="Agent"
-            aria-busy={pending || list.status === "loading" || undefined}
-            aria-describedby={reason ? description : undefined}
-            items={items}
-            value={session.agent}
-            disabled={!!reason}
-            open={open && !reason}
-            onOpenChange={setOpen}
-            onValueChange={select}
-          />
-          {reason && (
-            <span className="sr-only" id={description}>
-              {reason}
-            </span>
-          )}
-        </div>
-      </Tooltip>
+      <ComposerPicker
+        list={list}
+        agent={known ?? undefined}
+        models={models.list}
+        model={chosenModel(session.agent, session.model)}
+        level={session.thinkingLevel}
+        mode={permission.mode}
+        fast={!!session.fast}
+        ultracode={!!session.ultracode}
+        toggleUltracode={() => {
+          const draft = sessionDraft(source, session.id);
+          draft.update({ failure: null });
+          void action
+            .run(() =>
+              source.setModel(session.id, session.model, session.thinkingLevel, !session.ultracode),
+            )
+            .then((outcome) => {
+              if (!outcome.ok) draft.update({ failure: outcome.failure.message });
+            });
+        }}
+        disabled={pending || connection === null || action.busy || permission.switching}
+        retryAgents={reload}
+        retryModels={models.reload}
+        sessionControls={{
+          id: picker,
+          open,
+          setOpen,
+          name: session.agentName,
+          switchReason: reason,
+          switchAgent: select,
+          changeModel,
+          modeRefusal: permission.refusal,
+          changeMode: permission.choose,
+        }}
+      />
       {notice && (
         <p role="alert" className="text-small text-error wrap-anywhere">
           <Revealed controls text={notice.message} />

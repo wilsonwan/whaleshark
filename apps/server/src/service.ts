@@ -230,7 +230,7 @@ export function applyUnit(
 
   context.out(`Wrote the unit to ${path}`);
   context.out(`Running: ${yesNo(manager.isActive())}`);
-  context.out(`Starts with the machine: ${yesNo(lingering)}`);
+  context.out(`Starts with this computer: ${yesNo(lingering)}`);
   context.out(`Log: ${logCommand}`);
   if (lingering !== true) {
     context.err(
@@ -298,11 +298,16 @@ export function uninstall(context: ServiceContext): number {
 }
 
 /**
- * Reports the user service and whether a server answers on the socket: whether, within 2 seconds,
- * it exchanges hellos and replies to `ping`. It never starts anything. The exit code is 0 when a
- * server answers, and 1 otherwise, including when the server is incompatible.
+ * Reports the user service and whether a server answers on the socket: whether, within
+ * `answerMs` (2 seconds by default), it exchanges hellos and replies to `ping`. It never starts
+ * anything. The exit code is 0 when a server answers, and 1 otherwise, including when the server
+ * is incompatible.
  */
-export async function status(context: ServiceContext, dataDir: string): Promise<number> {
+export async function status(
+  context: ServiceContext,
+  dataDir: string,
+  answerMs = 2000,
+): Promise<number> {
   const path = unitPath(context);
   context.out(`Installed: ${existsSync(path) ? `yes, ${path}` : "no"}`);
   context.out(`Program: ${describeProgram(path, programDir(context))}`);
@@ -313,15 +318,15 @@ export async function status(context: ServiceContext, dataDir: string): Promise<
     const lingering = manager.lingering();
     context.out(`Enabled: ${yesNo(enabled)}`);
     context.out(`Running: ${yesNo(manager.isActive())}`);
-    context.out(`Starts with the machine: ${startsWithMachine(enabled, lingering)}`);
+    context.out(`Starts with this computer: ${startsWithMachine(enabled, lingering)}`);
   } else {
     const unknown = `unknown, the user service manager cannot be reached (${problem})`;
     context.out(`Enabled: ${unknown}`);
     context.out(`Running: ${unknown}`);
-    context.out(`Starts with the machine: ${unknown}`);
+    context.out(`Starts with this computer: ${unknown}`);
   }
   const socketPath = socketPathFor(dataDir);
-  const check = await checkServer(socketPath, 2000);
+  const check = await checkServer(socketPath, answerMs);
   context.out(`Socket: ${socketPath}`);
   switch (check.kind) {
     case "answers":

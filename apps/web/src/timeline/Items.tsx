@@ -1,3 +1,4 @@
+import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
@@ -6,9 +7,19 @@ import { Revealed } from "../ui/Revealed";
 import { PageCard } from "../pages/PageCard";
 import { AttachmentChips } from "../composer/AttachmentChips";
 import { uploaded } from "../composer/drafts";
-import { CircleAlert, CirclePause, CircleStop, Info, LoaderCircle } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import {
+  CircleAlert,
+  CirclePause,
+  CircleStop,
+  Info,
+  Clock,
+  Check,
+  Copy,
+  Reply,
+} from "lucide-react";
+import { memo, useContext, useState, useEffect, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
+import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { cx } from "../ui/classes";
 import {
   outcomeLabels,
@@ -18,35 +29,17 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { openAgentSettings } from "../agents/open";
 import { AgentSwitchLine } from "./AgentSwitchLine";
+import { useSessionAgent } from "./session-agent";
 import { CompactionLine } from "./CompactionLine";
-import { EditCards, type EditCall } from "./EditCards";
+import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
 import { SubagentLine } from "./SubagentLine";
 import { ThinkingLine } from "./ThinkingLine";
+import type { FileCall } from "./reader";
 import { ToolLine, type LineCall } from "./ToolLine";
-
-/**
-  Whether an agent message gets a header: after a user message or a turn end, after an agent
-  message by another author, or as the first item loaded.
-*/
-export function showsHeader(previous: TimelineItem | undefined, item: AgentMessage): boolean {
-  return !previous || previous.kind !== "agent" || previous.author !== item.author;
-}
-
-export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
-  item?.kind === "tool" && item.tool.kind !== "edit";
-
-export const isLine = (item: TimelineItem | undefined) =>
-  isToolLine(item) ||
-  item?.kind === "subagent" ||
-  item?.kind === "request" ||
-  item?.kind === "thinking" ||
-  item?.kind === "compaction";
-
-export const isTurnPart = (item: TimelineItem) =>
-  item.kind === "tool" || item.kind === "request" || item.kind === "subagent";
 
 function watchLabel(id?: string) {
   return id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1
@@ -54,7 +47,7 @@ function watchLabel(id?: string) {
     : "From watching a pull request";
 }
 
-function UserMessageView({ item }: { item: UserMessage }) {
+function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
   const sender = useOrigin(item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
@@ -71,59 +64,96 @@ function UserMessageView({ item }: { item: UserMessage }) {
   return (
     <article
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
-      className="flex justify-end"
+      className="group flex flex-col items-end gap-1"
     >
-      <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
+      <div className="max-w-[85%] min-w-0 rounded-2xl bg-user-msg px-3.5 py-2.5">
         {automatic && (
           <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
         )}
         {sender && <OriginLine label="From" origin={sender} />}
-        {sender ? (
-          <p className="whitespace-pre-wrap wrap-anywhere">
-            <Revealed text={item.text} controls />
-          </p>
-        ) : (
-          item.text && <Markdown text={item.text} breaks />
-        )}
+        <div data-quote-body>
+          {sender ? (
+            <p className="whitespace-pre-wrap wrap-anywhere">
+              <Revealed text={item.text} controls />
+            </p>
+          ) : (
+            item.text && <Markdown text={item.text} breaks />
+          )}
+        </div>
         <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
+      <MessageMeta item={item} now={now} />
     </article>
   );
 }
 
-function AgentHeader({ item, now }: { item: AgentMessage; now: number }) {
+function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: number }) {
+  const quote = useContext(QuoteContext);
+  const [status, setStatus] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(null), 1800);
+    return () => clearTimeout(timer);
+  }, [status]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(item.text);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+  }
   return (
-    <header className="flex items-baseline gap-3">
-      <span className="min-w-0 flex-1 truncate">
-        <span className="text-ui font-semibold">{item.author}</span>
-        {item.model ? <span className="text-muted"> · {item.model}</span> : null}
-      </span>
-      <time
-        dateTime={new Date(item.time).toISOString()}
-        title={fullTime(item.time)}
-        className="shrink-0 text-meta text-subtle"
-      >
+    <div className="flex min-h-6 items-center gap-1.5 text-meta text-muted">
+      <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
         {messageTime(item.time, now)}
       </time>
-    </header>
+      {item.text && (
+        <button
+          type="button"
+          title="Copy message"
+          aria-label={status === "copied" ? "Copied" : "Copy message"}
+          onClick={() => void copy()}
+          className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+        >
+          {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        </button>
+      )}
+      {item.kind === "agent" && !item.streaming && item.text && (
+        <ReadAloudButton item={item.id} text={item.text} />
+      )}
+      {quote && item.text && (
+        <button
+          type="button"
+          title="Quote reply"
+          aria-label="Quote reply"
+          className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            const article = event.currentTarget.closest("article");
+            const selected = article && selectedMessage(article);
+            quote(selected?.text ?? item.text, true);
+          }}
+        >
+          <Reply className="size-3.5" />
+        </button>
+      )}
+      {status === "failed" && <span role="alert">Could not copy</span>}
+    </div>
   );
 }
 
-function AgentMessageView({
-  item,
-  header,
-  now,
-}: {
-  item: AgentMessage;
-  header: boolean;
-  now: number;
-}) {
+function AgentMessageView({ item, now }: { item: AgentMessage; now: number }) {
   return (
-    <article aria-label={item.author} className="flex min-w-0 flex-col gap-1.5">
-      {header ? <AgentHeader item={item} now={now} /> : null}
-      <div data-body>
+    <article
+      aria-label={item.author}
+      data-item={item.id}
+      className="group flex min-w-0 flex-col gap-1"
+    >
+      <div data-body data-quote-body>
         <Markdown text={item.text} streaming={item.streaming} />
       </div>
+      <MessageMeta item={item} now={now} />
     </article>
   );
 }
@@ -135,6 +165,7 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
 };
 
 function TurnEndView({ item }: { item: TurnEnd }) {
+  const agent = useSessionAgent();
   return (
     <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
       <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
@@ -146,6 +177,15 @@ function TurnEndView({ item }: { item: TurnEnd }) {
       {item.outcome === "failed" && item.limit && <LimitStop {...item.limit} />}
       {item.outcome === "failed" ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
+      ) : null}
+      {item.outcome === "failed" && !item.limit && agent ? (
+        <button
+          type="button"
+          className="self-start text-small text-muted underline hover:text-primary"
+          onClick={() => openAgentSettings(agent.id)}
+        >
+          Open {agent.name} in Settings
+        </button>
       ) : null}
     </article>
   );
@@ -162,25 +202,30 @@ function UnknownLine() {
 
 export const TimelineEntry = memo(function TimelineEntry({
   item,
-  header,
+  full = false,
+  reasoning = false,
   tight = false,
+  target = false,
   now,
 }: {
   item: TimelineItem;
-  /** For an agent message, whether it shows its header. */
-  header: boolean;
+  header?: boolean;
+  full?: boolean;
+  reasoning?: boolean;
   /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
+  /** Marked as the place the person asked to go to. */
+  target?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
   let content: ReactNode;
   switch (item.kind) {
     case "user":
-      content = <UserMessageView item={item} />;
+      content = <UserMessageView item={item} now={now} />;
       break;
     case "agent":
-      content = <AgentMessageView item={item} header={header} now={now} />;
+      content = <AgentMessageView item={item} now={now} />;
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;
@@ -188,16 +233,16 @@ export const TimelineEntry = memo(function TimelineEntry({
     case "tool":
       content =
         item.tool.kind === "edit" ? (
-          <EditCards call={item as EditCall} />
+          <FileActivity calls={[item as FileCall]} full={full} />
         ) : (
-          <ToolLine call={item as LineCall} />
+          <ToolLine call={item as LineCall} full={full} />
         );
       break;
     case "request":
       content = <RequestLine item={item} />;
       break;
     case "thinking":
-      content = <ThinkingLine item={item} />;
+      content = <ThinkingLine item={item} expanded={reasoning} />;
       break;
     case "subagent":
       content = <SubagentLine item={item} />;
@@ -227,7 +272,15 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
   }
   return (
-    <div data-seq={item.seq} className={cx("min-w-0", tight && "-mt-[12px]")}>
+    <div
+      data-seq={item.seq}
+      data-target={target ? "" : undefined}
+      className={cx(
+        "min-w-0 rounded-lg outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
+        tight && "-mt-[12px]",
+        target && "outline-accent-border",
+      )}
+    >
       {content}
     </div>
   );
@@ -236,13 +289,13 @@ export const TimelineEntry = memo(function TimelineEntry({
 export function WorkingIndicator({ hold, now }: { hold: SessionHold | null; now: number }) {
   return (
     <p className="flex items-center gap-1.5 text-meta text-muted wrap-anywhere">
-      <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-working" />
+      <Clock aria-hidden className="size-3.5 shrink-0" />
       {hold ? (
         <span>
           In the background: <Revealed text={hold.reason} /> until {messageTime(hold.until, now)}
         </span>
       ) : (
-        "Working"
+        "Running"
       )}
     </p>
   );

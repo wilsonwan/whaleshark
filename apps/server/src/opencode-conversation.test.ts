@@ -13,7 +13,7 @@ import type { AdapterAttachment, AgentAdapter } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxEventBytes } from "./opencode-http.ts";
 import { openCodeInput, openCodeCommands, commandFor } from "./opencode-input.ts";
-import { openCodeModels } from "./opencode-models.ts";
+import { nameProviders, openCodeModels } from "./opencode-models.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { folder, useSessionServers } from "./test-session-server.ts";
 
@@ -66,6 +66,41 @@ test("valid model pairs and listed defaults keep the provider, model and variant
   expect(
     openCodeModels([model], { ...model, variant: "absent" }, [])[0].model.defaultThinkingLevel,
   ).toBeNull();
+});
+
+test("a model's level stays unknown until a variant is set or the model has the one OpenCode runs unset", () => {
+  const level = (variants: string[]) =>
+    openCodeModels([{ ...model, variants: variants.map((id) => ({ id })) }], null, [])[0].model
+      .defaultThinkingLevel;
+  expect(level(["low", "high"])).toBeNull();
+  expect(level(["default", "high"])).toBe("default");
+});
+
+test("models are named by provider and follow OpenCode's order of providers, then by name", () => {
+  const rows = ["openai", "two", "one", "a-proxy", "two"].map((providerID, index) => ({
+    ...model,
+    providerID,
+    id: "m" + index,
+  }));
+  const models = openCodeModels(rows, null, []).map((row) => row.model);
+  const named = (reply: unknown) =>
+    nameProviders(models, reply).map((row) => [row.id, row.provider]);
+  expect(
+    named({ data: [{ id: "one", name: "First" }, null, { id: "two", name: "Second" }] }),
+  ).toEqual([
+    ["one/m2", "First"],
+    ["two/m1", "Second"],
+    ["two/m4", "Second"],
+    ["a-proxy/m3", "a-proxy"],
+    ["openai/m0", "OpenAI"],
+  ]);
+  expect(named(undefined).map(([id]) => id)).toEqual([
+    "a-proxy/m3",
+    "one/m2",
+    "openai/m0",
+    "two/m1",
+    "two/m4",
+  ]);
 });
 
 test("maximum model and command lists fit a frame and cut each label by code point", () => {

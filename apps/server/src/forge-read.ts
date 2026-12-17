@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
-import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
+import type { ForgePage, ForgeRepository, Forges, UnlinkedPull } from "./forge.ts";
 import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -90,9 +90,60 @@ export function linkedSessions(db: DatabaseSync) {
     ORDER BY linked_at DESC, session_id LIMIT ?`);
 }
 
+function seenPulls(db: DatabaseSync) {
+  const read = db.prepare(`
+    SELECT updated_at FROM forge_seen
+    WHERE forge = ? AND host = ? AND owner = ? AND name = ? AND number = ?`);
+  const write = db.prepare(`
+    INSERT INTO forge_seen (forge, host, owner, name, number, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (forge, host, owner, name, number)
+    DO UPDATE SET updated_at = max(updated_at, excluded.updated_at)`);
+  return {
+    unread(forge: string, { host, owner, name }: ForgeRepository, pull: UnlinkedPull) {
+      const row = read.get(forge, host, owner, name, pull.number);
+      return row !== undefined && pull.updatedAt > Number(row.updated_at);
+    },
+    mark(forge: string, { host, owner, name }: ForgeRepository, number: number, at: number) {
+      write.run(forge, host, owner, name, number, at);
+    },
+  };
+}
+
+function itemSessions(db: DatabaseSync) {
+  const projectOf = db.prepare("SELECT project_id FROM sessions WHERE id = ?");
+  const startedFrom = db.prepare(`
+    SELECT f.session_id FROM session_forge_items f JOIN sessions s ON s.id = f.session_id
+    WHERE s.project_id = ? AND f.kind = ? AND f.number = ?
+    ORDER BY f.created DESC, f.session_id LIMIT ?`);
+  const onBranch = db.prepare(`
+    SELECT session_id FROM worktrees
+    WHERE project_id = ? AND branch = ? AND state <> 'removed' AND session_id IS NOT NULL
+    ORDER BY created DESC, session_id LIMIT ?`);
+  return {
+    project(target: GitTarget) {
+      if (target.project !== undefined) return target.project;
+      const row = target.session === undefined ? undefined : projectOf.get(target.session);
+      return row === undefined ? undefined : String(row.project_id);
+    },
+    startedFrom: (project: string, kind: "issue" | "pullRequest", number: number) =>
+      startedFrom.all(project, kind, number, maxItemSessions),
+    onBranch: (project: string, branch: string) => onBranch.all(project, branch, maxItemSessions),
+  };
+}
+
+const maxItemSessions = 10;
+
+function distinctSessions(...groups: Record<string, unknown>[][]) {
+  const ids = new Set<string>();
+  for (const rows of groups) for (const row of rows) ids.add(String(row.session_id));
+  return [...ids].slice(0, maxItemSessions);
+}
+
 export function forgeReads(forges: Forges, db: DatabaseSync) {
   const cursors = new ForgeCursors();
   const links = linkedSessions(db);
+  const items = itemSessions(db);
+  const seen = seenPulls(db);
 
   async function resolve({
     target,
@@ -146,11 +197,21 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         ),
       );
     }
+    const project = items.project(target);
     const withSessions = <T extends UnlinkedPull>(pull: T) => ({
       ...pull,
-      sessions: links
-        .all(forge.id, host, owner, name, pull.number, 10)
-        .map((row) => String(row.session_id)),
+      sessions: distinctSessions(
+        links.all(forge.id, host, owner, name, pull.number, maxItemSessions),
+        project === undefined ? [] : items.startedFrom(project, "pullRequest", pull.number),
+        project === undefined || pull.fromFork !== false ? [] : items.onBranch(project, pull.head),
+      ),
+      unread: seen.unread(forge.id, repo, pull),
+    });
+    const withIssueSessions = <T extends { number: number }>(issue: T) => ({
+      ...issue,
+      startedSessions: distinctSessions(
+        project === undefined ? [] : items.startedFrom(project, "issue", issue.number),
+      ),
     });
     const binding = (...params: unknown[]) =>
       JSON.stringify([forge.id, repositoryKey(repo), ...params]);
@@ -158,7 +219,18 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       ...page,
       next: cursors.issue(binding("forge.comments", number), page.next),
     });
-    return { forge, repo, repository, request, read, withAccount, withSessions, binding, comments };
+    return {
+      forge,
+      repo,
+      repository,
+      request,
+      read,
+      withAccount,
+      withSessions,
+      withIssueSessions,
+      binding,
+      comments,
+    };
   }
 
   function continuation(key: string, position: number, page: ForgePage<unknown>) {
@@ -178,7 +250,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     ) => Promise<ForgePage<T>>,
   ) {
     const context = await resolve(params);
-    const { repository, read, binding, withSessions } = context;
+    const { repository, read, binding, withSessions, withIssueSessions } = context;
     const { limit = 30, cursor } = params;
     const filter = { state: "open", sort: "updated", ...params.filter };
     const key = binding(method, filter, limit);
@@ -186,7 +258,11 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     const page = await read([method, filter, limit, after, position], (request) =>
       load({ ...context, request }, after, Math.min(1000 - position, limit)),
     );
-    return { page: { ...page, repository, ...continuation(key, position, page) }, withSessions };
+    return {
+      page: { ...page, repository, ...continuation(key, position, page) },
+      withSessions,
+      withIssueSessions,
+    };
   }
 
   return {
@@ -228,10 +304,13 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return { repository, run };
     },
     "forge.issues": async (params: ParsedParams<"forge.issues"> & Reader) => {
-      const { page } = await list("forge.issues", params, ({ forge, repo, request }, after, size) =>
-        forge.listIssues(repo, params.filter ?? {}, after, size, request),
+      const { page, withIssueSessions } = await list(
+        "forge.issues",
+        params,
+        ({ forge, repo, request }, after, size) =>
+          forge.listIssues(repo, params.filter ?? {}, after, size, request),
       );
-      return page;
+      return { ...page, items: page.items.map(withIssueSessions) };
     },
     "forge.pullRequests": async (params: ParsedParams<"forge.pullRequests"> & Reader) => {
       const { page, withSessions } = await list(
@@ -243,12 +322,15 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return { ...page, items: page.items.map(withSessions) };
     },
     "forge.issue": async (params: ParsedParams<"forge.issue"> & Reader) => {
-      const { forge, repo, repository, read, comments } = await resolve(params);
+      const { forge, repo, repository, read, comments, withIssueSessions } = await resolve(params);
       const { number } = params;
       const issue = await read(["forge.issue", number], (request) =>
         forge.readIssue(repo, number, request),
       );
-      return { repository, issue: { ...issue, commentPage: comments(number, issue.commentPage) } };
+      return {
+        repository,
+        issue: { ...withIssueSessions(issue), commentPage: comments(number, issue.commentPage) },
+      };
     },
     "forge.pullRequest": async (params: ParsedParams<"forge.pullRequest"> & Reader) => {
       const { forge, repo, repository, read, comments, withSessions } = await resolve(params);
@@ -303,6 +385,11 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
           forge.readComment(repo, params.id, request),
         ),
       };
+    },
+    "forge.markSeen": async (params: ParsedParams<"forge.markSeen">) => {
+      const { forge, repo } = await resolveForge(forges, params.target);
+      seen.mark(forge.id, repo, params.number, params.updatedAt);
+      return {};
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
       const { forge, repo, read } = await resolve(params);

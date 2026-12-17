@@ -11,6 +11,7 @@ import {
   type ToolStatus,
 } from "@whaleshark/protocol";
 import { cutString, fitContent } from "./item-size.ts";
+import { todoWritePlan } from "./plan.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
@@ -87,7 +88,6 @@ const silentTypes = new Set([
   "tool_progress",
   "auth_status",
   "tool_use_summary",
-  "prompt_suggestion",
   "conversation_reset",
   "keep_alive",
   "command_lifecycle",
@@ -179,8 +179,17 @@ export class ClaudeCodeMapping {
     if (type === "user") return this.#user(message);
     if (type === "system") return this.#system(message);
     if (type === "result") return this.#result(message);
+    if (type === "prompt_suggestion") return this.#suggestion(message);
     if (typeof type === "string" && silentTypes.has(type)) return;
     this.#sink.drop("a message of an unknown type");
+  }
+
+  /** Claude Code writes a turn's suggestion after its `result`, so one in a turn is of the turn before. */
+  #suggestion(message: Fields): void {
+    if (typeof message.suggestion !== "string")
+      return this.#sink.drop("a prompt suggestion without text");
+    if (this.#sink.inTurn?.()) return;
+    this.#sink.report({ type: "prompt-suggestion", text: message.suggestion });
   }
 
   #discard(message: Fields): void {
@@ -412,6 +421,10 @@ export class ClaudeCodeMapping {
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
     if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
+    if (block.name === "TodoWrite") {
+      const plan = todoWritePlan(input);
+      if (plan) this.#sink.report(plan);
+    }
   }
 
   #user(message: Fields, nested = false): void {
@@ -444,11 +457,21 @@ export class ClaudeCodeMapping {
     if (call.finished) return;
     const failed = block.is_error === true;
     const text = resultText(block.content);
-    const applied = applyResult(call, text, failed ? undefined : structured);
+    // Claude Code answers a tool stopped by an interrupt with its own text about a rejection,
+    // which is not the tool's output.
+    const stopped = failed && this.#interrupted && !this.#refused.has(id);
+    const applied = stopped
+      ? { tool: call.tool, mismatch: false }
+      : applyResult(call, text, failed ? undefined : structured);
     call.tool = fitTool(applied.tool);
     call.finished = true;
     const refused = failed && this.#refused.has(id);
-    this.#finishTool(id, call, refused ? "declined" : failed ? "failed" : "done", text);
+    this.#finishTool(
+      id,
+      call,
+      stopped ? "cancelled" : refused ? "declined" : failed ? "failed" : "done",
+      text,
+    );
     if (applied.mismatch) {
       this.#sink.drop(`a structured result of ${call.name} that does not match its schema`);
     }

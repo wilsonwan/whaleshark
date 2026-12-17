@@ -65,13 +65,13 @@ class PullWatchScreenTest : ShellFixture() {
         testScheduler.advanceTimeBy(351)
         settle()
         tag("session-s1").assert(hasContentDescription("#42, watched", substring = true))
-        tap("more-s1")
+        more("s1")
         settle()
         tag("menu-watch").assertIsOn().performClick()
         settle()
         assertEquals(JsonPrimitive(false), fake.params(watch).last()["on"])
         tap("cancel-row")
-        tag("more-s1").assertIsFocused()
+        tag("session-s1").assertIsFocused()
         assertEquals(2, fake.params(get).size)
     }
 
@@ -87,7 +87,7 @@ class PullWatchScreenTest : ShellFixture() {
             )) {
             fake.change(row)
             settle()
-            tap("more-s1")
+            more("s1")
             tag("menu-watch").assertDoesNotExist()
             tap("cancel-row")
         }
@@ -96,13 +96,13 @@ class PullWatchScreenTest : ShellFixture() {
         settle()
         tag("session-s1").assert(hasContentDescription("#42, watch paused", substring = true))
         fake.failNext(get, "unknown_method", "Old server.")
-        tap("more-s1")
+        more("s1")
         settle()
         tag("menu-watch").assertIsOn().assertIsNotEnabled()
         compose.onNodeWithText("Old server. Update the server.").assertExists()
         tap("cancel-row")
         val held = fake.hold(get)
-        tap("more-s1")
+        more("s1")
         settle()
         fake.change(linkedRow("s1", number = 43))
         settle()
@@ -114,7 +114,7 @@ class PullWatchScreenTest : ShellFixture() {
         tap("cancel-row")
         fake.drop()
         settle()
-        tap("more-s1")
+        more("s1")
         tag("menu-watch").assertIsNotEnabled()
         compose.onNodeWithText("Not connected to office.").assertExists()
         assertTrue(fake.params(watch).isEmpty())
@@ -125,7 +125,7 @@ class PullWatchScreenTest : ShellFixture() {
         val fake = openList()
         fake.change(linkedRow("s1"))
         settle()
-        tap("more-s1")
+        more("s1")
         settle()
         fake.failNext(watch, "forge_conflict", "Changed.")
         tap("menu-watch")
@@ -146,16 +146,13 @@ class PullWatchScreenTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         settle()
-        tap("menu-office")
-        tap("menu-Forge")
-        awaitTag("forge-project-p")
-        tap("forge-project-p")
+        openForgeProject("p")
         settle()
         tap("forge-row-42")
         settle()
         awaitTag("forge-title")
+        if (ids.isNotEmpty()) tag("forge-detail").performScrollToNode(hasTestTag("forge-linked"))
         return fake
     }
 
@@ -213,7 +210,7 @@ class PullWatchScreenTest : ShellFixture() {
             .assert(
                 SemanticsMatcher.expectValue(
                     SemanticsProperties.StateDescription,
-                    "Paused: gh is not signed in on this machine.",
+                    "Paused: gh is not signed in on office.",
                 )
             )
         fake.change(
@@ -269,7 +266,7 @@ class PullWatchScreenTest : ShellFixture() {
         val fake = openList()
         fake.change(linkedRow("s1"))
         settle()
-        tap("more-s1")
+        more("s1")
         settle()
         fake.change(FakeMachine.project(name = "Renamed"))
         settle()
@@ -282,7 +279,7 @@ class PullWatchScreenTest : ShellFixture() {
         val fake = openList()
         fake.change(linkedRow("s1"))
         settle()
-        tap("more-s1")
+        more("s1")
         settle()
         val gate = fake.hold(watch)
         fake.failNext(watch, "forge_conflict", "Changed.")
@@ -344,7 +341,8 @@ class PullWatchScreenTest : ShellFixture() {
             android.provider.Settings.System.putString(resolver, setting, "12")
             compose.activityRule.scenario.recreate()
             settle()
-            awaitTag("watch-s")
+            awaitTag("forge-detail")
+            tag("forge-detail").performScrollToNode(hasTestTag("watch-s"))
             assertEquals("Paused: GitHub's rate limit is used up until 2:05 PM.", note())
         } finally {
             android.provider.Settings.System.putString(resolver, setting, previous)

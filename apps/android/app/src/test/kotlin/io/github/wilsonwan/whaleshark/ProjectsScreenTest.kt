@@ -31,10 +31,8 @@ class ProjectsScreenTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("open-m")
         testScheduler.runCurrent()
-        tap("menu-office")
-        tap("menu-Projects")
+        openSettings("projects")
         awaitTag("projects")
         return fake
     }
@@ -221,7 +219,7 @@ class ProjectsScreenTest : ShellFixture() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         tag("add-project").assertExists()
         tap("back")
-        tag("machine").assertExists()
+        tag("home").assertExists()
     }
 
     @Test
@@ -244,7 +242,8 @@ class ProjectsScreenTest : ShellFixture() {
         tap("sheet-back")
         tag("project-row-added-2").assertIsNotSelected()
         tap("back")
-        tap("project")
+        tap("place-SESSIONS")
+        tap("filter")
         tag("project-added-2").assertExists().performClick()
         tap("new-session")
         testScheduler.runCurrent()
@@ -395,5 +394,32 @@ class ProjectsScreenTest : ShellFixture() {
         tag("folder-add").assertIsEnabled()
         testScheduler.runCurrent()
         assertEquals(1, fake.params("projects.add").size)
+    }
+
+    @Test
+    fun removingAProjectConfirmsWhatGoesAndTakesItOffTheList() = runTest {
+        val fake = openProjects(FakeMachine.project(), FakeMachine.session("s"))
+        fake.keptWorktrees = listOf("/w/fix" to "fix")
+        tap("project-row-p")
+        tap("remove-project")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Remove \"Demo\"?").assertExists()
+        compose.onNodeWithText("The project folder on disk is not changed: /demo").assertExists()
+        compose.onNodeWithText("1 session will be deleted, archived ones included").assertExists()
+        compose
+            .onNodeWithText("1 worktree will be kept on disk because it has unsaved work:")
+            .assertExists()
+        compose.onNodeWithText("/w/fix").assertExists()
+        tap("remove-project-cancel")
+        tag("remove-project-dialog").assertDoesNotExist()
+        assertTrue(fake.params("projects.remove").isEmpty())
+        tap("remove-project")
+        testScheduler.runCurrent()
+        tap("remove-project-confirm")
+        testScheduler.runCurrent()
+        tag("remove-project-dialog").assertDoesNotExist()
+        tag("project-sheet").assertDoesNotExist()
+        tag("project-row-p").assertDoesNotExist()
+        assertEquals(1, fake.params("projects.remove").size)
     }
 }

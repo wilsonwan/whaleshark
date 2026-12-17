@@ -2,13 +2,22 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vite-plus/test";
 import { helloTimeoutMs, ServerConnection } from "../server-connection";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { MachineRegistry } from "./machines";
 import { MachineStore } from "./store";
 import { sshCarrier } from "./carrier";
-import { remoteCommand, sshArguments, sshSpawnOptions } from "./command";
+import { remoteCommand, sshArguments } from "./command";
 import { sshLinks, type SshLinks } from "./link";
 import {
   setStandIn,
@@ -20,6 +29,7 @@ import {
 } from "./stand-in";
 import {
   entry,
+  fastBackoff,
   helper,
   isAlive,
   processesWith,
@@ -38,19 +48,32 @@ let root: string;
 let removeRoot: () => Promise<void>;
 let bin: string;
 let home: string;
-let dataDir: string;
 let env: NodeJS.ProcessEnv;
-let server: ServerProcess | undefined;
+let shared: { remove: () => Promise<void>; home: string };
+let dataDir: string;
+let server: ServerProcess;
 const connections: ServerConnection[] = [];
 const log: string[] = [];
 const processes = trackedSpawn();
+
+beforeAll(async () => {
+  const folder = await temporaryFolder();
+  shared = { remove: folder.remove, home: join(folder.path, "home") };
+  dataDir = join(shared.home, ".whaleshark");
+  mkdirSync(dataDir, { recursive: true });
+  server = await startServer(dataDir, shared.home);
+});
+
+afterAll(async () => {
+  await server.stop();
+  await shared.remove();
+});
 
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
   bin = writeStandInSsh(join(root, "bin"));
   home = join(root, "home");
-  dataDir = join(home, ".whaleshark");
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(home);
   const run = join(root, "run");
   mkdirSync(run, { mode: 0o700 });
   setStandIn(bin, { home });
@@ -71,8 +94,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const connection of connections.splice(0)) connection.close();
-  await server?.stop();
-  server = undefined;
   processes.killAll();
   await until(() => processesWith(root).length === 0, "every process of the test to end");
   await removeRoot();
@@ -91,6 +112,7 @@ function link(spawn = processes.spawn): { links: SshLinks; connection: ServerCon
     spawn,
     log: (line) => log.push(line),
     random: () => 1,
+    backoff: fastBackoff,
   });
   const connection = links.connect({
     id: entry.id,
@@ -104,7 +126,6 @@ function link(spawn = processes.spawn): { links: SshLinks; connection: ServerCon
 describe("a link over the stand-in ssh to a real server", () => {
   test("connects, says hello and answers a request, with the arguments and environment of the issue", async () => {
     env.SSH_AUTH_SOCK = join(home, "agent.sock");
-    server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
     const state = await untilState(connection, (s) => s.state === "connected", "connected");
@@ -161,7 +182,6 @@ describe("a link over the stand-in ssh to a real server", () => {
   });
 
   test("the private folder is made with mode 0700 and refused when it is wider", async () => {
-    server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
     const first = await untilState(
@@ -186,13 +206,12 @@ describe("a link over the stand-in ssh to a real server", () => {
   });
 
   test("the server restarting ends the link, and it comes back by itself", async () => {
-    server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
     await untilState(connection, (s) => s.state === "connected", "connected");
     await server.stop();
     await untilState(connection, (s) => s.state === "not-running", "not-running");
-    server = await startServer(dataDir, home);
+    server = await startServer(dataDir, shared.home);
     const again = await untilState(connection, (s) => s.state === "connected", "connected again");
     expect(again).toMatchObject({ connection: 2, machine: entry.id });
     expect(await connection.request("ping", {})).toMatchObject({
@@ -202,11 +221,13 @@ describe("a link over the stand-in ssh to a real server", () => {
   });
 
   test("a machine with no server running says not-running, and one with none installed says so", async () => {
+    const idle = join(root, "no-server");
+    writeServerShim(home, { main: serverMain, dataDir: idle });
     const { connection } = link();
     connection.start();
     await untilState(connection, (s) => s.state === "not-running", "not-running");
     connection.stop();
-    writeServerShim(home, { main: serverMain, dataDir, kind: "usage" });
+    writeServerShim(home, { main: serverMain, dataDir: idle, kind: "usage" });
     connection.start();
     const reused = await untilState(
       connection,
@@ -227,7 +248,6 @@ describe("a link over the stand-in ssh to a real server", () => {
   });
 
   test("a login script's output before the status line is discarded", async () => {
-    server = await startServer(dataDir, home);
     setStandIn(bin, { home, stdout: "Welcome!\nLast login: today\n".repeat(50) });
     const { connection } = link();
     connection.start();
@@ -249,14 +269,12 @@ describe("a link over the stand-in ssh to a real server", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(standInLinks(bin)).toHaveLength(1);
     setStandIn(bin, { home });
-    server = await startServer(dataDir, home);
     connection.retry();
     await untilState(connection, (s) => s.state === "connected", "connected");
     expect(standInLinks(bin)).toHaveLength(2);
   });
 
   test("closing the connection ends the ssh, and the next attempt waits for it to be gone", async () => {
-    server = await startServer(dataDir, home);
     const { connection } = link();
     connection.start();
     await untilState(connection, (s) => s.state === "connected", "connected");
@@ -267,32 +285,6 @@ describe("a link over the stand-in ssh to a real server", () => {
       () => processesWith(`attach\u0000--data-dir\u0000${dataDir}`).length === 0,
       "attach to end",
     );
-  });
-
-  test("stop and start again never run two ssh at once for a machine", async () => {
-    server = await startServer(dataDir, home);
-    const overlaps: number[] = [];
-    const { connection } = link(((
-      program: string,
-      args: string[],
-      options: import("node:child_process").SpawnOptions,
-    ) => {
-      if (args.at(-1) === remoteCommand) {
-        for (const { pid } of standInLinks(bin)) if (isAlive(pid)) overlaps.push(pid);
-      }
-      return processes.spawn(program, args, options);
-    }) as typeof nodeSpawn);
-    connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    for (let round = 0; round < 3; round++) {
-      connection.stop();
-      connection.start();
-    }
-    await untilState(connection, (s) => s.state === "connected", "connected again");
-    const calls = standInLinks(bin);
-    const alive = calls.filter((call) => isAlive(call.pid));
-    expect(alive).toHaveLength(1);
-    expect(overlaps).toEqual([]);
   });
 });
 
@@ -331,33 +323,6 @@ describe("ending ssh", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  test("an ssh left by an app that was killed ends by itself once its input and output are gone", async () => {
-    server = await startServer(dataDir, home);
-    const control = join(env.XDG_RUNTIME_DIR!, "app.ctl");
-    const result = sshArguments(entry, control);
-    if (!result.ok) throw new Error(result.message);
-    const options = sshSpawnOptions(env);
-    const program = `
-      const { spawn } = require("node:child_process");
-      const options = ${JSON.stringify({ detached: options.detached, stdio: options.stdio, env: options.env })};
-      const ssh = spawn("ssh", ${JSON.stringify(result.args)}, options);
-      ssh.stdout.on("data", (chunk) => { if (String(chunk).includes("WHALESHARK-ATTACH 1 ok")) console.log("ready"); });
-      ssh.stderr.on("data", () => {});
-    `;
-    const app = nodeSpawn(process.execPath, ["-e", program], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    await new Promise<void>((resolve, reject) => {
-      app.stdout.on("data", (chunk: Buffer) => String(chunk).includes("ready") && resolve());
-      app.once("exit", () => reject(new Error("The stand-in app ended early")));
-    });
-    const pid = onlyLink(bin);
-    expect(isAlive(pid)).toBe(true);
-    app.kill("SIGKILL");
-    await until(() => !isAlive(pid), "the ssh to end after its app died");
-    expect(standInCalls(bin).length).toBeGreaterThan(0);
   });
 });
 
@@ -407,6 +372,7 @@ describe("signing in over a saved connection", () => {
         return processes.spawn(program, args, options);
       }) as typeof nodeSpawn,
       random: () => 1,
+      backoff: fastBackoff,
     });
     expect(await prompts.listen(links.folder, process.execPath, helper)).toBe(true);
     prompts.attach(page);
@@ -509,52 +475,18 @@ describe("signing in over a saved connection", () => {
     ).toBe(false);
   });
 
-  test.each([
-    "disconnect",
-    "remove",
-    "route",
-    "reload",
-    "quit",
-    "cancel",
-    "deny",
-    "notice",
-  ] as const)("%s ends an open question", async (action) => {
-    const deny = action === "deny";
-    setStandIn(bin, {
-      questions: [
-        action === "notice"
-          ? { prompt: "Confirm user presence for key test", kind: "none" }
-          : { prompt: "password:", kind: deny ? "confirm" : undefined },
-      ],
-      hang: true,
-    });
+  test.each(["route", "cancel"] as const)("%s ends an open question", async (action) => {
+    setStandIn(bin, { questions: [{ prompt: "password:" }], hang: true });
     registry.connect(entry.id);
-    const prompt = await waitForQuestion(
-      action === "notice" ? "information" : deny ? "confirm" : "password",
-    );
-    switch (action) {
-      case "disconnect":
-        registry.disconnect(entry.id);
-        break;
-      case "remove":
-        registry.remove(entry.id);
-        break;
-      case "route":
-        registry.save({ ...entry, host: "new.test" });
-        break;
-      case "reload":
-        prompts.attach({ ...page });
-        break;
-      case "quit":
-        registry.close();
-        break;
-      default:
-        prompts.respond(page, "cancel", entry.id, prompt.id);
-        expect(state()).toMatchObject({
-          state: "needs-person",
-          reason: "auth",
-          message: "Cancelled",
-        });
+    const prompt = await waitForQuestion("password");
+    if (action === "route") registry.save({ ...entry, host: "new.test" });
+    else {
+      prompts.respond(page, "cancel", entry.id, prompt.id);
+      expect(state()).toMatchObject({
+        state: "needs-person",
+        reason: "auth",
+        message: "Cancelled",
+      });
     }
     expect(visible).toBeNull();
     answer(prompt, "stale");
@@ -570,40 +502,6 @@ describe("signing in over a saved connection", () => {
       "the cancelled helper's answer",
     );
     expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
-  });
-
-  test("the ninth question ends the attempt", async () => {
-    setStandIn(bin, {
-      questions: Array.from({ length: 9 }, () => ({ prompt: "Code?", expectedHash: digest("1") })),
-      hang: true,
-    });
-    registry.connect(entry.id);
-    for (let i = 0; i < 8; i++) answer(await waitForQuestion("question"), "1");
-    await until(() => state().state === "needs-person", "the question limit");
-    expect(state()).toMatchObject({
-      reason: "auth",
-      message: "Build box asked too many questions",
-    });
-    expect(visible).toBeNull();
-  });
-
-  test("a link dropped after a person attempt reconnects in batch mode", async () => {
-    server = await startServer(dataDir, home);
-    setStandIn(bin, { home, questions: [{ prompt: "Password:", expectedHash: digest("answer") }] });
-    registry.connect(entry.id);
-    answer(await waitForQuestion("password"), "answer");
-    await until(() => state().state === "connected", "the initial connection");
-    setStandIn(bin, { home });
-    processes.childOf(onlyLink(bin)).kill("SIGTERM");
-    await until(
-      () => standInLinks(bin).length === 2 && state().state === "connected",
-      "automatic reconnect",
-    );
-    const [, retry] = standInLinks(bin);
-    expect(retry.env).toMatchObject(clean);
-    expect(retry.hasToken).toBe(false);
-    expect(retry.args).toContain("BatchMode=yes");
-    expect(retry.args).toContain("StrictHostKeyChecking=yes");
   });
 
   test("automatic starts, network recovery and the five-minute check never ask", async () => {

@@ -3,6 +3,7 @@ import { showView } from "../history/history";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { showToolsTab } from "../shell/tools-tab";
+import { updateLayout, withTools } from "../layout/layout";
 import { renderApp } from "./app";
 import { project, session } from "./sessions";
 import type { MockFile, MockRepositoryInit } from "../git/mock-repository";
@@ -78,7 +79,22 @@ export async function showGitTab() {
 
 export async function startOpen(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
-  await openSession("s1");
   await showGitTab();
+  await openSession("s1");
+  return app;
+}
+
+export async function showPullRequestTab() {
+  await act(async () => {
+    showToolsTab("pull-request");
+    await Promise.resolve();
+  });
+}
+
+export async function startPullRequest(...args: Parameters<typeof startGit>) {
+  const app = startGit(...args);
+  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  await openSession("s1");
+  await showPullRequestTab();
   return app;
 }

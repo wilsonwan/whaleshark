@@ -11,7 +11,9 @@ import {
   type ParsedParams,
   type ProjectTrust,
   type Result,
+  turnedOffText,
 } from "@whaleshark/protocol";
+import { audioFeature } from "./attachments/older-clients.ts";
 import { userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
@@ -26,6 +28,8 @@ import { BrowserShares } from "./browser-shares.ts";
 import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
+import { Favorites } from "./favorites.ts";
+import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
@@ -46,7 +50,9 @@ import type { Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
-import { Projects } from "./projects.ts";
+import { ProjectIcons } from "./project-icons.ts";
+import { clientProject, Projects } from "./projects.ts";
+import { ProjectRemovals } from "./project-removal.ts";
 import { RawLog } from "./raw-log.ts";
 import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
@@ -57,6 +63,8 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
+import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
+import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
@@ -128,7 +136,7 @@ export interface ServerParts {
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
-  machine: Pick<Machine, "start" | "setArchivedSessions">;
+  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay">;
 }
 
 export interface HandlerOptions {
@@ -148,6 +156,7 @@ export interface HandlerOptions {
   checkCacheMs: number;
   environment: EnvironmentReader;
   dictation: DictationHandlerOptions;
+  readAloud?: ReadAloudHandlerOptions;
   /**
    * Whether the server may start its terminal host as a user unit when it runs under the service
    * manager.
@@ -192,9 +201,11 @@ export function createProjectHandlers(
       "folders.list": (params) => folders.list(params),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
-        return { project: projects.add(path) };
+        return { project: clientProject(projects.add(path)) };
       },
-      "projects.rename": (params) => ({ project: projects.rename(params.id, params.name) }),
+      "projects.rename": (params) => ({
+        project: clientProject(projects.rename(params.id, params.name)),
+      }),
     },
   };
 }
@@ -237,12 +248,56 @@ function serverHandlers(
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
+      if (params.promptSuggestions === false) sessions.withdrawSuggestions();
+      parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
+      if (params.agentPreferences !== undefined) {
+        variables.prune();
+        for (const agent of variables.changed()) {
+          recheck(agent);
+          reopenAgentSessions(agent);
+        }
+      }
     },
+  });
+  const variables = new Variables({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    owners: agentVariableOwners(settings),
+  });
+  const favorites = new Favorites({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
   });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
+  });
+  const projectVariables = new Variables({
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    log: parts.log,
+    owners: projectVariableOwners(projects),
+  });
+  function reopenAgentSessions(agent: string) {
+    sessions.reopenAgents(
+      (record) => record.agent === agent,
+      "the environment variables of its agent changed",
+    );
+  }
+  function reopenProjectSessions(project: string) {
+    sessions.reopenAgents(
+      (record) => record.project === project,
+      "the environment variables of its project changed",
+    );
+  }
+  const projectIcons = new ProjectIcons({
+    projects,
+    dataDir: parts.dataDir,
+    clock: options.sessionClock ?? systemSessionClock,
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
@@ -253,10 +308,12 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const readVariables = (agent: string) => variables.values(agent);
   const checks = new AgentChecks({
     adapters: options.adapters,
     modes,
     environment: () => environments.get(),
+    variables: readVariables,
     cacheMs: options.checkCacheMs,
     clock: sessionClock,
     log: parts.log,
@@ -265,15 +322,26 @@ function serverHandlers(
     adapters: options.adapters,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
+    variables: readVariables,
     clock: sessionClock,
     log: parts.log,
   });
   const models = new AgentModels({
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
+    variables: readVariables,
     clock: sessionClock,
     log: parts.log,
+    added: (agent) => settings.values.agentPreferences?.[agent]?.added ?? [],
   });
+  function recheck(agent: string) {
+    checks.forget(agent);
+    models.forget(agent);
+  }
+  function refuseTurnedOff(agent: string) {
+    if (settings.values.agentPreferences?.[agent]?.off === true)
+      throw new MethodError(errorCode.agentUnavailable, turnedOffText);
+  }
   const attachments = new Attachments({
     db: parts.db,
     dataDir: parts.dataDir,
@@ -321,6 +389,7 @@ function serverHandlers(
     limitSettings: () => settings.values,
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
+    promptSuggestions: () => settings.values.promptSuggestions ?? true,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
@@ -333,6 +402,8 @@ function serverHandlers(
     log: parts.log,
     rawLog,
     environment: () => environments.get(),
+    variables: readVariables,
+    projectVariables: (project) => projectVariables.values(project),
     fail: parts.fail,
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
@@ -481,6 +552,7 @@ function serverHandlers(
     sessions,
     worktrees,
     files,
+    settings: () => settings.values,
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,
@@ -518,11 +590,12 @@ function serverHandlers(
   parts.onStop(() => cleanup.close());
   async function checkStart(params: ParsedParams<"sessions.start">) {
     const { adapter } = sessions.checkStart(params);
+    refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
-      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
       activeSender(params);
     }
   }
@@ -544,6 +617,26 @@ function serverHandlers(
       params,
     );
   }
+  const removals = new ProjectRemovals({
+    db: parts.db,
+    projects,
+    sessions,
+    schedules: {
+      visible: (project) => schedules.visible(project),
+      delete: (id) => schedules.delete(id),
+    },
+    terminals,
+    closeTerminals: (target) =>
+      "session" in target
+        ? closeSessionTerminals(terminals, target.session, parts.log, true)
+        : closeProjectTerminals(terminals, target.project, parts.log),
+    worktrees,
+    sessionWorktrees,
+    variables: projectVariables,
+    attachments,
+    now: () => sessionClock.now(),
+    log: parts.log,
+  });
   const schedules = new Schedules({
     ...parts,
     sessions,
@@ -556,8 +649,14 @@ function serverHandlers(
     send,
   });
   settings.load();
+  variables.changed();
+  parts.machine.setDisplay({
+    name: settings.values.displayName,
+    icon: settings.values.displayIcon,
+  });
   sessions.recover();
   projects.load();
+  projectVariables.prune();
   sessions.load();
   watches.load();
   sessions.useSchedules(schedules);
@@ -600,6 +699,7 @@ function serverHandlers(
   });
   parts.onStop(async () => setups.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
+  favorites.load();
   sessionTools.relay?.({
     list: mcp.list,
     folder: (session) => gitTargets.workingFolder({ session }),
@@ -627,6 +727,7 @@ function serverHandlers(
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...dictation.handlers,
+    ...createReadAloudHandlers(parts, options.readAloud),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
@@ -647,7 +748,10 @@ function serverHandlers(
       models: await models.list(sessions.adapter(params.agent)),
     }),
     "sessions.start": start,
-    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
+    "sessions.switchAgent": (params) => {
+      refuseTurnedOff(params.agent);
+      return sessions.switchAgent(params, checks);
+    },
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
@@ -671,11 +775,48 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
-    "usage.limits": (params) => limits.list(params.refresh),
-    "usage.spendReset": (params) => limits.spend(params.agent),
+    "usage.limits": async (params) => {
+      const { agents } = await limits.list(params.refresh);
+      return {
+        agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
+      };
+    },
+    "usage.spendReset": async (params) =>
+      planForClient(
+        await limits.spend(params.agent, params.accountKey, params.handle),
+        params.handle !== undefined,
+      ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update("person", params);
+      return {};
+    },
+    "agents.setSecret": ({ agent, name, value }) => {
+      variables.setSecret(agent, name, value);
+      recheck(agent);
+      reopenAgentSessions(agent);
+      return {};
+    },
+    "projects.setVariables": ({ project, env }) => {
+      if (projects.setVariables(project, env)) {
+        projectVariables.prune();
+        reopenProjectSessions(project);
+      }
+      return {};
+    },
+    "projects.setSecret": ({ project, name, value }) => {
+      projectVariables.setSecret(project, name, value);
+      reopenProjectSessions(project);
+      return {};
+    },
+    "projects.removal": ({ id }) => removals.preview(id),
+    "projects.remove": ({ id }) => removals.remove(id),
+    "favorites.add": (params) => {
+      favorites.add(params);
+      return {};
+    },
+    "favorites.remove": (params) => {
+      favorites.remove(params);
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),
@@ -710,6 +851,7 @@ function serverHandlers(
     ...writes,
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "git.baseFiles": (params) => git.baseFiles(params),
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
     "git.commit": (params) => gitWriter.commit(params),
@@ -735,6 +877,7 @@ function serverHandlers(
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
     "worktrees.cleanupPlan": () => cleanup.plan(),
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
+    "projects.icon": (params) => projectIcons.read(params),
     "projects.setWorktreeSettings": (params) => {
       projects.setWorktreeSettings(params);
       return {};
@@ -742,7 +885,12 @@ function serverHandlers(
     "browser.announce": (params, call) => browser.announce(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
-    "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
+    "attachments.upload": (params, call) =>
+      attachments.upload(
+        { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
+        call.transfers,
+      ),
+    "attachments.read": (params) => attachments.read(params.id),
     "files.search": async (params, call) => {
       const search = new AbortController();
       call.subscribe(searchStream, () =>
@@ -786,6 +934,20 @@ async function closeSessionTerminals(
     await terminals.close(terminal.id, removal).catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+}
+
+async function closeProjectTerminals(
+  terminals: Terminals,
+  project: string,
+  log: (line: string) => void,
+): Promise<void> {
+  for (const terminal of terminals.list({ project })) {
+    await terminals.close(terminal.id, true).catch((error: unknown) => {
+      log(
+        `Cannot close terminal ${terminal.id} of project ${project}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   }

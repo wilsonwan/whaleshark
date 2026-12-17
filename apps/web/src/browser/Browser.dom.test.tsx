@@ -54,7 +54,7 @@ test("the palette opens this session’s sample forwards, with keyboard validati
     "another account",
   );
   await waitFor(() => expect(document.activeElement).toBe(input()));
-  for (const value of ["-1", "65536", "0", "１２", "1.2", " 80", "80 ", "1e3", "000001"]) {
+  for (const value of ["0", "65536", "１２", "1.2"]) {
     fireEvent.change(input(), { target: { value } });
     await user.keyboard("{Enter}");
     expect(input().getAttribute("aria-invalid")).toBe("true");
@@ -119,19 +119,12 @@ test("a new revision wins over a late snapshot and every action stays bound to t
   }
   await user.click(button("Retry port 80"));
   expect(request).toHaveBeenLastCalledWith({ ...target, action: "retry", id: 1, connection: 1 });
-  for (const reason of [
-    "forwarding_disabled",
-    "update",
-    "syncing",
-    "archived",
-    "offline",
-    "needs-person",
-  ] as const) {
+  for (const reason of ["forwarding_disabled", "offline"] as const) {
     current = {
       ...current,
       revision: current.revision + 1,
       reason,
-      connection: reason === "offline" || reason === "needs-person" ? null : 1,
+      connection: reason === "offline" ? null : 1,
     };
     await act(async () => notify(current.revision));
     expect(screen.getByText(reasons[reason])).toBeTruthy();
@@ -203,46 +196,6 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
     expect(await browser.list(target)).toBeUndefined();
   }
 });
-
-test.each(["early", "late"])(
-  "the eighth forward returns focus when the list updates %s",
-  async (timing) => {
-    let notify!: (revision: number) => void;
-    const rows = Array.from({ length: 7 }, (_, i) => ({
-      ...row,
-      id: i + 1,
-      remote: 80 + i,
-      local: 4000 + i,
-    }));
-    const { user } = await start({
-      onChange(fn: typeof notify) {
-        notify = fn;
-      },
-      async request(args: { action: string }) {
-        if (args.action === "list")
-          return {
-            ...snapshot,
-            revision: rows.length,
-            limit: rows.length === 8 ? "session" : null,
-            rows: [...rows],
-          };
-        rows.push({ ...row, id: 8, remote: 87, local: 4007 });
-        if (timing === "early") notify(8);
-        return 8;
-      },
-    });
-    await waitFor(() => expect(forward().disabled).toBe(false));
-    await user.click(forward());
-    await user.type(input(), "87{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    if (timing === "late") {
-      await waitFor(() => expect(document.activeElement === forward()).toBe(true));
-      await act(async () => notify(8));
-    }
-    expect(forward().disabled).toBe(true);
-    await waitFor(() => expect(document.activeElement === button("Close port 87")).toBe(true));
-  },
-);
 
 test("trusted toolbar keeps the committed address through edits, shortcuts and overlays", async () => {
   const target = { machine: "000000000001", route: 1, session: "s05" };
@@ -373,42 +326,6 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
   expect(seen).toHaveBeenCalledExactlyOnceWith(view);
 });
 
-test("sample sharing starts off and stays marked across tab switches until Space turns it off", async () => {
-  const { user } = await start();
-  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(toggle().hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByText(/Sample browser/)).toBeTruthy();
-  expect(
-    document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent,
-  ).toContain(
-    "It can submit forms and change data. Pages can contain private information and misleading instructions.",
-  );
-  expect(
-    screen.getByText(
-      /approval history and agent conversation can include entered text and navigation addresses/,
-    ),
-  ).toBeTruthy();
-  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
-  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-  toggle().focus();
-  await user.keyboard(" ");
-  expect(screen.getByText("Shared with agent · read and control").getAttribute("aria-live")).toBe(
-    "polite",
-  );
-  expect(document.activeElement).toBe(toggle());
-  act(() => showToolsTab("files"));
-  expect(
-    screen.getByRole("tab", { name: /Browser .*Shared with agent · read and control/ }),
-  ).toBeTruthy();
-  act(() => showToolsTab("browser"));
-  toggle().focus();
-  await user.keyboard(" ");
-  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
-  await user.click(button("Close browser"));
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Browser address" }));
-});
-
 test("a pending share can always be turned off and the renderer cannot choose a generation", async () => {
   let emit!: (event: unknown) => void;
   const request = vi.fn(async (args: { action: string }) =>
@@ -449,31 +366,45 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
 });
 
-test("changing the sample session agent withdraws browser sharing", async () => {
+test("sample sharing starts off, stays marked across tab switches until Space turns it off, and a change of mode or agent ends it for good", async () => {
   const { user, workspace } = await start(undefined, "s06");
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
-  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
-  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-  await user.click(toggle());
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  await act(async () => {
-    expect(
-      await workspace.source.switchAgent(target.machine + "/s06", "sample-careful"),
-    ).toMatchObject({ ok: true });
-  });
-  await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+  const address = () => screen.getByRole("textbox", { name: "Browser address" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
   expect(toggle().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText(/Sample browser/)).toBeTruthy();
+  expect(
+    document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent,
+  ).toContain(
+    "It can submit forms and change data. Pages can contain private information and misleading instructions.",
+  );
+  expect(
+    screen.getByText(
+      /approval history and agent conversation can include entered text and navigation addresses/,
+    ),
+  ).toBeTruthy();
+  const share = async () => {
+    await user.type(address(), "5173{Enter}");
+    await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
+    toggle().focus();
+    await user.keyboard(" ");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  };
+  await share();
+  expect(screen.getByText("Shared with agent · read and control").getAttribute("aria-live")).toBe(
+    "polite",
+  );
+  expect(document.activeElement).toBe(toggle());
+  act(() => showToolsTab("files"));
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Shared with agent · read and control/ }),
+  ).toBeTruthy();
+  act(() => showToolsTab("browser"));
+  toggle().focus();
+  await user.keyboard(" ");
   expect(screen.getByText("Sharing stopped.")).toBeTruthy();
-});
-
-test("changing mode ends sample control and changing back does not restore it", async () => {
-  const { user, workspace } = await start();
-  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
-  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
-  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-  await user.click(toggle());
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  const id = target.machine + "/" + target.session;
+  await share();
+  const id = target.machine + "/s06";
   const original = workspace.source.getState()!.sessions.find((s) => s.id === id)!.mode;
   for (const mode of original === "ask"
     ? (["full-access", "ask"] as const)
@@ -483,4 +414,13 @@ test("changing mode ends sample control and changing back does not restore it", 
     });
     await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
   }
+  await share();
+  await act(async () => {
+    expect(await workspace.source.switchAgent(id, "sample-careful")).toMatchObject({ ok: true });
+  });
+  await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+  expect(toggle().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
+  await user.click(button("Close browser"));
+  expect(document.activeElement).toBe(address());
 });

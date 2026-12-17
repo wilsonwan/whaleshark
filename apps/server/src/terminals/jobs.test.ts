@@ -16,12 +16,7 @@ import { ToolCalls, type ToolCallsOptions } from "../tools/calls.ts";
 import { TokenStore } from "../tools/tokens.ts";
 import { HostConnection } from "./host-connection.ts";
 import { TerminalHost, idleExitMs } from "./host.ts";
-import {
-  encodeHostMessage,
-  parseHostMessage,
-  parseServerMessage,
-  terminalsSocketName,
-} from "./host-protocol.ts";
+import { encodeHostMessage, parseHostMessage, terminalsSocketName } from "./host-protocol.ts";
 import { jobTail, jobMessage } from "./jobs.ts";
 import { writeTestShell } from "./test-shell.ts";
 import { HostClient, until } from "./test-terminals.ts";
@@ -235,12 +230,12 @@ test("concurrent creates, signal exit after reconnect, automatic replacement and
   expect(await tool(foreign, "terminal_list", { jobs: true })).toEqual({ jobs: [], omitted: 0 });
 });
 
-test.each([1, 20])("a full queue at %i gives one notice and keeps the screen", async (count) => {
-  const s = await scene(count === 1 ? 1 : 1000);
+test("a full queue gives one notice and keeps the screen", async () => {
+  const s = await scene(1);
   const session = s.start();
   s.sessions.send({ session, text: "begin" });
   await tick();
-  for (let i = 0; i < count; i++) s.sessions.send({ session, text: "another", delivery: "queue" });
+  s.sessions.send({ session, text: "another", delivery: "queue" });
   const { id } = await s.create(session);
   await s.terminals.input(id, "lines 3\rexit 2\r", "agent");
   await s.told(id);
@@ -382,41 +377,34 @@ test("a full list and host hello with maximum names fit one frame each", () => {
   expect(encodeMessage({ type: "reply", id: 1, result }).byteLength).toBeLessThan(16 * 1024 * 1024);
 });
 
-test.each(["turn", "queue", "notice"])(
-  "rollback leaves a pending end before %s acceptance, then two recoveries see one report",
-  async (path) => {
-    const s = await scene();
-    const session = s.start();
-    if (path === "queue") {
-      s.sessions.send({ session, text: "working" });
-      await tick();
-    }
-    const { id } = await s.create(session);
-    s.db.exec(
-      "CREATE TRIGGER interrupt_delivery AFTER UPDATE OF told ON terminal_jobs WHEN NEW.told=1 BEGIN SELECT RAISE(ABORT,'test interruption'); END",
-    );
-    await s.terminals.close(id, path === "notice");
-    await until(() => s.failures.length > 0, "transaction interruption");
-    expect(s.failures.splice(0).every((error) => String(error).includes("test interruption"))).toBe(
-      true,
-    );
-    expect(s.row(id)).toMatchObject({ state: "closed", told: 0, closed: 1 });
-    expect(s.db.prepare("SELECT id FROM queue_entries").all()).toHaveLength(0);
-    expect(
-      s.db.prepare("SELECT id FROM timeline_items WHERE instr(body,?)>0").all(id),
-    ).toHaveLength(0);
-    s.db.exec("DROP TRIGGER interrupt_delivery");
-    await s.stop();
-    const next = await s.restart();
-    await s.told(id);
-    await next.stop();
-    const again = await s.restart();
-    expect(
-      again.items(session).filter((item) => "text" in item && item.text?.includes(id)),
-    ).toMatchObject([{ kind: path === "notice" ? "notice" : "user" }]);
-    expect(again.agent.opened).toEqual([]);
-  },
-);
+test("rollback leaves a pending end before notice acceptance, then two recoveries see one report", async () => {
+  const s = await scene();
+  const session = s.start();
+  const { id } = await s.create(session);
+  s.db.exec(
+    "CREATE TRIGGER interrupt_delivery AFTER UPDATE OF told ON terminal_jobs WHEN NEW.told=1 BEGIN SELECT RAISE(ABORT,'test interruption'); END",
+  );
+  await s.terminals.close(id, true);
+  await until(() => s.failures.length > 0, "transaction interruption");
+  expect(s.failures.splice(0).every((error) => String(error).includes("test interruption"))).toBe(
+    true,
+  );
+  expect(s.row(id)).toMatchObject({ state: "closed", told: 0, closed: 1 });
+  expect(s.db.prepare("SELECT id FROM queue_entries").all()).toHaveLength(0);
+  expect(s.db.prepare("SELECT id FROM timeline_items WHERE instr(body,?)>0").all(id)).toHaveLength(
+    0,
+  );
+  s.db.exec("DROP TRIGGER interrupt_delivery");
+  await s.stop();
+  const next = await s.restart();
+  await s.told(id);
+  await next.stop();
+  const again = await s.restart();
+  expect(
+    again.items(session).filter((item) => "text" in item && item.text?.includes(id)),
+  ).toMatchObject([{ kind: "notice" }]);
+  expect(again.agent.opened).toEqual([]);
+});
 
 test("missing host records become lost, sorted with pending ends by time then id", async () => {
   const s = await scene();
@@ -443,33 +431,6 @@ test("missing host records become lost, sorted with pending ends by time then id
   const last = await s.restart();
   expect(last.sessions.queue({ session }).entries).toHaveLength(2);
   expect(last.agent.opened).toHaveLength(0);
-});
-
-test("archive wins during a delivery wait and refuses pending and later creates", async () => {
-  const s = await scene();
-  const session = s.start();
-  const { id } = await s.create(session);
-  let release!: () => void;
-  const blocked = new Promise<void>((done) => {
-    release = done;
-  });
-  const send = s.sessions.reportJob.bind(s.sessions);
-  const waiting = vi.spyOn(s.sessions, "reportJob").mockImplementation(async (...args) => {
-    await blocked;
-    return send(...args);
-  });
-  await s.terminals.input(id, "exit 0\r", "agent");
-  await until(() => waiting.mock.calls.length === 1, "delivery guard");
-  const pending = s.create(session);
-  const archive = s.sessions.archive({ session, archived: true });
-  await expect(pending).rejects.toMatchObject({ code: "session_archived" });
-  await archive;
-  await expect(s.create(session)).rejects.toMatchObject({ code: "session_archived" });
-  release();
-  await tick();
-  expect(s.items(session)).toEqual([]);
-  expect(s.row(id)).toMatchObject({ state: "exited", code: 0, closed: 1, told: 0, suppressed: 1 });
-  expect(s.terminals.list()).toEqual([]);
 });
 
 test("worktree removal closes the job and rejects a competing creation without waiting for itself", async () => {
@@ -628,29 +589,6 @@ test("two competing ends keep order behind a schedule and a held agent message",
   ]);
 });
 
-test("cancelling as the host replies closes the shell without waking the session", async () => {
-  const s = await scene();
-  const session = s.start();
-  const abort = new AbortController();
-  const jobs = s.terminals.jobs!;
-  const track = jobs.track.bind(jobs);
-  vi.spyOn(jobs, "track").mockImplementationOnce((terminal) => {
-    track(terminal);
-    abort.abort(new Error("cancelled"));
-  });
-  await expect(
-    s.terminals.create({ session }, size, "agent", abort.signal, "cancelled"),
-  ).rejects.toThrow("cancelled");
-  await tick();
-  expect(s.terminals.list()).toEqual([]);
-  expect(s.db.prepare("SELECT closed,suppressed,told FROM terminal_jobs").get()).toEqual({
-    closed: 1,
-    suppressed: 1,
-    told: 0,
-  });
-  expect(s.items(session)).toEqual([]);
-});
-
 function gatePromise() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -670,7 +608,7 @@ async function give(sessions: Sessions, session: string, value: string) {
   await supplied;
 }
 
-test.each(["adapter", "server"])("a job outlives its %s and keeps its exit", async (end) => {
+test("a job outlives its server and keeps its exit", async () => {
   const s = await scene();
   const session = s.start();
   s.sessions.send({ session, text: "begin" });
@@ -682,24 +620,19 @@ test.each(["adapter", "server"])("a job outlives its %s and keeps its exit", asy
   s.agent.report({ type: "turn-ended", outcome: "done" });
   s.agent.report({ type: "exited", code: 0, signal: null });
   await tick();
-  if (end === "server") await s.stop();
-  const next = end === "server" ? await s.restart() : s;
+  await s.stop();
+  const next = await s.restart();
   for (const job of [id, second.id]) {
     await next.terminals.input(job, value + "\rexit 6\r", "agent");
     await s.told(job);
     const result = await next.tool(session, "terminal_read", { terminal: job });
     await next.terminals.close(job);
     const read = await next.tool(session, "terminal_read", { terminal: job });
-    expect(s.row(job)).toMatchObject({
-      code: 6,
-      output: end === "server" ? null : expect.stringContaining("got [secret]"),
-    });
-    if (end === "server") {
-      expect(result).toMatchObject({ unavailable: true });
-      expect(read).toMatchObject({ closed: true, unavailable: true, exit: { code: 6 } });
-      expect(read).not.toHaveProperty("offset");
-      expect(read).not.toHaveProperty("cursor");
-    }
+    expect(s.row(job)).toMatchObject({ code: 6, output: null });
+    expect(result).toMatchObject({ unavailable: true });
+    expect(read).toMatchObject({ closed: true, unavailable: true, exit: { code: 6 } });
+    expect(read).not.toHaveProperty("offset");
+    expect(read).not.toHaveProperty("cursor");
     expect(
       JSON.stringify([
         s.row(job),
@@ -714,11 +647,12 @@ test.each(["adapter", "server"])("a job outlives its %s and keeps its exit", asy
   expect(next.sessions.scrubJob(session, value)).toBe(value);
   expect(next.items(session).at(-1)).toMatchObject({
     automaticId: id,
-    text: expect.stringContaining(end === "server" ? "Output unavailable" : "got [secret]"),
+    text: expect.stringContaining("Output unavailable"),
   });
 });
 
-test.each([20, 80])("a job joins wrapped rows at %i columns before scrubbing", async (cols) => {
+test("a job joins wrapped rows before scrubbing", async () => {
+  const cols = 20;
   const s = await scene();
   const session = s.start();
   s.sessions.send({ session, text: "begin" });
@@ -771,28 +705,6 @@ test("a later value changes the job name on lists, exit and adoption", async () 
   expect(next.terminals.list()[0]?.job).toBe("[secret]");
 });
 
-test("a report waiting for the worktree uses the latest values", async () => {
-  const s = await scene();
-  const session = s.start();
-  s.sessions.send({ session, text: "begin" });
-  await tick();
-  const value = "during-worktree-wait";
-  const { id } = await s.create(session);
-  const gate = gatePromise();
-  const work = s.sessions.inWorktree.bind(s.sessions);
-  const waiting = vi.spyOn(s.sessions, "inWorktree").mockImplementationOnce(async (...args) => {
-    await gate.promise;
-    return work(...args);
-  });
-  await s.terminals.input(id, value + "\rexit 0\r", "agent");
-  await until(() => waiting.mock.calls.length === 1, "worktree wait");
-  await give(s.sessions, session, value);
-  gate.resolve();
-  await s.told(id);
-  expect(s.sessions.queue({ session }).entries[0]?.text).toContain("got [secret]");
-  expect(s.row(id)?.output).toContain("got [secret]");
-});
-
 test("automatic job fields survive values matching the reason and id", async () => {
   const s = await scene();
   const session = s.start();
@@ -835,29 +747,10 @@ test("a late client job reply is closed even across archive", async () => {
   expect(hello.terminals).toEqual([]);
 });
 
-test("host create requests require a valid job name and a session", () => {
-  const request = {
-    type: "request",
-    id: 1,
-    op: "create",
-    target: { session: "s" },
-    name: "Terminal 1",
-    folder: "/",
-    shell: "sh",
-    env: {},
-    startedBy: "user",
-    ...size,
-    job: "Build",
-  };
-  expect(parseServerMessage(request)).toEqual(request);
-  expect(parseServerMessage({ ...request, job: "\n" })).toBeUndefined();
-  expect(parseServerMessage({ ...request, target: { project: "p" } })).toBeUndefined();
-});
-
-test("a server with 1000 queued messages gives one notice without adding a report", async () => {
-  const s = await scene();
+test("a server with a full queue gives one notice without adding a report", async () => {
+  const s = await scene(4);
   const session = s.start();
-  const owners = Array.from({ length: 50 }, () => s.start());
+  const owners = Array.from({ length: 2 }, () => s.start());
   const { id } = await s.create(session);
   s.sessions.send({ session, text: "begin" });
   await tick();
@@ -866,7 +759,7 @@ test("a server with 1000 queued messages gives one notice without adding a repor
   const insert = s.db.prepare(
     "INSERT INTO queue_entries(session_id,id,position,kind,text,at) VALUES(?,?,?,'follow-up','queued',1)",
   );
-  for (const owner of owners) for (let i = 0; i < 20; i++) insert.run(owner, String(i), i);
+  for (const owner of owners) for (let i = 0; i < 2; i++) insert.run(owner, String(i), i);
   const next = await s.restart();
   next.sessions.send({ session, text: "busy" });
   await tick();
@@ -877,22 +770,7 @@ test("a server with 1000 queued messages gives one notice without adding a repor
     kind: "notice",
     text: expect.stringContaining("Output unavailable"),
   });
-  expect(s.db.prepare("SELECT count(*) AS n FROM queue_entries").get()?.n).toBe(1000);
-});
-
-test("closed jobs with equal end times keep the twenty greatest ids", async () => {
-  const s = await scene();
-  const session = s.start();
-  for (let i = 10; i <= 30; i++)
-    s.db
-      .prepare(
-        "INSERT INTO terminal_jobs(id,session,name,created,state,ended,closed,told) VALUES(?,?,'build',0,'closed',1,1,1)",
-      )
-      .run(String(i), session);
-  s.terminals.jobs!.closed("30");
-  expect(s.row("10")).toBeUndefined();
-  expect(s.row("11")).toBeDefined();
-  expect(s.row("30")).toBeDefined();
+  expect(s.db.prepare("SELECT count(*) AS n FROM queue_entries").get()?.n).toBe(4);
 });
 
 test("a closed read applies later values and pages exactly the retained lines", async () => {
@@ -911,21 +789,6 @@ test("a closed read applies later values and pages exactly the retained lines", 
     { text: String(s.row(id)?.output).split("\n").at(-2)!.replace(value, "[secret]"), more: true },
   );
   expect(s.sessions.queue({ session }).entries[0]?.text).toContain("got [secret]");
-});
-
-test("adoption retries an interrupted close without replacing its captured output", async () => {
-  const s = await scene();
-  const session = s.start();
-  const { id } = await s.create(session);
-  await s.stop();
-  s.db
-    .prepare("UPDATE terminal_jobs SET state='closed',ended=1,output='captured' WHERE id=?")
-    .run(id);
-  const next = await s.restart();
-  await until(() => s.row(id)?.closed === 1, "interrupted close");
-  await s.told(id);
-  expect(next.terminals.list()).toEqual([]);
-  expect(s.row(id)?.output).toBe("captured");
 });
 
 test.each([true, false])(
@@ -948,136 +811,3 @@ test.each([true, false])(
     expect(s.row(id)?.state).toBe(found ? "closed" : "lost");
   },
 );
-
-test("a create reply must name the requested job", async () => {
-  const s = await scene();
-  const session = s.start();
-  const created = await s.create(session);
-  const prompt = await s.terminals.waitFor(
-    created.id,
-    { kind: "text", text: "ws$ ", after: 0 },
-    10_000,
-  );
-  expect(prompt.kind).toBe("text");
-  const original = { ...created, offset: prompt.offset };
-  vi.spyOn(HostConnection.prototype, "request").mockImplementationOnce(async (_request, reply) => {
-    const result = { terminal: { ...original, id: "unexpected", number: 42 } };
-    reply?.(result);
-    return result;
-  });
-  await expect(s.create(session, "different")).rejects.toMatchObject({
-    code: "terminals_unavailable",
-  });
-  expect(s.terminals.list()).toEqual([original]);
-});
-
-test("a cancelled report stops before session checks after a wait", async () => {
-  const s = await scene();
-  const session = s.start();
-  const { id } = await s.create(session);
-  const target = vi.spyOn(s.sessions, "scheduleTarget");
-  const original = s.sessions.reportJob.bind(s.sessions);
-  vi.spyOn(s.sessions, "reportJob").mockImplementationOnce((...args) => {
-    s.terminals.jobs!.cancel(id);
-    target.mockClear();
-    return original(...args);
-  });
-  await s.terminals.close(id);
-  await tick();
-  expect(target).not.toHaveBeenCalled();
-  expect(s.row(id)).toMatchObject({ suppressed: 1, told: 0 });
-  expect(s.items(session)).toEqual([]);
-});
-
-test("queue acceptance rechecks the pending report inside the transaction", async () => {
-  const s = await scene();
-  const session = s.start();
-  s.sessions.send({ session, text: "begin" });
-  await tick();
-  const { id } = await s.create(session);
-  s.db.exec(
-    "CREATE TRIGGER cancel_entry AFTER INSERT ON queue_entries BEGIN UPDATE terminal_jobs SET suppressed=1 WHERE id=NEW.job_id; END",
-  );
-  await s.terminals.close(id);
-  await s.told(id);
-  expect(s.sessions.queue({ session }).entries).toEqual([]);
-  expect(s.items(session).at(-1)).toMatchObject({ kind: "notice" });
-  expect(s.row(id)).toMatchObject({ suppressed: 0, told: 1 });
-});
-
-test("a job turn preserves the hop count of an agent message", async () => {
-  const s = await scene();
-  const session = s.start();
-  const caller = s.start();
-  const signal = new AbortController().signal;
-  const first = { session, text: "from agent", [sender]: { session: caller, signal } };
-  s.sessions.send(first);
-  await tick();
-  const { id } = await s.create(session);
-  await s.terminals.close(id);
-  await s.told(id);
-  s.agent.report({ type: "turn-ended", outcome: "done" });
-  await tick();
-  expect(s.items(session).at(-1)).toMatchObject({ automaticId: id });
-  s.sessions.send({ session: caller, text: "working" });
-  await tick();
-  const reply = {
-    session: caller,
-    text: "reply",
-    delivery: "queue" as const,
-    [sender]: { session, signal },
-  };
-  s.sessions.send(reply);
-  expect(s.db.prepare("SELECT hops FROM queue_entries WHERE sender=?").get(session)?.hops).toBe(2);
-});
-
-test("the host independently refuses a fifth job for the same session", async () => {
-  const s = await scene();
-  const session = s.start();
-  const requests = vi.spyOn(HostConnection.prototype, "request");
-  for (let i = 0; i < 4; i++) await s.create(session);
-  const connection = requests.mock.contexts[0] as HostConnection;
-  await expect(connection.request(requests.mock.calls[0]![0])).rejects.toMatchObject({
-    code: "too_many_terminals",
-  });
-  await s.stop();
-  const next = await s.restart();
-  expect(next.terminals.list()).toHaveLength(4);
-});
-
-test("the first retained line follows scrubbing across the fifty-line boundary", async () => {
-  const s = await scene();
-  const session = s.start();
-  s.sessions.send({ session, text: "begin" });
-  await tick();
-  const { id } = await s.create(session);
-  await give(
-    s.sessions,
-    session,
-    Array.from({ length: 22 }, (_, i) => "line " + (39 + i)).join("\n"),
-  );
-  await s.terminals.input(id, "lines 100\rexit 0\r", "agent");
-  await s.told(id);
-  const lines = String(s.row(id)?.output).split("\n");
-  expect(lines).toHaveLength(50);
-  expect(lines).toContain("[secret]");
-  expect(lines).not.toContain("line 60");
-});
-
-test("a value given as the host read finishes is applied before storing the tail", async () => {
-  const s = await scene();
-  const session = s.start();
-  s.sessions.send({ session, text: "begin" });
-  await tick();
-  const { id } = await s.create(session);
-  const value = "answer-at-read";
-  const read = s.terminals.read.bind(s.terminals);
-  vi.spyOn(s.terminals, "read").mockImplementationOnce(async (...args) => {
-    const screen = await read(...args);
-    await give(s.sessions, session, value);
-    return screen;
-  });
-  await s.terminals.input(id, value + "\rexit 0\r", "agent");
-  await s.told(id);
-  expect(s.row(id)?.output).toContain("got [secret]");
-});

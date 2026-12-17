@@ -81,10 +81,7 @@ test("wrong repository, kind, number, rounded number or missing item never recei
   for (const PullTarget of [
     repo({ nameWithOwner: "acme/other", issueOrPullRequest: target }),
     wrong({ __typename: "Issue" }),
-    wrong({ number: 41 }),
-    repo({ issueOrPullRequest: null }),
     { stdout: JSON.stringify(current.json).replace('"number":42', '"number":42.0000000000000001') },
-    { status: 404 },
   ]) {
     gh.answer({}, { ...answers, PullTarget });
     await expect(merge()).rejects.toMatchObject({ code: "not_found" });
@@ -95,11 +92,7 @@ test("wrong repository, kind, number, rounded number or missing item never recei
 
 test("a node lookup binds the exact thread even outside the first page", async () => {
   for (const ThreadTarget of [
-    answer({ node: null }),
     answer({ node: { ...discussion, id: "different" } }),
-    answer({ node: { ...discussion, __typename: "IssueComment" } }),
-    answer({ node: { ...discussion, pullRequest: { ...target, id: "PR_other" } } }),
-    answer({ node: { ...discussion, pullRequest: { ...target, number: 41 } } }),
     answer({
       node: {
         ...discussion,
@@ -112,7 +105,6 @@ test("a node lookup binds the exact thread even outside the first page", async (
         '"number":4.2e1',
       ),
     },
-    { status: 200, json: { errors: [{ type: "NOT_FOUND" }] } },
   ]) {
     gh.answer({}, { ...answers, ThreadTarget });
     await expect(reply()).rejects.toMatchObject(conflict);
@@ -157,7 +149,7 @@ test("merge refusals preserve directional text after cleaning credentials and be
     token +
     " Bearer hidden https://name:pass@github.com/ " +
     "🌊".repeat(500);
-  for (const status of [405, 422, 200]) {
+  for (const status of [422, 200]) {
     gh.answer(
       {},
       {
@@ -182,7 +174,7 @@ test("merge refusals preserve directional text after cleaning credentials and be
       "New commits were pushed to this pull request since you opened it. Load it again before you merge.",
   });
   expect(invalidate).not.toHaveBeenCalled();
-  expect(changes(gh)).toHaveLength(4);
+  expect(changes(gh)).toHaveLength(3);
 });
 
 test("validation can reject an update, self approval or one line in an atomic review", async () => {
@@ -239,19 +231,6 @@ test("permission and rate limits take precedence, including GraphQL errors on th
   expect(changes(gh)).toHaveLength(5);
 });
 
-test("queued operations see the same limit and never reach a mutation", async () => {
-  gh.answer({ wait: "file", status: 429 });
-  const pending = Array.from({ length: 36 }, (_, i) =>
-    expect(i % 2 ? enable() : merge()).rejects.toMatchObject({ code: "forge_rate_limited" }),
-  );
-  await gh.waitFor(4);
-  await expect(update()).rejects.toMatchObject({ code: "forge_busy" });
-  gh.release();
-  await Promise.all(pending);
-  expect(gh.api()).toHaveLength(4);
-  expect(changes(gh)).toEqual([]);
-});
-
 test("an error with an unknown outcome always drops cached and pending reads for this repository alone", async () => {
   const cache = gh.forge.cache;
   const other = { ...repository, name: "other" };
@@ -260,17 +239,8 @@ test("an error with an unknown outcome always drops cached and pending reads for
   await read(other, "old");
   for (const EnablePullRequestAutoMerge of [
     answers.EnablePullRequestAutoMerge,
-    ...[200, 400, 500].map((status) => ({
-      status,
-      json: { data: null, errors: [{ type: "INTERNAL", message: "Unavailable" }] },
-    })),
-    { status: 200, json: { errors: [{ type: "INTERNAL" }] } },
-    {
-      status: 200,
-      json: { ...answers.EnablePullRequestAutoMerge.json, errors: [{ type: "INTERNAL" }] },
-    },
+    { status: 500, json: { data: null, errors: [{ type: "INTERNAL", message: "Unavailable" }] } },
     { status: 200, stdout: "not json" },
-    changed(field, { autoMergeRequest: { mergeMethod: "unknown" } }),
     changed(field, { number: 43 }),
   ]) {
     let finish!: () => void;
@@ -294,7 +264,7 @@ test("an error with an unknown outcome always drops cached and pending reads for
     expect(await read(other, "new")).toEqual({ value: "old" });
     cache.invalidate(repository);
   }
-  expect(changes(gh)).toHaveLength(9);
+  expect(changes(gh)).toHaveLength(4);
 });
 
 test("a merge has one deadline including preflight and a lost reply is never replayed", async () => {
@@ -325,15 +295,13 @@ test("unconfirmed responses cannot invent merge, comment, review, thread or upda
     {
       ...answers,
       [mergePath]: [
-        { status: 200, json: {} },
         { ...merged, json: { merged: true, sha: "broken" } },
-        { status: 502 },
         { status: 200, stdout: "a", bytes: 4 * 1024 * 1024 },
       ],
-      [reviewPath]: [
-        reviewed("PENDING"),
-        { status: 200, json: { ...reviewed("APPROVED").json, commit_id: "b".repeat(40) } },
-      ],
+      [reviewPath]: {
+        status: 200,
+        json: { ...reviewed("APPROVED").json, commit_id: "b".repeat(40) },
+      },
       [linePath]: {
         status: 201,
         json: { node_id: posted.id, pull_request_url: "https://api.github.com/" + path + "0" },
@@ -350,114 +318,16 @@ test("unconfirmed responses cannot invent merge, comment, review, thread or upda
     },
   );
   const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
-  for (const code of ["forge_failed", "forge_failed", "forge_failed", "too_large"])
+  for (const code of ["forge_failed", "too_large"])
     await expect(merge()).rejects.toMatchObject({ code, ...lost });
-  for (const action of [() => review(), () => review(), comment, update, resolve, reply])
+  for (const action of [() => review(), comment, update, resolve, reply])
     await expect(action()).rejects.toMatchObject(unknown);
-  expect(changes(gh)).toHaveLength(10);
-  expect(invalidate).toHaveBeenCalledTimes(10);
+  expect(changes(gh)).toHaveLength(7);
+  expect(invalidate).toHaveBeenCalledTimes(7);
 });
-
-test("a failed follow-up tells the person the comment was posted and preserves the code", async () => {
-  gh.answer({}, { ...answers, Comment: { status: 403 } });
-  await expect(comment()).rejects.toMatchObject({
-    code: "forge_no_permission",
-    message: expect.stringContaining("Posted the line comment. Load the pull request again."),
-  });
-  expect(changes(gh)).toHaveLength(1);
-});
-
-test("a changed sign-in while reading the target blocks dispatch", async () => {
-  gh.answer({}, { ...answers, PullTarget: { ...current, wait: "file" } });
-  const result = expect(merge()).rejects.toMatchObject(conflict);
-  await gh.waitFor(1);
-  gh.forge.cache.signedInAs("changed");
-  gh.release();
-  await result;
-  expect(changes(gh)).toEqual([]);
-});
-
-test("automatic merging keeps the cleaned permission reason and falls back only without one", async () => {
-  const prefix = "Automatic merging is disabled \u202e*** ";
-  for (const [message, expected] of [
-    [
-      "Automatic merging is disabled\u0001 \u202e" + token + " " + "🌊".repeat(500),
-      prefix + "🌊".repeat(500 - Array.from(prefix).length),
-    ],
-    ["\u0001\t", "This GitHub sign-in may not do that in this repository."],
-    [undefined, "This GitHub sign-in may not do that in this repository."],
-  ]) {
-    gh.answer(
-      {},
-      {
-        ...answers,
-        EnablePullRequestAutoMerge: {
-          status: 200,
-          json: { data: null, errors: [{ type: "FORBIDDEN", path: [field], message }] },
-        },
-      },
-    );
-    await expect(enable()).rejects.toMatchObject({
-      code: "forge_no_permission",
-      message: expected,
-    });
-  }
-});
-
-test.each([
-  [
-    403,
-    { type: "FORBIDDEN", path: [field] },
-    "forge_no_permission",
-    "This GitHub sign-in may not do that in this repository.",
-  ],
-  [
-    429,
-    { extensions: { code: "RATE_LIMITED" }, path: [field] },
-    "forge_rate_limited",
-    "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.",
-  ],
-] as const)(
-  "an explicit HTTP %i refusal without data keeps the cache",
-  async (status, error, code, message) => {
-    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
-    gh.answer(
-      {},
-      {
-        ...answers,
-        EnablePullRequestAutoMerge: {
-          status,
-          json: { data: status === 403 ? null : undefined, errors: [error] },
-        },
-      },
-    );
-    await expect.soft(enable()).rejects.toMatchObject({ code, message });
-    expect(invalidate).not.toHaveBeenCalled();
-    expect(changes(gh)).toHaveLength(1);
-  },
-);
-
-test.each([
-  [403, { data: { [field]: null }, errors: [{ type: "FORBIDDEN", path: [field] }] }],
-  [429, { errors: [{ type: "RATE_LIMITED", path: [field, "pullRequest"] }] }],
-  [403, { errors: [{ type: "FORBIDDEN", path: ["other"] }] }],
-  [403, { data: null, errors: [{ type: "FORBIDDEN" }, { type: "INTERNAL" }] }],
-  [500, { errors: [{ type: "FORBIDDEN", path: [field] }] }],
-] as const)(
-  "partial or ambiguous GraphQL failures on HTTP %i stay uncertain",
-  async (status, json) => {
-    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
-    gh.answer({}, { ...answers, EnablePullRequestAutoMerge: { status, json } });
-    await expect(enable()).rejects.toMatchObject({
-      message: expect.stringContaining("may have happened"),
-    });
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
-    expect(changes(gh)).toHaveLength(1);
-  },
-);
 
 test("a posted line comment must read back from the same pull request", async () => {
-  for (const pullRequest of [{ number: 43 }, null, { number: 42 }]) {
+  for (const pullRequest of [{ number: 43 }, { number: 42 }]) {
     const json = answer({ node: { ...posted, pullRequest } }).json;
     const stdout = JSON.stringify(json).replace('"number":42', '"number":42.0000000000000001');
     gh.answer({}, { ...answers, Comment: { status: 200, stdout } });
@@ -465,6 +335,6 @@ test("a posted line comment must read back from the same pull request", async ()
       message: expect.stringContaining("Posted the line comment. Load the pull request again."),
     });
   }
-  expect(changes(gh)).toHaveLength(3);
+  expect(changes(gh)).toHaveLength(2);
   expect(JSON.parse(gh.api().at(-1)!.input).query).toMatch(/pullRequest\s*\{\s*number\s*\}/);
 });

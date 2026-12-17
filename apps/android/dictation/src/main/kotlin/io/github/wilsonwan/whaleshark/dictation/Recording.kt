@@ -58,6 +58,7 @@ class Recording(
     private val event: (DictationEvent.Recording) -> Unit,
     private val closed: (String?, String?, DictationEvent.Ended?) -> Unit,
     private val cancelling: (String) -> Unit = {},
+    private val engine: String? = null,
 ) {
     private val backlog = Backlog()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -101,7 +102,7 @@ class Recording(
             }
         }
         scope.launch {
-            when (val reply = calls.begin(connection, project, agent)) {
+            when (val reply = calls.begin(connection, project, agent, engine)) {
                 is Failure -> end(reply.message, reply.code)
                 is Success -> {
                     val started = reply.value

@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { missingGitMessage } from "./git-run.ts";
 import {
   commitAll,
@@ -22,11 +22,9 @@ import {
   startSession,
   useSessionServers,
 } from "./test-session-server.ts";
-import { withTimeout, type ProtocolClient } from "./test-support.ts";
+import { withTimeout, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
-
-useSessionServers();
 
 const serverEnvironment = { GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -83,10 +81,14 @@ function slowGrep(env: GitEnvironment) {
   fi;;
 esac`,
   );
-  writeFileSync(hold, "");
   const pids = () => readdirSync(held).map(Number);
   return {
     environment: { ...serverEnvironment, PATH: pathWith(env, bin) },
+    hold: () => {
+      rmSync(release, { force: true });
+      for (const pid of pids()) rmSync(join(held, String(pid)));
+      writeFileSync(hold, "");
+    },
     release: () => writeFileSync(release, ""),
     stopHolding: () => rmSync(hold),
     held: async (count = 1) => {
@@ -110,9 +112,14 @@ async function gone(pid: number): Promise<void> {
 }
 
 describe("files.search on the server", () => {
-  test("searches a project's folder and a session's, in a repository, with the same result", async () => {
-    repository();
+  useSessionServers("all");
+
+  beforeAll(async () => {
     await start("sessions", serverEnvironment);
+  });
+
+  test("searches a project's folder and a session's, in a repository, with the same result, and refuses an id that does not exist and a bad query", async () => {
+    repository();
     const client = await connect();
     const project = await addProject(client);
     const session = await startSession(client, "fake", project);
@@ -130,29 +137,6 @@ describe("files.search on the server", () => {
       complete: true,
       skipped: 0,
     });
-  });
-
-  test("searches a plain folder, with its ignore file", async () => {
-    write(folder, ".gitignore", "*.log\n");
-    write(folder, "a.txt", "a needle\n");
-    write(folder, "b.log", "a needle\n");
-    write(folder, "node_modules/x.js", "a needle\n");
-    await start("sessions", serverEnvironment);
-    const client = await connect();
-    const project = await addProject(client);
-    const session = await startSession(client, "fake", project);
-    for (const target of [{ project }, { session }]) {
-      const result = await search(client, target);
-      expect(result.files.map((file) => file.path)).toEqual(["a.txt", "node_modules/x.js"]);
-      expect(result.complete).toBe(true);
-    }
-  });
-
-  test("an id that does not exist is not found, with no id in the message, and a bad query is refused", async () => {
-    repository();
-    await start("sessions", serverEnvironment);
-    const client = await connect();
-    const project = await addProject(client);
     const missing = "3b9e1f4a-0000-4000-8000-00000000beef";
     for (const target of [{ project: missing }, { session: missing }]) {
       const refused = await refusal(search(client, target));
@@ -168,23 +152,26 @@ describe("files.search on the server", () => {
         errorCode.invalidParams,
       );
     }
-    expect(await search(client, { project })).toEqual(found);
+  });
+});
+
+describe("files.search on the server while Git is held", () => {
+  useSessionServers("all");
+
+  let slow: ReturnType<typeof slowGrep>;
+  let server: ServerProcess;
+  let project: string;
+
+  beforeAll(async () => {
+    slow = slowGrep(repository());
+    server = await start("sessions", slow.environment);
+    project = await addProject(await connect());
   });
 
-  test("two searches one after the other on a connection both answer", async () => {
-    repository();
-    await start("sessions", serverEnvironment);
-    const client = await connect();
-    const project = await addProject(client);
-    expect(await search(client, { project })).toEqual(found);
-    expect(await search(client, { project })).toEqual(found);
-  });
+  beforeEach(() => slow.hold());
 
   test("a second search on the connection ends a slow first with superseded, its process is gone, and the second answers", async () => {
-    const slow = slowGrep(repository());
-    const server = await start("sessions", slow.environment);
     const client = await connect();
-    const project = await addProject(client);
     const first = refusal(search(client, { project }));
     const [pid] = await slow.held();
     expect(alive(pid!)).toBe(true);
@@ -200,30 +187,9 @@ describe("files.search on the server", () => {
     expect(server.stderr()).not.toMatch(/files\.search.*failed/);
   });
 
-  test("a replaced search that ends later does not end the search that replaced it, and closing the connection does", async () => {
-    const slow = slowGrep(repository());
-    await start("sessions", slow.environment);
-    const client = await connect();
-    const project = await addProject(client);
-    const first = refusal(search(client, { project }));
-    const [older] = await slow.held();
-    const second = search(client, { project }).catch(() => {});
-    const both = await slow.held(2);
-    const newer = both.find((pid) => pid !== older)!;
-    expect((await withTimeout(first, 20_000, "the first search")).code).toBe(errorCode.superseded);
-    await gone(older!);
-    expect(alive(newer)).toBe(true);
-    client.socket.destroy();
-    await gone(newer);
-    await second;
-  });
-
   test("two connections searching at once do not end each other", async () => {
-    const slow = slowGrep(repository());
-    await start("sessions", slow.environment);
     const first = await connect();
     const second = await connect();
-    const project = await addProject(first);
     const slowSearch = search(first, { project });
     const [pid] = await slow.held();
     slow.stopHolding();
@@ -236,11 +202,8 @@ describe("files.search on the server", () => {
   });
 
   test("a connection closed during a search ends its Git process, and logs no failure", async () => {
-    const slow = slowGrep(repository());
-    const server = await start("sessions", slow.environment);
     const closing = await connect();
     const other = await connect();
-    const project = await addProject(closing);
     void search(closing, { project }).catch(() => {});
     const [pid] = await slow.held();
     closing.socket.destroy();
@@ -249,6 +212,10 @@ describe("files.search on the server", () => {
     expect(await search(other, { project })).toEqual(found);
     expect(server.stderr()).not.toMatch(/files\.search/);
   });
+});
+
+describe("files.search on a server without Git", () => {
+  useSessionServers();
 
   test("a server whose PATH has no git answers git_unavailable, in a repository and in a plain folder, and logs no path", async () => {
     repository();

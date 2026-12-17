@@ -21,12 +21,14 @@ export function FilesView({ session, branch }: { session: Session; branch?: stri
   return (
     <>
       {connection === null ? (
-        <p role="status" className="px-3">
+        <p role="status" className="sr-only">
           Not connected
         </p>
       ) : null}
-      <Search store={store} />
-      {!store.query ? <Tree store={store} /> : null}
+      <div className={connection === null ? "contents [&>*]:opacity-50" : "contents"}>
+        <Search store={store} />
+        {!store.query ? <Tree store={store} /> : null}
+      </div>
       {store.file ? <Viewer store={store} file={store.file} /> : null}
     </>
   );

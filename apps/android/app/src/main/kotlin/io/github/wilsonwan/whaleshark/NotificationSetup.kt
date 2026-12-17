@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ internal fun NotificationScreen(
     activity: MainActivity,
     initial: Boolean,
     refusal: Refusal?,
-    back: () -> Unit,
+    back: (() -> Unit)?,
 ) {
     val watch = activity.watch
     val state = activity.notifications
@@ -98,8 +99,7 @@ internal fun NotificationScreen(
         manual = !page.open(activity.packageName, activity.launchSettings)
         if (manual) scope.launch { scroll.scrollTo(0) }
     }
-    Column(Modifier.fillMaxSize()) {
-        Header(if (initial) "Notifications in the background" else "Notifications", back)
+    Page(if (initial) "Notifications in the background" else "Notifications", back) {
         Column(
             Modifier.verticalScroll(scroll).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -118,7 +118,7 @@ internal fun NotificationScreen(
                     LaunchedEffect(event) { watch.acknowledge(event) }
                 }
             Text(
-                "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those machines connected in the background. A new turn on a disconnected machine cannot wake the app."
+                "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those connections open in the background. A new turn on a connection that is off cannot wake the app."
             )
             Text("1. Notifications", style = MaterialTheme.typography.titleMedium)
             if (state.allowed) Text("Done")
@@ -128,7 +128,7 @@ internal fun NotificationScreen(
                         "Notifications are off. Whaleshark will not tell you when a session needs you while the app is closed."
                     )
                 if (!state.granted && (!asked || state.rationale))
-                    Action("Allow notifications", "request-notifications") {
+                    Action("Allow notifications", "request-notifications", look = Look.FILLED) {
                         watch.explain.value = true
                     }
             }
@@ -141,7 +141,10 @@ internal fun NotificationScreen(
                 "Without this, Android may cut the connection while the phone is idle, and notifications come late or not at all."
             )
             if (state.exempt) Text("Done")
-            else Action("Allow background use", "allow-background") { open(SettingsPage.Battery) }
+            else
+                Action("Allow background use", "allow-background", look = Look.FILLED) {
+                    open(SettingsPage.Battery)
+                }
             if (state.restricted)
                 Text("Android restricts background use. Open Whaleshark to start watching.")
             val samsung = state.manufacturer.equals("samsung", ignoreCase = true)
@@ -159,8 +162,8 @@ internal fun NotificationScreen(
             }
             if (samsung || state.restricted)
                 Action("Open app settings", "app-settings") { open(SettingsPage.App) }
-            if (initial) {
-                Action("Finish", "finish-setup", onClick = back)
+            if (initial && back != null) {
+                Action("Finish", "finish-setup", look = Look.FILLED, onClick = back)
                 Action("Skip", "skip-setup", onClick = back)
             }
         }
@@ -168,22 +171,31 @@ internal fun NotificationScreen(
 }
 
 @Composable
-internal fun NotificationCards(activity: MainActivity, open: (Refusal?) -> Unit) {
+internal fun NotificationLine(activity: MainActivity, open: (Refusal?) -> Unit) {
     val watch = activity.watch
     val saved = watch.setup ?: return
     val state = activity.notifications
-    watch.unseen?.let { event ->
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Text("Android could not start background watching.", Modifier.padding(12.dp))
-            Action("Details", "refusal-details") { open(event) }
-            Action("Dismiss", "refusal-dismiss") { watch.acknowledge(event) }
+    val refusal = watch.unseen
+    if (refusal != null)
+        SlimLine(
+            "Android could not start background watching.",
+            "Details",
+            "refusal-details",
+            LineIcons.bell,
+            dismiss = { watch.acknowledge(refusal) },
+            dismissTag = "refusal-dismiss",
+        ) {
+            open(refusal)
         }
-    }
-    if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt)) {
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Text("Notifications in the background are not set up.", Modifier.padding(12.dp))
-            Action("Set up", "notification-setup") { open(null) }
-            Action("Not now", "hide-setup") { watch.updateSetup { copy(hidden = true) } }
+    else if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt))
+        SlimLine(
+            "Notifications in the background are not set up.",
+            "Set up",
+            "notification-setup",
+            LineIcons.bell,
+            dismiss = { watch.updateSetup { copy(hidden = true) } },
+            dismissTag = "hide-setup",
+        ) {
+            open(null)
         }
-    }
 }

@@ -18,7 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExamplesTest {
-    private val knownKinds = setOf("machine", "project", "session", "settings")
+    private val knownKinds = setOf("machine", "project", "session", "settings", "favorites", "mcp")
 
     private fun examples(table: JsonObject, name: String): JsonArray {
         val list = table.getValue(name).jsonArray
@@ -40,7 +40,10 @@ class ExamplesTest {
     private fun knownEntityCount(entities: JsonElement) =
         entities.jsonArray
             .map { it.jsonObject }
-            .filter { it.string("kind") in knownKinds }
+            .filter {
+                it.string("kind") in knownKinds &&
+                    it.getValue("data").jsonObject["removed"] != JsonPrimitive(true)
+            }
             .map { it.string("kind") to it.string("id") }
             .toSet()
             .size

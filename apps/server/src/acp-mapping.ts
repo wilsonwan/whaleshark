@@ -32,6 +32,7 @@ import {
   maxOtherStringLength,
 } from "./item-size.ts";
 import { quote } from "./log.ts";
+import { acpPlan } from "./plan.ts";
 
 export interface AcpMappingSink {
   report(event: AdapterEvent): void;
@@ -101,7 +102,6 @@ interface ParsedContent {
 }
 
 const silentTypes = new Set([
-  "plan",
   "plan_update",
   "plan_removed",
   "available_commands_update",
@@ -329,6 +329,8 @@ export class AcpMapping {
         this.#toolCall(update, sessionId);
       return;
     }
+    if (isObject(update) && update.sessionUpdate === "prompt_suggestions_update")
+      return this.#suggestions(update);
     if (!this.#running) {
       this.#late++;
       return;
@@ -345,10 +347,22 @@ export class AcpMapping {
         return this.#toolCall(update);
       case "notice":
         return this.#noticeUpdate(update);
+      case "plan": {
+        const plan = acpPlan(update);
+        return plan ? this.#sink.report(plan) : this.#sink.drop("a plan that cannot be read");
+      }
       default:
         if (typeof type === "string" && silentTypes.has(type)) return;
         return this.#sink.drop("an update of an unknown type");
     }
+  }
+
+  #suggestions(update: Fields): void {
+    const { suggestions } = update;
+    if (!Array.isArray(suggestions))
+      return this.#sink.drop("prompt suggestions that are not a list");
+    const text = suggestions.map(textOnlyPrompt).find((prompt) => prompt !== undefined) ?? "";
+    this.#sink.report({ type: "prompt-suggestion", text });
   }
 
   #chunk(group: Group, update: Fields): void {
@@ -906,4 +920,16 @@ function printable(value: unknown): string {
   if (typeof value === "number" || typeof value === "boolean" || value === null)
     return String(value);
   return typeof value;
+}
+
+function textOnlyPrompt(suggestion: unknown): string | undefined {
+  if (!isObject(suggestion) || !Array.isArray(suggestion.prompt) || !suggestion.prompt.length)
+    return undefined;
+  let text = "";
+  for (const block of suggestion.prompt) {
+    if (!isObject(block) || block.type !== "text" || typeof block.text !== "string")
+      return undefined;
+    text += block.text;
+  }
+  return text;
 }

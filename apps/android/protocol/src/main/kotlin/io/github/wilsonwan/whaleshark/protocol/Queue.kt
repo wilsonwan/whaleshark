@@ -11,6 +11,7 @@ enum class Delivery(val wire: String) {
 enum class AttachmentKind {
     IMAGE,
     FILE,
+    AUDIO,
 }
 
 data class Attachment(
@@ -19,6 +20,8 @@ data class Attachment(
     val name: String,
     val size: Long,
     val mediaType: String?,
+    /** The length of a recording's sound, in milliseconds; null for other kinds. */
+    val durationMs: Long? = null,
 )
 
 data class QueueEntry(
@@ -42,13 +45,16 @@ internal fun readAttachment(f: Fields): Attachment {
     val id = f.string("id")
     if (!attachmentId.matches(id)) invalid(f.at("id"), "invalid attachment id")
     val type = f.orNull("mediaType", ::readString)
-    if (type != null && type !in imageTypes) invalid(f.at("mediaType"), "unknown image type")
+    val kind = f.enum<AttachmentKind>("kind")
+    val allowed = if (kind == AttachmentKind.AUDIO) setOf("audio/wav") else imageTypes
+    if (type != null && type !in allowed) invalid(f.at("mediaType"), "unknown media type")
     return Attachment(
         id,
-        f.enum("kind"),
+        kind,
         f.text("name", Limits.MAX_ATTACHMENT_NAME_LENGTH),
         f.count("size"),
         type,
+        if (kind == AttachmentKind.AUDIO) f.count("durationMs") else null,
     )
 }
 

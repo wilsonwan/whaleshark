@@ -6,7 +6,6 @@ import {
   maxRequestReasonLength,
   maxRequestTitleLength,
   maxToolNameLength,
-  permissionModes,
   requestDetailsSchema,
   type Answer,
 } from "@whaleshark/protocol";
@@ -14,23 +13,19 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   allowOnceId,
   allowSessionId,
-  claudeCodeModes,
   denyId,
-  deniedMessage,
   describeCall,
-  dismissedMessage,
   modeMismatch,
   permissionOptions,
   resultOf,
-  settingSourcesFor,
-  subagentReason,
   switchOutcome,
-  uncheckedReason,
   type CallFiles,
   type CallOptions,
 } from "./claude-code-permissions.ts";
 
 const folder = "/work/project";
+const deniedMessage = "The user denied this action.";
+const dismissedMessage = "The user dismissed the questions and did not answer them.";
 
 function files(existing: readonly string[] = []): CallFiles & { asked: string[] } {
   const asked: string[] = [];
@@ -55,6 +50,10 @@ const mode: PermissionUpdate = {
   mode: "acceptEdits",
   destination: "userSettings",
 };
+const unknownUpdate = {
+  type: "grantEverything",
+  destination: "session",
+} as unknown as PermissionUpdate;
 
 function describe1(
   tool: string,
@@ -72,32 +71,47 @@ function approval(described: ReturnType<typeof describe1>) {
   return described.details;
 }
 
-describe("the modes", () => {
-  test("each ladder mode gives its Claude Code mode", () => {
-    expect(claudeCodeModes).toEqual({
-      ask: "default",
-      "accept-edits": "acceptEdits",
-      auto: "auto",
-      "full-access": "bypassPermissions",
-    });
-    expect(Object.keys(claudeCodeModes)).toEqual([...permissionModes]);
-  });
+type Line = [kind: string, text: string];
+const removed = (text: string): Line => ["removed", text];
+const added = (text: string): Line => ["added", text];
+const edited = (path: string, change: string, ...hunks: Line[][]) => ({
+  kind: "edit",
+  changesOmitted: 0,
+  changes: [
+    {
+      change,
+      path,
+      binary: false,
+      linesOmitted: 0,
+      hunks: hunks.map((lines) => ({
+        oldStart: 0,
+        newStart: 0,
+        lines: lines.map(([kind, text]) => ({ kind, text })),
+      })),
+    },
+  ],
+});
 
-  test("each mode's options keep a host that answers, bypassing allowed and the auto fallback on", () => {
-    for (const mode of permissionModes) {
-      expect(permissionOptions(mode, true)).toEqual({
-        permissionMode: claudeCodeModes[mode],
+describe("the modes", () => {
+  test.each([
+    ["ask", "default"],
+    ["accept-edits", "acceptEdits"],
+    ["auto", "auto"],
+    ["full-access", "bypassPermissions"],
+  ] as const)(
+    "%s runs Claude Code in %s with a host that answers, bypassing allowed and the auto fallback on",
+    (ladder, claude) => {
+      expect(permissionOptions(ladder, true)).toEqual({
+        permissionMode: claude,
         allowDangerouslySkipPermissions: true,
         permissionPrompts: "host",
         askWhenAutoModeCannotCheck: true,
         settingSources: ["user", "project", "local"],
       });
-    }
-  });
+    },
+  );
 
-  test("a project that is trusted loads three setting sources, and one that is not loads the user's", () => {
-    expect(settingSourcesFor(true)).toEqual(["user", "project", "local"]);
-    expect(settingSourcesFor(false)).toEqual(["user"]);
+  test("a project that is not trusted loads the user's settings alone", () => {
     expect(permissionOptions("ask", false).settingSources).toEqual(["user"]);
   });
 
@@ -142,42 +156,21 @@ describe("the title", () => {
 });
 
 describe("the reason", () => {
-  test("is null with no description, reason, subagent or unchecked mark", () => {
-    expect(approval(describe1("Bash", {})).reason).toBeNull();
-    expect(approval(describe1("Bash", {}, { description: "", decisionReason: "  " })).reason).toBe(
-      null,
-    );
-  });
-
-  test("joins the description and the reason with a blank line, dropping an empty part", () => {
-    expect(
-      approval(describe1("Bash", {}, { description: "Why one", decisionReason: "Why two" })).reason,
-    ).toBe("Why one\n\nWhy two");
-    expect(approval(describe1("Bash", {}, { decisionReason: "Why two" })).reason).toBe("Why two");
-    expect(
-      approval(describe1("Bash", {}, { description: "Why one", decisionReason: "" })).reason,
-    ).toBe("Why one");
-  });
-
-  test("a call from a subagent starts with the prefix, alone or before the rest", () => {
-    expect(approval(describe1("Bash", {}, { agentID: "agent-1" })).reason).toBe(subagentReason);
-    expect(subagentReason).toBe("From a subagent.");
-    expect(
-      approval(describe1("Bash", {}, { agentID: "agent-1", description: "Looks around" })).reason,
-    ).toBe("From a subagent. Looks around");
-    expect(approval(describe1("Bash", {}, { agentID: "" })).reason).toBeNull();
-  });
-
-  test("a call auto mode could not check starts with its prefix, after the subagent's", () => {
-    expect(uncheckedReason).toBe("Auto mode could not check this action.");
-    expect(approval(describe1("Bash", {}, { autoModeUnchecked: true })).reason).toBe(
-      uncheckedReason,
-    );
-    expect(
-      approval(
-        describe1("Bash", {}, { autoModeUnchecked: true, agentID: "a", decisionReason: "Because" }),
-      ).reason,
-    ).toBe(`${subagentReason} ${uncheckedReason} Because`);
+  test.each<[CallOptions, string | null]>([
+    [{}, null],
+    [{ description: "", decisionReason: "  ", agentID: "" }, null],
+    [{ description: "Why one", decisionReason: "Why two" }, "Why one\n\nWhy two"],
+    [{ decisionReason: "Why two" }, "Why two"],
+    [{ description: "Why one", decisionReason: "" }, "Why one"],
+    [{ agentID: "agent-1" }, "From a subagent."],
+    [{ agentID: "agent-1", description: "Looks around" }, "From a subagent. Looks around"],
+    [{ autoModeUnchecked: true }, "Auto mode could not check this action."],
+    [
+      { autoModeUnchecked: true, agentID: "a", decisionReason: "Because" },
+      "From a subagent. Auto mode could not check this action. Because",
+    ],
+  ])("of %j is %j", (options, reason) => {
+    expect(approval(describe1("Bash", {}, options)).reason).toBe(reason);
   });
 
   test("is cut to its limit", () => {
@@ -195,108 +188,35 @@ describe("the subject", () => {
     expect(approval(describe1("Bash", {})).subject).toEqual({ kind: "command", command: "" });
   });
 
-  test("Edit is one modified change with one hunk of removed lines, then added lines", () => {
-    const { subject } = approval(
-      describe1("Edit", { file_path: "src/a.ts", old_string: "one\ntwo\n", new_string: "three" }),
-    );
-    expect(subject).toEqual({
-      kind: "edit",
-      changesOmitted: 0,
-      changes: [
-        {
-          change: "modified",
-          path: "src/a.ts",
-          binary: false,
-          linesOmitted: 0,
-          hunks: [
-            {
-              oldStart: 0,
-              newStart: 0,
-              lines: [
-                { kind: "removed", text: "one" },
-                { kind: "removed", text: "two" },
-                { kind: "added", text: "three" },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-  });
-
-  test("an empty text gives no line, and a final line break gives no empty last line", () => {
-    const { subject } = approval(
-      describe1("Edit", { file_path: "a", old_string: "", new_string: "x\n\n" }),
-    );
-    expect(subject.kind === "edit" && subject.changes[0]?.hunks?.[0]?.lines).toEqual([
-      { kind: "added", text: "x" },
-      { kind: "added", text: "" },
-    ]);
+  test("Edit is one modified change with one hunk of removed lines, then added lines, with no line for an empty text or after a final line break", () => {
+    expect(
+      approval(
+        describe1("Edit", { file_path: "src/a.ts", old_string: "one\ntwo\n", new_string: "three" }),
+      ).subject,
+    ).toEqual(edited("src/a.ts", "modified", [removed("one"), removed("two"), added("three")]));
+    expect(
+      approval(describe1("Edit", { file_path: "a", old_string: "", new_string: "x\n\n" })).subject,
+    ).toEqual(edited("a", "modified", [added("x"), added("")]));
   });
 
   test("MultiEdit is one hunk for each edit", () => {
-    const { subject } = approval(
-      describe1("MultiEdit", {
-        file_path: "src/a.ts",
-        edits: [
-          { old_string: "a", new_string: "b" },
-          { old_string: "c", new_string: "d" },
-          "not an edit",
-        ],
-      }),
+    const edits = [
+      { old_string: "a", new_string: "b" },
+      { old_string: "c", new_string: "d" },
+      "not an edit",
+    ];
+    expect(approval(describe1("MultiEdit", { file_path: "src/a.ts", edits })).subject).toEqual(
+      edited("src/a.ts", "modified", [removed("a"), added("b")], [removed("c"), added("d")], []),
     );
-    if (subject.kind !== "edit") throw new Error("expected an edit");
-    expect(subject.changes).toHaveLength(1);
-    expect(subject.changes[0]?.change).toBe("modified");
-    expect(subject.changes[0]?.hunks).toEqual([
-      {
-        oldStart: 0,
-        newStart: 0,
-        lines: [
-          { kind: "removed", text: "a" },
-          { kind: "added", text: "b" },
-        ],
-      },
-      {
-        oldStart: 0,
-        newStart: 0,
-        lines: [
-          { kind: "removed", text: "c" },
-          { kind: "added", text: "d" },
-        ],
-      },
-      { oldStart: 0, newStart: 0, lines: [] },
-    ]);
   });
 
-  test("Write of a file that does not exist is added, with its content as added lines", () => {
-    const seen = files();
-    const { subject } = approval(
-      describe1("Write", { file_path: "src/new.ts", content: "a\nb\n" }, {}, seen),
-    );
-    expect(subject).toMatchObject({
-      kind: "edit",
-      changes: [
-        {
-          change: "added",
-          path: "src/new.ts",
-          hunks: [
-            {
-              oldStart: 0,
-              newStart: 0,
-              lines: [
-                { kind: "added", text: "a" },
-                { kind: "added", text: "b" },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-    expect(seen.asked).toEqual([`${folder}/src/new.ts`]);
-  });
-
-  test("Write of a file that exists is modified, and an absolute path is asked as it is", () => {
+  test("Write is added with its content as added lines when the file does not exist, else modified, asking for the path in the folder or as it is when absolute", () => {
+    const fresh = files();
+    expect(
+      approval(describe1("Write", { file_path: "src/new.ts", content: "a\nb\n" }, {}, fresh))
+        .subject,
+    ).toEqual(edited("src/new.ts", "added", [added("a"), added("b")]));
+    expect(fresh.asked).toEqual([`${folder}/src/new.ts`]);
     const relative = approval(
       describe1(
         "Write",
@@ -314,7 +234,7 @@ describe("the subject", () => {
     expect(seen.asked).toEqual(["/etc/hosts"]);
   });
 
-  test("any other tool, an MCP tool too, is a tool with its input as JSON", () => {
+  test("any other tool, an MCP tool too, is a tool with its input as JSON, its name cut to its limit, and an empty name named", () => {
     expect(
       approval(describe1("mcp__notes__lookup", { query: "x", nested: { limit: 3 } })).subject,
     ).toEqual({
@@ -327,9 +247,6 @@ describe("the subject", () => {
       name: "NotebookEdit",
       input: '{"notebook_path":"a.ipynb"}',
     });
-  });
-
-  test("a tool name is cut to its limit, and an empty one is named", () => {
     const { subject } = approval(describe1("t".repeat(500), {}));
     expect(subject.kind === "tool" && Array.from(subject.name)).toHaveLength(maxToolNameLength);
     expect(approval(describe1("", {})).subject).toMatchObject({
@@ -337,11 +254,26 @@ describe("the subject", () => {
       name: "(unnamed tool)",
     });
   });
+
+  test("a call with a text over the limit, an edit of a very long text too, gives a request that fits the protocol", () => {
+    const { details } = describe1("Write", {
+      file_path: "big.txt",
+      content: "line of text\n".repeat(120_000),
+    });
+    expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThan(1024 * 1024);
+    const change =
+      details.kind === "approval" && details.subject.kind === "edit"
+        ? details.subject.changes[0]
+        : undefined;
+    expect(change?.linesOmitted).toBeGreaterThan(0);
+    const other = describe1("mcp__x__y", { text: "z".repeat(300_000) }, { title: "t".repeat(300) });
+    expect(Buffer.byteLength(JSON.stringify(other.details))).toBeLessThan(1024 * 1024);
+  });
 });
 
 describe("the choices", () => {
-  const ids = (options: CallOptions) =>
-    approval(describe1("Bash", {}, options)).choices.map((choice) => choice.id);
+  const all = [allowOnceId, allowSessionId, denyId];
+  const once = [allowOnceId, denyId];
 
   test("a call with suggestions offers all three, in order, with their labels", () => {
     const { choices } = approval(describe1("Bash", {}, { suggestions: [rule] }));
@@ -352,41 +284,19 @@ describe("the choices", () => {
     ]);
   });
 
-  test("a call with no suggestions offers no session choice", () => {
-    expect(ids({})).toEqual([allowOnceId, denyId]);
-    expect(ids({ suggestions: [] })).toEqual([allowOnceId, denyId]);
-  });
-
-  test("a call that must not offer a lasting rule offers no session choice", () => {
-    expect(ids({ suggestions: [rule], suppressAlwaysAllowRule: true })).toEqual([
-      allowOnceId,
-      denyId,
-    ]);
-  });
-
-  test("a call auto mode could not check offers no session choice", () => {
-    expect(ids({ suggestions: [rule], autoModeUnchecked: true })).toEqual([allowOnceId, denyId]);
-  });
-
-  test("a call whose only suggestion sets the mode offers no session choice", () => {
-    expect(ids({ suggestions: [mode] })).toEqual([allowOnceId, denyId]);
-  });
-
-  test("a suggestion of a type that is not known is dropped, and with it the session choice", () => {
-    const unknown = {
-      type: "grantEverything",
-      destination: "session",
-    } as unknown as PermissionUpdate;
-    expect(ids({ suggestions: [unknown] })).toEqual([allowOnceId, denyId]);
-    expect(ids({ suggestions: [unknown, rule] })).toEqual([allowOnceId, allowSessionId, denyId]);
-  });
-
-  test("a call from a subagent offers the session choice as any other", () => {
-    expect(ids({ suggestions: [rule], agentID: "agent-1" })).toEqual([
-      allowOnceId,
-      allowSessionId,
-      denyId,
-    ]);
+  test.each<[string, CallOptions, string[]]>([
+    ["no suggestions", {}, once],
+    ["an empty list of suggestions", { suggestions: [] }, once],
+    ["a ban on lasting rules", { suggestions: [rule], suppressAlwaysAllowRule: true }, once],
+    ["a call auto mode could not check", { suggestions: [rule], autoModeUnchecked: true }, once],
+    ["a suggestion that only sets the mode", { suggestions: [mode] }, once],
+    ["a suggestion of an unknown type", { suggestions: [unknownUpdate] }, once],
+    ["an unknown suggestion beside a rule", { suggestions: [unknownUpdate, rule] }, all],
+    ["a subagent's call", { suggestions: [rule], agentID: "agent-1" }, all],
+  ])("%s offers %#", (_name, options, ids) => {
+    expect(approval(describe1("Bash", {}, options)).choices.map((choice) => choice.id)).toEqual(
+      ids,
+    );
   });
 });
 
@@ -400,13 +310,14 @@ describe("an answer to an approval", () => {
     expect(refused).toBe(false);
   });
 
-  test("allow for this session carries each suggestion with the session as its destination", () => {
+  test("allow for this session carries each rule suggestion with the session as its destination, never one that sets the mode or is unknown, and leaves the suggestions as they were", () => {
     const directories: PermissionUpdate = {
       type: "addDirectories",
       directories: ["/tmp/more"],
       destination: "projectSettings",
     };
-    const { call } = describe1("Bash", input, { suggestions: [rule, directories] });
+    const suggestions = [mode, { ...rule }, unknownUpdate, directories];
+    const { call } = describe1("Bash", input, { suggestions });
     const { result, refused } = resultOf(call, { kind: "approval", choice: allowSessionId });
     expect(result).toEqual({
       behavior: "allow",
@@ -418,54 +329,26 @@ describe("an answer to an approval", () => {
     });
     expect(refused).toBe(false);
     expect(JSON.stringify(result)).not.toMatch(/userSettings|projectSettings|localSettings/);
+    expect(suggestions[1]?.destination).toBe("localSettings");
   });
 
-  test("allow for this session never hands back an update that sets the mode, or one of an unknown type", () => {
-    const unknown = {
-      type: "grantEverything",
-      destination: "session",
-    } as unknown as PermissionUpdate;
-    const { call } = describe1("Bash", input, { suggestions: [mode, rule, unknown] });
-    const { result } = resultOf(call, { kind: "approval", choice: allowSessionId });
-    expect(result).toEqual({
-      behavior: "allow",
-      updatedInput: input,
-      updatedPermissions: [{ ...rule, destination: "session" }],
-    });
-  });
-
-  test("the suggestions are not changed by the answer", () => {
-    const suggestions = [{ ...rule }];
-    const { call } = describe1("Bash", input, { suggestions });
-    resultOf(call, { kind: "approval", choice: allowSessionId });
-    expect(suggestions[0]?.destination).toBe("localSettings");
-  });
-
-  test("deny denies with the message and refuses the call", () => {
+  test("deny, or an answer that does not fit the call, denies with the message and refuses the call, and never throws", () => {
     const { call } = describe1("Bash", input);
-    expect(resultOf(call, { kind: "approval", choice: denyId })).toEqual({
-      result: { behavior: "deny", message: "The user denied this action." },
-      refused: true,
-    });
-    expect(deniedMessage).toBe("The user denied this action.");
-  });
-
-  test("an answer that does not fit the call denies it, and never throws", () => {
-    const { call } = describe1("Bash", input);
-    const odd: Answer[] = [
+    const answers: Answer[] = [
+      { kind: "approval", choice: denyId },
       { kind: "approval", choice: allowSessionId },
       { kind: "approval", choice: "banana" },
       { kind: "question", answers: null },
       { kind: "trust", trusted: true },
+      null as unknown as Answer,
     ];
-    for (const answer of odd) {
+    for (const answer of answers) {
       expect(resultOf(call, answer)).toEqual({
         result: { behavior: "deny", message: deniedMessage },
         refused: true,
       });
     }
     expect(() => resultOf(call, undefined as unknown as Answer)).not.toThrow();
-    expect(resultOf(call, null as unknown as Answer).result.behavior).toBe("deny");
   });
 });
 
@@ -653,21 +536,10 @@ describe("the question tool", () => {
     expect(JSON.stringify(result)).not.toContain('"old"');
   });
 
-  test("a dismissal denies with the dismissal message and refuses the call", () => {
+  test("a dismissal, or an answer that does not fit the questions, denies with the dismissal message and refuses the call, and never throws", () => {
     const { call } = describe1("AskUserQuestion", questionInput);
-    expect(resultOf(call, { kind: "question", answers: null })).toEqual({
-      result: {
-        behavior: "deny",
-        message: "The user dismissed the questions and did not answer them.",
-      },
-      refused: true,
-    });
-    expect(dismissedMessage).toBe("The user dismissed the questions and did not answer them.");
-  });
-
-  test("an answer that does not fit the questions denies the call, and never throws", () => {
-    const { call } = describe1("AskUserQuestion", questionInput);
-    const odd: Answer[] = [
+    const answers: Answer[] = [
+      { kind: "question", answers: null },
       { kind: "approval", choice: allowOnceId },
       { kind: "question", answers: [{ chosen: ["Blue"], written: null }] },
       {
@@ -685,7 +557,7 @@ describe("the question tool", () => {
         ],
       },
     ];
-    for (const answer of odd) {
+    for (const answer of answers) {
       expect(resultOf(call, answer)).toEqual({
         result: { behavior: "deny", message: dismissedMessage },
         refused: true,
@@ -697,112 +569,95 @@ describe("the question tool", () => {
   });
 });
 
-describe("a request that is too large", () => {
-  test("an edit of a very long text is fitted to the item limit, and still a request", () => {
-    const content = `${"line of text\n".repeat(120_000)}`;
-    const { details } = describe1("Write", { file_path: "big.txt", content });
-    const bytes = Buffer.byteLength(JSON.stringify(details));
-    expect(bytes).toBeLessThan(1024 * 1024);
-    expect(details.kind === "approval" && details.subject.kind).toBe("edit");
-    const change =
-      details.kind === "approval" && details.subject.kind === "edit"
-        ? details.subject.changes[0]
-        : undefined;
-    expect(change?.linesOmitted).toBeGreaterThan(0);
-  });
-
-  test("a call with a text over the limit gives a request that fits the protocol", () => {
-    const { details } = describe1(
-      "mcp__x__y",
-      { text: "z".repeat(300_000) },
-      { title: "t".repeat(300) },
-    );
-    expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThan(1024 * 1024);
-  });
-});
-
-describe("switchOutcome", () => {
-  test("a reply that names the mode asked for, or no mode, is switched", () => {
-    expect(
-      switchOutcome("accept-edits", { ok: true, response: { mode: "acceptEdits" } }, true),
-    ).toEqual({
-      outcome: "switched",
-    });
-    expect(switchOutcome("ask", { ok: true, response: { mode: "manual" } }, true)).toEqual({
-      outcome: "switched",
-    });
-    expect(switchOutcome("auto", { ok: true, response: undefined }, true)).toEqual({
-      outcome: "switched",
-    });
-    expect(switchOutcome("auto", { ok: true, response: {} }, true)).toEqual({
-      outcome: "switched",
-    });
-  });
-
-  test("a reply that names another mode is refused, with a text that names both", () => {
-    const outcome = switchOutcome("auto", { ok: true, response: { mode: "default" } }, true);
-    expect(outcome).toEqual({
-      outcome: "refused",
-      text: 'Claude Code would not switch to the mode auto: it runs in its mode "default".',
-    });
-  });
-
+describe("switching the mode", () => {
   const answered = (message: string) =>
     Object.assign(new Error(message), { errorClass: "control_request_failed" });
+  const transport = Object.assign(new Error("Write failed"), { errorClass: "transport" });
 
-  test("an error answer from Claude Code is refused with its text, cut", () => {
-    expect(
-      switchOutcome("full-access", { ok: false, error: answered("Bypass is off") }, true),
-    ).toEqual({ outcome: "refused", text: "Bypass is off" });
-    expect(switchOutcome("auto", { ok: false, error: answered("") }, true)).toEqual({
-      outcome: "refused",
-      text: "Claude Code would not switch to the mode auto.",
-    });
-    const cut = switchOutcome("auto", { ok: false, error: answered("e".repeat(5000)) }, true);
-    expect(cut.outcome === "refused" && Array.from(cut.text)).toHaveLength(500);
-  });
-
-  test("an error answer from Claude Code is a refusal whether or not the process is seen alive", () => {
-    expect(
-      switchOutcome("full-access", { ok: false, error: answered("Bypass is off") }, false),
-    ).toEqual({ outcome: "refused", text: "Bypass is off" });
-  });
-
-  test("an SDK failure while the process lives is failed, with a text that names the mode and quotes the SDK's message, cut", () => {
-    expect(
-      switchOutcome(
+  test.each<[string, Parameters<typeof switchOutcome>, ReturnType<typeof switchOutcome>]>([
+    [
+      "a reply that names the mode asked for",
+      ["accept-edits", { ok: true, response: { mode: "acceptEdits" } }, true],
+      { outcome: "switched" },
+    ],
+    [
+      "a reply of manual for ask",
+      ["ask", { ok: true, response: { mode: "manual" } }, true],
+      { outcome: "switched" },
+    ],
+    [
+      "a reply with no response",
+      ["auto", { ok: true, response: undefined }, true],
+      { outcome: "switched" },
+    ],
+    ["a reply with no mode", ["auto", { ok: true, response: {} }, true], { outcome: "switched" }],
+    [
+      "a reply that names another mode",
+      ["auto", { ok: true, response: { mode: "default" } }, true],
+      {
+        outcome: "refused",
+        text: 'Claude Code would not switch to the mode auto: it runs in its mode "default".',
+      },
+    ],
+    [
+      "an error answer from Claude Code",
+      ["full-access", { ok: false, error: answered("Bypass is off") }, true],
+      { outcome: "refused", text: "Bypass is off" },
+    ],
+    [
+      "an error answer from Claude Code once the process is not seen alive",
+      ["full-access", { ok: false, error: answered("Bypass is off") }, false],
+      { outcome: "refused", text: "Bypass is off" },
+    ],
+    [
+      "an empty error answer",
+      ["auto", { ok: false, error: answered("") }, true],
+      { outcome: "refused", text: "Claude Code would not switch to the mode auto." },
+    ],
+    [
+      "an SDK failure while the process lives",
+      [
         "full-access",
         { ok: false, error: new Error("Query closed before response received") },
         true,
-      ),
-    ).toEqual({
-      outcome: "failed",
-      text: 'Claude Code could not switch to the mode full-access: "Query closed before response received".',
-    });
-    expect(switchOutcome("auto", { ok: false, error: "plain text" }, true)).toEqual({
-      outcome: "failed",
-      text: 'Claude Code could not switch to the mode auto: "plain text".',
-    });
-    expect(switchOutcome("auto", { ok: false, error: new Error("") }, true)).toEqual({
-      outcome: "failed",
-      text: "Claude Code could not switch to the mode auto.",
-    });
-    const cut = switchOutcome("auto", { ok: false, error: new Error("e".repeat(5000)) }, true);
-    expect(cut.outcome === "failed" && Array.from(cut.text).length).toBeLessThan(600);
-    expect(cut.outcome === "failed" && cut.text).toContain("e".repeat(499) + "…");
+      ],
+      {
+        outcome: "failed",
+        text: 'Claude Code could not switch to the mode full-access: "Query closed before response received".',
+      },
+    ],
+    [
+      "a failure that is plain text",
+      ["auto", { ok: false, error: "plain text" }, true],
+      { outcome: "failed", text: 'Claude Code could not switch to the mode auto: "plain text".' },
+    ],
+    [
+      "a failure with no text",
+      ["auto", { ok: false, error: new Error("") }, true],
+      { outcome: "failed", text: "Claude Code could not switch to the mode auto." },
+    ],
+    [
+      "an error of another class",
+      ["auto", { ok: false, error: transport }, true],
+      { outcome: "failed", text: 'Claude Code could not switch to the mode auto: "Write failed".' },
+    ],
+    [
+      "a rejection after the process ended",
+      ["full-access", { ok: false, error: new Error("Bypass is off") }, false],
+      {
+        outcome: "failed",
+        text: "Claude Code ended before it could switch to the mode full-access.",
+      },
+    ],
+  ])("%s gives its outcome", (_name, args, outcome) => {
+    expect(switchOutcome(...args)).toEqual(outcome);
   });
 
-  test("an error of another class is no refusal", () => {
-    const other = Object.assign(new Error("Write failed"), { errorClass: "transport" });
-    expect(switchOutcome("auto", { ok: false, error: other }, true).outcome).toBe("failed");
-  });
-
-  test("a rejection after the process ended is failed, never a refusal", () => {
-    expect(
-      switchOutcome("full-access", { ok: false, error: new Error("Bypass is off") }, false),
-    ).toEqual({
-      outcome: "failed",
-      text: "Claude Code ended before it could switch to the mode full-access.",
-    });
+  test("a long error text is cut", () => {
+    const refused = switchOutcome("auto", { ok: false, error: answered("e".repeat(5000)) }, true);
+    expect(refused.outcome === "refused" && Array.from(refused.text)).toHaveLength(500);
+    const failed = switchOutcome("auto", { ok: false, error: new Error("e".repeat(5000)) }, true);
+    expect(failed.outcome === "failed" && Array.from(failed.text).length).toBeLessThan(600);
+    expect(failed.outcome === "failed" && failed.text).toContain("e".repeat(499) + "…");
   });
 });

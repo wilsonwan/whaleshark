@@ -5,12 +5,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.util.Locale
 
 internal fun Long.grouped() = String.format(Locale.US, "%,d", this)
@@ -35,48 +37,77 @@ internal fun ContextControl(
             usage == null -> "Context: not known yet"
             else -> "Context: ${usage.percent}% used"
         }
-    TextButton(
+    IconButton(
         onClick = { controls.showContext(agent.id) },
         enabled = agent.contextUsage || enabled,
         modifier =
-            Modifier.heightIn(min = 48.dp).testTag("context").semantics {
+            Modifier.size(touchTarget).testTag("context").semantics {
                 contentDescription = label
                 if (busy) stateDescription = "Compacting"
             },
     ) {
-        if (usage != null)
-            CircularProgressIndicator(
-                progress = { (usage.used.toFloat() / usage.limit).coerceAtMost(1f) },
-                modifier = Modifier.size(20.dp).clearAndSetSemantics {},
-            )
-        Text(label)
+        when {
+            busy -> RunningMark(Modifier.clearAndSetSemantics {}, ringSize)
+            agent.contextUsage ->
+                CircularProgressIndicator(
+                    progress = { usage.share },
+                    Modifier.size(ringSize).clearAndSetSemantics {},
+                    color =
+                        if (usage.share < NEARLY_FULL) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                    strokeWidth = ringStroke,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant,
+                )
+            else ->
+                Icon(
+                    LineIcons.shrink,
+                    contentDescription = null,
+                    Modifier.size(iconSize),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+        }
     }
     if (controls.contextFor != agent.id) return
-    val close = { controls.showContext(null) }
-    CoverConversation()
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(if (agent.contextUsage) "Context" else "Compact") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (usage != null) {
-                    Text("${usage.percent}% of the context used")
-                    Text("${usage.used.grouped()} of ${usage.limit.grouped()} tokens")
-                } else if (agent.contextUsage) Text("Shown after the agent's first reply")
-                if (agent.compact) {
-                    Text("Compacting summarises the conversation to free context.")
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    controls.compactFailure?.let { MessageLine(it) }
+    Sheet(if (agent.contextUsage) "Context" else "Compact", { controls.showContext(null) }) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            if (usage != null) {
+                Text(
+                    "${usage.percent}% of the context used",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                LinearProgressIndicator({ usage.share }, Modifier.fillMaxWidth())
+                Text("${usage.used.grouped()} of ${usage.limit.grouped()} tokens")
+            } else if (agent.contextUsage) Text("Shown after the agent's first reply")
+            if (agent.compact) {
+                Text(
+                    "Compacting summarises the conversation to free context.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                controls.compactFailure?.let { MessageLine(it) }
+                Action(
+                    "Compact",
+                    "compact",
+                    enabled = enabled,
+                    look = Look.FILLED,
+                    icon = LineIcons.shrink,
+                ) {
+                    controls.compact(connection, agent.id)
                 }
             }
-        },
-        confirmButton = {
-            if (agent.compact)
-                Action("Compact", "compact", enabled) { controls.compact(connection, agent.id) }
-        },
-        dismissButton = { Action("Close", "close-context", onClick = close) },
-    )
+        }
+    }
 }
+
+private val ringSize = 20.dp
+private val ringStroke = 2.5.dp
+private const val NEARLY_FULL = 0.9f
+
+private val SessionContext?.share
+    get() = if (this == null) 0f else (used.toFloat() / limit).coerceAtMost(1f)
 
 @Composable
 internal fun CompactionRecord(content: ItemContent.Compaction) {
@@ -94,17 +125,32 @@ internal fun CompactionRecord(content: ItemContent.Compaction) {
             "${before.grouped()} → ${after.grouped()} tokens"
         else null
     val error = content.error
-    if (error != null) Disclosure(label) { Revealed(error.oneLine()) }
+    if (error != null)
+        Disclosure(label, LineIcons.shrink, ToolLine(label, "", "", problem = true)) {
+            Revealed(error.oneLine())
+        }
     else {
-        Column(
-            Modifier.clearAndSetSemantics {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            Modifier.heightIn(min = 32.dp).clearAndSetSemantics {
                 contentDescription = listOfNotNull(label, change).joinToString(", ")
-            }
+            },
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
         ) {
-            Text(label)
-            if (change != null) Text(change)
-            if (content.status == CompactionStatus.RUNNING)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (content.status == CompactionStatus.RUNNING) RunningMark()
+            else
+                Icon(
+                    LineIcons.shrink,
+                    contentDescription = null,
+                    Modifier.size(18.dp),
+                    tint = muted,
+                )
+            Column {
+                Text(label, color = muted, style = MaterialTheme.typography.bodyMedium)
+                if (change != null)
+                    Text(change, color = muted, style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ import { cutString } from "./item-size.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
 import { piError } from "./pi-turn.ts";
+import { providerName } from "./provider-names.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export function modelParts(id: string) {
@@ -96,12 +97,14 @@ export function piModels(rows: unknown[], state: Fields, offered: unknown[]): Ag
       id,
       name,
       description: `Provider: ${id.slice(0, id.indexOf("/"))}`,
+      provider: providerName(id.slice(0, id.indexOf("/"))),
       default: initial,
       thinkingLevels: levels,
-      defaultThinkingLevel:
-        initial &&
-        typeof state.thinkingLevel === "string" &&
-        levels.some((level) => level.id === state.thinkingLevel)
+      defaultThinkingLevel: !row.reasoning
+        ? "off"
+        : initial &&
+            typeof state.thinkingLevel === "string" &&
+            levels.some((level) => level.id === state.thinkingLevel)
           ? state.thinkingLevel
           : null,
     });
@@ -241,6 +244,31 @@ export function piImageModels(program: PiProgram, options: CheckOptions, clock: 
   });
 }
 
+/** The level Pi starts with when the person has set none. */
+const unsetLevel = "medium";
+
+/**
+ * Asks Pi for the level it gives each model: the person's own for the model or for all, lowered or
+ * raised to one the model offers. A switch falls back to the level before it, so each one starts
+ * from the level a new session would.
+ */
+async function readStartingLevels(rpc: PiRpc, models: readonly AgentModel[]) {
+  const starting = new Map<string, string>();
+  const base = models.find((model) => model.thinkingLevels.some(({ id }) => id === unsetLevel));
+  if (!base) return starting;
+  for (const { id, thinkingLevels, defaultThinkingLevel } of models) {
+    if (defaultThinkingLevel !== null || thinkingLevels.length < 2) continue;
+    const ready =
+      (await rpc.request("set_model", modelParts(base.id))).success &&
+      (await rpc.request("set_thinking_level", { level: unsetLevel })).success &&
+      (await rpc.request("set_model", modelParts(id))).success;
+    if (!ready) continue;
+    const state = selection((await rpc.request("get_state")).data);
+    if (state?.id === id) starting.set(id, state.level);
+  }
+  return starting;
+}
+
 export function listPiModels(program: PiProgram, options: CheckOptions, clock: SessionClock) {
   return probe(program, options, clock, null, async (rpc, state) => {
     const rows = await available(rpc);
@@ -251,7 +279,14 @@ export function listPiModels(program: PiProgram, options: CheckOptions, clock: S
         throw new Error("Pi could not list its thinking levels.");
       offered = levels.data.levels;
     }
-    return piModels(rows, state, offered);
+    const models = piModels(rows, state, offered);
+    const starting = await readStartingLevels(rpc, models);
+    return models.map((model) => {
+      const level = starting.get(model.id);
+      return model.thinkingLevels.some(({ id }) => id === level)
+        ? { ...model, defaultThinkingLevel: level! }
+        : model;
+    });
   });
 }
 

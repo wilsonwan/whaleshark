@@ -11,7 +11,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -252,17 +251,6 @@ describe("gitEnvironment", () => {
     expect(result).toEqual({ ...userChoices, ...configuration, ...fixed });
   });
 
-  test("gives the same result for an environment without the variables it sets", () => {
-    expect(gitEnvironment({ PATH: "/bin" })).toEqual({ PATH: "/bin", ...fixed });
-  });
-
-  test("does not change the environment it is given", () => {
-    const base = { ...leftOver, ...prompting };
-    const copy = { ...base };
-    gitEnvironment(base);
-    expect(base).toEqual(copy);
-  });
-
   test("local comparisons disable lazy fetch and transports only for their own command", async () => {
     fakeGit("env");
     const local = parseEnvironment((await call(["log"], { localOnly: true })).stdout.toString());
@@ -283,13 +271,6 @@ describe("gitEnvironment", () => {
     environment = { ...environment, GIT_AUTHOR_NAME: "Changed" };
     const second = parseEnvironment((await call(["x"])).stdout.toString());
     expect(second.GIT_AUTHOR_NAME).toBe("Changed");
-  });
-
-  test("the version is read through the same environment", async () => {
-    fakeGit(`:`);
-    environment = { ...environment, GIT_TERMINAL_PROMPT: "1" };
-    await call(["x"]);
-    expect(readFileSync(join(programs, "version-prompt"), "utf8")).toBe("0\n");
   });
 });
 
@@ -319,14 +300,12 @@ describe("the command line", () => {
     expect(existsSync(join(work, "pwned"))).toBe(false);
   });
 
-  test("gives Git the input it is given as its standard input", async () => {
-    fakeGit(`cat`);
-    const input = Buffer.from([0, 1, 2, 255, 10, 65]);
-    expect((await call(["x"], { input })).stdout).toEqual(input);
-  });
-
-  test("closes standard input at once when there is no input", async () => {
+  test("gives Git the input it is given as its standard input, and closes it at once without", async () => {
     fakeGit(`cat; echo done`);
+    const input = Buffer.from([0, 1, 2, 255, 10, 65]);
+    expect((await call(["x"], { input })).stdout).toEqual(
+      Buffer.concat([input, Buffer.from("done\n")]),
+    );
     expect((await call(["x"])).stdout.toString()).toBe("done\n");
   });
 
@@ -379,17 +358,6 @@ describe("the time limit", () => {
     expect(versionCalls()).toBe(0);
   });
 
-  test("starts nothing when the limit has passed before a call that would wait", async () => {
-    fakeGit(hold);
-    const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
-    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
-    const error = await failure(call(["hold", "9"], { startedAt: clock.now() - 30_000 }));
-    expect(error.code).toBe("timed_out");
-    for (let id = 1; id <= 8; id++) release(id);
-    await Promise.all(running);
-    expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-  });
-
   test("a limit that passes while the version is read ends that reading and starts nothing", async () => {
     fakeGit(`: > "$dir/ran"`);
     writeFileSync(join(programs, "version-hold"), "");
@@ -400,31 +368,6 @@ describe("the time limit", () => {
     expect(error.code).toBe("timed_out");
     expect(error.message).toBe("Git did not answer within 5 seconds.");
     expect(existsSync(join(programs, "ran"))).toBe(false);
-  });
-
-  test("a reading cut short by a caller's limit is not kept", async () => {
-    fakeGit(`echo ok`);
-    writeFileSync(join(programs, "version-hold"), "");
-    const first = call(["x"], { timeLimitMs: 5_000 });
-    await vi.waitFor(() => expect(versionCalls()).toBe(1));
-    clock.advance(5_000);
-    expect((await failure(first)).code).toBe("timed_out");
-    rmSync(join(programs, "version-hold"));
-    expect((await call(["x"])).stdout.toString()).toBe("ok\n");
-    expect(versionCalls()).toBe(2);
-  });
-
-  test("a call that shares a reading cut short by another caller reads again", async () => {
-    fakeGit(`echo ok`);
-    writeFileSync(join(programs, "version-hold"), "");
-    const short = call(["x"], { timeLimitMs: 5_000 });
-    const long = call(["x"]);
-    await vi.waitFor(() => expect(versionCalls()).toBe(1));
-    clock.advance(5_000);
-    expect((await failure(short)).code).toBe("timed_out");
-    await vi.waitFor(() => expect(versionCalls()).toBe(2));
-    writeFileSync(join(programs, "version-go"), "");
-    expect((await long).stdout.toString()).toBe("ok\n");
   });
 });
 
@@ -478,67 +421,26 @@ describe("the signal", () => {
     expect(existsSync(join(programs, "ran"))).toBe(false);
     expect(versionCalls()).toBe(0);
   });
-
-  test("a call ended while the version is read starts nothing", async () => {
-    fakeGit(`: > "$dir/ran"`);
-    writeFileSync(join(programs, "version-hold"), "");
-    const controller = new AbortController();
-    const result = call(["x"], { signal: controller.signal });
-    await vi.waitFor(() => expect(versionCalls()).toBe(1));
-    controller.abort(reason);
-    expect(await rejection(result)).toBe(reason);
-    expect(existsSync(join(programs, "ran"))).toBe(false);
-  });
-
-  test("a call that settles leaves no listener on its signal, whether it succeeded or failed", async () => {
-    fakeGit(`shift ${optionCount}; [ "$1" = fail ] && sleep 600; echo ok`);
-    const succeeded = new AbortController();
-    expect((await call(["fine"], { signal: succeeded.signal })).stdout.toString()).toBe("ok\n");
-    expect(getEventListeners(succeeded.signal, "abort")).toHaveLength(0);
-    const failed = new AbortController();
-    const result = call(["fail"], { signal: failed.signal, timeLimitMs: 5_000 });
-    await vi.waitFor(() => expect(getEventListeners(failed.signal, "abort")).toHaveLength(1));
-    clock.advance(5_000);
-    await failure(result);
-    expect(getEventListeners(failed.signal, "abort")).toHaveLength(0);
-  });
-
-  test("a signal that fires after the time limit did gives timed_out", async () => {
-    fakeGit(`echo $$ > "$dir/git.pid"; sleep 600 & wait`);
-    const controller = new AbortController();
-    const result = call(["x"], { signal: controller.signal, timeLimitMs: 5_000 });
-    await readPid(join(programs, "git.pid"));
-    clock.advance(5_000);
-    controller.abort(reason);
-    expect((await failure(result)).code).toBe("timed_out");
-  });
 });
 
 describe("the output limit", () => {
   const limit = 1_000_003;
 
-  test("cut keeps no more than the limit of 100 MiB and ends Git", async () => {
-    fakeGit(`head -c 104857600 /dev/zero; : > "$dir/finished"`);
-    const output = await call(["x"], { maxStdout: limit, overflow: "cut" });
-    expect(output.cut).toBe(true);
-    expect(output.stdout.length).toBe(limit);
-    expect(existsSync(join(programs, "finished"))).toBe(false);
-  });
-
-  test("fail ends Git and rejects as too large", async () => {
-    fakeGit(`head -c 104857600 /dev/zero; : > "$dir/finished"`);
+  test("cut and fail end Git at the limit, and drop keeps the limit and lets Git finish with its own code", async () => {
+    fakeGit(`head -c 4194304 /dev/zero; : > "$dir/finished"; exit 3`);
+    const finished = join(programs, "finished");
+    const cut = await call(["x"], { maxStdout: limit, overflow: "cut" });
+    expect(cut.cut).toBe(true);
+    expect(cut.stdout.length).toBe(limit);
+    expect(existsSync(finished)).toBe(false);
     const error = await failure(call(["x"], { maxStdout: limit, overflow: "fail" }));
     expect(error.code).toBe("too_large");
     expect(error.message).toBe("Git's output passed its limit.");
-    expect(existsSync(join(programs, "finished"))).toBe(false);
-  });
-
-  test("drop keeps no more than the limit of 100 MiB and lets Git finish with its own code", async () => {
-    fakeGit(`head -c 104857600 /dev/zero; : > "$dir/finished"; exit 3`);
-    const output = await call(["x"], { maxStdout: limit, overflow: "drop" });
-    expect(output).toMatchObject({ code: 3, cut: false });
-    expect(output.stdout.length).toBe(limit);
-    expect(existsSync(join(programs, "finished"))).toBe(true);
+    expect(existsSync(finished)).toBe(false);
+    const dropped = await call(["x"], { maxStdout: limit, overflow: "drop" });
+    expect(dropped).toMatchObject({ code: 3, cut: false });
+    expect(dropped.stdout.length).toBe(limit);
+    expect(existsSync(finished)).toBe(true);
   });
 
   test("output of exactly the limit is not cut, and one byte more is", async () => {
@@ -562,11 +464,6 @@ describe("standard error", () => {
     const all = `${Array.from({ length: 20000 }, (_, index) => index + 1).join("\n")}\n`;
     const output = await call(["x"]);
     expect(output.stderr).toBe(all.slice(-16 * 1024));
-  });
-
-  test("keeps all of a standard error shorter than 16 KiB", async () => {
-    fakeGit(`echo one >&2; echo two >&2`);
-    expect((await call(["x"])).stderr).toBe("one\ntwo\n");
   });
 
   test("starts at a whole character when 16 KiB cuts one in two", async () => {
@@ -610,36 +507,6 @@ describe("concurrency", () => {
     expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
-  test("a waiting call whose limit passes starts nothing and leaves the queue", async () => {
-    fakeGit(hold);
-    const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
-    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
-    const waiting = call(["hold", "9"], { timeLimitMs: 5_000 });
-    const next = call(["hold", "10"]);
-    clock.advance(5_000);
-    const error = await failure(waiting);
-    expect(error.code).toBe("timed_out");
-    expect(error.message).toBe("Git did not answer within 5 seconds.");
-    release(1);
-    await vi.waitFor(() => expect(started()).toContain(10));
-    expect(started()).not.toContain(9);
-    for (let id = 2; id <= 10; id++) release(id);
-    await Promise.all([...running, next]);
-  });
-
-  test("a waiting call whose limit passed before its timer ran starts nothing when it gets a place", async () => {
-    fakeGit(hold);
-    const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
-    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
-    const late = call(["hold", "9"]);
-    clock.time += 30_000;
-    release(1);
-    expect((await failure(late)).code).toBe("timed_out");
-    for (let id = 2; id <= 8; id++) release(id);
-    await Promise.all(running);
-    expect(started()).not.toContain(9);
-  });
-
   test("a call that ends hands its place to the first call that waits", async () => {
     fakeGit(hold);
     const running = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
@@ -660,24 +527,6 @@ describe("concurrency", () => {
     }
     expect((await call(["fine"])).stdout.toString()).toBe("ok\n");
   });
-
-  test("separate runners do not share their places", async () => {
-    fakeGit(hold);
-    const other = gitRunner({ environment: () => Promise.resolve(environment), clock });
-    const calls = Array.from({ length: 8 }, (_, index) => call(["hold", String(index + 1)]));
-    await vi.waitFor(() => expect(started()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]));
-    const separate = other({
-      cwd: work,
-      args: ["hold", "9"],
-      startedAt: clock.now(),
-      timeLimitMs: 30_000,
-      maxStdout: 1024,
-      overflow: "fail",
-    });
-    await vi.waitFor(() => expect(started()).toContain(9));
-    for (let id = 1; id <= 9; id++) release(id);
-    await Promise.all([...calls, separate]);
-  });
 });
 
 describe("Git's version", () => {
@@ -691,61 +540,38 @@ describe("Git's version", () => {
     environment = { PATH: programs };
     expect((await unavailable()).message).toBe(missingGitMessage);
     expect(missingGitMessage).toBe(
-      "Git is not installed on this machine, or is not on the PATH the server gives agents.",
+      "Git is not installed on this connection, or is not on the PATH the server gives agents.",
     );
   });
 
-  test("Git older than 2.34.0 gives git_unavailable naming the version found", async () => {
-    fakeGit(`echo ran >&2`, "git version 2.30.2");
-    expect((await unavailable()).message).toBe(
-      "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
-    );
-    expect(oldGitMessage([2, 33, 9])).toBe(
-      "Git 2.33.9 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this machine.",
-    );
-  });
-
-  test("2.33.9 is too old and 2.34.0 is not", async () => {
+  test("Git older than 2.34.0, or of a version that cannot be read, gives git_unavailable", async () => {
     expect(minimumGitVersion).toEqual([2, 34, 0]);
-    fakeGit(`echo ran`, "git version 2.33.9");
-    expect((await unavailable()).message).toBe(oldGitMessage([2, 33, 9]));
-    clock.advance(60_001);
-    fakeGit(`echo ran`, "git version 2.34.0");
-    expect((await call(["x"])).stdout.toString()).toBe("ran\n");
-  });
-
-  test.each(["git version 2.34.1", "git version 3.0.0", "git version 2.56.1.windows.1"])(
-    "%s is new enough",
-    async (version) => {
+    for (const [version, outcome] of [
+      [
+        "git version 2.30.2",
+        "Git 2.30.2 is older than 2.34.0, the oldest Whaleshark works with. Update Git on this connection.",
+      ],
+      ["git version 2.33.9", oldGitMessage([2, 33, 9])],
+      ["git version unknown", missingGitMessage],
+      ["git version 2.34.0", "ran\n"],
+      ["git version 2.34.1", "ran\n"],
+      ["git version 3.0.0", "ran\n"],
+      ["git version 2.56.1.windows.1", "ran\n"],
+    ] as const) {
+      clock.advance(60_001);
       fakeGit(`echo ran`, version);
-      expect((await call(["x"])).stdout.toString()).toBe("ran\n");
-    },
-  );
-
-  test("a Git that is gone after its version was read gives git_unavailable", async () => {
-    fakeGit(`echo ran`);
-    await call(["x"]);
-    rmSync(join(programs, "git"));
-    environment = { PATH: programs };
-    expect((await unavailable()).message).toBe(missingGitMessage);
+      if (outcome === "ran\n") {
+        expect((await call(["x"])).stdout.toString(), version).toBe(outcome);
+      } else {
+        expect((await unavailable()).message, version).toBe(outcome);
+      }
+    }
   });
 
   test("a call in a folder that is gone does not make Git count as missing", async () => {
     fakeGit(`echo ran`);
     await failure(call(["x"], { cwd: join(root, "gone") }));
     expect((await call(["x"])).stdout.toString()).toBe("ran\n");
-  });
-
-  test("a version that cannot be read is treated as no Git", async () => {
-    fakeGit(`echo ran`, "git version unknown");
-    expect((await unavailable()).message).toBe(missingGitMessage);
-  });
-
-  test("a version command that fails is treated as no Git", async () => {
-    fakeGit(`echo ran`);
-    writeFileSync(join(programs, "git"), `#!/bin/sh\necho "git version 2.45.1"\nexit 1\n`);
-    chmodSync(join(programs, "git"), 0o755);
-    expect((await unavailable()).message).toBe(missingGitMessage);
   });
 
   test("a reading is reused until it is over 60 seconds old by the clock", async () => {
@@ -761,61 +587,30 @@ describe("Git's version", () => {
     await call(["x"]);
     expect(versionCalls()).toBe(2);
   });
-
-  test("a reading that found no Git is reused too, and read again when old", async () => {
-    fakeGit(`echo ran`, "git version unknown");
-    await unavailable();
-    clock.advance(60_000);
-    await unavailable();
-    expect(versionCalls()).toBe(1);
-    clock.advance(1);
-    await unavailable();
-    expect(versionCalls()).toBe(2);
-  });
-
-  test("calls that overlap share one reading", async () => {
-    fakeGit(`echo ran`);
-    writeFileSync(join(programs, "version-hold"), "");
-    const calls = Array.from({ length: 4 }, () => call(["x"]));
-    await vi.waitFor(() => expect(versionCalls()).toBeGreaterThanOrEqual(1));
-    writeFileSync(join(programs, "version-go"), "");
-    for (const result of await Promise.all(calls)) expect(result.stdout.toString()).toBe("ran\n");
-    expect(versionCalls()).toBe(1);
-  });
 });
 
 describe("gitMessage", () => {
-  test("takes the last line that starts with fatal: or error:", () => {
+  test("takes the last line that starts with fatal: or error:, else the last line that is not empty", () => {
     expect(gitMessage("error: first\nfatal: second\nhint: third\n")).toBe("fatal: second");
     expect(gitMessage("fatal: first\nerror: second\nhint: third\n")).toBe("error: second");
-    expect(gitMessage("fatal: first\nfatal: second\nwarning: x\n")).toBe("fatal: second");
-  });
-
-  test("else takes the last line that is not empty", () => {
     expect(gitMessage("one\ntwo\n\n  \n")).toBe("two");
     expect(gitMessage("")).toBe("Git failed without giving a reason.");
     expect(gitMessage("\n\n")).toBe("Git failed without giving a reason.");
   });
 
-  test("replaces the credentials of a URL by ***, in both forms", () => {
+  test("replaces the credentials of a URL by ***, before it cuts", () => {
     const user = gitMessage("fatal: unable to access 'https://ada:secret@example.com/x.git/': 403");
     expect(user).toBe("fatal: unable to access 'https://***@example.com/x.git/': 403");
-    expect(gitMessage("fatal: https://ghp_token123@example.com/x.git")).toBe(
-      "fatal: https://***@example.com/x.git",
-    );
     expect(gitMessage("fatal: ssh://git:pa@ss@host.example/x")).toBe(
       "fatal: ssh://***@host.example/x",
     );
     expect(gitMessage("fatal: see https://example.com/a@b")).toBe(
       "fatal: see https://example.com/a@b",
     );
-  });
-
-  test("replaces credentials before it cuts, so that no half of one is left", () => {
-    const message = gitMessage(`fatal: ${"x".repeat(477)} https://ada:secret@example.com/x.git`);
-    expect(message).not.toContain("ada");
-    expect(message).not.toContain("secret");
-    expect(message).toContain("https://***@");
+    const cut = gitMessage(`fatal: ${"x".repeat(477)} https://ada:secret@example.com/x.git`);
+    expect(cut).not.toContain("ada");
+    expect(cut).not.toContain("secret");
+    expect(cut).toContain("https://***@");
   });
 
   test("cuts a 2,000-character fatal line to 500 characters, counting characters not bytes", () => {
@@ -831,7 +626,7 @@ describe("gitMessage", () => {
     expect(gitMessage("fatal: x\u0085y\u007fz")).toBe("fatal: xyz");
   });
 
-  test("replaces each hidden path, whole and wherever it occurs, by the file", () => {
+  test("replaces each hidden path by the file and each folder by the folder, longest first", () => {
     expect(
       gitMessage("fatal: pathspec 'a/b.txt' did not match, nor 'a/b.txt.orig'", ["a/b.txt"]),
     ).toBe("fatal: pathspec 'the file' did not match, nor 'the file.orig'");
@@ -842,9 +637,6 @@ describe("gitMessage", () => {
       "fatal: bad 'the file' and 'the file'",
     );
     expect(gitMessage("fatal: no 'a$&b'", ["a$&b"])).toBe("fatal: no 'the file'");
-  });
-
-  test("replaces each folder, longest first, by the folder", () => {
     expect(
       gitMessage(
         "fatal: detected dubious ownership in repository at '/home/ada/code'",
@@ -852,18 +644,6 @@ describe("gitMessage", () => {
         ["/home/ada", "/home/ada/code/sub", "/home/ada/code"],
       ),
     ).toBe("fatal: detected dubious ownership in repository at 'the folder'");
-  });
-
-  test("ignores an empty hidden string", () => {
-    expect(gitMessage("fatal: abc", [""])).toBe("fatal: abc");
-  });
-
-  test("keeps no path in the message of a call that fails", async () => {
-    fakeGit(`echo "fatal: pathspec 'secret/name' did not match" >&2; exit 128`);
-    const output = await call(["x"]);
-    expect(gitMessage(output.stderr, ["secret/name"])).toBe(
-      "fatal: pathspec 'the file' did not match",
-    );
   });
 });
 

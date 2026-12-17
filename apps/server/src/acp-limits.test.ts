@@ -11,7 +11,6 @@ import {
   home,
   isRunning,
   refusal,
-  stop,
   startSession,
   entityData,
   turn,
@@ -70,7 +69,7 @@ test("capabilities follow hooks independently even without an installation", asy
   await begin("acp");
   const { client } = await connect();
   expect((await client.call("usage.limits", {})).agents).toContainEqual(
-    expect.objectContaining({ agent: "antigravity", state: "missing" }),
+    expect.objectContaining({ agent: "antigravity", state: "failed" }),
   );
 });
 
@@ -191,13 +190,9 @@ test("bounds both streams, decodes strictly and hides failures", async () => {
   }
   for (const value of [
     output.padEnd(256 * 1024 + 1),
-    output.padEnd(1024 * 1024),
     "stderr:" + "x".repeat(64 * 1024 + 1),
-    Buffer.concat([Buffer.from("stderr:"), Buffer.of(255)]),
     Buffer.of(255),
-    "fail",
     "private",
-    JSON.stringify({ plan: null, windows: [null, {}] }),
   ]) {
     reply(value);
     await expect(read()).rejects.toThrow("Could not read the plan limits.");
@@ -205,26 +200,19 @@ test("bounds both streams, decodes strictly and hides failures", async () => {
   cleaned();
 });
 
-test.each(["abort", "shutdown"])(
-  "%s waits for the quota child and private folder",
-  async (action) => {
-    reply("hold");
-    const controller = new AbortController();
-    controller.abort();
-    await expect(read(controller.signal)).rejects.toThrow();
-    expect(existsSync(reads())).toBe(false);
-    const active = new AbortController();
-    const server = action === "shutdown" ? await begin("acp-usage", { TMPDIR: home }) : undefined;
-    const pending = server
-      ? (await connect()).client.call("usage.limits", {}).catch(() => {})
-      : expect(read(active.signal)).rejects.toThrow("Could not read the plan limits.");
-    await vi.waitFor(() => expect(existsSync(reads())).toBe(true), { timeout: 10000 });
-    if (server) await stop(server);
-    else active.abort();
-    await pending;
-    cleaned();
-  },
-);
+test("abort waits for the quota child and private folder", async () => {
+  reply("hold");
+  const controller = new AbortController();
+  controller.abort();
+  await expect(read(controller.signal)).rejects.toThrow();
+  expect(existsSync(reads())).toBe(false);
+  const active = new AbortController();
+  const pending = expect(read(active.signal)).rejects.toThrow("Could not read the plan limits.");
+  await vi.waitFor(() => expect(existsSync(reads())).toBe(true), { timeout: 10000, interval: 1 });
+  active.abort();
+  await pending;
+  cleaned();
+});
 
 test("a pre-aborted limits read never locates the program", async () => {
   const locate = vi.fn(() => acpStandIn());

@@ -316,3 +316,45 @@ test("the Git tab keeps its account states and link fields outside the browser",
     expect(methods[name].result.parse(larger)).toEqual(larger);
   }
 });
+
+test("details may name the issues a pull request closes and the pull requests that close an issue", () => {
+  const pulls = methods["forge.pullRequest"].result;
+  const issues = methods["forge.issue"].result;
+  const pull = pulls.parse(methodExamples["forge.pullRequest"].result[0]);
+  const issue = issues.parse(methodExamples["forge.issue"].result[0]);
+  const closes = Array(10).fill({ number, title: points(300), state: "open" });
+  const closers = ["open", "draft", "merged", "closed"].map((state) => ({
+    number: 1,
+    title: "t",
+    state,
+  }));
+  const withPull = {
+    ...pull,
+    pullRequest: { ...pull.pullRequest, closesIssues: closes, closesIssuesMore: true },
+  };
+  const withIssue = { ...issue, issue: { ...issue.issue, closedBy: closers, closedByMore: false } };
+  expect(pulls.parse(withPull)).toEqual(withPull);
+  expect(issues.parse(withIssue)).toEqual(withIssue);
+  for (const bad of [[...closes, closes[0]], [{ ...closes[0], state: "merged" }]])
+    expect(
+      pulls.safeParse({ ...pull, pullRequest: { ...pull.pullRequest, closesIssues: bad } }).success,
+    ).toBe(false);
+  expect(
+    issues.safeParse({
+      ...issue,
+      issue: { ...issue.issue, closedBy: [{ ...closers[0], state: "x" }] },
+    }).success,
+  ).toBe(false);
+});
+
+test("a pull request can be marked seen up to a time and its summary may say it is unread", () => {
+  const mark = methods["forge.markSeen"];
+  const params = { target, number, updatedAt: max };
+  expect(mark.params.parse(params)).toEqual(params);
+  for (const bad of [{ number: 0 }, { updatedAt: -1 }, { updatedAt: 1.5 }, { target: {} }])
+    expect(mark.params.safeParse({ ...params, ...bad }).success).toBe(false);
+  const pulls = methods["forge.pullRequests"].result;
+  const page = pulls.parse(methodExamples["forge.pullRequests"].result[0]);
+  const unread = { ...page, items: page.items.map((item) => ({ ...item, unread: true })) };
+  expect(pulls.parse(unread)).toEqual(unread);
+});

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_sessions">Sessions</string>
+    <string name="widget_sessions_about">Running sessions and the ones waiting for you</string>
+    <string name="widget_limits">Usage limits</string>
+    <string name="widget_limits_about">How much of each plan\'s limits is used</string>
+    <string name="widget_waiting">Open Whaleshark to load this</string>
+    <string name="widget_nothing_running">Nothing running</string>
+    <string name="widget_no_limits">No limits reported</string>
+</resources>

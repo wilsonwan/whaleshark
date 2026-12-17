@@ -1,3 +1,4 @@
+import { grokPlan } from "./usage/cli-plans.ts";
 import { catalog } from "./acp-catalog.ts";
 import { createHash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
@@ -32,6 +33,7 @@ function grokArgs(mode: string, model?: string) {
 
 export const grok: AcpHooks = {
   id: "grok",
+  readLimits: grokPlan,
   models: true,
   sessionModelDefaults: true,
   initializeModels(reply) {

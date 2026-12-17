@@ -17,7 +17,7 @@ import { Tabs } from "../ui/Tabs";
 import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { MachineChoice } from "../machines/MachineChoice";
-import { useMachineName } from "./Clones";
+import { useMachineName } from "../machines/name";
 import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   clearCloneReview,
@@ -35,6 +35,7 @@ import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 
 export const loadingDelayMs = 250;
+const followTypingMs = 300;
 
 /**
   The parent of a path as typed, for "Up" after a listing of it failed. Null at `/`, and for a
@@ -49,6 +50,19 @@ export function typedParent(path: string): string | null {
   if (cut === 0) return "/";
   if (cut === 1 && trimmed.startsWith("~/")) return "~";
   return trimmed.slice(0, cut);
+}
+
+/**
+  Where the list goes while a path is typed: the folder itself when the path ends in `/`, otherwise
+  its parent with the named folder picked. Null for a path that is neither absolute nor starts
+  with `~`.
+*/
+export function typedPlace(path: string): { folder: string; pick?: string } | null {
+  if (!path.startsWith("/") && !path.startsWith("~")) return null;
+  if (path === "~" || path.endsWith("/")) return { folder: path };
+  const folder = typedParent(path);
+  if (folder === null) return null;
+  return { folder, pick: path.slice(path.lastIndexOf("/") + 1) };
 }
 
 /** The accessible name of a row: its name and the marks that apply. */
@@ -73,6 +87,7 @@ interface Pending {
   path: string | undefined;
   fill: boolean;
   snapshot: Snapshot;
+  pick?: string;
 }
 
 interface Shown {
@@ -94,9 +109,9 @@ type Tab = "existing" | "clone";
 function AddTarget({ open }: { open: boolean }) {
   const root = useSource();
   const state = useSourceState();
-  const { addMachine, cloneReview } = useOverlays();
+  const { addMachine, addTab, cloneReview } = useOverlays();
   const [machine, select] = useState(addMachine ?? state?.filter ?? "local");
-  const [tab, setTab] = useState<Tab>(cloneReview ? "clone" : "existing");
+  const [tab, setTab] = useState<Tab>(cloneReview ? "clone" : (addTab ?? "existing"));
   const missing = machine !== "local" && !state?.machines.some((m) => m.id === machine);
   if (missing) select("local");
   const source = root.forMachine?.(missing ? "local" : machine) ?? root;
@@ -144,7 +159,7 @@ export function FolderDialog({
   const source = useSource();
   const addProject = !picker && !worktree;
   const connection = useConnection();
-  const machine = useMachineName();
+  const machine = useMachineName() ?? "this connection";
   const scoped = !!source.forMachine && !worktree;
   const live = !scoped || ready(connection);
   const link =
@@ -173,6 +188,7 @@ export function FolderDialog({
   const list = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<Shown>({ location: "~", listing: null, failure: null });
   const [hidden, setHidden] = useState(false);
+  const [typed, setTyped] = useState<{ folder: string; pick?: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [selected, setSelectedState] = useState<string | null>(null);
@@ -229,6 +245,7 @@ export function FolderDialog({
     fieldNow.current = text;
     setFieldState(text);
     setAddFailure(null);
+    setTyped(null);
   };
   const setSelected = (path: string | null) => {
     selectedNow.current = path;
@@ -240,10 +257,11 @@ export function FolderDialog({
     fill = false,
     showHidden = hidden,
     snapshot: Snapshot = { field: fieldNow.current, selected: selectedNow.current },
+    pick?: string,
   ) {
     if (!live) return;
     const asked = ++generation.current;
-    pending.current = { path, fill, snapshot };
+    pending.current = { path, fill, snapshot, pick };
     setLoading(true);
     const before = source.getConnection();
     const outcome = await source.listFolder(
@@ -281,6 +299,8 @@ export function FolderDialog({
       setHome(outcome.value.home);
       setShown({ location: outcome.value.path, listing: outcome.value, failure: null });
       if (fill && untouched) changeField(outcome.value.path);
+      const picked = outcome.value.entries.find((entry) => entry.name === pick && entry.readable);
+      if (picked && untouched) setSelected(entryPath(outcome.value.path, picked.name));
     } else {
       setShown({ location: path ?? "~", listing: null, failure: outcome.failure.message });
     }
@@ -288,11 +308,14 @@ export function FolderDialog({
 
   const browseOnOpen = useEffectEvent(() => {
     const going = pending.current;
-    if (going) void browse(going.path, going.fill, hidden, going.snapshot);
+    if (going) void browse(going.path, going.fill, hidden, going.snapshot, going.pick);
     else
       void browse(
         shown.listing?.path ?? (shown.location === "~" ? picker?.parent : shown.location),
       );
+  });
+  const followTyped = useEffectEvent((place: { folder: string; pick?: string }) => {
+    void browse(place.folder, false, hidden, undefined, place.pick);
   });
   function invalidateListing() {
     generation.current++;
@@ -302,6 +325,14 @@ export function FolderDialog({
     browseOnOpen();
     return invalidateListing;
   }, [open, live, link]);
+  useEffect(() => {
+    if (!open || !live || typed === null) return;
+    const timer = setTimeout(() => {
+      setTyped(null);
+      followTyped(typed);
+    }, followTypingMs);
+    return () => clearTimeout(timer);
+  }, [open, live, link, hidden, typed]);
 
   const { listing, failure, location } = shown;
   const entries = tab === "existing" && failure === null ? (listing?.entries ?? []) : [];
@@ -311,13 +342,15 @@ export function FolderDialog({
   const pathOf = (entry: FolderEntry) => entryPath(listing!.path, entry.name);
   const optionId = (index: number) => `${listId}-option-${index}`;
   const selectedIndex = entries.findIndex((entry) => pathOf(entry) === selected);
+  const selectedId = selectedIndex === -1 ? undefined : optionId(selectedIndex);
+  useEffect(() => {
+    if (selectedId) document.getElementById(selectedId)?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedId, listing]);
 
   function select(entry: FolderEntry) {
     if (!live || !entry.readable) return;
     setSelected(pathOf(entry));
     changeField(pathOf(entry));
-    const index = entries.indexOf(entry);
-    document.getElementById(optionId(index))?.scrollIntoView?.({ block: "nearest" });
   }
 
   function openEntry(entry: FolderEntry) {
@@ -327,14 +360,18 @@ export function FolderDialog({
   }
 
   const goUp = () => {
+    setTyped(null);
     if (up !== null) void browse(up);
   };
-  const goHome = () => void browse(undefined);
+  const goHome = () => {
+    setTyped(null);
+    void browse(undefined);
+  };
 
   function switchHidden(next: boolean) {
     setHidden(next);
     const going = pending.current;
-    if (going) void browse(going.path, going.fill, next, going.snapshot);
+    if (going) void browse(going.path, going.fill, next, going.snapshot, going.pick);
     else void browse(failure === null && listing ? listing.path : location, false, next);
   }
 
@@ -422,11 +459,18 @@ export function FolderDialog({
           spellCheck={false}
           autoComplete="off"
           aria-describedby={addFailure === null ? undefined : `${fieldId}-failure`}
-          onChange={(event) => changeField(event.currentTarget.value)}
+          onChange={(event) => {
+            const text = event.currentTarget.value;
+            changeField(text);
+            setTyped(typedPlace(text));
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
-            if (field !== "") void browse(field, true);
+            if (field !== "") {
+              setTyped(null);
+              void browse(field, true);
+            }
           }}
         />
         <p
@@ -467,7 +511,7 @@ export function FolderDialog({
             tabIndex={0}
             aria-disabled={!live || undefined}
             aria-label={`Folders in ${plainText(location)}${worktree ? "" : " on " + plainText(machine)}`}
-            aria-activedescendant={selectedIndex === -1 ? undefined : optionId(selectedIndex)}
+            aria-activedescendant={selectedId}
             aria-busy={loading}
             onKeyDown={onListKey}
             className="h-full overflow-y-auto py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent-border focus-visible:ring-inset"
@@ -488,9 +532,7 @@ export function FolderDialog({
                 className={cx(
                   "mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-ui select-none",
                   "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
-                  entry.readable
-                    ? "cursor-default hover:bg-hover"
-                    : "cursor-not-allowed opacity-45",
+                  entry.readable ? "cursor-default hover:bg-hover" : "cursor-default opacity-45",
                   pathOf(entry) === selected && "bg-active font-medium",
                 )}
               >

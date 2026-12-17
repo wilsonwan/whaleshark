@@ -1,13 +1,14 @@
 import type { PriceRow } from "@whaleshark/protocol";
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource, SourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
 import { blank, draft, validate, type Draft } from "./prices";
-import { connectionId, usageOf, useUsage } from "./usage";
+import { machineSave } from "../settings/machine-save";
+import { connectionId } from "./usage";
 import { counts } from "./report";
 
 const labels = {
@@ -18,6 +19,15 @@ const labels = {
   cacheRead: "Cache read",
   cacheWrite: "Cache write",
 };
+
+const saves = machineSave();
+
+export function machineSettings(state: SourceState | null | undefined, machine: string) {
+  if (!state) return null;
+  return state.filter === undefined
+    ? state.settings
+    : (state.machines.find((row) => row.id === machine)?.settings ?? null);
+}
 
 export function PriceOverrides({
   source,
@@ -34,9 +44,8 @@ export function PriceOverrides({
 }) {
   const { list } = useAgentList(source);
   const [rows, setRows] = useState(() => prices.map(draft));
-  const usage = usageOf(source);
-  useUsage(usage);
-  const pending = usage.savingPrices;
+  const saving = saves(source);
+  const pending = useSyncExternalStore(saving.subscribe, saving.read) === "saving";
   const [message, setMessage] = useState("");
   const prefix = useId();
   const checked = validate(rows);
@@ -50,29 +59,33 @@ export function PriceOverrides({
     setMessage("");
   }
   async function save() {
-    const current = source.getState();
+    const settings = machineSettings(source.getState(), machine);
     if (
       !checked.rows ||
       pending ||
-      !current?.settings ||
-      (current.filter !== undefined && current.filter !== machine) ||
+      !settings ||
       connectionId(source.getConnection()) !== connection ||
-      JSON.stringify(current.settings.priceOverrides ?? []) !== JSON.stringify(prices)
+      JSON.stringify(settings.priceOverrides ?? []) !== JSON.stringify(prices)
     )
       return;
     setMessage("");
-    const reply = await usage.savePrices(checked.rows);
-    if (reply) setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
+    saving.set("saving");
+    try {
+      const reply = await source.updateSettings({ priceOverrides: checked.rows });
+      setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
+    } finally {
+      saving.set("idle");
+    }
   }
   return (
-    <div className="flex flex-col gap-3 p-3.5">
+    <div className="flex flex-col gap-3">
       <p>
         Shipped price table {date ?? "unknown"}. Prices are in US dollars per million tokens.
         Overrides change matching estimates, including past ones, but never the cost an agent
         reports. Agent-specific prices take precedence over general prices.
       </p>
       {rows.map((row, index) => (
-        <div key={index} className="grid grid-cols-2 gap-2 border-t border-line pt-2">
+        <div key={index} className="action-row grid grid-cols-2 gap-2 rounded-lg bg-surface p-2">
           {(["agent", "model", ...counts] as const).map((field) => {
             const error = checked.errors[index]![field];
             const id = prefix + index + field;
@@ -109,6 +122,7 @@ export function PriceOverrides({
           })}
           <Button
             disabled={pending}
+            className="row-action"
             aria-label={`Remove row ${index + 1}`}
             onClick={() => edit(rows.filter((_, i) => i !== index))}
           >

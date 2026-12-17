@@ -458,7 +458,7 @@ export class Setup {
           };
         checkChange(latest, state, true);
         if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
-          return fail("The machine changed. Check again before updating.");
+          return fail("The computer changed. Check again before updating.");
         const guard = await this.#idle(target);
         if (job.cancelled) return cancelled;
         return this.#install(job, install, guard);

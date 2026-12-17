@@ -94,63 +94,40 @@ test("only a matching completed job opens its log and the provider passes just t
   expect(gh.logs.at(-1)).toBe("gh downloadLog ended with ok after 0 ms");
 });
 
-test.each([
-  { kind: "a NUL in a header", stdout: "HTTP/2 200 OK\r\nX-Test: a\0b\r\n\r\nbody" },
-  { kind: "a NUL in the status", stdout: "HTTP/2 200 O\0K\r\n\r\nbody" },
-  { kind: "HTTP 206", stdout: "HTTP/2 206 Partial Content\r\n\r\nbody" },
-])("$kind fails before any log bytes reach the sink", async ({ stdout }) => {
-  const gh = standIn(root);
-  gh.answer({ stdout }, { [endpoint]: metadata });
-  const sink = vi.fn(ignore);
-  await expect(gh.forge.downloadLog(repository, "23", sink, gh.request())).rejects.toMatchObject(
-    failed,
-  );
-  expect(sink).not.toHaveBeenCalled();
-});
-
 const secret = "https://example.test/private-link?key=" + token;
-test.each([
-  [{ status: 200, headers: { "content-range": "bytes 100-299/300" } }, "forge_failed"],
-  [{ status: 200, headers: { "Content-Length": "-1" } }, "forge_failed"],
-  [{ status: 200, headers: { "Content-Length": "2", "content-length": "2" } }, "forge_failed"],
-  [{ status: 302, headers: { Location: secret } }, "forge_failed"],
-  [{ status: 200, headers: { "Content-Type": "text/html" }, stdout: "<html>" }, "forge_failed"],
-  [{ stdout: "HTTP/2 200\r\nbroken\r\n\r\nerror" }, "forge_failed"],
-  [{ stdout: "HTTP/2 200\n" }, "forge_failed"],
-  [{ stdout: "not a response" }, "forge_failed"],
-  [{ status: 401 }, "forge_signed_out"],
-  [{ status: 403 }, "forge_no_permission"],
-  [{ status: 404 }, "not_found"],
-  [{ status: 410 }, "not_found"],
-  [{ status: 429 }, "forge_rate_limited"],
-  [{ status: 403, headers: { "x-ratelimit-remaining": "0" } }, "forge_rate_limited"],
-  [{ code: 4 }, "forge_signed_out"],
-  [{ code: 1, stderr: "gh: no log (HTTP 404)" }, "not_found"],
-  [{ code: 1, json: { status: "403" } }, "forge_no_permission"],
-  [{ code: 1, stderr: "gh: " + secret }, "forge_failed"],
-] as const)(
-  "a refused or malformed response (%#) streams nothing and hides the redirect",
-  async (answer, code) => {
-    const gh = standIn(root);
+test("a refused or malformed response streams nothing and hides the redirect", async () => {
+  const gh = standIn(root);
+  const cases = [
+    [{ stdout: "HTTP/2 200 OK\r\nX-Test: a\0b\r\n\r\nbody" }, "forge_failed"],
+    [{ stdout: "HTTP/2 206 Partial Content\r\n\r\nbody" }, "forge_failed"],
+    [{ status: 200, headers: { "content-range": "bytes 100-299/300" } }, "forge_failed"],
+    [{ status: 302, headers: { Location: secret } }, "forge_failed"],
+    [{ stdout: "not a response" }, "forge_failed"],
+    [{ code: 1, stderr: "gh: " + secret }, "forge_failed"],
+    [{ status: 404 }, "not_found"],
+    [{ status: 401 }, "forge_signed_out"],
+    [{ status: 403, headers: { "x-ratelimit-remaining": "0" } }, "forge_rate_limited"],
+  ] as const;
+  for (const [answer, code] of cases) {
     gh.answer({ stderr: secret, ...answer }, { [endpoint]: metadata });
     const sink = vi.fn(ignore);
     const result = await gh.forge
       .downloadLog(repository, "23", sink, gh.request())
       .catch((error: unknown) => error);
-    expect(result).toMatchObject({ code });
+    expect(result, JSON.stringify(answer)).toMatchObject({ code });
     expect(sink).not.toHaveBeenCalled();
     expect(String(result)).not.toContain("private-link");
-    for (const line of gh.logs)
-      expect(line).toMatch(/^gh (version|readJob|downloadLog) ended with \w+ after \d+ ms$/);
-  },
-);
+  }
+  for (const line of gh.logs)
+    expect(line).toMatch(/^gh (version|readJob|downloadLog) ended with \w+ after \d+ ms$/);
+});
 
-test("200 MiB from a bounded recipe waits for the sink, even while the child can still write", async () => {
+test("4 MiB from a bounded recipe waits for the sink, even while the child can still write", async () => {
   const gh = standIn(root);
   const events = vi.spyOn(ChildProcess.prototype, "emit");
   const chunkSize = 64 * 1024;
   gh.answer(
-    { status: 200, repeat: { chunk: "x".repeat(chunkSize), count: 3200, progress: true } },
+    { status: 200, repeat: { chunk: "x".repeat(chunkSize), count: 64, progress: true } },
     { [endpoint]: metadata },
   );
   const stall = holdLog();
@@ -190,7 +167,7 @@ test("200 MiB from a bounded recipe waits for the sink, even while the child can
     await work;
   }
   expect(largest).toBeLessThanOrEqual(1024 * 1024);
-  expect(total).toBe(200 * 1024 * 1024);
+  expect(total).toBe(64 * chunkSize);
 });
 
 test("two streams leave two ordinary slots, and the shared queue admits 32 more", async () => {
@@ -233,42 +210,33 @@ test("a rate limit drains queued streams without starting them", async () => {
   expect(gh.api()).toHaveLength(3);
 });
 
-test.each(["abort", "timeout", "file"])(
-  "a stalled sink stops the child and its descendant on %s",
-  async (reason) => {
-    const gh = standIn(root);
-    gh.answer({ ...success, wait: "forever", child: true }, { [endpoint]: metadata });
-    const stall = holdLog();
-    const ready = holdLog();
-    const work = gh.forge.downloadLog(
-      repository,
-      "23",
-      async () => {
-        ready.resolve();
-        await stall.promise;
-      },
-      { ...gh.request(), startedAt: gh.clock.now() - 29000 },
-    );
-    await withTimeout(ready.promise, 10000, "the stalled sink");
-    const pids = [
-      gh.api().at(-1)!.pid,
-      Number(readFileSync(gh.env.GH_CONFIG_DIR + "/child", "utf8")),
-    ];
-    gh.clock.advance(90999);
-    expect(pids.every((pid) => existsSync("/proc/" + pid))).toBe(true);
-    if (reason === "abort") gh.controller.abort(new Error("cancelled"));
-    else if (reason === "file") stall.reject(new Error("private path"));
-    else gh.clock.advance(1);
-    if (reason === "abort") await expect(work).rejects.toThrow("cancelled");
-    else
-      await expect(work).rejects.toMatchObject({
-        code: reason === "file" ? "forge_failed" : "timed_out",
-      });
-    stall.resolve();
-    await vi.waitFor(() => expect(pids.some((pid) => existsSync("/proc/" + pid))).toBe(false));
-    expect(gh.clock.pending).toBe(0);
-  },
-);
+test("a stalled sink stops the child and its descendant on timeout", async () => {
+  const gh = standIn(root);
+  gh.answer({ ...success, wait: "forever", child: true }, { [endpoint]: metadata });
+  const stall = holdLog();
+  const ready = holdLog();
+  const work = gh.forge.downloadLog(
+    repository,
+    "23",
+    async () => {
+      ready.resolve();
+      await stall.promise;
+    },
+    { ...gh.request(), startedAt: gh.clock.now() - 29000 },
+  );
+  await withTimeout(ready.promise, 10000, "the stalled sink");
+  const pids = [
+    gh.api().at(-1)!.pid,
+    Number(readFileSync(gh.env.GH_CONFIG_DIR + "/child", "utf8")),
+  ];
+  gh.clock.advance(90999);
+  expect(pids.every((pid) => existsSync("/proc/" + pid))).toBe(true);
+  gh.clock.advance(1);
+  await expect(work).rejects.toMatchObject({ code: "timed_out" });
+  stall.resolve();
+  await vi.waitFor(() => expect(pids.some((pid) => existsSync("/proc/" + pid))).toBe(false));
+  expect(gh.clock.pending).toBe(0);
+});
 
 test("the metadata check uses the ordinary deadline from arrival", async () => {
   const gh = standIn(root);

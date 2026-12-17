@@ -22,12 +22,12 @@ export function ConnectionButton() {
         data-connection-tone={tone}
         onClick={() => openSettings("connections")}
         className={cx(
-          "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-small",
+          "flex size-(--icon-button-size) shrink-0 items-center justify-center rounded-(--icon-button-radius)",
           "text-muted transition-colors hover:bg-hover hover:text-primary",
         )}
       >
         <span aria-hidden className="relative flex shrink-0">
-          <Server className="size-4 stroke-[1.75]" />
+          <Server className="size-(--icon-button-icon) stroke-[1.75]" />
           <span
             data-dot=""
             className={cx(
@@ -36,7 +36,6 @@ export function ConnectionButton() {
             )}
           />
         </span>
-        <span className="min-w-0 truncate">{text}</span>
       </Button>
     </Tooltip>
   );

@@ -30,6 +30,12 @@ describe("the dictation methods", () => {
         "schedule-checks",
         "clientRequests",
         "browserActions",
+        "project-icons",
+        "dictation-engines",
+        "audio-attachments",
+        "favorites",
+        "read-aloud",
+        "automation-notifications",
       ],
     });
   });

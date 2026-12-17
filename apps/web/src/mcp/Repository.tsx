@@ -1,5 +1,6 @@
 import { maxMcpServers, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
+import { inSentence } from "../machines/name";
 import { useSource, useSourceState, useConnection } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Project } from "../sessions/model";
@@ -11,10 +12,16 @@ import { repositoryFiles, refusal, type RepositoryFile } from "./preview";
 import { Review, Text } from "./Review";
 import { stale, uncertain, type Target } from "./source";
 
-type Reading = { kind: "reading" } | { kind: "error" } | { kind: "files"; files: RepositoryFile[] };
+type Reading =
+  | { kind: "unavailable" }
+  | { kind: "reading" }
+  | { kind: "error" }
+  | { kind: "files"; files: RepositoryFile[] };
 type Add = { initial: Draft; from: string; opener: HTMLElement; target: Target };
 
-export function Repository({ project, machine }: { project: Project; machine: string }) {
+/** Reads a project's own MCP files on request. The panel goes below the project's row. */
+export function useRepository(project: Project, machine: string) {
+  const where = inSentence(machine);
   const source = useSource();
   const connection = useConnection();
   const directory = useSourceState()?.mcp;
@@ -40,8 +47,9 @@ export function Repository({ project, machine }: { project: Project; machine: st
     show(undefined);
     report("");
   }
+  const shown = !!view && !(view.kind === "unavailable" && available);
   async function read() {
-    if (!available || !source.repoMcp || !directory) return;
+    if (!available || !source.repoMcp || !directory) return show({ kind: "unavailable" });
     const target = (active.current = { connection, directory });
     show({ kind: "reading" });
     try {
@@ -66,22 +74,14 @@ export function Repository({ project, machine }: { project: Project; machine: st
     edit({ initial, from: project.name + " · " + file, opener, target: { connection, directory } });
     report("");
   }
-  return (
+  const panel = (shown || add) && (
     <div className="flex flex-col items-start gap-2 px-3.5 pb-2.5 text-small">
-      <Button
-        aria-label={"MCP file in this repository for " + project.name + " on " + machine}
-        aria-expanded={!!view}
-        disabled={!available}
-        onClick={() => (view ? hide() : void read())}
-      >
-        MCP file in this repository
-      </Button>
-      {!available && <p>MCP preview unavailable on this machine.</p>}
-      {view && (
+      {shown && !available && <p>MCP preview unavailable on {where}.</p>}
+      {view && view.kind !== "unavailable" && (
         <>
           <p>
             Whaleshark never starts servers from this file. Add creates an independent definition.
-            Enter secrets on this machine after saving.
+            Enter secrets on {where} after saving.
           </p>
           {view.kind === "reading" && <p role="status">Reading repository MCP files…</p>}
           {view.kind === "error" && <p role="alert">{refusal}</p>}
@@ -118,7 +118,7 @@ export function Repository({ project, machine }: { project: Project; machine: st
                             " in " +
                             project.name +
                             " on " +
-                            machine
+                            where
                           }
                           disabled={blocked}
                           onClick={(e) => open(row, file.file, e.currentTarget)}
@@ -179,4 +179,10 @@ export function Repository({ project, machine }: { project: Project; machine: st
       )}
     </div>
   );
+  return {
+    label: "MCP file in this repository for " + project.name + " on " + where,
+    shown,
+    toggle: () => (shown ? hide() : void read()),
+    panel,
+  };
 }

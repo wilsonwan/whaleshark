@@ -30,7 +30,6 @@ class WatchServiceTest : ShellFixture() {
 
     private fun openExplanation() {
         tag("skip-notifications").assertDoesNotExist()
-        tap("back")
         awaitTag("notification-setup")
         tap("notification-setup")
         awaitTag("request-notifications")
@@ -137,17 +136,14 @@ class WatchServiceTest : ShellFixture() {
         val fake = openList()
         fake.setState("working")
         val ongoing = promote()
-        assertEquals(
-            "Watching 1 sessions",
-            ongoing.extras.getCharSequence(Notification.EXTRA_TITLE),
-        )
+        assertEquals("New session", ongoing.extras.getCharSequence(Notification.EXTRA_TITLE))
         app.elapsed = 4999
         fake.setState("working", "s2")
         assertTrue(active.isEmpty())
         app.elapsed++
         owner.refresh()
         assertEquals(
-            "Watching 2 sessions",
+            "2 sessions running",
             active.single().notification.extras.getCharSequence(Notification.EXTRA_TITLE),
         )
         fake.setState("done", "s2")
@@ -196,7 +192,7 @@ class WatchServiceTest : ShellFixture() {
         owner.tap(Opening(NoticeDestination("m", "missing")))
         compose.onNodeWithText("This session no longer exists.").assertExists()
         owner.tap(Opening(NoticeDestination("gone", "s1")))
-        awaitTag("open-m")
+        awaitTag("filter")
     }
 
     @Test
@@ -487,9 +483,11 @@ class WatchServiceTest : ShellFixture() {
         testScheduler.runCurrent()
         compose.waitForIdle()
         tap("menu-New session")
-        tap("menu-Files")
+        tap("session-files")
         compose.waitForIdle()
         testScheduler.runCurrent()
+        tap("tab-all-files")
+        compose.waitForIdle()
         awaitTag("entry-0")
         fake.setState("done")
         fake.notifySession(notice("1", session = "s1"))

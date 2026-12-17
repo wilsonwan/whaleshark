@@ -2,20 +2,58 @@ import { z } from "zod";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  agentPreferencesSchema,
+  type AgentPreferences,
+  branchNamingSchema,
+  type BranchNamingChoice,
+  machineIcons,
+  maxDisplayNameLength,
+  newSessionAgentSchema,
+  type MachineIcon,
+  type NewSessionAgent,
   subagentSettings,
   priceOverridesSchema,
   type PriceRow,
 } from "./directory.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
-import { branchPrefixSchema, worktreeFolderSchema } from "./worktrees.ts";
+import { controlCharacter } from "./projects.ts";
+import {
+  branchInstructionsSchema,
+  branchPrefixSchema,
+  codePointsUpTo,
+  worktreeFolderSchema,
+} from "./worktrees.ts";
+
+export const displayNameSchema = codePointsUpTo(maxDisplayNameLength)
+  .refine((name) => !controlCharacter.test(name), "expected no control character")
+  .refine((name) => name === name.trim(), "expected no white space at either end");
+
+/** Empty is no choice. */
+export const displayIconSchema = z.enum(["", ...machineIcons]);
+
+/** A level or fast mode is of a model, so each needs one. */
+export const newSessionAgentUpdateSchema = z
+  .strictObject(newSessionAgentSchema.shape)
+  .refine(({ model, thinkingLevel, fast }) => model !== null || (thinkingLevel === null && !fast), {
+    path: ["model"],
+    message: "expected a model with a thinking level or fast mode",
+  });
 
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
   defaultProjectTrust: ProjectTrust;
+  /** Null while none is set. */
+  newSessionAgent?: NewSessionAgent | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
+  /** Absent or empty while the machine goes by its host name. */
+  displayName?: string;
+  /** Absent or empty while the machine has its detected icon. */
+  displayIcon?: MachineIcon | "";
   subagentDepth?: number;
   subagentsRunning?: number;
   subagentFailures?: number;
@@ -27,6 +65,8 @@ export type SettingsValues = {
   allowPortForwardStreams?: boolean;
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
+  agentPreferences?: AgentPreferences;
+  promptSuggestions?: boolean;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -34,9 +74,17 @@ export const settingsUpdateParamsSchema = z
   .strictObject({
     defaultPermissionMode: permissionModeSchema.optional(),
     defaultProjectTrust: projectTrustSchema.optional(),
+    /** Null clears it. */
+    newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
+    branchNaming: branchNamingSchema.optional(),
+    branchInstructions: branchInstructionsSchema.optional(),
+    /** Empty restores the host name. */
+    displayName: displayNameSchema.optional(),
+    /** Empty restores the detected icon. */
+    displayIcon: displayIconSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
     subagentDepth: subagentSettings.subagentDepth.optional(),
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
@@ -48,11 +96,15 @@ export const settingsUpdateParamsSchema = z
     allowPortForwardStreams: z.boolean().optional(),
     agentSettingsAccess: agentSettingsAccessSchema.optional(),
     agentAnswerScope: agentAnswerScopeSchema.optional(),
+    /** Replaces the preferences of every agent. */
+    agentPreferences: agentPreferencesSchema.optional(),
+    promptSuggestions: z.boolean().optional(),
   })
   .refine(
     (params) =>
       params.defaultPermissionMode !== undefined ||
       params.defaultProjectTrust !== undefined ||
+      params.newSessionAgent !== undefined ||
       params.worktreeFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||
@@ -63,9 +115,15 @@ export const settingsUpdateParamsSchema = z
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined ||
+      params.branchNaming !== undefined ||
+      params.branchInstructions !== undefined ||
+      params.displayName !== undefined ||
+      params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.agentSettingsAccess !== undefined ||
-      params.agentAnswerScope !== undefined,
+      params.agentAnswerScope !== undefined ||
+      params.agentPreferences !== undefined ||
+      params.promptSuggestions !== undefined,
     "expected at least one setting",
   );
 

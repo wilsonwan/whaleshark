@@ -518,6 +518,122 @@ export const migrations: readonly Migration[] = [
     `);
     },
   },
+  {
+    number: 29,
+    name: "keep the favorite models",
+    run(db) {
+      db.exec(`
+        CREATE TABLE favorite_models (
+          position INTEGER PRIMARY KEY AUTOINCREMENT,
+          agent TEXT NOT NULL,
+          model TEXT NOT NULL,
+          name TEXT NOT NULL,
+          provider TEXT,
+          UNIQUE (agent, model)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 30,
+    name: "keep each session's plan",
+    run(db) {
+      db.exec(`ALTER TABLE sessions ADD COLUMN plan TEXT;`);
+    },
+  },
+  {
+    number: 31,
+    name: "keep the forge item a session was started from",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_forge_items (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          created INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX session_forge_items_item ON session_forge_items (kind, number);
+      `);
+    },
+  },
+  {
+    number: 32,
+    name: "keep when each pull request was last seen",
+    run(db) {
+      db.exec(`
+        CREATE TABLE forge_seen (
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL COLLATE NOCASE,
+          owner TEXT NOT NULL COLLATE NOCASE,
+          name TEXT NOT NULL COLLATE NOCASE,
+          number INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (forge, host, owner, name, number)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 33,
+    name: "add the environment variables of projects",
+    run(db) {
+      db.exec(`ALTER TABLE projects ADD COLUMN env TEXT NOT NULL DEFAULT '[]';`);
+    },
+  },
+  {
+    number: 34,
+    name: "keep removed projects and the usage of removed sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE projects_kept (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL,
+          trust TEXT NOT NULL DEFAULT 'ask',
+          copy_ignored TEXT NOT NULL DEFAULT '[".env",".env.*"]',
+          worktree_by_default INTEGER NOT NULL DEFAULT 0,
+          default_base TEXT,
+          env TEXT NOT NULL DEFAULT '[]',
+          removed_at INTEGER
+        ) STRICT;
+        INSERT INTO projects_kept (id, name, path, trust, copy_ignored, worktree_by_default,
+          default_base, env)
+          SELECT id, name, path, trust, copy_ignored, worktree_by_default, default_base, env
+          FROM projects ORDER BY rowid;
+        DROP TABLE projects;
+        ALTER TABLE projects_kept RENAME TO projects;
+        CREATE UNIQUE INDEX projects_path ON projects (path) WHERE removed_at IS NULL;
+        CREATE TABLE usage_kept (
+          id INTEGER PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          turn_seq INTEGER NOT NULL,
+          at INTEGER,
+          model TEXT,
+          input ANY NOT NULL,
+          output ANY NOT NULL,
+          cache_read ANY NOT NULL,
+          cache_write ANY NOT NULL,
+          reasoning ANY,
+          cost_micros ANY
+        ) STRICT;
+        INSERT INTO usage_kept SELECT id, session_id, project_id, agent, turn_seq, at, model, input,
+          output, cache_read, cache_write, reasoning, cost_micros FROM usage;
+        DROP TABLE usage;
+        ALTER TABLE usage_kept RENAME TO usage;
+        CREATE UNIQUE INDEX usage_turn ON usage (session_id, turn_seq, ifnull(model, ''));
+        CREATE INDEX usage_at ON usage (at, id);
+        CREATE INDEX usage_pending ON usage (session_id) WHERE at IS NULL;
+        CREATE TABLE removed_sessions (
+          id TEXT NOT NULL PRIMARY KEY,
+          agent TEXT NOT NULL,
+          agent_reference TEXT,
+          title TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+      `);
+    },
+  },
 ];
 
 /**

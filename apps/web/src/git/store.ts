@@ -142,6 +142,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   const listeners = new Set<() => void>();
   const waiting = new Set<() => void>();
   let disposed = false;
+  let refusedFor: string | null = null;
   let attached = 0;
   let removeListeners: (() => void) | null = null;
   let agentWasRunning: boolean | null = null;
@@ -173,10 +174,19 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     )
       patch.suggestion = null;
     snapshot = { ...snapshot, ...patch };
+    if (refusedFor !== null && patch.status?.kind === "shown") withdrawStaleRefusal();
     for (const listener of listeners) listener();
     if (snapshot.status.kind !== "loading") {
       for (const resolve of waiting) resolve();
     }
+  }
+
+  function withdrawStaleRefusal() {
+    const current = repository();
+    const availability = current && commitAvailability(current, snapshot.message, moment());
+    if (availability && !availability.enabled && availability.reason === refusedFor) return;
+    refusedFor = null;
+    snapshot = { ...snapshot, commitFailure: null };
   }
 
   const noticeLine = (text: string, failed: boolean): NoticeLine => ({
@@ -424,6 +434,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     succeeded: (value: T) => string | null,
   ): Promise<Outcome<T> | null> {
     if (disposed || !allowed) return null;
+    if (action === "commit") refusedFor = null;
     set({
       running: action,
       notice: null,
@@ -494,7 +505,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         stopConnection();
       };
     }
-    requestRead();
+    if (!reading) startRead();
     reads.request("show");
     let detached = false;
     return () => {
@@ -567,7 +578,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     },
     setMessage: (text) => {
       setCommitDraft(session, text);
-      set({ message: text });
+      set({ message: text, ...(refusedFor !== null && { commitFailure: null }) });
+      refusedFor = null;
     },
     choose: (row) => {
       if (row === null) {
@@ -616,10 +628,15 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     commit: async () => {
       const current = repository();
       const { message } = snapshot;
-      const allowed = current !== null && commitAvailability(current, message, moment()).enabled;
+      const availability = current === null ? null : commitAvailability(current, message, moment());
+      if (availability && !availability.enabled && snapshot.running === null && !disposed) {
+        set({ commitFailure: noticeLine(availability.reason, true) });
+        refusedFor = availability.reason;
+        return;
+      }
       const outcome = await write(
         "commit",
-        allowed,
+        availability?.enabled === true,
         () => source.commit(session, message),
         (value) => committedText(value.commit),
       );

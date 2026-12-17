@@ -148,7 +148,7 @@ export function CleanupDialog({
       }
     >
       <p className="wrap-anywhere">
-        Machine · <PathText text={machine} />
+        Connection · <PathText text={machine} />
       </p>
       {review.kind === "checking" && <p role="status">Checking worktrees…</p>}
       {review.kind === "failed" && (

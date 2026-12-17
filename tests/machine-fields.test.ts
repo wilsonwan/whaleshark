@@ -40,8 +40,8 @@ const hosts = [
 ];
 
 test.each(hosts)("the page and the main process agree on the host %j", (host) => {
-  const draft = { name: "box", user: "", port: "", identityFile: "", connectAtStart: true };
-  const inPage = checkDraft({ ...draft, host }, []).errors.host;
+  const draft = { user: "", port: "", identityFile: "", connectAtStart: true };
+  const inPage = checkDraft({ ...draft, host }, 0).errors.host;
   const checked = checkEntry({ name: "box", host, connectAtStart: true }, []);
   expect(inPage).toBe(checked.ok ? undefined : checked.message);
 });

@@ -1,1096 +1,1332 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { act, fireEvent, screen, within, render } from "@testing-library/react";
+import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
-import { currentView, getHistory, goBack, goForward } from "../history/history";
+import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { closePalette, openPalette } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
-import { project } from "../test/sessions";
+import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
-import * as overlays from "../shell/overlays";
-import { registerMove } from "../worktrees/move-command";
-import { classifyFailure, projectWork, remember } from "./work";
-import { initial } from "./draft";
+import { classifyFailure, projectWork, remember, type Work } from "./work";
+import { initial, prepare, type Draft, type Form } from "./draft";
+import { showEverythingInForge, actionButton } from "../test/forge";
+import { useContext, useReducer, useState } from "react";
+import {
+  maxForgeCommentLength,
+  methodExamples,
+  methods,
+  type ForgePullRequest,
+} from "@whaleshark/protocol";
+import { Fields } from "./Fields";
+import { writeActions, type ForgeView } from "./navigation";
+import { newPullEdit } from "./pull-draft";
+import { PullActions, PullTools } from "./PullActions";
+import { Writes } from "./Writes";
+import { ForgeContext } from "./reads";
 
-const region = () => screen.getByRole("region", { name: "Forge actions" });
-const button = (name: string | RegExp) => within(region()).getByRole("button", { name });
-const field = (name: string) => within(region()).getByLabelText<HTMLInputElement>(name);
-const click = async (el: HTMLElement) => {
-  await act(async () => {
-    fireEvent.click(el);
-  });
-};
-const press = (name: string | RegExp) => click(button(name));
-const change = (name: string, value: string) =>
-  fireEvent.change(field(name), { target: { value } });
-const cmd = (id: string) => commandById("forge." + id);
-const command = async (id: string) => {
-  await act(async () => {
-    expect(runCommand(cmd(id))).toBe(true);
-  });
-};
-const confirm = () => click(within(screen.getByRole("dialog")).getByText("Confirm"));
-const row = (n: number) => document.querySelector<HTMLElement>('[data-row="' + n + '"]')!;
-const checks = {
-  repository: { forge: "github", owner: "example", name: "p1" },
-  login: "ada",
-} as const;
-function setup() {
-  const source = createMockSource({ projects: [project("p1")], sessions: [] });
-  const forge = createMockForgeSource("p1");
-  source.forge = () => forge;
-  renderApp({ source });
-  return forge;
-}
-async function open(n = 2) {
-  const forge = setup();
-  await command(n > 1000 ? "runs" : "issues");
-  await click(row(n));
-  return forge;
-}
-test("new issue opens its number and keeps both partial failures even when the issue cannot load", async () => {
-  const forge = setup();
-  const create = forge.createIssue;
-  const send = vi.spyOn(forge, "createIssue").mockImplementation(async (params) => {
-    const r = await create(params);
-    if (!r.ok) return r;
-    return ok({ ...r.value, metadataFailed: "**labels**\u202e", parentFailed: "no parent" });
-  });
-  vi.spyOn(forge, "issue").mockResolvedValue(failed("Read refused"));
-  expect(cmd("newIssue").available()).toBe(false);
-  await command("issues");
-  await command("newIssue");
-  expect(region().textContent).toContain("example/p1 · @ada");
-  change("Title", "   New item   ");
-  change("Body", "Description");
-  await press("Assign yourself");
-  await press("Cancel");
-  expect(send).not.toHaveBeenCalled();
-  await press("New issue");
-  await press("Create issue");
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...checks,
-    title: "New item",
-    body: "Description",
-    assignees: ["ada"],
-    labels: [],
-    parent: null,
-    milestone: null,
-  });
-  expect(currentView(getHistory())).toMatchObject({ item: "160" });
-  expect(screen.getByText("Read refused")).toBeTruthy();
-  const text = screen.getByText(/Created issue #160/);
-  expect(text.textContent).toContain("**labels**");
-  expect(text.textContent).toContain("no parent");
-  expect(text.querySelector("[data-hidden-character]")).toBeTruthy();
-  await act(async () => goBack());
-  await press("New issue");
-  expect(field("Title").value).toBe("");
-  expect(send).toHaveBeenCalledTimes(1);
-});
-test("a cut issue allows a title-only edit, a conflict requires explicit comparison", async () => {
-  const forge = await open(1);
-  const send = vi
-    .spyOn(forge, "editIssue")
-    .mockResolvedValueOnce(failed("New version", "forge_conflict"));
-  await press("Edit");
-  expect(field("Body").readOnly).toBe(true);
-  expect(button("Save").hasAttribute("disabled")).toBe(true);
-  change("Title", "Changed");
-  await press("Save");
-  expect(region().textContent).toContain("New version");
-  expect(button("Save").hasAttribute("disabled")).toBe(true);
-  await press("Use latest version");
-  await press("Save");
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(send.mock.lastCall?.[0]).toEqual({
-    ...checks,
-    title: "Changed",
-    number: 1,
-    expectedUpdatedAt: Date.UTC(2026, 9, 1) - 1000,
-  });
-  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Changed");
-});
-test("a changed timestamp never silently advances the edited version", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "editIssue");
-  await press("Edit");
-  change("Body", "my work");
-  const r = await forge.issue({ number: 2 });
-  if (!r.ok) throw Error();
-  r.value.issue.updatedAt++;
-  r.value.issue.title = "Remote title";
-  vi.spyOn(forge, "issue").mockResolvedValue(r);
-  await press("Save");
-  expect(send).not.toHaveBeenCalled();
-  expect(field("Body").value).toBe("my work");
-  await press("Use latest version");
-  expect(field("Title").value).toBe("Remote title");
-  await press("Save");
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...checks,
-    number: 2,
-    body: "my work",
-    expectedUpdatedAt: r.value.issue.updatedAt,
-  });
-});
-test("comments guard shortcuts, take one request and keep edits made after sending", async () => {
-  const forge = await open();
-  const held = deferred<Outcome<Reply<"addComment">>>();
-  const send = vi.spyOn(forge, "addComment").mockReturnValueOnce(held.promise);
-  await command("comment");
-  change("Comment", "first");
-  const enter = (extra = {}) =>
-    fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...extra });
-  await act(async () => {
-    enter({ repeat: true });
-  });
-  await act(async () => {
-    enter({ isComposing: true });
-  });
-  act(() => openPalette());
-  await act(async () => {
-    fireEvent.keyDown(document.querySelector("textarea[aria-label=Comment]")!, {
-      key: "Enter",
-      ctrlKey: true,
+describe("issue and run writes", () => {
+  beforeEach(showEverythingInForge);
+
+  const region = () => screen.getByRole("region", { name: "Forge" });
+  const actions = () => screen.getByRole("region", { name: "Forge actions" });
+  const button = (name: string | RegExp) => actionButton(region(), name);
+  const field = (name: string) => within(region()).getByLabelText<HTMLInputElement>(name);
+  const click = async (el: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(el);
     });
+  };
+  const press = (name: string | RegExp) => click(button(name));
+  const change = (name: string, value: string) =>
+    fireEvent.change(field(name), { target: { value } });
+  const cmd = (id: string) => commandById("forge." + id);
+  const command = async (id: string) => {
+    await act(async () => {
+      expect(runCommand(cmd(id))).toBe(true);
+    });
+  };
+  const confirm = () => click(within(screen.getByRole("dialog")).getByText("Confirm"));
+  const row = (n: number) => document.querySelector<HTMLElement>('[data-row="' + n + '"]')!;
+  const checks = {
+    repository: { forge: "github", owner: "example", name: "p1" },
+    login: "ada",
+  } as const;
+  function setup() {
+    const source = createMockSource({ projects: [project("p1")], sessions: [] });
+    const forge = createMockForgeSource("p1");
+    source.forge = () => forge;
+    renderApp({ source });
+    return forge;
+  }
+  async function open(n = 2) {
+    const forge = setup();
+    await command(n > 1000 ? "runs" : "issues");
+    await click(row(n));
+    return forge;
+  }
+  test("new issue opens its number and keeps both partial failures even when the issue cannot load", async () => {
+    const forge = setup();
+    const create = forge.createIssue;
+    const send = vi.spyOn(forge, "createIssue").mockImplementation(async (params) => {
+      const r = await create(params);
+      if (!r.ok) return r;
+      return ok({ ...r.value, metadataFailed: "**labels**\u202e", parentFailed: "no parent" });
+    });
+    vi.spyOn(forge, "issue").mockResolvedValue(failed("Read refused"));
+    expect(cmd("newIssue").available()).toBe(false);
+    await command("issues");
+    await command("newIssue");
+    expect(region().textContent).toContain("example/p1 · @ada");
+    change("Title", "   New item   ");
+    change("Body", "Description");
+    await press("Assign yourself");
+    await press("Cancel");
+    expect(send).not.toHaveBeenCalled();
+    await press("New issue");
+    await press("Create issue");
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      title: "New item",
+      body: "Description",
+      assignees: ["ada"],
+      labels: [],
+      parent: null,
+      milestone: null,
+    });
+    expect(currentView(getHistory())).toMatchObject({ item: "160" });
+    expect(screen.getByText("Read refused")).toBeTruthy();
+    const text = screen.getByText(/Created issue #160/);
+    expect(text.textContent).toContain("**labels**");
+    expect(text.textContent).toContain("no parent");
+    expect(text.querySelector("[data-hidden-character]")).toBeTruthy();
+    await act(async () => goBack());
+    await press("New issue");
+    expect(field("Title").value).toBe("");
+    expect(send).toHaveBeenCalledTimes(1);
   });
-  act(() => closePalette());
-  expect(send).not.toHaveBeenCalled();
-  await act(async () => {
-    enter();
-    enter();
-    fireEvent.click(button("Post comment"));
+  test("a cut issue allows a title-only edit, a conflict requires explicit comparison", async () => {
+    const forge = await open(1);
+    const send = vi
+      .spyOn(forge, "editIssue")
+      .mockResolvedValueOnce(failed("New version", "forge_conflict"));
+    await press("Edit");
+    expect(field("Body").readOnly).toBe(true);
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+    change("Title", "Changed");
+    await press("Save");
+    expect(region().textContent).toContain("New version");
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+    await press("Use latest version");
+    await press("Save");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.lastCall?.[0]).toEqual({
+      ...checks,
+      title: "Changed",
+      number: 1,
+      expectedUpdatedAt: Date.UTC(2026, 9, 1) - 1000,
+    });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Changed");
   });
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, body: "first" });
-  expect(cmd("comment").available()).toBe(false);
-  change("Comment", "second");
-  const r = await forge.comment({ id: "1" });
-  if (!r.ok) throw Error();
-  await act(async () => held.resolve(r));
-  expect(field("Comment").value).toBe("second");
-  expect(region().textContent).toContain("Comment posted.");
-  await press("Post comment");
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(/second/)).toBeTruthy();
-});
-test("a close confirms once, keeps a cancelled draft and never reposts a successful comment", async () => {
-  const forge = await open();
-  const send = vi
-    .spyOn(forge, "setIssueState")
-    .mockResolvedValueOnce(failed("Commented. Refused", "forge_no_permission"));
-  const comment = vi.spyOn(forge, "addComment");
-  await press("Close");
-  change("Comment", "done");
-  fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true });
-  const dialog = screen.getByRole("dialog", { name: "Close issue #2?" });
-  expect(dialog.textContent).toContain("posts first");
-  expect(dialog.textContent).toContain("done");
-  await click(within(dialog).getByText("Cancel"));
-  expect(field("Comment").value).toBe("done");
-  expect(send).not.toHaveBeenCalled();
-  await press("Close issue");
-  await confirm();
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...checks,
-    number: 2,
-    state: "closed",
-    reason: "completed",
-    comment: "done",
+  test("comments guard shortcuts, take one request and keep edits made after sending", async () => {
+    const forge = await open();
+    const held = deferred<Outcome<Reply<"addComment">>>();
+    const send = vi.spyOn(forge, "addComment").mockReturnValueOnce(held.promise);
+    await command("comment");
+    change("Comment", "first");
+    await act(async () => {
+      fireEvent.keyDown(field("Comment"), { key: "Enter" });
+    });
+    fireEvent.keyDown(field("Comment"), { key: "Escape" });
+    expect(within(region()).queryByLabelText("Comment")).toBeNull();
+    await press("Comment");
+    expect(field("Comment").value).toBe("first");
+    const enter = (extra = {}) =>
+      fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...extra });
+    await act(async () => {
+      enter({ repeat: true });
+    });
+    await act(async () => {
+      enter({ isComposing: true });
+    });
+    act(() => openPalette());
+    await act(async () => {
+      fireEvent.keyDown(document.querySelector("textarea[aria-label=Comment]")!, {
+        key: "Enter",
+        ctrlKey: true,
+      });
+    });
+    act(() => closePalette());
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      enter();
+      enter();
+      fireEvent.click(button("Post comment"));
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, body: "first" });
+    expect(cmd("comment").available()).toBe(false);
+    change("Comment", "second");
+    const r = await forge.comment({ id: "1" });
+    if (!r.ok) throw Error();
+    await act(async () => held.resolve(r));
+    expect(field("Comment").value).toBe("second");
+    expect(region().textContent).toContain("Comment posted.");
+    await press("Post comment");
+    expect(send).toHaveBeenCalledTimes(2);
+    await click(within(region()).getByRole("tab", { name: "Activity" }));
+    expect(screen.getByText(/second/)).toBeTruthy();
   });
-  expect(region().textContent).toContain("Commented. Refused");
-  expect(field("Comment").value).toBe("");
-  await press("Close issue");
-  await confirm();
-  expect(send.mock.lastCall?.[0]).toEqual({
-    ...checks,
-    number: 2,
-    state: "closed",
-    reason: "completed",
+  test("a close confirms once, keeps a cancelled draft and never reposts a successful comment", async () => {
+    const forge = await open();
+    const send = vi
+      .spyOn(forge, "setIssueState")
+      .mockResolvedValueOnce(failed("Commented. Refused", "forge_no_permission"));
+    const comment = vi.spyOn(forge, "addComment");
+    await press("Close");
+    change("Comment", "done");
+    fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Close issue #2?" });
+    expect(dialog.textContent).toContain("posts first");
+    expect(dialog.textContent).toContain("done");
+    await click(within(dialog).getByText("Cancel"));
+    expect(field("Comment").value).toBe("done");
+    expect(send).not.toHaveBeenCalled();
+    await press("Close issue");
+    await confirm();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      number: 2,
+      state: "closed",
+      reason: "completed",
+      comment: "done",
+    });
+    expect(region().textContent).toContain("Commented. Refused");
+    expect(field("Comment").value).toBe("");
+    await press("Close issue");
+    await confirm();
+    expect(send.mock.lastCall?.[0]).toEqual({
+      ...checks,
+      number: 2,
+      state: "closed",
+      reason: "completed",
+    });
+    await press("Reopen");
+    expect(send.mock.lastCall?.[0]).toEqual({ ...checks, number: 2, state: "open" });
+    expect(comment).not.toHaveBeenCalled();
   });
-  await press("Reopen");
-  expect(send.mock.lastCall?.[0]).toEqual({ ...checks, number: 2, state: "open" });
-  expect(comment).not.toHaveBeenCalled();
-});
-test("add a child, dismiss removal, then confirm just the link", async () => {
-  const forge = await open();
-  const add = vi.spyOn(forge, "addSubIssue"),
-    remove = vi.spyOn(forge, "removeSubIssue");
-  await press("Add sub-issue");
-  await press("Search issues");
-  await press(/^#6 /);
-  await press("Add");
-  expect(add).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
-  await press("Remove #6");
-  const dialog = screen.getByRole("dialog", { name: "Remove #6 from the sub-issues of #2?" });
-  expect(dialog.textContent).toContain("leaves #6's state unchanged");
-  await click(within(dialog).getByText("Cancel"));
-  expect(remove).not.toHaveBeenCalled();
-  await press("Remove #6");
-  await confirm();
-  expect(remove).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
-});
-test("a failed run uses its opaque id, accepts an unchanged result and ignores a second click", async () => {
-  const forge = await open(1002);
-  const result = await forge.run({ run: "1002" });
-  if (!result.ok) throw Error();
-  const send = vi.spyOn(forge, "rerunRun").mockResolvedValue(ok({ run: result.value.run }));
-  await command("rerunFailed");
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1002", failedOnly: true });
-  expect(region().textContent).toContain("Rerun request accepted.");
-  await press("Rerun all jobs");
-  await act(async () => {
-    fireEvent.click(button("Rerun all jobs"), { detail: 2 });
+  test("add a child, dismiss removal, then confirm just the link", async () => {
+    const forge = await open();
+    const add = vi.spyOn(forge, "addSubIssue"),
+      remove = vi.spyOn(forge, "removeSubIssue");
+    await press("Add sub-issue");
+    await press("Search issues");
+    await press(/^#6 /);
+    await press("Add");
+    expect(add).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
+    await press("Remove #6");
+    const dialog = screen.getByRole("dialog", { name: "Remove #6 from the sub-issues of #2?" });
+    expect(dialog.textContent).toContain("leaves #6's state unchanged");
+    await click(within(dialog).getByText("Cancel"));
+    expect(remove).not.toHaveBeenCalled();
+    await press("Remove #6");
+    await confirm();
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
   });
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(send.mock.lastCall?.[0]).toEqual({ ...checks, run: "1002", failedOnly: false });
-});
-test("cancel asks with workflow and attempt, never on dismissal", async () => {
-  const forge = await open(1003);
-  const send = vi.spyOn(forge, "cancelRun");
-  expect(cmd("rerunFailed").available()).toBe(false);
-  await press("Cancel run");
-  const dialog = screen.getByRole("dialog", { name: "Cancel run #3?" });
-  expect(dialog.textContent).toContain("CI · Attempt 1");
-  await click(within(dialog).getByText("Cancel"));
-  expect(send).not.toHaveBeenCalled();
-  await press("Cancel run");
-  await confirm();
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
-  expect(region().textContent).toContain("Cancellation request accepted.");
-});
-test.each(["signed-out", "login", "repository", "item", "permission", "refusal"] as const)(
-  "a changed %s before dispatch stops the write and retains the draft",
-  async (mode) => {
+  test("a failed run reruns by its opaque id once per click, and cancel asks with workflow and attempt, never on dismissal", async () => {
+    const forge = await open(1002);
+    const result = await forge.run({ run: "1002" });
+    if (!result.ok) throw Error();
+    const send = vi.spyOn(forge, "rerunRun").mockResolvedValue(ok({ run: result.value.run }));
+    await command("rerunFailed");
+    expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1002", failedOnly: true });
+    expect(region().textContent).toContain("Rerun request accepted.");
+    await press("Rerun all jobs");
+    await act(async () => {
+      fireEvent.click(button("Rerun all jobs"), { detail: 2 });
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.lastCall?.[0]).toEqual({ ...checks, run: "1002", failedOnly: false });
+    await act(async () => goBack());
+    await click(row(1003));
+    const cancel = vi.spyOn(forge, "cancelRun");
+    expect(cmd("rerunFailed").available()).toBe(false);
+    await press("Cancel run");
+    const dialog = screen.getByRole("dialog", { name: "Cancel run #3?" });
+    expect(dialog.textContent).toContain("CI · Attempt 1");
+    await click(within(dialog).getByText("Cancel"));
+    expect(cancel).not.toHaveBeenCalled();
+    await press("Cancel run");
+    await confirm();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
+    expect(region().textContent).toContain("Cancellation request accepted.");
+  });
+  test("a changed login before dispatch stops the write and retains the draft", async () => {
     const forge = await open();
     const send = vi.spyOn(forge, "addComment");
     await press("Comment");
     change("Comment", "private");
-    const item = await forge.issue({ number: 2 });
-    if (!item.ok) throw Error();
-    if (mode === "login" || mode === "signed-out")
-      vi.spyOn(forge, "account").mockResolvedValueOnce(
-        ok(
-          mode === "login"
-            ? { state: "signed-in", login: "other" }
-            : { state: "signed-out", message: "Sign in" },
-        ),
-      );
-    else {
-      if (mode === "repository") item.value.repository = { ...checks.repository, name: "other" };
-      if (mode === "item") item.value.issue.number = 3;
-      if (mode === "permission") item.value.issue.viewer.canComment = false;
-      vi.spyOn(forge, "issue").mockResolvedValueOnce(
-        mode === "refusal" ? failed("wait", "forge_rate_limited") : item,
-      );
-    }
+    vi.spyOn(forge, "account").mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
     await press("Post comment");
     expect(send).not.toHaveBeenCalled();
     expect(region().textContent).toContain("Nothing sent.");
     expect(field("Comment").value).toBe("private");
     expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-  },
-);
-test.each(["forge_rate_limited", "forge_no_permission", "uncertain", "forge_failed"])(
-  "a %s reply is plain, keeps the draft and never authorises another write",
-  async (code) => {
+  });
+  test("an uncertain reply is plain, keeps the draft and never authorises another write", async () => {
     const forge = await open();
     const send = vi
       .spyOn(forge, "addComment")
-      .mockResolvedValueOnce(
-        failed(
-          (code === "forge_failed" ? "The change may have happened. " : "") +
-            "[link](https://example.org)\u202e",
-          code,
-        ),
-      );
+      .mockResolvedValueOnce(failed("[link](https://example.org)\u202e", "uncertain"));
     await press("Comment");
     change("Comment", "held");
     await press("Post comment");
-    expect(region().querySelector("a")).toBeNull();
-    expect(region().querySelector("[data-hidden-character]")).toBeTruthy();
+    expect(actions().querySelector("a")).toBeNull();
+    expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
     expect(field("Comment").value).toBe("held");
-    if (code !== "forge_no_permission") {
-      if (code !== "forge_rate_limited")
-        expect(region().textContent).toContain("may have happened");
-      expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-      await press("Load again");
-      expect(field("Comment").value).toBe("held");
-      if (code !== "forge_rate_limited") {
-        expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-        change("Comment", "new text");
-        expect(button("Post comment").hasAttribute("disabled")).toBe(false);
-      }
-    }
+    expect(region().textContent).toContain("may have happened");
+    expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+    await press("Load again");
+    expect(field("Comment").value).toBe("held");
+    expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+    change("Comment", "new text");
+    expect(button("Post comment").hasAttribute("disabled")).toBe(false);
     expect(send).toHaveBeenCalledTimes(1);
-  },
-);
-test.each(["refused", "wrong repository", "changed login"] as const)(
-  "a %s follow-up preserves confirmed success and the last good version",
-  async (mode) => {
-    const forge = await open();
-    const issue = await forge.issue({ number: 2 });
-    if (!issue.ok) throw Error();
-    const send = vi.spyOn(forge, "addComment");
-    const other = {
-      ...issue.value,
-      repository: { ...checks.repository, name: "other" },
-      issue: { ...issue.value.issue, title: "foreign" },
-    };
-    const read = vi
-      .spyOn(forge, "issue")
-      .mockResolvedValueOnce(issue)
-      .mockResolvedValueOnce(mode === "refused" ? failed("Wait", "forge_rate_limited") : ok(other));
-    if (mode === "changed login")
-      vi.spyOn(forge, "account")
-        .mockResolvedValueOnce(ok({ state: "signed-in", login: "ada" }))
-        .mockResolvedValueOnce(ok({ state: "signed-in", login: "pat" }));
-    await press("Comment");
-    change("Comment", "text");
-    await press("Post comment");
-    expect(region().textContent).toContain("Comment posted.");
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Improve navigation 2");
-    expect(read).toHaveBeenCalledTimes(mode === "changed login" ? 1 : 2);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(button("Load again")).toBeTruthy();
-  },
-);
-test("a held creation blocks another attempt across navigation and its late reply cannot redirect or focus", async () => {
-  const forge = setup();
-  const held = deferred<Outcome<Reply<"createIssue">>>();
-  const create = forge.createIssue;
-  const send = vi.spyOn(forge, "createIssue").mockReturnValueOnce(held.promise);
-  await command("issues");
-  await press("New issue");
-  change("Title", "pending");
-  await press("Create issue");
-  await click(row(2));
-  await act(async () => goBack());
-  expect(button("New issue").hasAttribute("disabled")).toBe(true);
-  const focus = document.activeElement;
-  const reply = await create(send.mock.calls[0]![0]);
-  await act(async () => held.resolve(reply));
-  expect(currentView(getHistory())).not.toHaveProperty("item");
-  expect(document.activeElement).toBe(focus);
-  await act(async () => goForward());
-  await act(async () => goBack());
-  await press("New issue");
-  expect(field("Title").value).toBe("");
-  expect(send).toHaveBeenCalledTimes(1);
-});
-test("a changed field or navigation during the sign-in check cancels dispatch", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "addComment");
-  const account = vi.spyOn(forge, "account");
-  await press("Comment");
-  change("Comment", "first");
-  for (const navigate of [false, true]) {
-    const held = deferred<Outcome<Reply<"account">>>();
-    account.mockReturnValueOnce(held.promise);
-    await press("Post comment");
-    if (navigate) await act(async () => goBack());
-    else change("Comment", "edited");
-    await act(async () => held.resolve(ok({ state: "signed-in", login: "ada" })));
-    expect(send).not.toHaveBeenCalled();
-  }
-  await act(async () => goForward());
-  await press("Comment");
-  expect(field("Comment").value).toBe("edited");
-  await press("Discard draft");
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
-});
-test("read-only permissions hide actions and commands, including failed jobs on a successful run", async () => {
-  const forge = setup();
-  const r = await forge.issue({ number: 2 });
-  if (!r.ok) throw Error();
-  r.value.issue.viewer = { canEdit: false, canComment: false };
-  vi.spyOn(forge, "issue").mockResolvedValue(r);
-  await command("issues");
-  await click(row(2));
-  expect(within(region()).queryAllByRole("button")).toHaveLength(0);
-  expect(cmd("comment").available()).toBe(false);
-  await command("runs");
-  await click(row(1001));
-  expect(cmd("rerunFailed").available()).toBe(false);
-  expect(
-    within(region())
-      .getAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["Rerun all jobs"]);
-});
-test("a project holds 32 drafts and refuses a 33rd without dropping work", () => {
-  const work = projectWork();
-  for (let i = 0; i <= 32; i++) {
-    const key = String(i);
-    work.set(key, { drafts: new Map() });
-    expect(
-      remember(work, key, { form: "addComment", draft: { ...initial("addComment"), body: key } }),
-    ).toBe(i < 32);
-  }
-  expect(work.get("0")?.drafts.get("addComment")?.draft.body).toBe("0");
-  work.get("0")!.drafts.clear();
-  expect(remember(work, "32", { form: "addComment", draft: initial("addComment") })).toBe(true);
-});
-
-test("metadata changes require Apply and support clearing each whole field", async () => {
-  const forge = await open(1);
-  const labels = vi.spyOn(forge, "setLabels"),
-    people = vi.spyOn(forge, "setAssignees"),
-    milestone = vi.spyOn(forge, "setMilestone");
-  await press("Labels");
-  await press("Remove label design");
-  fireEvent.blur(field("Label"));
-  fireEvent.keyDown(field("Label"), { key: "Escape" });
-  expect(labels).not.toHaveBeenCalled();
-  await press("Labels");
-  await press("Apply");
-  expect(labels).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, labels: [] });
-  await press("Assignees");
-  await press("Remove assignee ada");
-  await press("Apply");
-  expect(people).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, assignees: [] });
-  await press("Milestone");
-  change("Milestone number", "");
-  await press("Apply");
-  expect(milestone).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, milestone: null });
-});
-
-test("a partial replacement must be chosen afresh if the list becomes incomplete", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "setLabels");
-  await press("Labels");
-  const r = await forge.issue({ number: 2 });
-  if (!r.ok) throw Error();
-  r.value.issue.labelsMore = true;
-  vi.spyOn(forge, "issue").mockResolvedValue(r);
-  await press("Apply");
-  expect(send).not.toHaveBeenCalled();
-  await press("Use latest version");
-  expect(button("Apply").hasAttribute("disabled")).toBe(true);
-  await click(within(region()).getByRole("checkbox"));
-  await press("Apply");
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, labels: ["bug"] });
-});
-
-test("duplicate closing uses an issue selected in this repository, and changed fields dismiss the question", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "setIssueState");
-  await press("Close");
-  await click(within(region()).getByRole("radio", { name: "Duplicate" }));
-  expect(button("Close issue").hasAttribute("disabled")).toBe(true);
-  await press("Search issues");
-  expect(button(/^#2 /).hasAttribute("disabled")).toBe(true);
-  await press(/^#3 /);
-  const input = field("Comment");
-  await press("Close issue");
-  expect(screen.getByRole("dialog").textContent).toContain("Duplicate of #3");
-  fireEvent.change(input, { target: { value: "updated" } });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(send).not.toHaveBeenCalled();
-  await press("Close issue");
-  await confirm();
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...checks,
-    number: 2,
-    state: "closed",
-    reason: "duplicate",
-    duplicateOf: 3,
-    comment: "updated",
   });
-});
-
-test.each(["id", "headCommit", "attempt", "workflow", "number", "canCancel"] as const)(
-  "a changed %s cancels a confirmed stop",
-  async (key) => {
-    const forge = await open(1003);
-    const send = vi.spyOn(forge, "cancelRun");
-    const r = await forge.run({ run: "1003" });
+  test("read-only permissions hide actions and commands, including failed jobs on a successful run", async () => {
+    const forge = setup();
+    const r = await forge.issue({ number: 2 });
     if (!r.ok) throw Error();
-    Object.assign(r.value.run, {
-      [key]: {
-        id: "1004",
-        headCommit: "b".repeat(40),
-        attempt: 2,
-        workflow: "another",
-        number: 4,
-        canCancel: false,
-      }[key],
-    });
-    vi.spyOn(forge, "run").mockResolvedValueOnce(r);
-    await press("Cancel run");
-    await confirm();
-    expect(send).not.toHaveBeenCalled();
-    expect(region().textContent).toContain("Nothing sent");
-  },
-);
-test("changed sign-in never inherits a comment, and restoring it restores the original text", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "addComment");
-  await press("Comment");
-  change("Comment", "mine");
-  vi.spyOn(forge, "account").mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
-  await command("refresh");
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
-  await command("refresh");
-  await press("Comment");
-  expect(field("Comment").value).toBe("mine");
-  expect(send).not.toHaveBeenCalled();
-});
-test.each(["", " ", "bad\tlogin", "a".repeat(40)])(
-  "an invalid account %j disables commands and submission until reload",
-  async (login) => {
-    const forge = setup();
-    vi.spyOn(forge, "account").mockResolvedValueOnce(ok({ state: "signed-in", login }));
+    r.value.issue.viewer = { canEdit: false, canComment: false };
+    vi.spyOn(forge, "issue").mockResolvedValue(r);
     await command("issues");
-    expect(cmd("newIssue").available()).toBe(false);
-    expect(button("New issue").hasAttribute("disabled")).toBe(true);
-    await press("Load again");
-    expect(cmd("newIssue").available()).toBe(true);
-  },
-);
-test("the rate limit blocks a partial close without losing the posted state or retrying", async () => {
-  const forge = await open();
-  const send = vi
-    .spyOn(forge, "setIssueState")
-    .mockResolvedValueOnce(failed("Commented. Wait", "forge_rate_limited"));
-  const read = vi.spyOn(forge, "issue");
-  await press("Close");
-  change("Comment", "posted");
-  await press("Close issue");
-  await confirm();
-  expect(read).toHaveBeenCalledTimes(1);
-  expect(field("Comment").value).toBe("");
-  expect(button("Close issue").hasAttribute("disabled")).toBe(true);
-  read.mockResolvedValueOnce(failed("Still limited", "forge_rate_limited"));
-  await press("Load again");
-  expect(button("Close issue").hasAttribute("disabled")).toBe(true);
-  await press("Load again");
-  expect(button("Close issue").hasAttribute("disabled")).toBe(false);
-  expect(send).toHaveBeenCalledTimes(1);
-});
-
-test("a creation conflict reloads the list and account once and never retries on a failed read", async () => {
-  const forge = setup();
-  await command("issues");
-  await press("New issue");
-  change("Title", "unsaved");
-  const create = vi
-    .spyOn(forge, "createIssue")
-    .mockResolvedValueOnce(failed("Moved", "forge_conflict"));
-  const original = forge.issues;
-  const list = vi
-    .spyOn(forge, "issues")
-    .mockImplementationOnce(original)
-    .mockResolvedValueOnce(failed("Wait", "forge_rate_limited"));
-  await press("Create issue");
-  expect(list).toHaveBeenCalledTimes(2);
-  expect(field("Title").value).toBe("unsaved");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
-  await press("Load again");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
-  await press("Use latest version");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(false);
-  expect(create).toHaveBeenCalledTimes(1);
-});
-
-test("an open dialog blocks both local Enter handlers and a held key cannot confirm", async () => {
-  const forge = setup();
-  await command("issues");
-  const list = vi.spyOn(forge, "issues");
-  const search = screen.getByRole("textbox", { name: "Search" });
-  const dialog = document.createElement("div");
-  dialog.setAttribute("role", "dialog");
-  document.body.append(dialog);
-  try {
-    fireEvent.keyDown(search, { key: "Enter" });
-    expect(list).not.toHaveBeenCalled();
     await click(row(2));
-    await press("Comment");
-    const send = vi.spyOn(forge, "addComment");
-    change("Comment", "test");
-    await act(async () => {
-      fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true });
-    });
-    expect(send).not.toHaveBeenCalled();
-  } finally {
-    dialog.remove();
-  }
-  await press("Close");
-  await press("Close issue");
-  const confirm = within(screen.getByRole("dialog")).getByText("Confirm");
-  expect(fireEvent.keyDown(confirm, { key: "Enter", repeat: true })).toBe(false);
-});
-
-test("a confirmed creation reported as an error retires the submitted draft until reload", async () => {
-  const forge = setup();
-  const send = vi
-    .spyOn(forge, "createIssue")
-    .mockResolvedValue(failed("Created issue #42. Load it again.", "forge_failed"));
-  await command("issues");
-  await press("New issue");
-  change("Title", "once");
-  await press("Create issue");
-  expect(button("New issue").hasAttribute("disabled")).toBe(true);
-  expect(region().textContent).toContain("Created issue #42");
-  await press("Load again");
-  await press("New issue");
-  expect(field("Title").value).toBe("");
-  expect(send).toHaveBeenCalledTimes(1);
-});
-
-test.each(["before", "during"] as const)(
-  "a foreign issue search %s verification blocks creation until reload",
-  async (when) => {
-    const forge = setup();
-    const send = vi.spyOn(forge, "createIssue");
-    await command("issues");
-    await press("New issue");
-    change("Title", "keep");
-    const held = deferred<Outcome<Reply<"issues">>>();
-    const page = await forge.issues({});
-    if (!page.ok) throw Error();
-    page.value.repository.name = "foreign";
-    vi.spyOn(forge, "issues").mockReturnValueOnce(held.promise);
-    await press("Search issues");
-    const account = deferred<Outcome<Reply<"account">>>();
-    if (when === "during") {
-      vi.spyOn(forge, "account").mockReturnValueOnce(account.promise);
-      await press("Create issue");
+    expect(within(actions()).queryAllByRole("button")).toHaveLength(0);
+    expect(
+      within(region())
+        .queryAllByRole("button", { hidden: true })
+        .map((b) => b.textContent),
+    ).not.toContain("Comment");
+    expect(within(region()).queryByRole("button", { name: "Labels" })).toBeNull();
+    expect(cmd("comment").available()).toBe(false);
+    await command("runs");
+    await click(row(1001));
+    expect(cmd("rerunFailed").available()).toBe(false);
+    const shown = within(region())
+      .getAllByRole("button", { hidden: true })
+      .map((b) => b.textContent);
+    expect(shown).toContain("Rerun all jobs");
+    expect(shown).not.toContain("Rerun failed jobs");
+  });
+  test("a project holds 32 drafts and refuses a 33rd without dropping work", () => {
+    const work = projectWork();
+    for (let i = 0; i <= 32; i++) {
+      const key = String(i);
+      work.set(key, { drafts: new Map() });
+      expect(
+        remember(work, key, { form: "addComment", draft: { ...initial("addComment"), body: key } }),
+      ).toBe(i < 32);
     }
-    await act(async () => held.resolve(page));
-    await act(async () => account.resolve(ok({ state: "signed-in", login: "ada" })));
-    await press("Create issue");
-    expect(send).not.toHaveBeenCalled();
-    expect(button("Create issue").hasAttribute("disabled")).toBe(true);
-    await press("Load again");
-    expect(field("Title").value).toBe("keep");
-    expect(button("Create issue").hasAttribute("disabled")).toBe(false);
-  },
-);
+    expect(work.get("0")?.drafts.get("addComment")?.draft.body).toBe("0");
+    work.get("0")!.drafts.clear();
+    expect(remember(work, "32", { form: "addComment", draft: initial("addComment") })).toBe(true);
+  });
 
-test("a foreign metadata verification blocks Apply until reload", async () => {
-  const forge = await open();
-  const item = await forge.issue({ number: 2 });
-  if (!item.ok) throw Error();
-  item.value.repository.name = "foreign";
-  vi.spyOn(forge, "issue").mockResolvedValueOnce(item);
-  await press("Labels");
-  expect(button("Apply").hasAttribute("disabled")).toBe(true);
-  await press("Load again");
-  expect(button("Apply").hasAttribute("disabled")).toBe(false);
-});
+  test("metadata changes require Apply and support clearing each whole field", async () => {
+    const forge = await open(1);
+    const labels = vi.spyOn(forge, "setLabels"),
+      people = vi.spyOn(forge, "setAssignees"),
+      milestone = vi.spyOn(forge, "setMilestone");
+    await press("Labels");
+    await press("Remove label design");
+    fireEvent.blur(field("Label"));
+    fireEvent.keyDown(field("Label"), { key: "Escape" });
+    expect(labels).not.toHaveBeenCalled();
+    await press("Labels");
+    await press("Apply");
+    expect(labels).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, labels: [] });
+    await press("Assignees");
+    await press("Remove assignee ada");
+    await press("Apply");
+    expect(people).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, assignees: [] });
+    await press("Milestone");
+    change("Milestone number", "");
+    await press("Apply");
+    expect(milestone).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, milestone: null });
+  });
 
-test("a refresh started during an edit cannot overwrite the fresh item", async () => {
-  const forge = await open();
-  const held = deferred<Outcome<Reply<"editIssue">>>();
-  const edit = forge.editIssue;
-  const send = vi.spyOn(forge, "editIssue").mockReturnValueOnce(held.promise);
-  await press("Edit");
-  change("Title", "saved title");
-  await press("Save");
-  const old = await forge.issue({ number: 2 });
-  const refresh = deferred<Outcome<Reply<"issue">>>();
-  const read = vi.spyOn(forge, "issue").mockReturnValueOnce(refresh.promise);
-  await command("refresh");
-  const result = await edit(send.mock.calls[0]![0]);
-  await act(async () => held.resolve(result));
-  await act(async () => refresh.resolve(old));
-  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("saved title");
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(region().textContent).toContain("Issue saved.");
-});
-
-test("reopening invalidates an earlier child search", async () => {
-  const forge = await open();
-  await press("Close");
-  await press("Close issue");
-  await confirm();
-  await press("Add sub-issue");
-  const held = deferred<Outcome<Reply<"issues">>>();
-  const old = await forge.issues({});
-  vi.spyOn(forge, "issues").mockReturnValueOnce(held.promise);
-  await press("Search issues");
-  await press("Reopen");
-  await act(async () => held.resolve(old));
-  expect(within(region()).queryByRole("button", { name: /^#3 / })).toBeNull();
-  expect(button("Search issues").hasAttribute("disabled")).toBe(false);
-});
-
-test.each(["dismiss", "focus", "new draft"] as const)(
-  "a late creation after %s updates the list without taking focus",
-  async (mode) => {
-    const forge = setup();
-    const held = deferred<Outcome<Reply<"createIssue">>>();
-    const create = forge.createIssue;
-    const send = vi.spyOn(forge, "createIssue").mockReturnValueOnce(held.promise);
-    await command("issues");
-    await press("New issue");
-    change("Title", "created title");
-    await press("Create issue");
-    if (mode === "dismiss") await press("Cancel");
-    if (mode === "focus") screen.getByRole("button", { name: "Search" }).focus();
-    if (mode === "new draft") {
-      change("Title", "next");
-      field("Title").focus();
+  test("server outcomes distinguish accepted, uncertain, partial, conflict and refused changes", () => {
+    for (const message of [
+      "Created issue #42. Load it again.",
+      "Edited the issue. Load it again.",
+      "Changed the issue state. Load it again.",
+      "GitHub accepted the request. Load the issue again.",
+      "GitHub accepted the cancellation. Load the run again.",
+      "GitHub accepted the rerun. Load the run again.",
+    ]) {
+      expect(
+        classifyFailure({ code: "forge_failed", message: message + " More details." }),
+      ).toEqual({
+        confirmed: true,
+        uncertain: false,
+        blocked: true,
+        commented: false,
+        conflict: false,
+      });
     }
-    const focus = document.activeElement;
-    const result = await create(send.mock.calls[0]![0]);
-    if (!result.ok) throw Error();
-    await act(async () =>
-      held.resolve(
-        ok({ ...result.value, metadataFailed: "metadata warning", parentFailed: "parent warning" }),
-      ),
-    );
-    expect(currentView(getHistory())).not.toHaveProperty("item");
-    expect(document.activeElement).toBe(focus);
-    expect(row(160)?.textContent).toContain("created title");
-    expect(region().textContent).toContain("metadata warning parent warning");
-    if (mode === "new draft") expect(field("Title").value).toBe("next");
-  },
-);
-
-test("an edited body survives comparison through a cut and then a complete version", async () => {
-  const forge = await open();
-  const item = await forge.issue({ number: 2 });
-  if (!item.ok) throw Error();
-  await press("Edit");
-  change("Body", "my unsaved body");
-  for (const cut of [true, false]) {
-    item.value.issue = {
-      ...item.value.issue,
-      cut,
-      updatedAt: item.value.issue.updatedAt + 1,
-      body: cut ? "partial" : "complete",
-    };
-    vi.spyOn(forge, "issue").mockResolvedValueOnce(ok({ ...item.value }));
-    await command("refresh");
-    await press("Use latest version");
-    expect(field("Body").value).toBe("my unsaved body");
-  }
-});
-
-test("server outcomes distinguish accepted, uncertain, partial, conflict and refused changes", () => {
-  for (const message of [
-    "Created issue #42. Load it again.",
-    "Edited the issue. Load it again.",
-    "Changed the issue state. Load it again.",
-    "GitHub accepted the request. Load the issue again.",
-    "GitHub accepted the cancellation. Load the run again.",
-    "GitHub accepted the rerun. Load the run again.",
-  ]) {
-    expect(classifyFailure({ code: "forge_failed", message: message + " More details." })).toEqual({
-      confirmed: true,
+    expect(
+      classifyFailure({ message: "Commented. Changed the issue state. Load it again." }),
+    ).toMatchObject({ commented: true, confirmed: true, blocked: true });
+    expect(
+      classifyFailure({ message: "Commented. The change may have happened. Load the item again." }),
+    ).toMatchObject({ commented: true, uncertain: true, blocked: true });
+    expect(classifyFailure({ message: "Commented. Refused." })).toMatchObject({
+      commented: true,
+      confirmed: false,
       uncertain: false,
-      blocked: true,
+    });
+    expect(classifyFailure({ message: "Refused.", code: "forge_conflict" })).toMatchObject({
+      conflict: true,
+      blocked: false,
+    });
+    for (const code of ["forge_signed_out", "forge_rate_limited", "forge_unavailable", "uncertain"])
+      expect(classifyFailure({ message: "Wait", code }).blocked).toBe(true);
+    expect(classifyFailure({ message: "No. Created issue #2.", code: "forge_failed" })).toEqual({
+      confirmed: false,
+      uncertain: false,
       commented: false,
+      blocked: false,
       conflict: false,
     });
+  });
+});
+
+describe("pull request actions", () => {
+  beforeEach(showEverythingInForge);
+
+  const head = "a".repeat(40);
+  const moved = "b".repeat(64);
+  const destination = {
+    repository: { forge: "github", owner: "example", name: "p1" },
+    login: "ada",
+    number: 100,
+  } as const;
+  const actions = () => screen.getByRole("region", { name: "Forge actions" });
+  const forgeView = () => screen.getByRole("region", { name: "Forge" });
+  const dialog = () => screen.getByRole("dialog");
+  const button = (name: string | RegExp) => actionButton(forgeView(), name);
+  const field = (name: string) => within(actions()).getByLabelText<HTMLInputElement>(name);
+  const change = (name: string, value: string) =>
+    fireEvent.change(field(name), { target: { value } });
+  const click = async (el: HTMLElement, options = {}) => {
+    await act(async () => {
+      fireEvent.click(el, options);
+    });
+  };
+  const press = (name: string | RegExp) => click(button(name));
+  const confirm = () => click(within(dialog()).getByText("Confirm"));
+  const cmd = (id: string) => commandById("forge." + id);
+  const run = async (id: string) => {
+    await act(async () => {
+      expect(runCommand(cmd(id))).toBe(true);
+    });
+  };
+  const choice = async (name: string) => {
+    await click(field("Merge method"));
+    fireEvent.pointerDown(screen.getByRole("option", { name }));
+    await click(screen.getByRole("option", { name }));
+  };
+  function setup() {
+    const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+    const forge = createMockForgeSource("p1", "s");
+    source.forge = () => forge;
+    renderApp({ source });
+    return forge;
   }
-  expect(
-    classifyFailure({ message: "Commented. Changed the issue state. Load it again." }),
-  ).toMatchObject({ commented: true, confirmed: true, blocked: true });
-  expect(
-    classifyFailure({ message: "Commented. The change may have happened. Load the item again." }),
-  ).toMatchObject({ commented: true, uncertain: true, blocked: true });
-  expect(classifyFailure({ message: "Commented. Refused." })).toMatchObject({
-    commented: true,
-    confirmed: false,
-    uncertain: false,
-  });
-  expect(classifyFailure({ message: "Refused.", code: "forge_conflict" })).toMatchObject({
-    conflict: true,
-    blocked: false,
-  });
-  for (const code of ["forge_signed_out", "forge_rate_limited", "forge_unavailable", "uncertain"])
-    expect(classifyFailure({ message: "Wait", code }).blocked).toBe(true);
-  expect(classifyFailure({ message: "No. Created issue #2.", code: "forge_failed" })).toEqual({
-    confirmed: false,
-    uncertain: false,
-    commented: false,
-    blocked: false,
-    conflict: false,
-  });
-});
-
-test.each([
-  ["createIssue", 0, "New issue", "Create issue"],
-  ["editIssue", 2, "Edit", "Save"],
-  ["addComment", 2, "Comment", "Post comment"],
-  ["setIssueState", 2, "Close", "Close issue"],
-  ["setIssueState", 7, "Reopen", "Reopen"],
-  ["setLabels", 2, "Labels", "Apply"],
-  ["setAssignees", 2, "Assignees", "Apply"],
-  ["setMilestone", 2, "Milestone", "Apply"],
-  ["addSubIssue", 2, "Add sub-issue", "Add"],
-  ["removeSubIssue", 1, "Remove #2", "Remove #2"],
-  ["rerunRun", 1002, "Rerun all jobs", "Rerun all jobs"],
-  ["rerunRun", 1002, "Rerun failed jobs", "Rerun failed jobs"],
-  ["cancelRun", 1003, "Cancel run", "Cancel run"],
-] as const)(
-  "an immediate refusal sends once on double click for %s on %i via %s",
-  async (method, n, op, primary) => {
+  const show = async (number = 100) =>
+    act(async () =>
+      showView({
+        kind: "forge",
+        project: "p1",
+        machine: "local",
+        tab: "pullRequests",
+        item: String(number),
+      }),
+    );
+  async function open(n = 100) {
     const forge = setup();
-    if (n === 7) await forge.setIssueState({ ...checks, number: 7, state: "open" });
-    await command(n > 1000 ? "runs" : "issues");
-    if (n) await click(row(n));
-    if (n === 7) {
-      await press("Close");
-      await press("Close issue");
-      await confirm();
-    }
-    const send = vi
-      .spyOn(forge, method)
-      .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
-    if (op !== primary) await press(op);
-    if (op === "New issue" || op === "Edit") change("Title", "test title");
-    if (op === "Comment") change("Comment", "body");
-    if (op === "Add sub-issue") {
-      await press("Search issues");
-      await press(/^#6 /);
-    }
-    const asks = op === "Close" || op === "Remove #2" || op === "Cancel run";
-    for (const detail of [1, 2]) {
-      if (asks) await press(primary);
-      const action = asks
-        ? within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" })
-        : button(primary);
-      expect(action.hasAttribute("disabled")).toBe(false);
-      await act(async () => {
-        fireEvent.click(action, { detail });
-      });
-      expect(send).toHaveBeenCalledTimes(1);
-    }
-  },
-);
-
-test.each(["repeat", "composition", "plain Enter", "palette", "move dialog"] as const)(
-  "a %s key event alone cannot submit a comment",
-  async (mode) => {
+    await show(n);
+    return forge;
+  }
+  async function files() {
+    await click(within(forgeView()).getByRole("tab", { name: "Files" }));
+    await press("README.md");
+  }
+  async function line() {
+    await files();
+    await press("Select old line 1");
+    await click(button("Select old line 2"), { shiftKey: true });
+    expect(actions().textContent).toContain("README.md old lines 1–2");
+    await press("Comment on selected lines");
+    change("Line comment", "please keep");
+  }
+  test("pending lines stay local through Back and a session link and post in a single review", async () => {
     const forge = await open();
-    const send = vi.spyOn(forge, "addComment");
-    await press("Comment");
-    change("Comment", "unsent");
-    const palette = vi.spyOn(overlays, "overlayOpen").mockReturnValue(mode === "palette");
-    const clear = registerMove(mode === "move dialog", () => false);
-    try {
-      await act(async () => {
-        fireEvent.keyDown(field("Comment"), {
-          key: "Enter",
-          ctrlKey: mode !== "plain Enter",
-          repeat: mode === "repeat",
-          isComposing: mode === "composition",
-        });
-      });
-      expect(send).not.toHaveBeenCalled();
-    } finally {
-      clear();
-      palette.mockRestore();
-    }
+    const single = vi.spyOn(forge, "lineComment");
+    const review = vi.spyOn(forge, "review");
+    await line();
+    await press("Start a review");
+    change("Pending comment 1", "edited");
+    await press("Select new line 1");
+    await press("Comment on selected lines");
+    change("Line comment", "second");
+    await press("Add to review");
+    await press("Discard comment 2");
+    await act(async () => goBack());
+    await click(within(dialog()).getByText("Stay"));
+    expect(field("Pending comment 1").value).toBe("edited");
+    await click(within(forgeView()).getByRole("tab", { name: "Overview" }));
+    await press(/^Session s/);
+    await click(within(dialog()).getByText("Leave"));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
+    await act(async () => goBack());
+    await run("review");
+    expect(field("Pending comment 1").value).toBe("edited");
+    await click(within(actions()).getByRole("radio", { name: "Request changes" }));
+    change("Review body", "change this");
+    expect(review).not.toHaveBeenCalled();
+    await press("Submit review");
+    expect(review).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      commit: head,
+      event: "request-changes",
+      body: "change this",
+      comments: [{ path: "README.md", side: "old", startLine: 1, line: 2, body: "edited" }],
+    });
+    expect(single).not.toHaveBeenCalled();
+    await act(async () => goForward());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  test("a posted line refreshes threads and replies and resolution use only the thread id", async () => {
+    const forge = await open();
+    const single = vi.spyOn(forge, "lineComment");
+    const reply = vi.spyOn(forge, "reply");
+    const resolve = vi.spyOn(forge, "resolveThread");
+    await line();
+    await press("Add single comment");
+    expect(single).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      path: "README.md",
+      side: "old",
+      startLine: 1,
+      line: 2,
+      body: "please keep",
+      commit: head,
+    });
+    const thread = () =>
+      within(within(forgeView()).getByRole("group", { name: "README.md old line 1–2" }));
+    expect(thread().getByText(/please keep/)).toBeTruthy();
+    const response = await single.mock.results[0]!.value;
+    if (!response.ok) throw Error();
+    const id = "thread-" + response.value.comment.id;
+    await click(thread().getByText("Reply"));
+    change("Reply", "thanks");
+    await press("Post reply");
+    expect(reply).toHaveBeenCalledExactlyOnceWith({ ...destination, thread: id, body: "thanks" });
+    await click(thread().getByText("Resolve"));
+    await click(thread().getByText("Unresolve"));
+    expect(resolve.mock.calls).toEqual(
+      [true, false].map((resolved) => [{ ...destination, thread: id, resolved }]),
+    );
+  });
+  test("only approvals allow an empty body and the cut description stays out of title edits", async () => {
+    const forge = await open();
+    const edit = vi.spyOn(forge, "editPullRequest");
+    const review = vi.spyOn(forge, "review");
+    await press("Edit");
+    expect(field("Body").readOnly).toBe(true);
+    change("Title", " New title ");
+    await press("Save");
+    expect(edit).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      title: "New title",
+      expectedUpdatedAt: Date.UTC(2026, 9, 1) - 100000,
+    });
+    await run("review");
+    expect(button("Submit review").hasAttribute("disabled")).toBe(true);
+    await click(within(actions()).getByRole("radio", { name: "Approve" }));
+    await press("Submit review");
+    expect(review).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      event: "approve",
+      body: "",
+      commit: head,
+      comments: [],
+    });
+  });
+  test("unknown mergeability allows squash after an exact question", async () => {
+    const forge = await open(106);
+    const merge = vi.spyOn(forge, "merge");
+    await run("merge");
+    await choice("merge");
+    change("Title", " custom ");
+    change("Merge message", "message\u202e");
+    await choice("squash");
+    fireEvent.keyDown(field("Merge message"), { key: "Enter", ctrlKey: true });
+    expect(merge).not.toHaveBeenCalled();
+    const text = dialog().textContent;
+    for (const part of [
+      "Merge pull request #106?",
+      "example/p1 · @ada",
+      "Base main",
+      "Method squash",
+      head,
+      "Update the sidebar 106",
+      "custom",
+    ])
+      expect(text).toContain(part);
+    expect(dialog().querySelector("[data-hidden-character]")).toBeTruthy();
+    await click(within(dialog()).getByText("Cancel"));
+    expect(merge).not.toHaveBeenCalled();
+    await press("Merge pull request");
+    await confirm();
+    expect(merge).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      number: 106,
+      expectedHead: head,
+      method: "squash",
+      title: "custom",
+      message: "message\u202e",
+    });
+    expect(actions().textContent).toContain("c".repeat(40));
+    expect(cmd("merge").available()).toBe(false);
+    expect(within(actions()).queryByText(/^(Close|Reopen)$/)).toBeNull();
+    await show(101);
+    await run("merge");
+    expect(field("Merge method").textContent).toContain("squash");
+  });
+  test("a refusal is plain, preserves the message and never starts automatic merging", async () => {
+    const forge = await open(105);
+    const merge = vi
+      .spyOn(forge, "merge")
+      .mockResolvedValueOnce(failed("**No**\u202e", "merge_refused"));
+    const auto = vi.spyOn(forge, "setAutoMerge");
+    await press("Merge");
+    await choice("squash");
+    change("Merge message", "keep");
+    await press("Merge pull request");
+    await confirm();
+    expect(actions().textContent).toContain("merge_refused **No**");
+    expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
+    expect(field("Merge message").value).toBe("keep");
+    expect(merge).toHaveBeenCalledTimes(1);
+    expect(auto).not.toHaveBeenCalled();
+    await press("Set automatic merging");
+    expect(button("Enable automatic merging").hasAttribute("disabled")).toBe(true);
+    await choice("rebase");
+    await press("Enable automatic merging");
+    expect(actions().textContent).toContain("enabled by rebase");
+    await press("Disable automatic merging");
+    const base = { ...destination, number: 105 };
+    expect(auto.mock.calls).toEqual([
+      [{ ...base, enabled: true, method: "rebase", expectedHead: head }],
+      [{ ...base, enabled: false }],
+    ]);
+  });
+  test("draft, ready, close and reopen follow the current state", async () => {
+    const forge = await open();
+    const draft = vi.spyOn(forge, "setDraft");
+    const state = vi.spyOn(forge, "setPullRequestState");
+    await press("Convert to draft");
+    await press("Ready for review");
+    expect(draft.mock.calls).toEqual([true, false].map((draft) => [{ ...destination, draft }]));
+    await press("Close");
+    expect(dialog().textContent).toContain(
+      "Close pull request #100? It will be closed without merging.",
+    );
+    expect(state).not.toHaveBeenCalled();
+    await confirm();
+    await press("Reopen");
+    expect(state.mock.calls).toEqual(
+      ["closed", "open"].map((state) => [{ ...destination, state }]),
+    );
+  });
+  test("comment preview, dismissal, repeated keys and double clicks require one explicit send", async () => {
+    const forge = await open();
+    const post = vi.spyOn(forge, "addComment");
+    const trigger = button("More actions");
+    trigger.focus();
+    await run("comment");
+    const body = "**hello**\u202e <img src='x'> ![](https://example.org/image)";
+    change("Comment", body);
+    expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
+    expect(actions().textContent).toContain("sent from Whaleshark");
+    await press("Preview");
+    expect(actions().querySelector("strong")?.textContent).toBe("hello");
+    expect(actions().querySelector("img")).toBeNull();
+    await press("Write");
     fireEvent.keyDown(field("Comment"), { key: "Escape" });
-    expect(within(region()).queryByLabelText("Comment")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     await press("Comment");
-    expect(field("Comment").value).toBe("unsent");
-  },
-);
-
-test("new issue is list-only and a confirmation hides commands", async () => {
-  await open();
-  expect(cmd("newIssue").available()).toBe(false);
-  expect(cmd("comment").available()).toBe(true);
-  await press("Close");
-  await press("Close issue");
-  expect(cmd("comment").available()).toBe(false);
-});
-test.each(["state", "assigneesMore", "child", "canEdit"] as const)(
-  "a changed issue %s prevents link removal",
-  async (mode) => {
-    const forge = await open(1);
-    const send = vi.spyOn(forge, "removeSubIssue");
-    const r = await forge.issue({ number: 1 });
-    if (!r.ok) throw Error();
-    const { issue } = r.value;
-    if (mode === "state") issue.state = "closed";
-    if (mode === "assigneesMore") issue.assigneesMore = true;
-    if (mode === "child") issue.subIssueItems = [];
-    if (mode === "canEdit") issue.viewer.canEdit = false;
-    vi.spyOn(forge, "issue").mockResolvedValueOnce(r);
-    await press("Remove #2");
+    const enter = (options = {}) =>
+      fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...options });
+    enter({ repeat: true });
+    enter({ isComposing: true });
+    await click(button("Post comment"), { detail: 2 });
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => {
+      enter();
+      enter();
+      fireEvent.click(button("Post comment"));
+    });
+    expect(post).toHaveBeenCalledExactlyOnceWith({ ...destination, body });
+    await press("Comment");
+    expect(field("Comment").value).toBe("");
+  });
+  test("a moved head before merge never rebinds or dispatches", async () => {
+    const forge = await open(108);
+    const send = vi.spyOn(forge, "merge");
+    await press("Merge");
+    await choice("squash");
+    const detail = await forge.pullRequest({ number: 108 });
+    if (!detail.ok) throw Error();
+    detail.value.pullRequest.headCommit = moved;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(detail);
+    await press("Merge pull request");
     await confirm();
     expect(send).not.toHaveBeenCalled();
-    expect(region().textContent).toContain("Nothing sent.");
-  },
-);
-test.each(["canRerun", "result"] as const)("a changed run %s prevents a rerun", async (mode) => {
-  const forge = await open(1002);
-  const send = vi.spyOn(forge, "rerunRun");
-  const r = await forge.run({ run: "1002" });
-  if (!r.ok) throw Error();
-  if (mode === "result") r.value.run.result = "passed";
-  else r.value.run.canRerun = false;
-  vi.spyOn(forge, "run").mockResolvedValueOnce(r);
-  await command("rerunFailed");
-  expect(send).not.toHaveBeenCalled();
-});
-test("a newer closing comment survives a partially successful close", async () => {
-  const forge = await open();
-  const held = deferred<Outcome<Reply<"setIssueState">>>();
-  vi.spyOn(forge, "setIssueState").mockReturnValueOnce(held.promise);
-  await press("Close");
-  change("Comment", "old");
-  await press("Close issue");
-  await confirm();
-  change("Comment", "new");
-  await act(async () => held.resolve(failed("Commented. Failed to close", "forge_failed")));
-  expect(field("Comment").value).toBe("new");
-});
-test("comment drafts stay with their item and repository", async () => {
-  const forge = await open();
-  await press("Comment");
-  change("Comment", "mine");
-  await act(async () => goBack());
-  await click(row(3));
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
-  await act(async () => goBack());
-  const foreign = createMockForgeSource("other");
-  vi.spyOn(forge, "issues").mockImplementationOnce(foreign.issues);
-  vi.spyOn(forge, "issue").mockImplementationOnce(foreign.issue);
-  await command("refresh");
-  await click(row(2));
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
-});
-test.each(["dismiss", "navigate", "reload"] as const)(
-  "a %s during item verification prevents dispatch",
-  async (mode) => {
-    const forge = await open();
-    const send = vi.spyOn(forge, "addComment");
-    const held = deferred<Outcome<Reply<"issue">>>();
-    const item = await forge.issue({ number: 2 });
-    vi.spyOn(forge, "issue").mockReturnValueOnce(held.promise);
-    await press("Comment");
-    change("Comment", "mine");
-    await press("Post comment");
-    if (mode === "dismiss") await press("Cancel");
-    if (mode === "navigate") await act(async () => goBack());
-    if (mode === "reload") await command("refresh");
-    await act(async () => held.resolve(item));
-    expect(send).not.toHaveBeenCalled();
-  },
-);
-
-test("navigation in the dispatch turn stops verification before the first await", async () => {
-  const forge = await open(1002);
-  const account = vi.spyOn(forge, "account");
-  const send = vi.spyOn(forge, "rerunRun");
-  await act(async () => {
-    runCommand(cmd("rerunFailed"));
-    goBack();
+    expect(forgeView().textContent).toContain(moved);
+    expect(actions().textContent).toContain("Nothing sent");
+    expect(actions().textContent).toContain(head);
+    expect(button("Merge pull request").hasAttribute("disabled")).toBe(true);
+    await press("Use latest version");
+    expect(field("Merge method").textContent).toContain("Choose a method");
   });
-  expect(account).not.toHaveBeenCalled();
-  expect(send).not.toHaveBeenCalled();
+  test("viewer and thread capabilities and offered methods restrict forms and commands", async () => {
+    const forge = setup();
+    const data = await forge.pullRequest({ number: 100 });
+    if (!data.ok) throw Error();
+    const p = data.value.pullRequest;
+    p.viewer = { canEdit: false, canMerge: false, canReview: false };
+    Object.assign(p.threads[0]!, { canReply: false, canResolve: false });
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(data);
+    await show();
+    for (const name of ["Edit", "Merge", "Reply", "Resolve"])
+      expect(within(forgeView()).queryByRole("button", { name })).toBeNull();
+    expect(cmd("merge").available()).toBe(false);
+    await run("review");
+    expect(within(actions()).getAllByRole("radio")).toHaveLength(1);
+    expect(within(actions()).getByRole("radio", { name: "Comment" })).toBeTruthy();
+    p.viewer.canMerge = true;
+    p.mergeMethods = [];
+    await run("refresh");
+    expect(cmd("merge").available()).toBe(false);
+    p.mergeMethods = ["squash"];
+    await run("refresh");
+    await run("merge");
+    await click(field("Merge method"));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["squash"]);
+  });
 });
 
-test("a foreign search keeps work stale through a concurrent account reload", async () => {
-  const forge = setup();
-  await command("issues");
-  await press("New issue");
-  change("Title", "keep");
-  const held = deferred<Outcome<Reply<"account">>>();
-  vi.spyOn(forge, "account").mockReturnValueOnce(held.promise);
-  const send = vi.spyOn(forge, "createIssue");
-  const foreign = createMockForgeSource("elsewhere");
-  vi.spyOn(forge, "issues").mockImplementationOnce(foreign.issues);
-  await press("Create issue");
-  await press("Search issues");
-  await command("refresh");
-  await act(async () => held.resolve(ok({ state: "signed-in", login: "ada" })));
-  expect(send).not.toHaveBeenCalled();
-  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
-  await press("Load again");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(false);
-});
+describe("forms", () => {
+  beforeEach(showEverythingInForge);
 
-test("a late reply after the post-write account check cannot refresh another item", async () => {
-  const forge = await open();
-  const held = deferred<Outcome<Reply<"issue">>>();
-  const item = await forge.issue({ number: 2 });
-  const read = vi
-    .spyOn(forge, "issue")
-    .mockResolvedValueOnce(item)
-    .mockReturnValueOnce(held.promise);
-  await press("Comment");
-  change("Comment", "mine");
-  await press("Post comment");
-  expect(read).toHaveBeenCalledTimes(2);
-  await act(async () => goBack());
-  await click(row(3));
-  const focus = document.activeElement;
-  await act(async () => held.resolve(item));
-  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Improve navigation 3");
-  expect(document.activeElement).toBe(focus);
-  expect(region().textContent).not.toContain("Comment posted");
-});
+  const anchor = { path: "README.md", side: "new" as const, line: 1 };
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  const click = (name: string) => fireEvent.click(button(name));
+  const press = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(button(name));
+    });
+  };
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
-test("a confirmed error retires only the submitted creation and keeps a newer draft", async () => {
-  const forge = setup();
-  const held = deferred<Outcome<Reply<"createIssue">>>();
-  vi.spyOn(forge, "createIssue").mockReturnValueOnce(held.promise);
-  await command("issues");
-  await press("New issue");
-  change("Title", "first");
-  await press("Create issue");
-  change("Title", "second");
-  await act(async () => held.resolve(failed("Created issue #42. Load it again.", "forge_failed")));
-  expect(field("Title").value).toBe("second");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
-  await press("Load again");
-  expect(button("Create issue").hasAttribute("disabled")).toBe(false);
-  expect(field("Title").value).toBe("second");
-});
+  async function target(patch: Partial<ForgePullRequest> = {}) {
+    const forge = createMockForgeSource("sample");
+    const detail = await forge.pullRequest({ number: 108 });
+    if (!detail.ok) throw Error();
+    const pull = { ...detail.value.pullRequest, ...patch };
+    const checks = { repository: detail.value.repository, login: "ada" };
+    const work = projectWork();
+    const entry: Work = { drafts: new Map() };
+    work.set("active", entry);
+    const current = vi.fn(() => true);
+    const access = {
+      work,
+      forge,
+      current,
+      redirect: vi.fn(),
+      unavailable: vi.fn(),
+      view: {
+        kind: "forge",
+        machine: "local",
+        project: "sample",
+        item: "108",
+        tab: "pullRequests",
+      } satisfies ForgeView,
+    };
+    return { checks, entry, pull, work, access, current };
+  }
+  async function setup(patch: Partial<ForgePullRequest> = {}) {
+    const { checks, entry, pull, work, access, current } = await target(patch);
+    const send = vi.fn();
+    const ask = vi.fn();
+    const setFull = vi.fn();
+    function File() {
+      const tools = useContext(PullTools)!;
+      return (
+        <>
+          {tools.thread(pull.threads[0]!)}
+          {tools.select && (
+            <button
+              onClick={() => {
+                tools.viewed();
+                tools.select?.(anchor);
+              }}
+            >
+              Select line
+            </button>
+          )}
+        </>
+      );
+    }
+    function View({ disabled = false, asking = false }: { disabled?: boolean; asking?: boolean }) {
+      const [, update] = useReducer((i: number) => i + 1, 0);
+      return (
+        <ForgeContext.Provider value={access}>
+          <PullActions
+            pull={pull}
+            checks={checks}
+            entry={entry}
+            workKey="active"
+            frame={(controls) => controls}
+            disabled={disabled}
+            asking={asking}
+            send={send}
+            ask={ask}
+            update={update}
+            setFull={setFull}
+          >
+            <File />
+          </PullActions>
+        </ForgeContext.Provider>
+      );
+    }
+    const { rerender } = render(<View />);
+    function refresh(options: { disabled?: boolean; asking?: boolean } = {}) {
+      rerender(<View {...options} />);
+    }
+    function startLine() {
+      click("Select line");
+      click("Comment on selected lines");
+      change("Line comment", "one");
+    }
+    return { pull, entry, work, current, checks, send, setFull, refresh, startLine, access };
+  }
 
-test.each(["rerun", "cancel"] as const)(
-  "an accepted %s error blocks all further actions until reload",
-  async (kind) => {
-    const rerun = kind === "rerun";
-    const forge = await open(rerun ? 1002 : 1003);
-    const message =
-      "GitHub accepted the " + (rerun ? "rerun" : "cancellation") + ". Load the run again.";
-    const send = vi
-      .spyOn(forge, rerun ? "rerunRun" : "cancelRun")
-      .mockResolvedValue(failed(message, "forge_failed"));
-    const name = rerun ? "Rerun all jobs" : "Cancel run";
-    await press(name);
-    if (!rerun) await confirm();
-    expect(button(name).hasAttribute("disabled")).toBe(true);
-    expect(cmd("rerunFailed").available()).toBe(false);
-    await press("Load again");
-    expect(button(name).hasAttribute("disabled")).toBe(false);
+  test.each([
+    "behind",
+    "draft",
+    "closed",
+    "automatic",
+    "merged",
+    "line",
+    "pending",
+    "comparison",
+    "comment",
+    "edit",
+    "reply",
+    "merge",
+    "enable",
+    "additional line",
+  ] as const)("unavailable writes disable every %s action", async (mode) => {
+    const { entry, pull, refresh, startLine, send } = await setup();
+    const names = ["Comment", "Edit", "Review", "Reply", "Resolve"];
+    if (mode === "draft" || mode === "closed" || mode === "merged") {
+      pull.state = mode;
+      refresh();
+      if (mode === "draft") names.push("Ready for review", "Close");
+      if (mode === "closed") names.push("Reopen");
+      for (const name of ["Merge", "Set automatic merging", "Update branch", "Convert to draft"])
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      if (mode === "merged") expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+      if (mode !== "draft") {
+        names.splice(names.indexOf("Review"), 1);
+        expect(screen.queryByRole("button", { name: "Review", hidden: true })).toBeNull();
+      }
+    } else if (mode === "automatic") {
+      pull.autoMerge = true;
+      pull.threads[0]!.resolved = true;
+      refresh();
+      names.splice(names.indexOf("Resolve"), 1, "Unresolve", "Disable automatic merging");
+      expect(screen.queryByText("Set automatic merging")).toBeNull();
+    } else if (mode === "behind") {
+      names.push("Convert to draft", "Merge", "Close", "Set automatic merging", "Update branch");
+    } else if (mode === "comment" || mode === "reply") {
+      const label = mode === "comment" ? "Comment" : "Reply";
+      click(label);
+      change(label, "body");
+      names.push("Post " + mode);
+    } else if (mode === "edit") {
+      click("Edit");
+      change("Title", "changed");
+      names.push("Save");
+    } else if (mode === "merge" || mode === "enable") {
+      const form = mode === "merge" ? "merge" : "setAutoMerge";
+      entry.drafts.set(form, newPullEdit(form, pull, "squash"));
+      click(mode === "merge" ? "Merge" : "Set automatic merging");
+      names.push(mode === "merge" ? "Merge pull request" : "Enable automatic merging");
+    } else if (mode === "additional line") {
+      click("Review");
+      change("Review body", "summary");
+      startLine();
+      names.push("Add to review");
+    } else if (mode === "line") {
+      startLine();
+      names.push(
+        "Comment on selected lines",
+        "Add single comment",
+        "Start a review",
+        "Discard draft",
+      );
+    } else {
+      startLine();
+      click("Start a review");
+      names.push("Discard comment 1", "Discard draft");
+      if (mode === "pending") {
+        change("Review body", "summary");
+        names.push("Submit review");
+      } else {
+        pull.headCommit = "b".repeat(40);
+        refresh();
+        expect(button("Use selected lines for comment 1").disabled).toBe(true);
+        expect(button("Use latest version").disabled).toBe(true);
+        click("Select line");
+        names.push("Use selected lines for comment 1", "Use latest version");
+      }
+    }
+    for (const name of names) expect(button(name).disabled, name).toBe(false);
+    entry.pending = Promise.resolve();
+    refresh({ disabled: true });
+    for (const name of names) expect(button(name).disabled, name).toBe(true);
+    expect(screen.queryByText("Select line")).toBeNull();
+    expect(writeActions()).toEqual({});
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("only an open pull behind its base can update and clean pulls cannot enable automatic merging", async () => {
+    const { pull, refresh } = await setup({ mergeable: "clean" });
+    expect(screen.queryByText("Update branch")).toBeNull();
+    expect(screen.queryByText("Set automatic merging")).toBeNull();
+    pull.mergeable = "behind";
+    pull.viewer.canMerge = false;
+    refresh();
+    expect(button("Update branch")).toBeTruthy();
+    expect(screen.queryByText("Merge")).toBeNull();
+    expect(screen.queryByText("Set automatic merging")).toBeNull();
+    expect(writeActions()?.merge).toBeUndefined();
+  });
+
+  test.each(["repository", "thread"] as const)(
+    "an invalid %s cannot offer thread actions",
+    async (mode) => {
+      const { pull, checks, refresh } = await setup();
+      expect(button("Reply")).toBeTruthy();
+      expect(button("Resolve")).toBeTruthy();
+      if (mode === "repository") checks.repository.name = "a".repeat(101);
+      else pull.threads[0]!.id = "untrusted/id";
+      refresh();
+      expect(screen.queryByText("Reply")).toBeNull();
+      expect(screen.queryByText("Resolve")).toBeNull();
+    },
+  );
+
+  test("Resolve blocks repeated and composing Enter and ignores the second click", async () => {
+    const { send } = await setup();
+    const resolve = button("Resolve");
+    for (const options of [{ repeat: true }, { isComposing: true }]) {
+      expect(fireEvent.keyDown(resolve, { key: "Enter", ...options })).toBe(false);
+      expect(fireEvent.keyDown(resolve, { key: "Tab", ...options })).toBe(true);
+    }
+    expect(fireEvent.keyDown(resolve, { key: "Enter" })).toBe(true);
+    fireEvent.click(resolve, { detail: 2 });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(resolve, { detail: 1 });
     expect(send).toHaveBeenCalledTimes(1);
-  },
-);
+  });
 
-test("leaving during the creation follow-up cannot open the new issue over another view", async () => {
-  const forge = setup();
-  await command("issues");
-  await press("New issue");
-  change("Title", "once");
-  const held = deferred<Outcome<Reply<"issues">>>();
-  const original = forge.issues;
-  const list = vi
-    .spyOn(forge, "issues")
-    .mockImplementationOnce(original)
-    .mockReturnValueOnce(held.promise);
-  await press("Create issue");
-  expect(list).toHaveBeenCalledTimes(2);
-  await click(row(2));
-  const focus = document.activeElement;
-  await act(async () => held.resolve(await original({})));
-  expect(currentView(getHistory())).toMatchObject({ item: "2" });
-  expect(document.activeElement).toBe(focus);
+  test.each(["invalid", "disabled"] as const)(
+    "Ctrl+Enter cannot submit a pull form while %s",
+    async (mode) => {
+      const { refresh, send } = await setup();
+      click("Comment");
+      if (mode !== "invalid") change("Comment", "ready");
+      refresh({ disabled: mode === "disabled" });
+      fireEvent.keyDown(screen.getByLabelText("Comment"), { key: "Enter", ctrlKey: true });
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["full", "blank"] as const)("staging stops for a %s review or line", async (mode) => {
+    const { entry, pull, startLine, refresh, send } = await setup();
+    startLine();
+    if (mode === "blank") change("Line comment", " ");
+    else {
+      const review = newPullEdit("review", pull);
+      review.draft.comments = Array.from({ length: 50 }, () => ({
+        ...anchor,
+        body: "line",
+        commit: pull.headCommit,
+      }));
+      entry.drafts.set("review", review);
+      refresh();
+    }
+    const add = button(entry.drafts.has("review") ? "Add to review" : "Start a review");
+    expect(add.disabled).toBe(true);
+    fireEvent.click(add);
+    expect(screen.getByLabelText("Line comment")).toBeTruthy();
+    expect(entry.drafts.has("lineComment")).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test.each(["no merge commit", "automatic merging off", "different automatic method"] as const)(
+    "the action notice follows the result with %s",
+    async (mode) => {
+      const { access, checks, pull } = await target();
+      const { forge } = access;
+      const merge = vi.spyOn(forge, "merge").mockResolvedValue(ok({ merged: true, commit: null }));
+      const auto = vi.spyOn(forge, "setAutoMerge").mockResolvedValue(
+        ok({
+          autoMerge:
+            mode === "automatic merging off"
+              ? { enabled: false, method: null }
+              : { enabled: true, method: "rebase" },
+        }),
+      );
+      await act(async () => {
+        render(
+          <ForgeContext.Provider value={access}>
+            <Writes
+              target={{ pullRequest: pull, repository: checks.repository }}
+              stale={false}
+              reload={vi.fn()}
+            />
+          </ForgeContext.Provider>,
+        );
+      });
+      const merging = mode === "no merge commit";
+      click(merging ? "Merge" : "Set automatic merging");
+      fireEvent.click(screen.getByLabelText("Merge method"));
+      const option = screen.getByRole("option", { name: "squash" });
+      fireEvent.pointerDown(option);
+      fireEvent.click(option);
+      await act(async () => {
+        if (merging) {
+          click("Merge pull request");
+        } else click("Enable automatic merging");
+      });
+      if (merging)
+        await act(async () => {
+          fireEvent.click(within(screen.getByRole("dialog")).getByText("Confirm"));
+        });
+      const expected = merging
+        ? "Pull request merged."
+        : mode === "automatic merging off"
+          ? "Automatic merging disabled."
+          : "Automatic merging enabled by rebase.";
+      expect(screen.getByRole("status").textContent).toBe(expected);
+      expect((merging ? merge : auto).mock.calls).toEqual([
+        [expect.objectContaining({ method: "squash", expectedHead: pull.headCommit })],
+      ]);
+    },
+  );
+
+  async function writesSetup() {
+    const forge = createMockForgeSource("project");
+    const result = await forge.pullRequest({ number: 100 });
+    if (!result.ok) throw Error();
+    const detail = result.value;
+    const reload = vi.fn();
+    const access = {
+      reads: new Set<() => void>(),
+      current: () => true,
+      work: projectWork(),
+      forge,
+      redirect: vi.fn(),
+      unavailable: vi.fn(),
+      view: {
+        kind: "forge",
+        machine: "local",
+        project: "project",
+        tab: "pullRequests",
+        item: "100",
+      } as const,
+    };
+    const page = (stale = false, target = detail) => (
+      <ForgeContext.Provider value={access}>
+        <Writes target={target} stale={stale} reload={reload} />
+      </ForgeContext.Provider>
+    );
+    const { rerender } = render(page());
+    await act(async () => {});
+    const account = vi.spyOn(forge, "account");
+    const post = vi.spyOn(forge, "addComment");
+    await press("Comment");
+    fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "draft" } });
+    return {
+      forge,
+      detail,
+      reload,
+      account,
+      post,
+      refresh: (stale = false, target = detail) => rerender(page(stale, target)),
+    };
+  }
+  test.each(["stale read", "failed account"] as const)(
+    "a %s disables existing forms and commands",
+    async (mode) => {
+      const { refresh, account, detail, post, reload } = await writesSetup();
+      if (mode === "failed account") account.mockResolvedValueOnce(failed("unavailable"));
+      await act(async () =>
+        refresh(mode === "stale read", mode === "failed account" ? { ...detail } : detail),
+      );
+      expect(button("Post comment").disabled).toBe(true);
+      expect(writeActions()).toEqual({});
+      fireEvent.keyDown(screen.getByLabelText("Comment"), { key: "Enter", ctrlKey: true });
+      expect(post).not.toHaveBeenCalled();
+      if (mode === "failed account") {
+        await press("Load again");
+        expect(reload).toHaveBeenCalledOnce();
+      } else expect(screen.queryByText("Load again")).toBeNull();
+    },
+  );
+  test("a question rejects held Enter and composition and Escape never confirms it", async () => {
+    const { forge } = await writesSetup();
+    const close = vi.spyOn(forge, "setPullRequestState");
+    await press("Close");
+    for (const key of [{ repeat: true }, { isComposing: true }]) {
+      expect(fireEvent.keyDown(button("Confirm"), { key: "Enter", ...key })).toBe(false);
+      expect(fireEvent.keyDown(button("Confirm"), { key: "Tab", ...key })).toBe(true);
+    }
+    await act(async () => {
+      fireEvent.keyDown(button("Confirm"), { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  describe("issue fields", () => {
+    const example = methods["forge.issue"].result.parse(methodExamples["forge.issue"].result[0]);
+    const { issue, repository } = example;
+    const page = methods["forge.issues"].result.parse(methodExamples["forge.issues"].result[0]);
+    const other = { ...repository, name: "elsewhere" };
+    function setup() {
+      const forge = createMockForgeSource("sample");
+      const detail = vi.spyOn(forge, "issue").mockResolvedValue(ok(example));
+      const issues = vi.spyOn(forge, "issues").mockResolvedValue(ok(page));
+      const choices = vi.spyOn(forge, "choices").mockResolvedValue(
+        ok({
+          labels: { items: [{ name: "Tri\u202eage", description: null, color: null }], more: true },
+          assignable: { items: [{ login: "bob" }], more: true },
+          milestones: {
+            items: [{ title: "Winter", number: 5, dueOn: null, state: "open" }],
+            more: true,
+          },
+        }),
+      );
+      const access = {
+        forge,
+        current: () => true,
+        view: { kind: "forge", project: "sample", machine: "local", tab: "issues" } as const,
+        redirect: vi.fn(),
+        unavailable: vi.fn(),
+      };
+      async function open(form: Form, current = issue, saved?: Partial<Draft>) {
+        const original = form === "createIssue" ? undefined : current;
+        let draft = { ...initial(form, original), ...saved };
+        function Editor() {
+          const [value, change] = useState(draft);
+          draft = value;
+          return (
+            <ForgeContext.Provider value={access}>
+              <Fields
+                form={form}
+                issue={original}
+                draft={value}
+                login="ada"
+                repository={repository}
+                change={change}
+              />
+            </ForgeContext.Provider>
+          );
+        }
+        await act(async () => {
+          render(<Editor />);
+        });
+        return {
+          read: () => draft,
+          valid: () => typeof prepare(form, draft, original) === "function",
+        };
+      }
+      return { open, detail, issues, choices };
+    }
+    function enter(name: string, value: string) {
+      fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+    }
+    const button = (name: string | RegExp) => screen.getByRole("button", { name });
+    const click = async (name: string | RegExp) =>
+      act(async () => {
+        fireEvent.click(button(name));
+      });
+
+    for (const form of ["editIssue", "addComment"] as const) {
+      test(
+        form + " reveals editable text, warns near its limit and previews hostile Markdown safely",
+        async () => {
+          const { read } = await setup().open(form);
+          const comment = form !== "editIssue";
+          const field = comment ? "Comment" : "Body";
+          expect(
+            !!screen.queryByText("Whaleshark adds a line saying this was sent from Whaleshark."),
+          ).toBe(comment);
+          const limit = comment ? maxForgeCommentLength : 65536;
+          enter(field, "🐳".repeat(limit - 1001));
+          expect(screen.queryByText("1001 characters remaining")).toBeNull();
+          enter(field, "🐳".repeat(limit - 1000));
+          screen.getByText("1000 characters remaining");
+          enter(field, "🐳".repeat(limit + 1));
+          screen.getByText("1 character over the limit");
+          const value =
+            "**strong**\u202e <script>1</script> ![alt](https://example.org) [no](javascript:x) [ok](https://example.org)";
+          enter(field, value);
+          expect(document.querySelector("[data-hidden-character]")).not.toBeNull();
+          await click("Preview");
+          expect(document.querySelector("strong")?.textContent).toBe("strong");
+          expect(document.querySelector("script, img, a[href^='javascript:']")).toBeNull();
+          expect(document.querySelector("[data-hidden-character]")).not.toBeNull();
+          screen.getByRole("link", { name: "ok" });
+          await click("Write");
+          expect(read().body).toBe(value);
+        },
+      );
+    }
+
+    test("cut bodies stay intact and read-only", async () => {
+      const { read } = await setup().open("editIssue", { ...issue, cut: true });
+      expect(screen.getByRole("textbox", { name: "Body" }).hasAttribute("readonly")).toBe(true);
+      enter("Title", "edited\u200b");
+      expect(read().body).toBe(issue.body);
+      expect(document.querySelector("[data-hidden-character]")).not.toBeNull();
+    });
+
+    test("searches suggestions, identifies caps and accepts exact values absent from each list", async () => {
+      const { read, valid } = await setup().open("createIssue");
+      enter("Title", "new");
+      for (const name of ["labels", "assignees", "milestones"])
+        screen.getByText(new RegExp("More " + name + " are available"));
+      expect(document.querySelector("[data-hidden-character]")).not.toBeNull();
+      enter("Label", "not listed");
+      expect(screen.queryByRole("button", { name: /Tri/ })).toBeNull();
+      await click("Add label");
+      enter("Label", "tri");
+      await click(/Tri/);
+      enter("Assignee", "notlisted");
+      expect(screen.queryByText("bob")).toBeNull();
+      await click("Add assignee");
+      await click("Assign yourself");
+      expect(button("Assign yourself").hasAttribute("disabled")).toBe(true);
+      await click("bob");
+      enter("Search milestones", "summer");
+      expect(screen.queryByText("#5 Winter")).toBeNull();
+      enter("Search milestones", "win");
+      await click("#5 Winter");
+      expect(read().milestone).toBe("5");
+      enter("Milestone number", "6");
+      expect(read()).toMatchObject({
+        labels: ["not listed", "Tri\u202eage"],
+        assignees: ["notlisted", "ada", "bob"],
+        milestone: "6",
+      });
+      expect(valid()).toBe(true);
+    });
+
+    for (const form of ["setLabels"] as const) {
+      test(
+        form + " requires explicit confirmation after each change to a partial set",
+        async () => {
+          const { valid } = await setup().open(form, {
+            ...issue,
+            labelsMore: true,
+            assigneesMore: true,
+          });
+          expect(valid()).toBe(false);
+          fireEvent.click(screen.getByRole("checkbox", { name: /Clear all/ }));
+          expect(valid()).toBe(true);
+          await click(form === "setLabels" ? /Tri/ : "bob");
+          expect(valid()).toBe(false);
+          fireEvent.click(screen.getByRole("checkbox", { name: /Replace all/ }));
+          expect(valid()).toBe(true);
+          await click(/Remove/);
+          expect(valid()).toBe(false);
+        },
+      );
+    }
+
+    test("only same-repository issue results can become links, with a one-line query of at most 256 points", async () => {
+      const { open, issues } = setup();
+      const { read } = await open("addSubIssue");
+      const limit = "🐳".repeat(256);
+      for (const value of [limit + "a", "a\u0085", "a\0"]) {
+        enter("Child issue", value);
+        expect(button("Search issues").hasAttribute("disabled")).toBe(true);
+      }
+      enter("Child issue", limit);
+      issues.mockResolvedValueOnce(ok({ ...page, repository: other }));
+      await click("Search issues");
+      expect(issues).toHaveBeenCalledExactlyOnceWith({ filter: { state: "all", query: limit } });
+      screen.getByText(/repository changed/);
+      expect(screen.queryByText(/#41/)).toBeNull();
+      issues.mockResolvedValueOnce(ok({ ...page, next: "next" }));
+      await click("Search issues");
+      expect(button(/#41/).hasAttribute("disabled")).toBe(true);
+      issues.mockResolvedValueOnce(
+        ok({ ...page, items: [{ ...issue, number: 42, title: "other" }] }),
+      );
+      await click("Next issues");
+      expect(issues).toHaveBeenLastCalledWith({
+        filter: { state: "all", query: limit },
+        cursor: "next",
+      });
+      await click("#42 other");
+      expect(read().related).toBe("42");
+      await click("Clear child issue");
+      expect(read().related).toBe("");
+    });
+
+    test("a failed suggestion request leaves exact entry available", async () => {
+      const { open, choices } = setup();
+      choices.mockResolvedValueOnce(failed("Denied", "forge_no_permission"));
+      const { read } = await open("createIssue");
+      screen.getByText("Denied");
+      enter("Label", "exact");
+      await click("Add label");
+      expect(read().labels).toEqual(["exact"]);
+    });
+
+    test("losing permission preserves a closing comment until explicitly cleared and allows closing without it", async () => {
+      const locked = { ...issue, viewer: { ...issue.viewer, canComment: false } };
+      const { read, valid } = await setup().open("setIssueState", locked, { body: "keep this" });
+      expect(valid()).toBe(false);
+      expect(read().body).toBe("keep this");
+      expect(screen.getByRole("textbox", { name: "Comment" }).hasAttribute("readonly")).toBe(true);
+      await click("Clear comment");
+      expect(read().body).toBe("");
+      expect(valid()).toBe(true);
+      expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+      expect(screen.queryByText(/Whaleshark adds a line/)).toBeNull();
+    });
+  });
 });

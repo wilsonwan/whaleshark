@@ -11,7 +11,7 @@ private val ipv4 = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
  * True for an IPv4 literal in `100.64.0.0/10`, an IPv6 literal in `fd7a:115c:a1e0::/48` and a name
  * under `ts.net`. Nothing is looked up.
  */
-internal fun isTailnetHost(host: String): Boolean {
+fun isTailnetHost(host: String): Boolean {
     val lowered = host.lowercase(Locale.ROOT)
     if (lowered.removeSuffix(".").endsWith(TAILNET_NAME_END)) return true
     if (lowered.startsWith(TAILNET_IPV6_START)) return true

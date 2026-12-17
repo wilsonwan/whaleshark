@@ -11,10 +11,8 @@ export const maxUserBytes = 32;
 export const maxIdentityFileBytes = 1024;
 
 export const messages = {
-  nameEmpty: "Enter a name.",
   nameLong: "Use at most 64 characters.",
   nameControl: "Use no control characters.",
-  nameTaken: "Another connection has this name.",
   hostEmpty: "Enter a host.",
   hostDash: "A host cannot start with -.",
   host: "Use a host name, an address, an alias from your SSH configuration, or an IPv6 address in [ ].",
@@ -26,7 +24,6 @@ export const messages = {
 } as const;
 
 export interface EntryDraft {
-  name: string;
   host: string;
   user: string;
   port: string;
@@ -78,18 +75,13 @@ function isIPv6(text: string): boolean {
   return before !== undefined && after !== undefined && before + after <= 7;
 }
 
-interface Others {
-  lowerCaseNames: ReadonlySet<string>;
-  sshMultiplexing: boolean;
+/** What is wrong with a display name, if anything. Empty is the host name's. */
+export function nameProblem(name: string): string | undefined {
+  if (Array.from(name).length > maxNameCharacters) return messages.nameLong;
+  return controlCharacter.test(name) ? messages.nameControl : undefined;
 }
 
-const rules: Record<EntryField, (value: string, others: Others) => string | undefined> = {
-  name: (value, { lowerCaseNames }) => {
-    if (value === "") return messages.nameEmpty;
-    if (Array.from(value).length > maxNameCharacters) return messages.nameLong;
-    if (controlCharacter.test(value)) return messages.nameControl;
-    return lowerCaseNames.has(value.toLowerCase()) ? messages.nameTaken : undefined;
-  },
+const rules: Record<EntryField, (value: string, sshMultiplexing: boolean) => string | undefined> = {
   host: (value) => {
     if (value === "") return messages.hostEmpty;
     if (value.startsWith("-")) return messages.hostDash;
@@ -106,7 +98,7 @@ const rules: Record<EntryField, (value: string, others: Others) => string | unde
     value === "" || (/^[0-9]+$/.test(value) && +value >= 1 && +value <= 65535)
       ? undefined
       : messages.port,
-  identityFile: (value, { sshMultiplexing }) =>
+  identityFile: (value, sshMultiplexing) =>
     value === "" ||
     ((sshMultiplexing
       ? value.startsWith("/") || value.startsWith("~/")
@@ -119,7 +111,7 @@ const rules: Record<EntryField, (value: string, others: Others) => string | unde
         : messages.windowsIdentity,
 };
 
-export const fieldOrder: readonly EntryField[] = ["name", "host", "user", "port", "identityFile"];
+export const fieldOrder: readonly EntryField[] = ["host", "user", "port", "identityFile"];
 
 export interface DraftCheck {
   errors: FieldErrors;
@@ -127,36 +119,31 @@ export interface DraftCheck {
   entry?: MachineEntryInput;
 }
 
+/** `others` is the number of connections saved besides this one. */
 export function checkDraft(
   draft: EntryDraft,
-  otherNames: readonly string[],
+  others: number,
   id?: string,
   sshMultiplexing = true,
 ): DraftCheck {
   const host = draft.host.trim();
   const trimmed = {
-    name: draft.name.trim() || host,
     host,
     user: draft.user.trim(),
     port: draft.port.trim(),
     identityFile: sshMultiplexing ? draft.identityFile.trim() : draft.identityFile,
   };
-  const context: Others = {
-    sshMultiplexing,
-    lowerCaseNames: new Set(otherNames.map((name) => name.toLowerCase())),
-  };
   const errors: FieldErrors = {};
   for (const field of fieldOrder) {
-    const message = rules[field](trimmed[field], context);
+    const message = rules[field](trimmed[field], sshMultiplexing);
     if (message) errors[field] = message;
   }
-  const tooMany = otherNames.length >= maxEntries;
+  const tooMany = others >= maxEntries;
   if (tooMany || Object.keys(errors).length > 0) {
     return { errors, ...(tooMany ? { formError: messages.tooMany } : {}) };
   }
   const entry: MachineEntryInput = {
     ...(id === undefined ? {} : { id }),
-    name: trimmed.name,
     host: trimmed.host,
     ...(trimmed.user === "" ? {} : { user: trimmed.user }),
     ...(trimmed.port === "" ? {} : { port: Number(trimmed.port) }),

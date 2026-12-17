@@ -12,12 +12,15 @@ import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
 
 export interface DesktopWindow {
+  restart?(): void;
   minimise(): void;
   toggleMaximise(): void;
   close(): void;
   isMaximised(): Promise<boolean>;
   /** Calls the listener whenever the window is maximised or restored. Returns an unsubscribe. */
   onMaximisedChange(listener: (maximised: boolean) => void): () => void;
+  /** Calls the listener each time the screen locks or the computer goes to sleep. Returns an unsubscribe. */
+  onScreenLock?(this: void, listener: () => void): () => void;
 }
 
 export interface Desktop {
@@ -41,6 +44,8 @@ export interface Desktop {
   setup?: DesktopSetup;
   pairing?: DesktopPairing;
   prompts?: DesktopPrompts;
+  /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
+  logs?: { open(): Promise<string> };
 }
 
 const windowMethods = [
@@ -68,6 +73,17 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   }
   const raw = methods as unknown as DesktopWindow;
   return {
+    ...(callable(source.restart) && { restart: source.restart }),
+    ...(callable(source.onScreenLock) && {
+      onScreenLock: (listener: () => void) => {
+        const unsubscribe: unknown = (source.onScreenLock as (listener: () => void) => unknown)(
+          () => listener(),
+        );
+        return () => {
+          if (callable(unsubscribe)) unsubscribe();
+        };
+      },
+    }),
     minimise: () => raw.minimise(),
     toggleMaximise: () => raw.toggleMaximise(),
     close: () => raw.close(),
@@ -152,6 +168,7 @@ export function readDesktop(source: unknown): Desktop {
     "sshMultiplexing",
   );
   const pairing = localServer === false ? undefined : part(readPairing, "pairing");
+  const logs = part(readLogs, "logs");
   return {
     ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
@@ -173,6 +190,20 @@ export function readDesktop(source: unknown): Desktop {
     ...(machines ? { machines } : {}),
     ...(setup ? { setup } : {}),
     ...(pairing ? { pairing } : {}),
+    ...(logs ? { logs } : {}),
+  };
+}
+
+function readLogs(value: unknown): Desktop["logs"] {
+  const open = record(value)?.open;
+  if (!callable(open)) return undefined;
+  return {
+    open: async () => {
+      const failure: unknown = await Promise.resolve()
+        .then(() => open())
+        .catch(() => undefined);
+      return typeof failure === "string" ? failure : "The logs folder could not be opened.";
+    },
   };
 }
 
@@ -270,7 +301,7 @@ export type SetupReply = ({ ok: true; message?: string } | { ok: false; message:
   preview?: RollbackPreview;
 };
 export const stepNames = {
-  probe: "Checking the machine",
+  probe: "Checking the computer",
   space: "Checking free space",
   download: "Downloading",
   verify: "Verifying the download",

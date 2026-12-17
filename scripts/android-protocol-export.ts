@@ -7,6 +7,7 @@ import {
   encodeStreamControl,
   encodeStreamData,
   itemExamples,
+  keyShapeExamples,
   maxAgentIdLength,
   maxAppTextLength,
   maxEntityIdLength,
@@ -17,9 +18,14 @@ import {
   maxBaseNameBytes,
   maxForgeCommentLength,
   maxForgeLogBytes,
+  maxForgeLogEndBytes,
+  maxForgeLogEndLines,
   maxGitDiffLines,
   maxGitDiffLineLength,
   maxFrameLengthBeforeHello,
+  machineIcons,
+  maxDisplayNameLength,
+  maxMachineIconLength,
   maxMachineNameLength,
   maxModeIdLength,
   maxPathLength,
@@ -131,6 +137,7 @@ export interface ExportSource {
   protocolMajor: number;
   limits: Readonly<Record<string, number>>;
   sessionStates: readonly string[];
+  machineIcons: readonly string[];
   messages: Readonly<Record<string, readonly unknown[]>>;
   methods: Readonly<Record<string, { params: readonly unknown[]; result: readonly unknown[] }>>;
   events: Readonly<Record<string, readonly unknown[]>>;
@@ -146,6 +153,8 @@ export const packageSource: ExportSource = {
     maxBaseNameBytes,
     maxForgeCommentLength,
     maxForgeLogBytes,
+    maxForgeLogEndBytes,
+    maxForgeLogEndLines,
     maxGitDiffLines,
     maxGitDiffLineLength,
     maxFrameLengthBeforeHello,
@@ -154,6 +163,8 @@ export const packageSource: ExportSource = {
     maxAppTextLength,
     maxEntityIdLength,
     maxEpochLength,
+    maxMachineIconLength,
+    maxDisplayNameLength,
     maxMachineNameLength,
     maxProjectNameLength,
     maxPathLength,
@@ -256,6 +267,7 @@ export const packageSource: ExportSource = {
     maxStreamDataBody,
   },
   sessionStates,
+  machineIcons,
   messages: messageExamples,
   methods: methodExamples,
   events: eventExamples,
@@ -284,6 +296,7 @@ export function exportText(source: ExportSource = packageSource): string {
     protocolMajor: source.protocolMajor,
     limits: source.limits,
     sessionStates: source.sessionStates,
+    machineIcons: source.machineIcons,
     messages: source.messages,
     methods: source.methods,
     events: source.events,
@@ -295,6 +308,7 @@ export function exportText(source: ExportSource = packageSource): string {
       "https://sso_host.example/login",
       "https://example.test/?scope=a|b",
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
+    keyShapes: keyShapeExamples,
   });
   const bytes = Buffer.byteLength(text);
   if (bytes > maxExportBytes) {

@@ -1,4 +1,5 @@
 import { mcpDirectorySchema } from "./mcp.ts";
+import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentIdSchema } from "./agent-identity.ts";
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -14,6 +15,34 @@ export const maxEntityIdLength = 200;
 export const maxEpochLength = 100;
 /** The longest machine name, in characters. */
 export const maxMachineNameLength = 255;
+export const maxDisplayNameLength = 64;
+export const maxMachineIconLength = 32;
+
+/** The pictures a machine can have. A later version may add some. */
+export const machineIcons = [
+  "server",
+  "cloud",
+  "desktop",
+  "laptop",
+  "mini-pc",
+  "workstation",
+  "linux",
+  "board",
+  "container",
+] as const;
+export type MachineIcon = (typeof machineIcons)[number];
+
+export function isMachineIcon(value: unknown): value is MachineIcon {
+  return (machineIcons as readonly unknown[]).includes(value);
+}
+
+/** The chosen icon, or else the detected one. Undefined when this version knows neither. */
+export function machineIconOf(machine: {
+  icon?: string;
+  detectedIcon?: string;
+}): MachineIcon | undefined {
+  return [machine.icon, machine.detectedIcon].find(isMachineIcon);
+}
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
@@ -60,6 +89,8 @@ export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
 export const agentAnswerScopeSchema = z.enum(["started", "any"]);
 
 export const settingsEntityId = "machine";
+/** The `id` of the one entity of the kind `favorites`. */
+export const favoritesEntityId = "machine";
 export const maxSettingsBytes = 64 * 1024;
 
 /** The longest request kind in a session's `request` field, in characters. */
@@ -78,7 +109,88 @@ function printableId(max: number) {
 }
 
 export const modelIdSchema = printableId(maxModelIdLength);
+/** The longest name of a model, or of the provider it runs through, in characters. */
+export const maxModelNameLength = 200;
+
+/** A model a person starred, as every client of the server shows it. */
+export const favoriteModelSchema = z.object({
+  agent: agentIdSchema,
+  model: modelIdSchema,
+  /** What to show while the agent's own list of models is not loaded. */
+  name: boundedText(maxModelNameLength),
+  /** The name of the API provider, when the agent reports one. */
+  provider: boundedText(maxModelNameLength).optional(),
+});
+export type FavoriteModel = z.output<typeof favoriteModelSchema>;
+
+/** The most favorites a server keeps. `favorites.add` fails with `limit_reached` past it. */
+export const maxFavoriteModels = 50;
+/**
+ * The most the `data` of the `favorites` entity takes, encoded. Past it, the same failure. It is
+ * what the largest directory leaves free in one frame.
+ */
+export const maxFavoritesBytes = 8 * 1024;
+
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
+
+/** The most models one agent's preferences name in each list. */
+export const maxPreferredModels = 100;
+/** The most models people add by hand to one agent. */
+export const maxAddedModels = 20;
+/** The most the `agentPreferences` setting takes, encoded, so that settings stay within one frame. */
+export const maxAgentPreferencesBytes = 16 * 1024;
+
+export const addedModelSchema = z.strictObject({
+  id: modelIdSchema,
+  /** Absent shows the id. */
+  name: boundedText(maxModelNameLength).optional(),
+});
+export type AddedModel = z.output<typeof addedModelSchema>;
+
+/** How people set up one agent on a connection. Every field is optional; absent is the default. */
+export const agentPreferenceSchema = z.strictObject({
+  /** A turned-off agent is left out of every picker, and no session or automation starts with it. */
+  off: z.boolean().optional(),
+  /** Models left out of pickers, except where a session already uses one. */
+  hidden: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models in the order people put them; models it does not name follow in the agent's order. */
+  order: z.array(modelIdSchema).max(maxPreferredModels).optional(),
+  /** Models people added by id, listed with the agent's own. */
+  added: z
+    .array(addedModelSchema)
+    .max(maxAddedModels)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
+      "expected unique ids",
+    )
+    .optional(),
+  /** The model picked when someone switches to the agent. Absent or null for the agent's own. */
+  startWith: modelIdSchema.nullable().optional(),
+  env: agentVariablesSchema.optional(),
+});
+export type AgentPreference = z.output<typeof agentPreferenceSchema>;
+
+export const agentPreferencesSchema = z
+  .record(agentIdSchema, agentPreferenceSchema)
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= maxAgentPreferencesBytes,
+    `expected at most ${maxAgentPreferencesBytes} bytes`,
+  );
+export type AgentPreferences = z.output<typeof agentPreferencesSchema>;
+
+export const branchNamingSchema = z.enum(["prefix", "semantic", "custom"]);
+export type BranchNamingChoice = z.output<typeof branchNamingSchema>;
+
+/** The agent and model that new sessions start with, as a client keeps them for the machine. */
+export const newSessionAgentSchema = z.object({
+  agent: agentIdSchema,
+  /** Null for the agent's default model. */
+  model: modelIdSchema.nullable(),
+  /** Null for the model's default level. */
+  thinkingLevel: thinkingLevelIdSchema.nullable(),
+  fast: z.boolean(),
+});
+export type NewSessionAgent = z.output<typeof newSessionAgentSchema>;
 
 const price = z
   .number()
@@ -160,6 +272,34 @@ export const sessionContextSchema = z.object({
 
 export type SessionContext = z.output<typeof sessionContextSchema>;
 
+/** The most steps a session's plan holds. */
+export const maxPlanSteps = 30;
+/** The longest text of a plan step, in characters. */
+export const maxPlanStepLength = 200;
+/** The longest state of a plan step, in characters. */
+export const maxPlanStateLength = 32;
+
+/**
+ * One step of the agent's plan. `state` is `todo`, `doing` or `done`, and a later server may send
+ * other lowercase words: read one you do not know as `todo`.
+ */
+export const planStepReadSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: boundedText(maxPlanStateLength),
+});
+
+export const planStepSchema = z.object({
+  text: boundedText(maxPlanStepLength),
+  state: z.enum(["todo", "doing", "done"]),
+});
+
+export type PlanStep = z.output<typeof planStepSchema>;
+
+/** The longest `suggestion` of a session, in characters. */
+export const maxPromptSuggestionLength = 2000;
+
+export const promptSuggestionSchema = boundedText(maxPromptSuggestionLength);
+
 /** The longest `reason` of a session's `hold`, in characters. */
 export const maxHoldReasonLength = 80;
 
@@ -208,23 +348,47 @@ export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
   machine: {
     data: z.object({
+      /** The display name when one is set, and otherwise the host name. */
       name: boundedText(maxMachineNameLength),
+      /** Absent from older servers, which have no `displayName` setting either. */
+      hostName: boundedText(maxMachineNameLength).optional(),
+      /**
+       * The chosen icon, and empty while none is. An open string. Absent from older servers, which
+       * have no `displayIcon` setting either.
+       */
+      icon: z.string().max(maxMachineIconLength).optional(),
+      /** What the server found its machine to be. Absent when it cannot tell. An open string. */
+      detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
     }),
   },
-  /** None is removed in this version. */
+  /**
+   * A removed project's `data` is `{ removed: true }`: a client drops it and its sessions. An older
+   * client cannot read that `data`, and keeps its copy until its next reset.
+   */
   project: {
-    data: z.object({
-      /** The project's name, for people. Two projects may have the same name. */
-      name: boundedText(maxProjectNameLength),
-      /** The folder's real path. No two projects have the same path. */
-      path: boundedText(maxPathLength),
-      /** Absent from older servers. */
-      trust: projectTrustReadSchema.optional(),
-    }),
+    data: z.union([
+      z.object({ removed: z.literal(true) }),
+      z.object({
+        /** The project's name, for people. Two projects may have the same name. */
+        name: boundedText(maxProjectNameLength),
+        /** The folder's real path. No two projects have the same path. */
+        path: boundedText(maxPathLength),
+        /** Absent from older servers. */
+        trust: projectTrustReadSchema.optional(),
+        /**
+         * The environment variables the project's sessions start with, over their agent's. Absent
+         * when there are none, and from older servers.
+         */
+        env: agentVariablesSchema.optional(),
+      }),
+    ]),
   },
-  /** None is removed in this version. */
+  /**
+   * A session is removed only with its project, and has no tombstone of its own: a client drops
+   * the sessions of a removed project.
+   */
   session: {
     data: z
       .object({
@@ -249,8 +413,20 @@ export const entityKinds = {
         model: modelIdSchema.nullable().optional(),
         /** The chosen level, or null for the model's default. Absent from older servers. */
         thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
+        fast: z.boolean().optional(),
+        ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),
+        /**
+         * The agent's latest plan, its steps in order. Absent while the agent has reported none, and
+         * from older servers.
+         */
+        plan: z.array(planStepReadSchema).max(maxPlanSteps).optional(),
+        /**
+         * The prompt the agent predicts the user sends next, offered while the session waits for
+         * one. Absent while there is none, and from older servers.
+         */
+        suggestion: promptSuggestionSchema.optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**
@@ -292,10 +468,20 @@ export const entityKinds = {
       /** The mode a new session starts in when its agent offers it. */
       defaultPermissionMode: boundedText(maxModeIdLength),
       defaultProjectTrust: projectTrustReadSchema,
+      /** Null while none is set. Absent from older servers. */
+      newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
+      /** How the server forms branch names. Absent from older servers. */
+      branchNaming: branchNamingSchema.optional(),
+      /** What a name follows while `branchNaming` is `custom`. Absent from older servers. */
+      branchInstructions: z.string().max(maxPathLength).optional(),
+      /** Absent or empty while the machine goes by its host name. */
+      displayName: z.string().max(maxMachineNameLength).optional(),
+      /** Absent or empty while the machine has its detected icon. */
+      displayIcon: z.string().max(maxMachineIconLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
       subagentDepth: subagentSettings.subagentDepth.optional(),
       subagentsRunning: subagentSettings.subagentsRunning.optional(),
@@ -307,6 +493,10 @@ export const entityKinds = {
       allowPortForwardStreams: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
+      /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
+      promptSuggestions: z.boolean().optional(),
+      /** Absent from older servers. */
+      agentPreferences: agentPreferencesSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },
@@ -321,6 +511,11 @@ export const entityKinds = {
       }),
     ]),
   },
+  /**
+   * The models people starred, in the order they were starred in. There is exactly one, with the
+   * id `machine`. Absent from a server without the `favorites` feature.
+   */
+  favorites: { data: z.object({ models: z.array(favoriteModelSchema) }) },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;
@@ -359,29 +554,33 @@ const entityEnvelopeSchema = z.object({
 /**
  * A list of entities. An entity of a kind this version does not know is left out, so that an
  * older client meets a newer server's kinds without failing. The `data` of a known kind is read
- * by that kind's schema, which drops the fields it does not know.
+ * by that kind's schema, which drops the fields it does not know. An entity whose `data` that
+ * schema cannot read, such as a value a newer server added, is left out as well: in a change the
+ * client keeps the copy it holds, and on a reset it holds none.
  */
-export const entityListSchema = z.array(entityEnvelopeSchema).transform((list, context) => {
+export const entityListSchema = z.array(entityEnvelopeSchema).transform((list) => {
   const known: Entity[] = [];
-  for (const [index, entity] of list.entries()) {
-    const schema = entityDataSchema(entity.kind);
-    if (!schema) continue;
-    const data = schema.safeParse(entity.data);
-    if (!data.success) {
-      for (const issue of data.error.issues) {
-        context.issues.push({
-          code: "custom",
-          message: issue.message,
-          path: [index, "data", ...issue.path],
-          input: entity.data,
-        });
-      }
-      continue;
-    }
+  for (const entity of list) {
+    const data = entityDataSchema(entity.kind)?.safeParse(entity.data);
+    if (!data?.success) continue;
     known.push({ kind: entity.kind, id: entity.id, seq: entity.seq, data: data.data } as Entity);
   }
   return known;
 });
+
+/**
+ * How many entities of a kind this version knows `entityListSchema` left out of `kept` because
+ * their `data` could not be read. `received` is the list as it arrived, already accepted by
+ * `entityListSchema`; anything else counts as none.
+ */
+export function unreadableEntities(received: unknown, kept: readonly Entity[]): number {
+  if (!Array.isArray(received) || received.length === kept.length) return 0;
+  const known = received.filter(
+    (entity: { kind?: unknown }) =>
+      typeof entity?.kind === "string" && entityDataSchema(entity.kind) !== undefined,
+  );
+  return known.length - kept.length;
+}
 
 /** A directory epoch: made fresh each time the server starts. */
 export const epochSchema = boundedText(maxEpochLength);

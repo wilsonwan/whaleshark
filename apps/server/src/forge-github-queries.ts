@@ -48,7 +48,7 @@ const summary = `${related} url author { login } createdAt updatedAt
   assignees(first:10) { totalCount nodes { login } }
   milestone { ${milestone} }`;
 const issue = `${summary} stateReason subIssuesSummary { total completed }`;
-const pull = `${summary} headRefName baseRefName headRefOid isDraft
+const pull = `${summary} headRefName baseRefName headRefOid isDraft isCrossRepository
   reviewDecision mergeStateStatus autoMergeRequest { enabledAt }
   additions deletions changedFiles`;
 const checkCounts = `commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:1) {
@@ -74,12 +74,16 @@ export const queries = {
   issue: `query Issue(${variables}) {
     ${repository} { viewerPermission ${item} { __typename ... on Issue {
       ${issue} ${detail} parent { ${related} } subIssues(first:50) { totalCount nodes { ${related} } }
+      closedByPullRequestsReferences(first:10, includeClosedPrs:true) {
+        totalCount nodes { ${related} isDraft ${repo} }
+      }
     } } }
   }`,
   pull: `query Pull(${variables}) {
     ${repository} { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
       ${item} { __typename ... on PullRequest {
         ${pull} ${detail} viewerDidAuthor
+        closingIssuesReferences(first:10) { totalCount nodes { ${related} ${repo} } }
         commits(last:100) { totalCount nodes { commit { oid messageHeadline author { user { login } } committedDate } } }
         latestReviews(last:50) { nodes { author { login } state submittedAt } }
         reviewRequests(first:100) { nodes { requestedReviewer { ... on User { login } } } }

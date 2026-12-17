@@ -1,6 +1,6 @@
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
 import { listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
 
@@ -50,6 +50,8 @@ function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | und
       if (!kept.has(name))
         return `${path} is in the package ${name}, which the bundle does not keep`;
       if (rest.includes("node_modules")) return `${path} is in a nested node_modules folder`;
+      const inPackage = rest.slice(name.split("/").length).join("/");
+      if (isUnloaded(inPackage)) return `${path} is a file the server never loads`;
     } else if (top === "lib") {
       if (parts.length !== 2) return `${path} is in a folder of lib, which holds only files`;
     } else if (parts.length !== 1 || !topLevelFiles.has(top)) {

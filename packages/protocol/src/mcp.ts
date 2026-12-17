@@ -13,12 +13,15 @@ const valueText = z.string().refine((value) => clean(value.replaceAll("\t", ""))
 export const mcpSecretSchema = valueText
   .min(1)
   .refine((value) => new TextEncoder().encode(value).length <= maxMcpSecretBytes);
-const plain = valueText.refine((value) => Array.from(value).length <= 4096);
+/** A plain value of an environment variable or header: at most 4096 characters, without line breaks. */
+export const plainValueSchema = valueText.refine((value) => Array.from(value).length <= 4096);
+const plain = plainValueSchema;
 const name = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,31}$/)
   .refine((value) => value !== "whaleshark");
-const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
+export const envNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
+const envName = envNameSchema;
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const command = text(1024).refine(

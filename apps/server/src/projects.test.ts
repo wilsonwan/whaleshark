@@ -67,9 +67,10 @@ describe("projects", () => {
       name: "api",
       path: "/home/ada/code/api",
       trust: "ask",
+      env: [],
     });
-    expect(db.prepare("SELECT id, name, path, trust FROM projects").all()).toEqual([
-      { ...project },
+    expect(db.prepare("SELECT id, name, path, trust, env FROM projects").all()).toEqual([
+      { ...project, env: "[]" },
     ]);
     expect(changes).toEqual([
       {
@@ -300,6 +301,45 @@ describe("a project's trust", () => {
       "ask",
     ]);
     expect(loaded.directory.get("project", c?.id ?? "")?.data.trust).toBe("ask");
+  });
+});
+
+describe("a project's variables", () => {
+  const rows = [
+    { name: "API_BASE", value: "https://api.example.test" },
+    { name: "API_KEY", secret: true as const },
+  ];
+
+  test("a change stores them, puts them in the directory once, and the same list changes nothing", () => {
+    const { projects, db, directory, changes, logs } = setup();
+    const { id } = projects.add("/code/api");
+    expect(projects.setVariables(id, rows)).toBe(true);
+    expect(projects.get(id)?.env).toEqual(rows);
+    expect(db.prepare("SELECT env FROM projects").all()).toEqual([{ env: JSON.stringify(rows) }]);
+    expect(directory.get("project", id)?.data.env).toEqual(rows);
+    expect(logs.at(-1)).toBe(`Changed the environment variables of the project ${id}`);
+    expect(projects.setVariables(id, rows)).toBe(false);
+    expect(changes).toHaveLength(2);
+    expect(projects.setVariables(id, [])).toBe(true);
+    expect(directory.get("project", id)?.data).not.toHaveProperty("env");
+    expect(refusal(() => projects.setVariables("nobody", rows)).code).toBe("not_found");
+  });
+
+  test("loading reads them, and a stored list this server cannot read is read as none", () => {
+    const { db, projects } = setup();
+    const [a, b] = ["/a", "/b"].map((path) => projects.add(path));
+    projects.setVariables(a?.id ?? "", rows);
+    db.prepare("UPDATE projects SET env = ? WHERE id = ?").run('[{"name":"1BAD"}]', b?.id);
+    const loaded = new Projects({
+      db,
+      directory: new Directory(),
+      log: () => {},
+      limit: maxProjects,
+      defaultTrust: () => "ask",
+    });
+    loaded.load();
+    expect(loaded.at("/a")?.env).toEqual(rows);
+    expect(loaded.at("/b")?.env).toEqual([]);
   });
 });
 

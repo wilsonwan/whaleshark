@@ -1,6 +1,12 @@
 import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
-import { agentIdSchema, modelIdSchema, thinkingLevelIdSchema } from "./directory.ts";
+import {
+  agentIdSchema,
+  maxModelNameLength,
+  modelIdSchema,
+  thinkingLevelIdSchema,
+  type AddedModel,
+} from "./directory.ts";
 import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
 
@@ -40,6 +46,8 @@ export const agentCapabilitiesSchema = z.object({
   steer: z.boolean(),
   images: z.boolean().default(false),
   files: z.boolean().default(false),
+  /** Whether it takes recordings with every model. A model may take them where its agent does not. */
+  audio: z.boolean().default(false),
 });
 
 export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
@@ -98,7 +106,6 @@ export const agentsModelsParamsSchema = z.object({
 });
 
 export const maxModels = 100;
-export const maxModelNameLength = 200;
 export const maxModelDescriptionLength = 1000;
 export const maxThinkingLevels = 10;
 export const maxThinkingLevelNameLength = 100;
@@ -116,8 +123,15 @@ export const agentModelSchema = z
     id: modelIdSchema,
     name: boundedText(maxModelNameLength),
     description: boundedText(maxModelDescriptionLength).nullable(),
+    /** The name of the API provider the agent runs it through, when the agent reports one. */
+    provider: boundedText(maxModelNameLength).optional(),
     /** Whether the agent runs it when no model is chosen. */
     default: z.boolean(),
+    fast: z.boolean().optional(),
+    /** Whether it takes recordings, attachments of the kind `audio`. Absent means it does not. */
+    audio: z.boolean().optional(),
+    /** Whether a person added it by id on this connection rather than the agent listing it. */
+    added: z.boolean().optional(),
     thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
     defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
   })
@@ -157,3 +171,45 @@ export const agentsModelsResultSchema = z.object({
   /** In the agent's order. */
   models: agentModelsSchema,
 });
+
+/** Why a server refuses to start or switch to an agent turned off on it. */
+export const turnedOffText =
+  "This agent is turned off on this connection. Turn it on in Settings, Agents.";
+
+/**
+ * Appends the added models the listing lacks, up to `maxModels` in all. An added model takes the
+ * provider of the listed models whose ids share its prefix before a slash, when they agree on one.
+ */
+export function withAddedModels(
+  listed: readonly AgentModel[],
+  added: readonly AddedModel[],
+): AgentModel[] {
+  const models = [...listed];
+  for (const model of added) {
+    if (models.length >= maxModels) break;
+    if (models.some((known) => known.id === model.id)) continue;
+    const provider = sharedProvider(listed, model.id);
+    models.push({
+      id: model.id,
+      name: model.name ?? model.id,
+      description: null,
+      ...(provider !== undefined && { provider }),
+      default: false,
+      added: true,
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+  }
+  return models;
+}
+
+function sharedProvider(listed: readonly AgentModel[], id: string): string | undefined {
+  const slash = id.indexOf("/");
+  if (slash <= 0) return undefined;
+  const prefix = id.slice(0, slash + 1);
+  const providers = new Set(
+    listed.filter((model) => model.id.startsWith(prefix)).map((model) => model.provider),
+  );
+  const [only] = providers;
+  return providers.size === 1 ? only : undefined;
+}

@@ -2,15 +2,22 @@ import { z } from "zod";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxTransfer } from "./frame.ts";
 
-const mebibyte = 1024 * 1024;
+import {
+  maxAudioBytes,
+  maxFileBytes,
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+  mebibyte,
+} from "./attachment-limits.ts";
 
-/** The largest image a message carries. */
-export const maxImageBytes = 5 * mebibyte;
-/** The largest file a message carries. */
-export const maxFileBytes = 20 * mebibyte;
-export const maxMessageAttachments = 10;
-/** The most bytes of every attachment on one message together. */
-export const maxMessageAttachmentBytes = 50 * mebibyte;
+export {
+  maxAudioBytes,
+  maxFileBytes,
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+};
 /** The most uploads open at once on one connection. */
 export const maxConnectionUploads = 4;
 /** The most uploads open at once on the server. */
@@ -32,7 +39,8 @@ export const attachmentIdSchema = z
     `expected 1 to ${maxAttachmentIdLength} ASCII letters, digits and hyphens`,
   );
 
-export const attachmentKinds = ["image", "file"] as const;
+/** `audio` is used only on a connection where the feature `audio-attachments` is in use. */
+export const attachmentKinds = ["image", "file", "audio"] as const;
 
 export type AttachmentKind = (typeof attachmentKinds)[number];
 
@@ -40,6 +48,14 @@ export type AttachmentKind = (typeof attachmentKinds)[number];
 export const imageMediaTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 
 export type ImageMediaType = (typeof imageMediaTypes)[number];
+
+/** The media types of recordings: WAV, recognised by its first bytes. */
+export const audioMediaTypes = ["audio/wav"] as const;
+
+export type AudioMediaType = (typeof audioMediaTypes)[number];
+
+/** The longest recording, in milliseconds, that `durationMs` reports. */
+export const maxAudioDurationMs = 24 * 60 * 60 * 1000;
 
 /**
  * Its kind and media type come from its bytes, never from its name. `name` is for people and for
@@ -52,8 +68,10 @@ export const attachmentSchema = z.object({
   name: boundedText(maxAttachmentNameLength),
   /** In bytes. */
   size: safeCount(),
-  /** For an image, its media type. For a file, `null`. */
-  mediaType: z.enum(imageMediaTypes).nullable(),
+  /** For an image or a recording, its media type. For a file, `null`. */
+  mediaType: z.enum([...imageMediaTypes, ...audioMediaTypes]).nullable(),
+  /** For a recording, its length from its WAV header. Absent for other kinds and from older servers. */
+  durationMs: z.int().min(0).max(maxAudioDurationMs).optional(),
 });
 
 export type Attachment = z.output<typeof attachmentSchema>;
@@ -72,8 +90,24 @@ export const attachmentsUploadParamsSchema = z.object({
    * connection's open transfers, terminal attaches included.
    */
   transfer: transferSchema,
+  /**
+   * Stores it as a recording, kind `audio`: its bytes must be a WAV file of at most
+   * `maxAudioBytes`, else `invalid_params`. Only with the feature `audio-attachments`; without it,
+   * a WAV file is a `file`.
+   */
+  audio: z.boolean().optional(),
 });
 
 export const attachmentsUploadResultSchema = z.object({
   attachment: attachmentSchema,
+});
+
+export const attachmentsReadParamsSchema = z.object({
+  id: attachmentIdSchema,
+});
+
+export const attachmentsReadResultSchema = z.object({
+  mediaType: z.enum(audioMediaTypes),
+  /** The recording's bytes, in base64. */
+  data: z.base64().max(4 * Math.ceil(maxAudioBytes / 3)),
 });

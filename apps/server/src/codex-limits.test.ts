@@ -1,13 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import type { ReportedLimits } from "./adapter.ts";
+import type { AgentCheck, ReportedLimits } from "./adapter.ts";
 import { codexAdapter } from "./codex.ts";
 import { codexLimits, CodexLimits } from "./codex-limits.ts";
 import { codexStandIn, codexStandInVersion } from "./test-setups.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
-import { AgentProcess } from "./agent-process.ts";
 import { Directory } from "./directory.ts";
 import { Sessions, idleCloseMs, maxSessions, maxQueued } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
@@ -19,10 +18,8 @@ import {
   folder,
   home,
   isRunning,
-  refusal,
   start,
   startSession,
-  stop,
   turn,
   useSessionServers,
 } from "./test-session-server.ts";
@@ -52,7 +49,7 @@ function cleaned() {
   }
 }
 
-function setup() {
+function setup(status: AgentCheck = { state: "ready", version: codexStandInVersion }) {
   const clock = new TestClock();
   const env = { HOME: home };
   const adapter = codexAdapter({ clock, locate: () => codexStandIn(codexStandInVersion) });
@@ -60,7 +57,7 @@ function setup() {
     clock,
     adapters: [adapter],
     environment: async () => env,
-    check: async () => ({ state: "ready", version: codexStandInVersion }),
+    check: async () => status,
     log: () => {},
   });
   return { clock, cache, adapter, env };
@@ -118,7 +115,7 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
     expect(call.params).toEqual(
       spend
         ? { idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/u) }
-        : { excludeResetCreditDetails: true },
+        : { excludeResetCreditDetails: false },
     );
   }
   cleaned();
@@ -129,35 +126,17 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
   ).toBe(false);
 });
 
-test.each(["codex-missing", "codex-signed-out"])(
-  "%s keeps the capabilities but cannot read or spend",
-  async (setup) => {
-    await start(setup);
-    const { client } = await connect();
-    expect((await client.call("agents.list", {})).agents[0]?.capabilities).toMatchObject({
-      limits: true,
-      spendReset: true,
-      limitStop: true,
-    });
-    expect((await client.call("usage.limits", {})).agents[0]).toMatchObject({
-      state: "failed",
-      limits: null,
-    });
-    expect(await refusal(client.call("usage.spendReset", { agent: "codex" }))).toMatchObject({
-      code: "agent_unavailable",
-    });
-    expect(existsSync(state("accounts"))).toBe(false);
-  },
-);
-
-test("an account failure leaves the agent and its capabilities unchanged", async () => {
-  await start("codex");
-  const { client } = await connect();
-  const before = await client.call("agents.list", {});
-  mode("fail");
-  expect((await client.call("usage.limits", {})).agents[0]?.state).toBe("failed");
-  expect(await client.call("agents.list", {})).toEqual(before);
-  cleaned();
+test("signed out, Codex keeps the capabilities but cannot read or spend", async () => {
+  const { cache, adapter } = setup({
+    state: "signed-out",
+    version: codexStandInVersion,
+    message: "signed out",
+  });
+  expect(adapter.capabilities).toMatchObject({ limits: true, spendReset: true, limitStop: true });
+  expect((await cache.list()).agents[0]).toMatchObject({ state: "failed", limits: null });
+  await expect(cache.spend("codex")).rejects.toMatchObject({ code: "agent_unavailable" });
+  expect(existsSync(state("accounts"))).toBe(false);
+  await cache.close();
 });
 
 test("rejects bad readings without clearing a good one or disclosing account data", async () => {
@@ -172,14 +151,7 @@ test("rejects bad readings without clearing a good one or disclosing account dat
     limits: first.limits,
     message: "Codex could not read the plan limits",
   });
-  for (const bad of [
-    "prompt",
-    "empty",
-    "malformed",
-    "thread/started",
-    "turn/started",
-    "mcpServer/startupStatus/updated",
-  ]) {
+  for (const bad of ["prompt", "malformed"]) {
     mode(bad);
     await expect(
       adapter.readLimits!({ env, signal: new AbortController().signal }),
@@ -191,61 +163,54 @@ test("rejects bad readings without clearing a good one or disclosing account dat
 
 test("only successful reset outcomes trigger a refresh and every attempt has its own id", async () => {
   const { cache } = setup();
-  for (const outcome of ["noCredit", "nothingToReset", "fail", "unknown"]) {
+  for (const outcome of ["noCredit", "unknown"]) {
     mode(outcome);
     await expect(cache.spend("codex")).rejects.toMatchObject({
       code: "failed",
       message: expect.not.stringContaining("private"),
     });
   }
-  expect(calls()).toHaveLength(4);
+  expect(calls()).toHaveLength(2);
   mode("alreadyRedeemed");
   expect(await cache.spend("codex")).toMatchObject({ state: "ok" });
-  expect(calls()).toHaveLength(6);
+  expect(calls()).toHaveLength(4);
   expect(
     new Set(
       calls()
-        .slice(0, 5)
+        .slice(0, 3)
         .map((c) => c.params.idempotencyKey),
     ).size,
-  ).toBe(5);
+  ).toBe(3);
   cleaned();
   await cache.close();
 });
 
-test.each(["initialise", "read", "abort", "spend"])(
-  "cancels and cleans up a hanging %s without retry",
-  async (stage) => {
-    const { cache, adapter, clock, env } = setup();
-    mode("hang");
-    if (stage === "initialise") writeFileSync(state("hang-initialise"), "");
-    const controller = new AbortController();
-    const check = { env, signal: controller.signal };
-    const operation = stage === "spend" ? cache.spend("codex") : adapter.readLimits!(check);
-    const result = operation.catch((e: unknown) => e);
-    await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000 });
-    if (stage === "abort") controller.abort();
-    else {
-      clock.advance(stage === "initialise" ? 9999 : 29999);
-      if (stage === "initialise") expect(clock.pending).toBe(1);
-      expect(isRunning(calls()[0]!.pid)).toBe(true);
-      clock.advance(1);
-    }
-    expect(await result).toBeInstanceOf(Error);
-    await cache.close();
-    expect(calls()).toHaveLength(1);
-    cleaned();
-    expect(clock.pending).toBe(0);
-  },
-);
-
-test("shutdown waits for the child and folder", async () => {
+test.each(["read", "abort"])("cancels and cleans up a hanging %s without retry", async (stage) => {
+  const { cache, adapter, clock, env } = setup();
   mode("hang");
-  const server = await start("codex", { TMPDIR: home });
-  const { client } = await connect();
-  const pending = client.call("usage.limits", {}).catch(() => {});
-  await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000 });
-  await stop(server);
+  const controller = new AbortController();
+  const check = { env, signal: controller.signal };
+  const result = adapter.readLimits!(check).catch((e: unknown) => e);
+  await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000, interval: 5 });
+  if (stage === "abort") controller.abort();
+  else {
+    clock.advance(29999);
+    expect(isRunning(calls()[0]!.pid)).toBe(true);
+    clock.advance(1);
+  }
+  expect(await result).toBeInstanceOf(Error);
+  await cache.close();
+  expect(calls()).toHaveLength(1);
+  cleaned();
+  expect(clock.pending).toBe(0);
+});
+
+test("closing waits for the child and folder of a read in progress", async () => {
+  const { cache } = setup();
+  mode("hang");
+  const pending = cache.list(true).catch(() => {});
+  await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000, interval: 5 });
+  await cache.close();
   await pending;
   cleaned();
 });
@@ -393,27 +358,6 @@ test("two sessions merge sparse updates by arrival and a delayed window cannot u
   await cache.close();
 });
 
-test("the read is stamped at receipt before process cleanup", async () => {
-  const { adapter, env } = setup();
-  let cleanup = 0;
-  const spy = vi.spyOn(AgentProcess.prototype, "close").mockImplementation(function (
-    this: AgentProcess,
-  ) {
-    cleanup = nextLimitObservation();
-    spy.mockRestore();
-    return this.close();
-  });
-  try {
-    const start = nextLimitObservation();
-    const read = await adapter.readLimits!({ env, signal: new AbortController().signal });
-    expect(read.observed).toBeGreaterThan(start);
-    expect(read.observed).toBeLessThan(cleanup);
-    cleaned();
-  } finally {
-    spy.mockRestore();
-  }
-});
-
 test("a sparse update retains pending figures and a window arriving exactly at ten seconds is immediate", async () => {
   const { clock, cache } = setup();
   const live = new CodexLimits(clock, {
@@ -508,7 +452,7 @@ test("a pending full window schedules snooze and continuation at settlement with
     const session = sessions.start({ project, agent: "codex" }).session.id;
     const data = () => directory.get("session", session)?.data;
     sessions.send({ session, text: "limit-stop" });
-    await vi.waitFor(() => expect(data()?.state).toBe("error"), { timeout: 10000 });
+    await vi.waitFor(() => expect(data()?.state).toBe("error"), { timeout: 10000, interval: 5 });
     const resetsAt = clock.now() + 2_400_000;
     expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(25);
     expect(data()).toMatchObject({

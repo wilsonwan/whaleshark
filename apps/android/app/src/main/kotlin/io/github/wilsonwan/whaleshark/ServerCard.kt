@@ -22,10 +22,9 @@ internal fun MachineState?.needsServerCard() =
     this is MachineState.NotInstalled || this is MachineState.Incompatible
 
 @Composable
-internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: () -> Unit) {
+internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: (() -> Unit)?) {
     val panel = machine.server ?: return
-    Column(Modifier.fillMaxSize()) {
-        Header("Server · ${machine.entry.name}", back)
+    Page("Server · ${machine.name}", back, icon = machine.icon) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             ConnectionStatus(machine.state())
             ServerCard(machine, panel, dialogs)
@@ -41,7 +40,7 @@ internal fun ServerRow(
     dialogs: ServerDialogs,
 ) {
     val view = panel.view()
-    val name = machine.entry.name
+    val name = machine.name
     if (view.offer != null || view.checking) ServerFacts(name, view, compact = true)
     ServerReport(name, view, compact = true)
     if (view.progress.canCancel || view.signIn)
@@ -52,7 +51,7 @@ internal fun ServerRow(
 @Composable
 internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDialogs) {
     val view = panel.view()
-    val name = machine.entry.name
+    val name = machine.name
     val offer = view.offer
     Column(Modifier.fillMaxWidth().testTag("server-card").padding(vertical = 8.dp)) {
         Text("Server", style = MaterialTheme.typography.titleMedium)
@@ -67,7 +66,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             Action(if (view.running) "Show progress" else "Show result", "server-progress") {
                 dialogs.progress(panel)
             }
-        Action("Check again", "server-check", !view.busy) {
+        Action("Check again", "server-check", enabled = !view.busy) {
             panel.sendIfCurrent(ServerCommand.CHECK, view)
         }
         val facts = offer?.facts ?: return@Column
@@ -75,7 +74,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             Action(
                 "Roll back to ${previous.text}…",
                 "server-preview",
-                !view.busy && offer.canRollback && offer.confirmation == null,
+                enabled = !view.busy && offer.canRollback && offer.confirmation == null,
             ) {
                 dialogs.preview(panel, view)
             }
@@ -87,7 +86,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
                         "The server stops when you log out of $name. To keep it running, turn on lingering."
                     )
                     var sent by remember(panel, view) { mutableStateOf(false) }
-                    Action("Turn on lingering", "server-linger", !view.busy && !sent) {
+                    Action("Turn on lingering", "server-linger", enabled = !view.busy && !sent) {
                         if (!sent) sent = panel.sendIfCurrent(ServerCommand.LINGER, view)
                     }
                 }
@@ -143,11 +142,11 @@ private fun OfferButton(
                 else "Install the server"
             else -> return
         }
-    val label = if (row) "$text on ${machine.entry.name}" else text
+    val label = if (row) "$text on ${machine.name}" else text
     Action(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
-        !missing,
+        enabled = !missing,
     ) {
         dialogs.confirm(panel, view)
     }
@@ -178,7 +177,7 @@ internal fun WaitingActions(
     dialogs: ServerDialogs,
     row: Boolean = false,
 ) {
-    val name = machine.entry.name
+    val name = machine.name
     val suffix = if (row) "-${machine.entry.id}" else ""
     val offer = view.offer
     if (view.progress.canCancel) {
@@ -192,7 +191,7 @@ internal fun WaitingActions(
         Action(
             if (row) "Update now on $name" else "Update now",
             "server-now$suffix",
-            offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
+            enabled = offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
         ) {
             if (!sent && panel.sendIfCurrent(ServerCommand.NOW, view)) {
                 sent = true

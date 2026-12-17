@@ -12,7 +12,7 @@ import {
   type ServerProcess,
 } from "../apps/server/src/test-support";
 import type { TimelineItem, TimelinePage } from "../apps/web/src/timeline/model";
-import { connectDesktop, live, until, type Desktop } from "./desktop-support";
+import { connectDesktop, fastBackoff, live, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let desktop: Desktop | undefined;
@@ -61,7 +61,7 @@ describe("sessions through a real server", () => {
     await mkdir(projectFolder, { recursive: true });
     const startServer = async (): Promise<ServerProcess> => {
       const started = startTestServer("sessions", ["run", "--data-dir", dataDir], {
-        env: { HOME: home },
+        env: { HOME: home, WHALESHARK_FAKE_PACED: "0" },
       });
       await started.waitForLog(/^Listening on /m);
       return started;
@@ -79,7 +79,7 @@ describe("sessions through a real server", () => {
     });
     const session = started.id;
 
-    desktop = connectDesktop(socketPath);
+    desktop = connectDesktop(socketPath, fastBackoff);
     const { source } = desktop;
     let connection = await live(desktop);
     const stateOf = () => source.getState()?.sessions.find((entry) => entry.id === session)?.state;

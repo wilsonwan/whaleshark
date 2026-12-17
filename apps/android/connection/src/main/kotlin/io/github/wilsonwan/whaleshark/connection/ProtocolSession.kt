@@ -51,11 +51,16 @@ internal sealed interface SessionEnd {
 
 internal class ProtocolSession(
     private val carrier: AttachCarrier,
-    private val name: String,
+    private val name: () -> String,
     appVersion: String,
     lastTransfer: Long = 0,
 ) {
-    private val client = ClientConnection(carrier::write, appVersion, listOf("dictation"))
+    private val client =
+        ClientConnection(
+            carrier::write,
+            appVersion,
+            listOf("dictation", "dictation-engines", "favorites", "project-icons"),
+        )
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()
@@ -84,7 +89,7 @@ internal class ProtocolSession(
         try {
             directory.subscribe()
         } catch (_: CallException) {
-            end(ended("The server on $name did not send its directory."))
+            end(ended("The server on ${name()} did not send its directory."))
         }
     }
 
@@ -112,7 +117,7 @@ internal class ProtocolSession(
                 ?: end(
                     SessionEnd.PingUnanswered(
                         cutMessage(
-                            "$name did not answer within ${PING_LIMIT.inWholeSeconds} seconds."
+                            "${name()} did not answer within ${PING_LIMIT.inWholeSeconds} seconds."
                         )
                     )
                 )
@@ -193,13 +198,14 @@ internal class ProtocolSession(
             is ConnectionEnd.Incompatible ->
                 SessionEnd.Incompatible(
                     end.serverHello,
-                    cutMessage("The server on $name speaks another version of the protocol."),
+                    cutMessage("The server on ${name()} speaks another version of the protocol."),
                 )
             is ConnectionEnd.Bye ->
-                ended(end.message.ifBlank { "The server on $name ended the connection." })
+                ended(end.message.ifBlank { "The server on ${name()} ended the connection." })
             is ConnectionEnd.ProtocolError ->
-                ended("This app could not read the server on $name: ${end.problem}.")
-            ConnectionEnd.NoPreamble -> ended("$name did not answer with the Whaleshark protocol.")
+                ended("This app could not read the server on ${name()}: ${end.problem}.")
+            ConnectionEnd.NoPreamble ->
+                ended("${name()} did not answer with the Whaleshark protocol.")
             ConnectionEnd.Closed -> closedBecause.await()
         }
 

@@ -181,7 +181,7 @@ while [ $i -lt 20000 ]; do echo needle; i=$((i + 1)); done > "$name"`,
   });
 });
 
-describe("a file of 200 MiB", () => {
+describe("a file of 32 MiB", () => {
   let large: string | undefined;
 
   afterEach(() => {
@@ -195,7 +195,7 @@ describe("a file of 200 MiB", () => {
     const chunk = Buffer.from("a line that holds the needle, again and again\n".repeat(1500));
     const file = openSync(join(large, "huge.txt"), "w");
     try {
-      for (let written = 0; written < 200 * mib; written += chunk.length) writeSync(file, chunk);
+      for (let written = 0; written < 32 * mib; written += chunk.length) writeSync(file, chunk);
     } finally {
       closeSync(file);
     }

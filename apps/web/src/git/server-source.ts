@@ -4,6 +4,7 @@ import { appFailures, failed, ok, type Outcome } from "../sessions/project-actio
 import type {
   CommitResult,
   DiffRequest,
+  BaseFiles,
   GitDiff,
   GitSource,
   GitStatus,
@@ -37,6 +38,7 @@ type GitMethod =
   | "pullRequests.publish"
   | "git.status"
   | "git.diff"
+  | "git.baseFiles"
   | "git.stage"
   | "git.unstage"
   | "git.commit"
@@ -120,7 +122,11 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         path: request.path,
         ...(request.oldPath === undefined ? {} : { oldPath: request.oldPath }),
         side: request.side,
+        ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+        ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
+    baseFiles: (session): Promise<Outcome<BaseFiles>> =>
+      call("git.baseFiles", { target: { session } }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     unstage: (session, change): Promise<Outcome<WriteResult>> =>

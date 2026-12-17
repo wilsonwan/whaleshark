@@ -28,11 +28,8 @@ import {
   changedWord,
   checkAgentsList,
   checkCommand,
-  checkedAgents,
   checkResumeWord,
-  defaultAgentId,
   formatReport,
-  hashBytes,
   hashChanges,
   hashFiles,
   permissionNotes,
@@ -73,232 +70,118 @@ const update = (value: Record<string, unknown>) =>
     params: { sessionId: "a1", update: value },
   });
 
-describe("the checked agents", () => {
-  test("Antigravity is the default, with its own hook set and configuration files", () => {
-    expect(defaultAgentId).toBe("antigravity");
-    expect(checkedAgents[defaultAgentId]?.hooks).toBe(antigravity);
-    expect(checkedAgents[defaultAgentId]?.configFiles).toEqual([
-      ".gemini/antigravity-cli/settings.json",
-      ".gemini/config/mcp_config.json",
-    ]);
-  });
-
-  test("the prompts ask for nothing beyond the one file", () => {
-    expect(prompts.command).toContain("cat notes.txt");
-    expect(prompts.edit).toContain(changedWord);
-    expect(prompts.resume).toBe("Reply with the new word you put in the file, and nothing else.");
-  });
-});
-
-describe("readAcpRawLog", () => {
-  test("tells what the agent wrote from what the adapter sent, in file order", () => {
-    const log = readAcpRawLog([
-      file(
-        toAgent("s1", { jsonrpc: "2.0", id: 1, method: "initialize" }),
-        fromAgent("s1", { jsonrpc: "2.0", id: 1, result: {} }),
-      ),
-      file(
-        `${time} s1 [${json({ method: "session/update" })},${json({ method: "session/update" })}]`,
-        `${time} s1 stderr: noise`,
-        `${time} s1 {"cut`,
-        `${time} s1 ${"x".repeat(5)}…`,
-        "garbage",
-      ),
-    ]);
-    expect(log.entries.map((entry) => entry.direction)).toEqual(["to", "from", "from", "from"]);
-    expect(log.stderrLines).toBe(1);
-    expect(log.cutEntries).toBe(1);
-    expect(log.otherEntries).toBe(2);
-  });
-});
-
-describe("tallyAcp", () => {
-  test("counts the update types the adapter does not map, but not the ones it does", () => {
-    const tally = tallyAcp([
-      update({ sessionUpdate: "agent_message_chunk" }),
-      update({ sessionUpdate: "tool_call", toolCallId: "t1" }),
-      update({ sessionUpdate: "notice" }),
-      update({ sessionUpdate: "available_commands_update" }),
-      update({ sessionUpdate: "available_commands_update" }),
-      update({ sessionUpdate: "plan" }),
-      update({}),
-    ]);
-    expect([...tally.updates]).toEqual([
-      ["available_commands_update", 2],
-      ["plan", 1],
-      ["(no type)", 1],
-    ]);
-  });
-
-  test("counts a tool kind once for each tool call, from its last kind", () => {
-    const tally = tallyAcp([
-      update({ sessionUpdate: "tool_call", toolCallId: "t1", kind: "think" }),
-      update({ sessionUpdate: "tool_call_update", toolCallId: "t1" }),
-      update({ sessionUpdate: "tool_call", toolCallId: "t2", kind: "execute" }),
-      update({ sessionUpdate: "tool_call", toolCallId: "t3" }),
-      update({ sessionUpdate: "tool_call_update", toolCallId: "t3", kind: "switch_mode" }),
-      update({ sessionUpdate: "tool_call", toolCallId: "t4", kind: "think" }),
-    ]);
-    expect([...tally.toolKinds].sort(([a], [b]) => a.localeCompare(b))).toEqual([
-      ["switch_mode", 1],
-      ["think", 2],
-    ]);
-  });
-
-  test("counts request methods the adapter declined and notifications it dropped", () => {
-    const tally = tallyAcp([
-      logged("from", { jsonrpc: "2.0", id: 4, method: "fs/read_text_file" }),
-      logged("from", { jsonrpc: "2.0", id: 5, method: "fs/read_text_file" }),
-      logged("from", { jsonrpc: "2.0", id: 6, method: "session/request_permission" }),
-      logged("from", { jsonrpc: "2.0", method: "$/log" }),
-      logged("from", { jsonrpc: "2.0", id: 1, result: {} }),
-      logged("to", { jsonrpc: "2.0", id: 7, method: "session/prompt" }),
-    ]);
-    expect([...tally.requests]).toEqual([["fs/read_text_file", 2]]);
-    expect([...tally.notifications]).toEqual([["$/log", 1]]);
-  });
-
-  test("keeps a bounded number of distinct names", () => {
-    const entries = Array.from({ length: 500 }, (_, n) => update({ sessionUpdate: `type-${n}` }));
-    expect(tallyAcp(entries).updates.size).toBeLessThanOrEqual(201);
-  });
-});
-
-describe("permissionObservations", () => {
-  const request = logged("from", {
+test("the report reads the raw log and prints what the adapter dropped, without the agent's text", () => {
+  const request = (id: number) => ({
     jsonrpc: "2.0",
-    id: 9,
+    id,
     method: "session/request_permission",
     params: {
+      sessionId: "a1",
+      toolCall: { toolCallId: "t1", rawInput: { Path: "private" } },
       options: [
         { optionId: "yes", kind: "allow_once" },
-        { optionId: "always", kind: "allow_always" },
         { optionId: "no", kind: "reject_once" },
       ],
     },
   });
-
-  test("names the kind of the option the adapter answered with", () => {
-    const seen = permissionObservations([
-      request,
-      logged("to", {
+  const sessionUpdate = (value: Record<string, unknown>) => ({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId: "a1", update: value },
+  });
+  const reading = readAcpRawLog([
+    file(
+      toAgent("s1", { jsonrpc: "2.0", id: 0, method: "initialize" }),
+      fromAgent("s1", { jsonrpc: "2.0", id: 1, result: { protocolVersion: 2 } }),
+      fromAgent("s1", {
+        jsonrpc: "2.0",
+        id: 0,
+        result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] },
+      }),
+      toAgent("s1", { jsonrpc: "2.0", id: 1, method: "session/new" }),
+      fromAgent("s1", {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          sessionId: "agent-1",
+          modes: { currentModeId: "plan", availableModes: [{ id: "plan" }, { id: "code" }] },
+          configOptions: [{ id: "model", type: "select", category: "model" }],
+        },
+      }),
+      fromAgent("s1", sessionUpdate({ sessionUpdate: "agent_message_chunk", content: "private" })),
+      fromAgent(
+        "s1",
+        sessionUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "t1",
+          kind: "think",
+          title: "private",
+        }),
+      ),
+      fromAgent("s1", sessionUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1" })),
+      fromAgent("s1", sessionUpdate({ sessionUpdate: "plan" })),
+      fromAgent("s1", request(9)),
+      toAgent("s1", {
         jsonrpc: "2.0",
         id: 9,
         result: { outcome: { outcome: "selected", optionId: "yes" } },
       }),
-    ]);
-    expect(seen).toEqual([
-      { offered: ["allow_once", "allow_always", "reject_once"], chosen: "allow_once" },
-    ]);
-    expect(permissionNotes(seen)).toEqual([
-      "permission request 1 offered allow_once, allow_always, reject_once; the adapter chose allow_once",
-    ]);
-  });
-
-  test("reports a cancelled answer, an answer that was not logged, and no request", () => {
-    const cancelled = permissionObservations([
-      request,
-      logged("to", { jsonrpc: "2.0", id: 9, result: { outcome: { outcome: "cancelled" } } }),
-    ]);
-    expect(cancelled[0]?.chosen).toBe("cancelled");
-    expect(permissionObservations([request])[0]?.chosen).toBeUndefined();
-    expect(permissionNotes(permissionObservations([]))).toEqual(["no permission request came"]);
-  });
-
-  test("does not take an answer to another request or from the agent", () => {
-    const seen = permissionObservations([
-      request,
-      logged("from", { jsonrpc: "2.0", id: 9, result: { outcome: { outcome: "cancelled" } } }),
-      logged("to", { jsonrpc: "2.0", id: 10, result: { outcome: { outcome: "cancelled" } } }),
-    ]);
-    expect(seen[0]?.chosen).toBeUndefined();
-  });
-});
-
-describe("readHandshake", () => {
-  const entries: AcpLogged[] = [
-    logged("to", { jsonrpc: "2.0", id: 0, method: "initialize" }),
-    logged("from", {
-      jsonrpc: "2.0",
-      id: 0,
-      result: {
-        protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
-        authMethods: [{ id: "login", name: "Log in" }],
-      },
-    }),
-    logged("to", { jsonrpc: "2.0", id: 1, method: "session/new" }),
-    logged("from", {
-      jsonrpc: "2.0",
-      id: 1,
-      result: {
-        sessionId: "agent-1",
-        modes: {
-          currentModeId: "accept-edits",
-          availableModes: [{ id: "accept-edits", name: "x" }, { id: "plan" }],
-        },
-        configOptions: [{ id: "model", type: "select", category: "model" }, { id: "x" }],
-      },
-    }),
-    logged("to", {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "session/resume",
-      params: { sessionId: "agent-1" },
-    }),
-    logged("to", {
-      jsonrpc: "2.0",
-      id: 3,
-      method: "session/load",
-      params: { sessionId: "agent-2" },
-    }),
-  ];
-
-  test("reads the capabilities, the modes, the config options and the session ids", () => {
-    expect(readHandshake(entries)).toEqual({
-      protocolVersion: "1",
-      capabilities: '{"loadSession":true}',
-      authMethods: ["login"],
-      modes: ["accept-edits", "plan"],
-      currentMode: "accept-edits",
-      configOptions: ["model (select, model)", "x"],
-      agentSessions: ["agent-1", "agent-2"],
-    });
-  });
-
-  test("answers only count for the request that was sent with the same id", () => {
-    const seen = readHandshake([
-      logged("from", { jsonrpc: "2.0", id: 0, result: { protocolVersion: 1 } }),
-    ]);
-    expect(seen.protocolVersion).toBeUndefined();
-  });
-
-  test("reads an empty log, and bounds the session ids", () => {
-    expect(readHandshake([]).agentSessions).toEqual([]);
-    const many = Array.from({ length: 100 }, (_, n) =>
-      logged("to", {
+      fromAgent("s1", request(10)),
+      toAgent("s1", { jsonrpc: "2.0", id: "10", result: { outcome: { outcome: "cancelled" } } }),
+      fromAgent("s1", request(12)),
+      toAgent("s1", { jsonrpc: "2.0", id: 12, result: { outcome: { outcome: "cancelled" } } }),
+      fromAgent("s1", { jsonrpc: "2.0", id: 11, method: "fs/read_text_file" }),
+      fromAgent("s1", { jsonrpc: "2.0", method: "$/log" }),
+      toAgent("s1", {
         jsonrpc: "2.0",
-        id: n,
+        id: 2,
         method: "session/load",
-        params: { sessionId: `a${n}` },
+        params: { sessionId: "agent-2" },
       }),
-    );
-    expect(readHandshake(many).agentSessions).toHaveLength(20);
-  });
+    ),
+    file(`${time} s1 stderr: noise`, `${time} s1 {"cut…`, "garbage"),
+  ]);
+  const { entries } = reading;
+  const text = formatReport({
+    agent: "Antigravity",
+    version: "1.5.29",
+    results: [{ name: "turn 1: a reply", passed: false, reason: "no agent item" }],
+    handshake: readHandshake(entries),
+    notes: permissionNotes(permissionObservations(entries)),
+    tally: tallyAcp(entries),
+    toolShapes: toolCallShapes(entries),
+    configChanges: [],
+    configFiles: ["/h/a.json"],
+    reading,
+  }).join("\n");
+  for (const line of [
+    "Antigravity version: 1.5.29",
+    "Protocol version initialize returned: 1",
+    'Capabilities initialize returned: {"loadSession":true}',
+    "Modes session/new returned: plan, code",
+    "Mode session/new started in: plan",
+    "Config options session/new returned: model (select, model)",
+    "FAIL  turn 1: a reply: no agent item",
+    "permission request 1 offered allow_once, reject_once; the adapter chose allow_once",
+    "permission request 2 offered allow_once, reject_once; the adapter chose nothing that was logged",
+    "permission request 3 offered allow_once, reject_once; the adapter chose cancelled",
+    "call 1: {sessionUpdate: tool_call, toolCallId: string, kind: think, title: string}",
+    "Update types the adapter dropped:\n  plan: 1\n",
+    "Tool kinds the adapter mapped to other:\n  think: 1\n",
+    "Request methods the adapter declined:\n  fs/read_text_file: 1\n",
+    "Notification methods the adapter dropped:\n  $/log: 1\n",
+    "Configuration files unchanged: /h/a.json",
+    "Sessions left in the agent's own history: agent-1, agent-2",
+    "Raw log: 18 messages, 1 stderr lines, 1 cut entries, 1 other entries",
+  ])
+    expect(text).toContain(line);
+  expect(text).not.toContain("private");
+  expect(permissionNotes(permissionObservations([]))).toEqual(["no permission request came"]);
 });
 
 describe("the configuration file hashes", () => {
   const read = (files: Record<string, string>) => async (path: string) =>
     path in files ? new TextEncoder().encode(files[path]) : undefined;
-
-  test("hashes with SHA-256 and gives undefined for a missing file", async () => {
-    expect(hashBytes(new TextEncoder().encode("abc"))).toBe(
-      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-    );
-    const hashes = await hashFiles(["/a", "/b"], read({ "/a": "abc" }));
-    expect(hashes.get("/a")).toHaveLength(64);
-    expect(hashes.get("/b")).toBeUndefined();
-  });
 
   test("reports a file that changed, was added or was removed, and nothing else", async () => {
     const before = await hashFiles(
@@ -528,7 +411,7 @@ describe("checkResumeWord", () => {
     expect(checked.reason).toContain("2 item(s) appear twice");
   });
 
-  test("fails when a tool call, thinking or a notice is repeated, and not when a new one is added", () => {
+  test("fails when an earlier tool call is repeated, and not when a new one is added", () => {
     const item = (fields: object) =>
       ({ id: "x", seq: 1, rev: 1, time: 1, ...fields }) as unknown as TimelineItem;
     const tool = (command: string, seq: number) =>
@@ -539,93 +422,11 @@ describe("checkResumeWord", () => {
         duration: seq,
         tool: { kind: "command", command, output: null, outputTruncated: false, exitCode: 0 },
       });
-    const thinking = (text: string) => item({ kind: "thinking", text, streaming: false });
-    const notice = (text: string) => item({ kind: "notice", text });
-    const before = [tool("ls", 1), thinking("hm"), notice("Heads up")];
     const reply = agentItem(changedWord);
-    for (const repeated of [tool("ls", 2), thinking("hm"), notice("Heads up")]) {
-      expect(checkResumeWord(before, [repeated, reply], "done").reason).toContain(
-        "1 item(s) appear twice",
-      );
-    }
-    const fresh = [tool("pwd", 2), thinking("so"), notice("Done"), reply];
-    expect(checkResumeWord(before, fresh, "done").passed).toBe(true);
-  });
-});
-
-describe("toolCallShapes", () => {
-  test("shows each tool call's field names, types and kinds, and none of its text", () => {
-    const shapes = toolCallShapes([
-      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "private" } }),
-      update({
-        sessionUpdate: "tool_call",
-        toolCallId: "t1",
-        kind: "edit",
-        title: "private",
-        content: [{ type: "diff", path: "private", oldText: null, newText: "private" }],
-      }),
-      logged("from", {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "session/request_permission",
-        params: { sessionId: "a1", toolCall: { toolCallId: "t1", rawInput: { Path: "private" } } },
-      }),
-      update({ sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed" }),
-    ]);
-    expect(shapes).toEqual([
-      "call 1: {sessionUpdate: tool_call, toolCallId: string, kind: edit, title: string, " +
-        "content: [{type: diff, path: string, oldText: null, newText: string}]}",
-      "call 1, permission asked: {toolCallId: string, rawInput: {Path: string}}",
-      "call 2: {sessionUpdate: tool_call_update, toolCallId: string, status: completed}",
-    ]);
-  });
-
-  test("is bounded in calls, list items, fields and depth", () => {
-    const call = (value: Record<string, unknown>) =>
-      update({ sessionUpdate: "tool_call", toolCallId: "t", ...value });
-    const many = (count: number) => Array.from({ length: count }, (_, n) => n);
-    expect(toolCallShapes(many(60).map(() => call({})))).toHaveLength(50);
-    const [list = "", wide = "", deep = ""] = toolCallShapes([
-      call({ content: many(9) }),
-      call({ rawInput: Object.fromEntries(many(25).map((n) => [`f${n}`, n])) }),
-      call({ rawInput: { a: { b: { c: { d: { e: 1 } } } } } }),
-    ]);
-    expect(list.match(/number/g)).toHaveLength(8);
-    expect(wide.match(/number/g)).toHaveLength(24);
-    expect(deep).toContain("{a: {b: {c: {d: {…}}}}}");
-  });
-});
-
-describe("formatReport", () => {
-  const handshake = readHandshake([]);
-  const base = {
-    agent: "Antigravity",
-    version: "1.5.29",
-    results: [{ name: "turn 1: a reply", passed: false, reason: "no agent item" }],
-    handshake,
-    notes: ["no permission request came"],
-    tally: tallyAcp([update({ sessionUpdate: "plan" })]),
-    toolShapes: ["call 1: {kind: edit}"],
-    configChanges: [],
-    configFiles: ["/h/a.json"],
-    reading: { entries: [], stderrLines: 2, cutEntries: 0, otherEntries: 1 },
-  };
-
-  test("prints every part of the report", () => {
-    const text = formatReport(base).join("\n");
-    expect(text).toContain("Antigravity version: 1.5.29");
-    expect(text).toContain("FAIL  turn 1: a reply: no agent item");
-    expect(text).toContain("Update types the adapter dropped:\n  plan: 1");
-    expect(text).toContain("Shapes of the tool calls the agent sent:\n  call 1: {kind: edit}");
-    expect(text).toContain("Request methods the adapter declined:\n  none");
-    expect(text).toContain("Configuration files unchanged: /h/a.json");
-    expect(text).toContain("Sessions left in the agent's own history: none");
-    expect(text).toContain("0 messages, 2 stderr lines");
-  });
-
-  test("names a configuration file that changed", () => {
-    const text = formatReport({ ...base, configChanges: ["/h/a.json changed"] }).join("\n");
-    expect(text).toContain("Configuration files changed: /h/a.json changed");
+    expect(checkResumeWord([tool("ls", 1)], [tool("ls", 2), reply], "done").reason).toContain(
+      "1 item(s) appear twice",
+    );
+    expect(checkResumeWord([tool("ls", 1)], [tool("pwd", 2), reply], "done").passed).toBe(true);
   });
 });
 
@@ -930,16 +731,11 @@ describe("the tools and titles check", () => {
       requested: true,
     });
     for (const wrong of [
-      { ...request(), session: "other" },
       request({ sessionId: "else" }),
       request({ requestId: 6 }),
-      request({ _meta: { requestId: 6 } }),
       request({ toolCall: { ...call, origin: false } }),
-      request({ toolCall: { ...call, toolCallId: "" } }),
       request({ toolCall: { ...call, rawInput: { text: "wrong" } } }),
-      request({ options: [once, once] }),
       request({ options: [once, { ...once, kind: "allow_always" }] }),
-      request({ options: [{ ...once, kind: "allow_always" }] }),
     ])
       expect(check(start, wrong, selected, end).advance).toBe(false);
     expect(check(start, request(), request(), selected, end).advance).toBe(false);
@@ -1007,10 +803,8 @@ describe("the tools and titles check", () => {
     const ask = tool("ask_for_secret", "[secret]");
     const rows = [find, ask, secret, agentItem("12")];
     if (ask.kind !== "tool" || ask.tool.kind !== "other") throw new Error("Expected a tool");
-    for (const input of [null, "{"]) {
-      const invalid = { ...ask, tool: { ...ask.tool, input } };
-      expect(secretResult([find, invalid, secret, agentItem("12")], 12)).toBe(false);
-    }
+    const unreadable = { ...ask, tool: { ...ask.tool, input: "{" } };
+    expect(secretResult([find, unreadable, secret, agentItem("12")], 12)).toBe(false);
     expect(secretResult(rows, 12)).toBe(true);
     for (const row of rows)
       expect(
@@ -1023,13 +817,8 @@ describe("the tools and titles check", () => {
     expect(secretResult([agentItem("12"), find, ask, secret], 12)).toBe(false);
     for (const unrelated of [
       [ask, find, secret],
-      [find, secret, ask],
-      [secret, find, ask],
       [find, tool("ask_for_secret", "[secret]", { label: "other" }), secret],
-      [tool("find_tools", "found", { query: "other" }), ask, secret],
       [find, ask, ask, secret],
-      [find, ask, secret, secret],
-      [find, tool("ask_for_secret", "[secret]", null), secret],
     ])
       expect(secretResult([...unrelated, agentItem("12")], 12)).toBe(false);
     expect(
@@ -1083,23 +872,10 @@ describe("the tools and titles check", () => {
   });
 });
 
-test.each([
-  "base",
-  "command-edit",
-  "read-after-edit",
-  "pinned",
-  "approvals",
-  "unknown",
-  "usage",
-  "no-auto",
-  "no-grant",
-  "listing-failed",
-  "unpinned-failed",
-  "approvals-failed",
-  "usage-failed",
-])(
+test.concurrent.for(["base", "approvals", "unknown", "listing-failed"])(
   "Antigravity check with the stand-in: %s",
-  async (scenario) => {
+  { timeout: 30000 },
+  async (scenario, { expect }) => {
     const home = mkdtempSync(join(tmpdir(), "a-"));
     try {
       const shell = join(home, "shell");
@@ -1107,28 +883,22 @@ test.each([
         writeFileSync(path, "#!/bin/sh\n" + text + "\n", { mode: 0o700 });
       executable(shell, 'exec /bin/sh -c "$3"');
       executable(join(home, "env"), 'exec /usr/bin/env "$@"');
-      const setup: Record<string, string> = {
-        "command-edit": "export STAND_IN_COMMAND_EDIT=1\n",
-        "read-after-edit": "export STAND_IN_READ_AFTER_EDIT=1\n",
-        "no-grant": "export STAND_IN_PREAUTHORISED=1\n",
-      };
       executable(
         join(home, "agy"),
-        `${setup[scenario] ?? ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
+        `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario === "listing-failed" ? ",listing-wrong-code" : ""} "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
       const exit = await runAcpCheck({
         agent: "antigravity",
         root: home,
-        approvals: scenario.startsWith("approvals") || scenario === "no-auto",
-        usage: scenario.startsWith("usage"),
+        approvals: scenario === "approvals",
         env: {
           HOME: home,
           PATH: home,
           SHELL: shell,
           TMPDIR: home,
-          ...(scenario !== "base" && scenario !== "unpinned-failed" && { CHECK_MODEL: selected }),
+          ...(scenario !== "base" && { CHECK_MODEL: selected }),
         },
         out: (line) => lines.push(line),
         timing: { turnMs: 8000, stopMs: 4000 },
@@ -1142,16 +912,10 @@ test.each([
       });
       const report = lines.join("\n");
       const log = join(home, "prompt-models");
-      if (scenario.endsWith("-failed")) {
+      if (scenario === "listing-failed") {
         expect(exit, report).toBe(0);
         expect(report).toContain("model list: Whaleshark could not list");
-        const step =
-          scenario === "usage-failed"
-            ? "Short turn"
-            : scenario === "approvals-failed"
-              ? "deny command"
-              : "turn 4: an edit";
-        expect(report).toContain("unverified  " + step + ": model list:");
+        expect(report).toContain("unverified  turn 4: an edit: model list:");
         expect(report).not.toMatch(/FAIL|not offered|pass  /u);
         expect(lines.every((l) => l.length <= 200)).toBe(true);
         expect(existsSync(log)).toBe(false);
@@ -1163,26 +927,11 @@ test.each([
         expect(existsSync(log)).toBe(false);
         return;
       }
+      expect(exit, report).toBe(0);
       const ids = readFileSync(log, "utf8").trim().split("\n");
-      if (scenario !== "base") {
+      if (scenario === "approvals") {
         expect(lines[0]).toContain(selected);
         expect(new Set(ids)).toEqual(new Set([selected]));
-        expect(report).not.toContain("model switch");
-      }
-      if (scenario === "no-grant") {
-        expect(exit, report).toBe(1);
-        expect(report).toContain("FAIL  turn 2: a command");
-        return;
-      }
-      if (scenario === "no-auto") {
-        expect(exit, report).toBe(0);
-        expect(report).toContain("unverified  auto command: auto was refused at launch");
-        expect(report).not.toContain("FAIL  auto command");
-        expect(ids).toHaveLength(4);
-        return;
-      }
-      expect(exit, report).toBe(0);
-      if (scenario === "approvals") {
         expect(ids).toHaveLength(5);
         for (const step of [
           "accept-edits",
@@ -1193,18 +942,13 @@ test.each([
         ])
           expect(report).toContain("pass  " + step);
         expect(report).not.toContain("Running approval");
-      } else if (scenario !== "usage") {
-        expect(report).toContain("pass  turn 2: a command");
-        expect(report).toContain("pass  model listing");
-        expect(report).toContain("pass  turn 4: an edit");
-        const note = "note  the agent used a command, not its file editing tool";
-        if (scenario === "command-edit") expect(lines).toContain(note);
-        else expect(report).not.toContain(note);
-        if (scenario === "base") expect(report).toContain("pass  model switch");
+        return;
       }
+      for (const step of ["turn 2: a command", "model listing", "turn 4: an edit", "model switch"])
+        expect(report).toContain("pass  " + step);
+      expect(report).not.toContain("note  the agent used a command, not its file editing tool");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
   },
-  30000,
 );

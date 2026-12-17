@@ -107,7 +107,7 @@ test("a schedule read rejects a different returned id", async () => {
   const { store, fake } = await setup();
   const read = store.get(store.snapshot().rows.get(id)!, signal);
   fake.replyTo("schedules.get", result({ schedule: { ...sample, id: "b".repeat(22) } }));
-  await expect(read).rejects.toThrow("Unexpected schedule");
+  await expect(read).rejects.toThrow("Unexpected automation");
 });
 test("a completion summary arriving before the starting reply wins", async () => {
   const { store, fake } = await setup();

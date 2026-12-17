@@ -23,6 +23,20 @@ internal class ProjectEditor(val id: String, val epoch: String) {
     }
 }
 
+internal class RemovalDialog(val id: String, val epoch: String) {
+    var shown by mutableStateOf<ProjectRemoval?>(null)
+    var changed by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var removing by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var counted: Map<String, Long>? = null
+}
+
+private fun DirectorySnapshot.sessionsOf(project: String) =
+    entities.values
+        .filter { (it.data as? EntityData.Session)?.project == project }
+        .associate { it.id to it.seq }
+
 internal fun SessionResult.Failure.projectMessage() = if (replyLost) displayMessage() else message
 
 internal class MachineProjects(private val machine: MachineSessions) {
@@ -42,6 +56,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
     var browser by mutableStateOf<FolderBrowser?>(null)
         private set
 
+    var removal by mutableStateOf<RemovalDialog?>(null)
+        private set
+
     var highlight by mutableStateOf<String?>(null)
         private set
 
@@ -55,12 +72,18 @@ internal class MachineProjects(private val machine: MachineSessions) {
         editor?.let {
             if (it.epoch != current || snapshot.project(it.id) == null) editor = null
         }
+        removal?.let {
+            if (it.epoch != current || snapshot.project(it.id) == null) removal = null
+            else if (it.counted != null && it.counted != snapshot.sessionsOf(it.id))
+                machine.connection?.let { connection -> count(it, connection) }
+        }
         browser?.observe()
     }
 
     fun back(): Boolean {
         val sheet = editor
         when {
+            removal != null -> removal = null
             sheet?.rename != null -> {
                 sheet.rename = null
                 sheet.error = null
@@ -89,6 +112,64 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun openFolder(path: String, epoch: String) {
         val id = directory.projectAt(path) ?: return
         open(id, epoch)
+    }
+
+    fun askRemoval(sheet: ProjectEditor, connection: Connected) {
+        if (editor !== sheet || removal != null || busy(sheet.id)) return
+        count(RemovalDialog(sheet.id, sheet.epoch).also { removal = it }, connection)
+    }
+
+    fun closeRemoval() {
+        if (removal?.removing == true) return
+        removal = null
+    }
+
+    fun count(dialog: RemovalDialog, connection: Connected, remove: Boolean = false) {
+        if (dialog.busy || removal !== dialog) return
+        dialog.busy = true
+        dialog.removing = remove
+        dialog.error = null
+        dialog.counted = directory.sessionsOf(dialog.id)
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val removes = removeIfUnchanged(dialog, connection, remove)
+                if (removal !== dialog) return@launch
+                when (removes) {
+                    is SessionResult.Success -> {
+                        removal = null
+                        if (editor?.id == dialog.id) editor = null
+                    }
+                    is SessionResult.Failure -> dialog.error = removes.projectMessage()
+                    null -> Unit
+                }
+            } finally {
+                dialog.busy = false
+                dialog.removing = false
+            }
+            if (removal === dialog && dialog.counted != directory.sessionsOf(dialog.id))
+                count(dialog, connection)
+        }
+    }
+
+    private suspend fun removeIfUnchanged(
+        dialog: RemovalDialog,
+        connection: Connected,
+        remove: Boolean,
+    ): SessionResult<*>? {
+        val counts = machine.actions.projectRemoval(connection, dialog.id)
+        if (removal !== dialog) return null
+        if (counts is SessionResult.Failure) {
+            if (counts.code == "not_found") removal = null
+            return counts
+        }
+        val fresh = (counts as SessionResult.Success).value
+        val previous = dialog.shown
+        dialog.shown = fresh
+        if (previous != null && previous != fresh) dialog.changed = true
+        if (!remove || previous != fresh) return null
+        return machine.actions.write(connection) {
+            if (removal === dialog) removeProject(dialog.id) else null
+        }
     }
 
     fun browse() {

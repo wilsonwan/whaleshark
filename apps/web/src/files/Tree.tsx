@@ -1,3 +1,4 @@
+import { Clock } from "lucide-react";
 import { ChevronDown, ChevronRight, File, Link as LinkIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PathText } from "../git/PathText";
@@ -50,7 +51,7 @@ function visible(store: FilesStore) {
         className="text-muted empty:hidden"
         style={{ paddingLeft: level * 12 }}
       >
-        {folder?.loading ? "Loading…" : null}
+        {folder?.loading ? <Clock aria-label="Loading" className="size-3.5" /> : null}
         {folder?.failure ? (
           <div>
             {plainText(folder.failure.message)}{" "}
@@ -221,15 +222,19 @@ export function Tree({ store }: { store: FilesStore }) {
             }}
             onKeyDown={(e) => key(e, row, i)}
             style={{ paddingLeft: level * 12 }}
-            className="flex min-h-7 cursor-default items-center gap-2 rounded-md pr-2 hover:bg-hover aria-selected:bg-accent-soft"
+            title={ignored ? "Ignored by Git" : plainText(entry.name)}
+            className={
+              "flex h-7 cursor-default items-center gap-1.5 rounded-md pr-2 hover:bg-hover aria-selected:bg-surface-2 " +
+              (ignored ? "opacity-50" : "")
+            }
           >
             <Icon aria-hidden className="size-4 shrink-0 text-muted" />
-            <span className="min-w-0 flex-1 break-all">
+            <span className="min-w-0 flex-1 truncate">
               <PathText text={entry.name} />
             </span>
-            {ignored ? <span className="text-muted">Ignored by Git</span> : null}
+
             <span className="text-muted">
-              {entry.kind === "file" ? fileSize(entry.size) : kind}
+              {entry.kind === "file" ? fileSize(entry.size) : entry.kind === "folder" ? null : kind}
             </span>
           </div>
         );

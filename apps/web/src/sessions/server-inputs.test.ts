@@ -72,7 +72,7 @@ describe("the composer through the desktop interface", () => {
 
   test.each([
     ["too_many_uploads", "Too many uploads at once. Try again when one finishes."],
-    ["storage_full", "The machine has no room for this attachment."],
+    ["storage_full", "The server has no room for this attachment."],
     ["invalid_params", "Server's message"],
   ])(
     "an upload refused with %s gives the code and the message for the user",

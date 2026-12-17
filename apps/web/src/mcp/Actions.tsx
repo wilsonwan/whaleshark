@@ -1,3 +1,4 @@
+import { inSentence } from "../machines/name";
 import type { McpServer } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui/Button";
@@ -107,7 +108,7 @@ export function Actions({
             From <Text value={selection.from} /> ·{" "}
           </>
         )}
-        Machine <Text value={machine} />
+        Connection <Text value={machine} />
         {row && (
           <>
             {" "}
@@ -174,7 +175,10 @@ export function Actions({
               )}
               {kind === "signOut" && (
                 <>
-                  <p>Sign out for all agents on this machine. Manual values stay saved.</p>
+                  <p>
+                    Sign out for all agents on <Text value={inSentence(machine)} />. Manual values
+                    stay saved.
+                  </p>
                   <Button
                     disabled={busy}
                     onClick={() =>

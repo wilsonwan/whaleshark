@@ -46,7 +46,7 @@ private fun readNotice(f: Fields): SessionNotice {
 internal fun readStanding(f: Fields) =
     StandingNotifications(
         f.text("epoch", Limits.MAX_EPOCH_LENGTH),
-        f.list("notifications", max = Limits.MAX_STANDING_NOTIFICATIONS, read = ::readNotice),
+        f.listKept("notifications", max = Limits.MAX_STANDING_NOTIFICATIONS, read = ::readNotice),
     )
 
 fun readSentNotification(data: JsonObject): SentNotification {

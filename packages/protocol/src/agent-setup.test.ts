@@ -147,6 +147,7 @@ test("64 fully populated agents fit a frame, old rows and documentation-only ins
       steer: false,
       images: false,
       files: false,
+      audio: false,
     },
   };
   const result = { agents: Array(64).fill(agent) };

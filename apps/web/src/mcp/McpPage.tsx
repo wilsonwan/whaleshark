@@ -3,13 +3,15 @@ import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useMachinesStore } from "../machines/context";
+import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
+import { useSource, useSourceState, useConnection } from "../sessions/data";
+import { MachineCaption } from "../settings/MachineCaption";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Revealed } from "../ui/Revealed";
 import { Actions, type Selection } from "./Actions";
 import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
@@ -18,42 +20,20 @@ import { Review, Text, headerRules } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 
 export function McpPage() {
-  const root = useSource();
+  const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
-  const fallback = connection.source === "server" ? connection.state.machine : "local";
-  const machines = root.forMachine
-    ? (state?.machines ?? [])
-    : fallback
-      ? [
-          {
-            id: fallback,
-            name:
-              connection.source === "server" ? (connection.machine ?? fallback) : "This computer",
-          },
-        ]
-      : [];
-  const [chosen, choose] = useState<string | null>(null);
-  const id = chosen ?? state?.filter ?? machines[0]?.id;
-  const machine = machines.find((row) => row.id === id);
-  const source = id && validMachine(id) ? (root.forMachine?.(id) ?? root) : null;
+  const name = useMachineName();
+  const connected = connection.source === "server" ? connection.state.machine : "local";
+  const id = source.machineId ?? connected;
+  const exists = !source.forMachine || state?.machines.some((machine) => machine.id === id);
   return (
     <SettingsPageBody>
-      <div className="flex items-center gap-3">
-        Machine{" "}
-        <Select
-          aria-label="MCP machine"
-          items={machines.map((row) => ({ value: row.id, label: row.name }))}
-          value={machine?.id ?? null}
-          onValueChange={choose}
-        />
-      </div>
-      {source && machine ? (
-        <SourceProvider source={source}>
-          <Machine key={source.routeKey ?? id} id={machine.id} name={machine.name} />
-        </SourceProvider>
+      <MachineCaption own />
+      {id && validMachine(id) && exists ? (
+        <Machine key={source.routeKey ?? id} id={id} name={name ?? id} />
       ) : (
-        <p>{state ? "Choose a connected machine." : "Loading machines…"}</p>
+        <p>{state ? "Choose a connection that is on." : "Loading connections…"}</p>
       )}
     </SettingsPageBody>
   );
@@ -65,7 +45,7 @@ function Machine({ name, id }: { name: string; id: string }) {
   const connection = useConnection();
   const machines = useMachinesStore();
   if (connection.source === "server") {
-    if (connection.tooOld) return <p>Update this machine's server.</p>;
+    if (connection.tooOld) return <p>Update the server on {inSentence(name)}.</p>;
     if (connection.state.state !== "connected" || !connection.live) {
       const loading =
         connection.state.state === "connecting" || connection.state.state === "connected";
@@ -75,7 +55,7 @@ function Machine({ name, id }: { name: string; id: string }) {
             ? "Directory sync failed."
             : loading
               ? "Loading directory…"
-              : "Disconnected. Check this machine’s connection."}{" "}
+              : `Disconnected from ${inSentence(name)}.`}{" "}
           <Button
             onClick={() => {
               const machine = machines?.get().machines.find((row) => row.id === id);
@@ -91,7 +71,7 @@ function Machine({ name, id }: { name: string; id: string }) {
     }
   }
   if (!state) return <p>Loading directory…</p>;
-  if (!state.mcp || !source.changeMcp) return <p>Update this machine’s server.</p>;
+  if (!state.mcp || !source.changeMcp) return <p>Update the server on {inSentence(name)}.</p>;
   return (
     <Servers
       key={
@@ -328,9 +308,10 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     <>
       <div className="flex items-start gap-3">
         <div className="flex-1 text-small text-muted">
-          Sign in once on <Text value={name} /> for all agents. OK does not guarantee reachability
-          or an agent’s grant. Additions, renames and newly enabled offers wait for the next agent
-          open. Removal, transport changes and lost eligibility can withdraw access immediately.
+          Sign in once on <Revealed controls ignorables text={inSentence(name)} /> for all agents.
+          OK does not guarantee reachability or an agent’s grant. Additions, renames and newly
+          enabled offers wait for the next agent open. Removal, transport changes and lost
+          eligibility can withdraw access immediately.
         </div>
         <Transfers
           name={name}

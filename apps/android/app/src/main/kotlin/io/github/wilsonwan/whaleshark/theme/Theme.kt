@@ -3,26 +3,16 @@ package io.github.wilsonwan.whaleshark.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun WhalesharkTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme =
-        when {
-            !dynamicColor -> tokenColorScheme(darkTheme)
-            darkTheme -> dynamicDarkColorScheme(LocalContext.current)
-            else -> dynamicLightColorScheme(LocalContext.current)
-        }
     CompositionLocalProvider(LocalWhalesharkColors provides WhalesharkColors(darkTheme)) {
-        MaterialExpressiveTheme(colorScheme = colorScheme, content = content)
+        MaterialExpressiveTheme(colorScheme = tokenColorScheme(darkTheme), content = content)
     }
 }
 
@@ -60,7 +50,7 @@ fun tokenColorScheme(dark: Boolean): ColorScheme {
             outlineVariant = borderSubtle.value(),
             scrim = bgCanvas.dark,
             surfaceBright = bgElevated.value(),
-            surfaceDim = bgSurface.value(),
+            surfaceDim = if (dark) bgCanvas.dark else bgSurface.light,
             surfaceContainer = bgSurface2.value(),
             surfaceContainerHigh = bgHover.value(),
             surfaceContainerHighest = borderSubtle.value(),

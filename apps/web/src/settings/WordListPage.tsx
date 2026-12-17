@@ -3,7 +3,8 @@ import { Pencil, Trash2 } from "lucide-react";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { dictationMessage, unavailableLines } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { inSentence, useMachineName } from "../machines/name";
+import { useSource, useSourceState } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
 import { openWordList, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
@@ -11,8 +12,9 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Tooltip } from "../ui/Tooltip";
+import { MachineCaption } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
 
@@ -21,13 +23,9 @@ export function WordListPage() {
   const source = useDictationSource();
   const directory = useSource();
   const state = useSourceState();
-  const connection = useConnection();
   const { wordList } = useOverlays();
-  const machine = wordList?.machine ?? state?.filter ?? "local";
-  const name =
-    state?.machines.find((row) => row.id === machine)?.name ??
-    (connection.source === "server" ? connection.machine : null) ??
-    "this machine";
+  const machine = wordList?.machine ?? directory.machineId ?? "local";
+  const name = inSentence(useMachineName(machine) ?? "this connection");
   const chosen = wordList?.route === directory.routeKey ? wordList?.project : null;
   const projects = state?.projects.filter((project) => project.machine === machine) ?? [];
   const selected = projects.find((project) => project.id === chosen);
@@ -35,9 +33,10 @@ export function WordListPage() {
   const selectId = useId();
   return (
     <SettingsPageBody>
+      <MachineCaption own />
       {source.sample && (
         <p className="text-small text-muted">
-          This page shows sample data. It is not connected to a machine.
+          This page shows sample data. It is not connected to a server.
         </p>
       )}
       {status.status === "unavailable" ? (
@@ -123,13 +122,17 @@ function Terms({
             <span className="min-w-0 truncate">
               <Revealed text={name} /> ({result.value.terms.length} of {wordListLimit})
             </span>
-            <Input
-              aria-label="Filter terms"
-              className="flex-1"
-              placeholder="Filter terms"
-              value={filter}
-              onChange={(event) => setFilter(Array.from(event.target.value).slice(0, 64).join(""))}
-            />
+            {result.value.terms.length > 0 && (
+              <Input
+                aria-label="Filter terms"
+                className="flex-1"
+                placeholder="Filter terms"
+                value={filter}
+                onChange={(event) =>
+                  setFilter(Array.from(event.target.value).slice(0, 64).join(""))
+                }
+              />
+            )}
             {result.value.terms.length >= wordListLimit ? (
               <Tooltip content={fullList}>
                 <Button disabled focusableWhenDisabled>
@@ -145,9 +148,7 @@ function Terms({
               </Button>
             )}
           </div>
-          {result.value.terms.length === 0 ? (
-            <p className="p-3">No terms yet. Add the names dictation gets wrong.</p>
-          ) : (
+          {result.value.terms.length === 0 ? null : (
             <TermTable terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
           )}
         </SettingsGroup>
@@ -189,9 +190,9 @@ function TermTable({
             <th className="w-24 p-3">Actions</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-line">
+        <tbody className="">
           {matches.map((entry) => (
-            <tr key={entry.id}>
+            <tr className="action-row" key={entry.id}>
               <td className="p-3">
                 <Revealed text={entry.term} />
               </td>
@@ -206,12 +207,14 @@ function TermTable({
               </td>
               <td className="p-3">
                 <IconButton
+                  className="row-action"
                   label={`Edit ${entry.term}`}
                   tooltip="Edit"
                   icon={<Pencil />}
                   onClick={(event) => show({ kind: "edit", entry, opener: event.currentTarget })}
                 />
                 <IconButton
+                  className="row-action"
                   label={`Delete ${entry.term}`}
                   tooltip="Delete"
                   icon={<Trash2 />}

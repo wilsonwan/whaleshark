@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { ConnectionHelp } from "./ConnectionHelp";
 import { localMachine, type ServerState } from "../desktop/server";
-import { useMachines, useMachinesStore, useNoticeMachine } from "../machines/context";
+import { useMachines, useMachinesStore } from "../machines/context";
+import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
@@ -25,11 +27,15 @@ function Retry({
     if (inactive) store.desktop.connect(id);
     else store.desktop.retry(id);
   };
+  const [checking, setChecking] = useState(false);
+  const canCheck = !!store && !store.sample && machines.some((machine) => machine.id === id);
   return (
-    <div>
+    <div className="flex flex-wrap gap-2">
       <Button variant={connect ? "primary" : "default"} onClick={retry}>
         {connect ? "Connect" : label}
       </Button>
+      {canCheck && <Button onClick={() => setChecking(true)}>Check the connection</Button>}
+      {checking && <ConnectionHelp machine={id} open onOpenChange={setChecking} />}
     </div>
   );
 }
@@ -49,6 +55,7 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
 export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
+  const local = inSentence(useMachineName(localMachine));
   const localResult = useSetupResult();
   const separate = !!useSource().forMachine && !machine.local;
   const result = separate ? undefined : localResult;
@@ -59,7 +66,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const { state } = status;
   const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
   const row = rows[state.machine];
-  const stateMessage = row?.info && offer(row.info, state, machine.name).message;
+  const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
   const show = !!(
     (stateMessage && stateMessage !== "Current") ||
     row?.progress ||
@@ -70,12 +77,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const localRetry = text && machine.local && state.state !== "connected";
   return (
     <Notice
-      title={
-        text?.title ??
-        (show && !machine.local
-          ? "Server setup on " + machine.name
-          : "Server setup on this computer")
-      }
+      title={text?.title ?? "Server setup on " + (show && !machine.local ? machine.name : local)}
     >
       {text ? <ConnectionDetails state={state} text={text} /> : null}
       {(!text && show) ||
@@ -87,13 +89,13 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
         <ServerSetup state={state} />
       ) : null}
       {!machine.local ? <SetupMessage id={state.machine} /> : null}
-      {(text || show) && !machine.local && result ? <p>Server setup on this computer</p> : null}
+      {(text || show) && !machine.local && result ? <p>Server setup on {local}</p> : null}
       {!separate && (
         <SetupMessage>
           {result && !result.ok && !localRetry ? (
             <Retry
               id={localMachine}
-              label={machine.local ? "Try again" : "Try again on this computer"}
+              label={machine.local ? "Try again" : "Try again on " + local}
             />
           ) : null}
         </SetupMessage>

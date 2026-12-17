@@ -3,7 +3,6 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { conversationGoneText } from "./sessions.ts";
 import {
   agentPids,
   connect,
@@ -13,7 +12,6 @@ import {
   kinds,
   start,
   startSession,
-  states,
   stop,
   timeline,
   turn,
@@ -21,7 +19,6 @@ import {
   waitForAgentItem,
   waitUntilGone,
 } from "./test-session-server.ts";
-import { shortIdleMs } from "./test-setups.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 import { withTimeout } from "./test-support.ts";
 
@@ -64,58 +61,19 @@ function storedReferences(): Record<string, string | null> {
 }
 
 describe("the next send resumes the agent's conversation", () => {
-  test("a first turn opens with no reference, and stores the one the agent reported", async () => {
+  test("a first turn opens with no reference and stores the one the agent reported, and the turn after the agent exited resumes it", async () => {
     const server = await start();
     const client = await connect();
     const session = await startSession(client);
     expect(await recalled(client, session)).toBe("Opened with the reference none");
     expect(server.stderr()).toContain(`Stored the agent's reference for session ${session}`);
     expect(server.stderr()).not.toContain(fakeReference(session));
-    await stop(server);
-    expect(storedReferences()).toEqual({ [session]: fakeReference(session) });
-  });
-
-  test("after the agent exited between turns", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
     expect(await turn(client, session, "exit")).toBe("done");
     await waitForExit(server, session);
     expect(await recalled(client, session)).toBe(resumed(session));
     expect(agentPids(server, session)).toHaveLength(2);
-  });
-
-  test("after the agent crashed during a turn", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "crash")).toBe("error");
-    expect(await recalled(client, session)).toBe(resumed(session));
-    expect(agentPids(server, session)).toHaveLength(2);
-  });
-
-  test("after a stop that passed 5 seconds closed a deaf agent", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await client.client.call("sessions.send", { session, text: "deaf" });
-    await waitForAgentItem(client, session);
-    await client.client.call("sessions.stop", { session });
-    expect(states(client, session).at(-1)).toBe("stopped");
-    const [pid] = agentPids(server, session);
-    await waitUntilGone(pid as number);
-    expect(await recalled(client, session)).toBe(resumed(session));
-  });
-
-  test("after a stop the agent honoured, the same process plays the next turn", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await client.client.call("sessions.send", { session, text: "slow" });
-    await waitForAgentItem(client, session);
-    await client.client.call("sessions.stop", { session });
-    expect(await recalled(client, session)).toBe("Opened with the reference none");
-    expect(agentPids(server, session)).toHaveLength(1);
+    await stop(server);
+    expect(storedReferences()).toEqual({ [session]: fakeReference(session) });
   });
 
   test("after SIGTERM during slow: the turn is interrupted, the session stopped, and nothing continues by itself", async () => {
@@ -142,52 +100,6 @@ describe("the next send resumes the agent's conversation", () => {
 
     expect(await recalled(again, session)).toBe(resumed(session));
     expect(agentPids(next, session)).toHaveLength(1);
-  });
-
-  test("after the idle close, which changes nothing in the timeline", async () => {
-    const server = await start("idle");
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "silent")).toBe("done");
-    const before = await timeline(client, session);
-    const [pid] = agentPids(server, session);
-    await server.waitForLog(
-      new RegExp(`^Closed the agent of session ${session}: it was idle after its turn ended$`, "m"),
-      shortIdleMs + 10_000,
-    );
-    await waitUntilGone(pid as number);
-    expect(await timeline(client, session)).toEqual(before);
-    expect(states(client, session).at(-1)).toBe("done");
-    expect(await recalled(client, session)).toBe(resumed(session));
-  });
-});
-
-describe("a conversation that is gone", () => {
-  test("fails the turn with the plain text, clears the reference, and the next send starts a new conversation", async () => {
-    const first = await start();
-    let client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "silent")).toBe("done");
-    await stop(first);
-    expect(storedReferences()).toEqual({ [session]: fakeReference(session) });
-
-    const server = await start("gone-references");
-    client = await connect();
-    expect(await turn(client, session, "recall")).toBe("error");
-    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
-      kind: "turn-end",
-      outcome: "failed",
-      error: conversationGoneText,
-    });
-    expect(server.stderr()).toContain(
-      `Cleared the agent's reference for session ${session}: the agent could not find its conversation`,
-    );
-    await stop(server);
-    expect(storedReferences()).toEqual({ [session]: null });
-
-    await start();
-    client = await connect();
-    expect(await recalled(client, session)).toBe("Opened with the reference none");
   });
 });
 

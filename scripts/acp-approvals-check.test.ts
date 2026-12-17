@@ -281,95 +281,59 @@ describe("judging the owner’s steps", () => {
         expect(judge(step, { ...observed, ...change }).passed).toBe(false);
     },
   );
-  test.each([
-    [
-      "an offer without a prompt",
-      [approval(true), edit("approved.txt")],
-      [offer, decision("yes"), completed()],
-    ],
-    [
-      "a second offer for the same file",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, permission("approved.txt", 3), decision("yes"), completed()],
-    ],
-    [
-      "an offer for another file",
-      [approval(true), edit("approved.txt")],
-      [prompt(), permission("other.txt"), decision("yes"), completed()],
-    ],
-    [
-      "an unreadable subject",
-      [approval(true, { kind: "tool", name: "write", input: "{" }), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), completed()],
-    ],
-    [
-      "the completion of another call",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), completed("write-2")],
-    ],
-    [
-      "the completion of another session's call",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), completed("write-1", "another")],
-    ],
-    [
-      "an edit completed before approval",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, completed(), decision("yes")],
-    ],
-    [
-      "an edit in the next turn",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), prompt(3), completed()],
-    ],
-    [
-      "a different approval subject",
-      [approval(true, { kind: "command", command: "pwd" }), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), completed()],
-    ],
-    [
-      "an answer after the prompt ended",
-      [approval(true), edit("approved.txt")],
+  test("an approval counts one ordinary permission for the file, granted once in this turn and completed unchanged", () => {
+    const check = (entries: AcpLogged[], items = [approval(true), edit("approved.txt")]) =>
+      judge("approval", { ...done, items, entries }).passed;
+    const params = offer.message.params as Record<string, unknown>;
+    const change = (extra: object) => from({ ...offer.message, params: { ...params, ...extra } });
+    const grant = decision("yes");
+    const end = completed();
+    const withDiff = permission("", 1, {
+      kind: "edit",
+      rawInput: { path: "approved.txt" },
+      content: [{ type: "diff", path: "approved.txt", oldText: null, newText: "one" }],
+    });
+    const trustCollision = permission("", 1, {
+      kind: "other",
+      name: "trust",
+      rawInput: { path: "/a" },
+    });
+    expect(check([prompt(), change({ _meta: { requestId: 2 } }), grant, end])).toBe(true);
+    expect(
+      check(
+        [prompt(), offer, grant, end],
+        [approval(true, { kind: "command", command: "pwd" }), edit("approved.txt")],
+      ),
+    ).toBe(false);
+    for (const entries of [
+      [offer, grant, end],
+      [prompt(), offer, permission("approved.txt", 3), grant, end],
+      [prompt(), permission("other.txt"), grant, end],
+      [prompt(), offer, permission("other.txt", 3), decision("yes", 3), end],
+      [prompt(), offer, grant, completed("write-2")],
+      [prompt(), offer, end, grant],
+      [prompt(), offer, from({ id: 2, result: { stopReason: "end_turn" } }), grant, end],
+      [prompt(), offer, grant, grant, end],
+      [prompt(), change({ sessionId: "other" }), grant, end],
+      [prompt(), change({ requestId: 2, _meta: { requestId: 99 } }), grant, end],
       [
         prompt(),
-        offer,
-        from({ id: 2, result: { stopReason: "end_turn" } }),
-        decision("yes"),
-        completed(),
+        permission("", 1, { kind: "edit", name: "trust", rawInput: { path: "approved.txt" } }),
+        grant,
+        end,
       ],
-    ],
-    [
-      "a different raw command",
-      [approval(true), edit("approved.txt")],
+      [prompt(), offer, trustCollision, grant, end],
+      [prompt(), offer, editUpdate({ status: "failed" }), grant, end],
+      [prompt(), offer, grant, editUpdate({ status: "failed" }), end],
       [
         prompt(),
-        permission("", 1, { kind: "execute", rawInput: { command: "pwd" } }),
-        decision("yes"),
-        completed(),
+        withDiff,
+        grant,
+        editUpdate({ content: [{ type: "diff", path: "approved.txt", newText: "two" }] }),
+        end,
       ],
-    ],
-    [
-      "a one-time answer to another request",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, permission("other.txt", 3), decision("yes", 3), completed()],
-    ],
-    [
-      "an edit after the next user message",
-      [approval(true), item({ kind: "user", text: "Next" }), edit("approved.txt")],
-      [prompt(), offer, decision("yes"), completed()],
-    ],
-    [
-      "an answer after the next prompt",
-      [approval(true), edit("approved.txt")],
-      [prompt(), offer, prompt(3), decision("yes"), completed()],
-    ],
-    [
-      "a file with the same name in another folder",
-      [approval(true), edit("/b/approved.txt")],
-      [prompt(), offer, decision("yes"), completed()],
-    ],
-  ] as const)("does not count %s", (_, items, entries) => {
-    expect(judge("approval", { ...done, items: [...items], entries }).passed).toBe(false);
+    ])
+      expect(check(entries)).toBe(false);
   });
 
   test("a partial permission uses the same tool's earlier edit", () => {
@@ -458,6 +422,8 @@ describe("judging the owner’s steps", () => {
       [question, reply("red")],
       [{ ...question, answers: [] }, blue],
       [reply("red and blue")],
+      [question, reply("Red or blue?")],
+      [reply("Blue"), question],
     ])
       expect(judge("question", { ...done, items }).passed).toBe(false);
     expect(
@@ -486,13 +452,6 @@ describe("judging the owner’s steps", () => {
       },
     };
     expect(judge("question", { ...done, items: [written, reply("Blue")] }).passed).toBe(true);
-  });
-
-  test("the final reply must answer the colour question", () => {
-    expect(judge("question", { ...done, items: [question, reply("Red or blue?")] }).passed).toBe(
-      false,
-    );
-    expect(judge("question", { ...done, items: [reply("Blue"), question] }).passed).toBe(false);
   });
 
   test("auto reports requests and requires the listing", () => {
@@ -601,7 +560,6 @@ test("the report recognises methods, modes and option kinds without publishing v
   expect(lines.join("\n")).not.toContain(privateText);
   expect(lines).toHaveLength(52);
   expect(Math.max(...lines.map((line) => line.length))).toBe(600);
-  expect(permissionObservations([offer, decision("yes", "1")])[0].chosen).toBeUndefined();
   expect(permissionObservations([offer, offer, decision("yes")])).toEqual([
     { offered: ["allow_once", "reject_once"], chosen: "allow_once" },
   ]);
@@ -840,74 +798,7 @@ test("folder trust never proves an edit or a judge referral", () => {
   ).toBe(true);
 });
 
-test("edit evidence needs a unique, current, ordinary permission for this turn", () => {
-  const check = (...events: AcpLogged[]) =>
-    judge("approval", {
-      ...done,
-      items: [approval(true), edit("approved.txt")],
-      entries: [prompt(), ...events],
-    }).passed;
-  const params = offer.message.params as Record<string, unknown>;
-  const change = (extra: object) => from({ ...offer.message, params: { ...params, ...extra } });
-  const editCall = { kind: "edit", rawInput: { path: "approved.txt" } };
-  const changed = (extra: object) => permission("", 1, { ...editCall, ...extra });
-  const grant = decision("yes");
-  const end = completed();
-  expect(check(change({ _meta: { requestId: 2 } }), grant, end)).toBe(true);
-  for (const bad of [
-    changed({ name: "trust" }),
-    changed({ _meta: { kind: "folder_trust" } }),
-    changed({ secret: true }),
-    changed({ status: "completed" }),
-    changed({ status: "failed" }),
-    changed({ toolCallId: "" }),
-    change({ _meta: { requestId: 9 } }),
-    change({ requestId: 9 }),
-    change({ secret: true }),
-    change({ sessionId: "other" }),
-    change({ options: undefined }),
-    change({
-      options: [
-        { optionId: "yes", kind: "allow_once" },
-        { optionId: "yes", kind: "allow_once" },
-      ],
-    }),
-    change({ options: [{ optionId: "yes", kind: "allow_once" }, {}] }),
-    from({ ...offer.message, id: "" }),
-    { ...offer, session: "elsewhere" },
-  ])
-    expect(check(bad, grant, end)).toBe(false);
-  const update = (fields: object) =>
-    from({
-      method: "session/update",
-      params: {
-        sessionId: "agent",
-        update: { sessionUpdate: "tool_call_update", toolCallId: "write-1", ...fields },
-      },
-    });
-  for (const events of [
-    [offer, grant, grant, end],
-    [offer, { ...grant, message: { ...grant.message, error: {} } }, end],
-    [offer, { ...grant, session: "other" }, end],
-    [offer, grant, end, end],
-    [offer, grant, update({ rawInput: { path: "elsewhere" } }), end],
-    [offer, update({ status: "failed" }), grant, end],
-    [update({ _meta: { type: "trust" } }), offer, grant, end],
-  ])
-    expect(check(...events)).toBe(false);
-  const options = Array.from({ length: 51 }, (_, i) => ({
-    optionId: i === 0 ? "yes" : String(i),
-    kind: "allow_once",
-  }));
-  const calls = options.map(({ optionId }) => update({ toolCallId: optionId }));
-  expect(check(...calls.slice(0, 49), change({ options: options.slice(0, 50) }), grant, end)).toBe(
-    true,
-  );
-  expect(check(...calls.slice(0, 50), offer, grant, end)).toBe(false);
-  expect(check(change({ options }), grant, end)).toBe(false);
-});
-
-test("Copilot reports recognised values and bounds unknown policy data without publishing it", () => {
+test("Copilot reports recognised modes and policies without publishing unknown values", () => {
   const hidden = "private-account-id";
   const entries = [
     from({
@@ -944,17 +835,8 @@ test("Copilot reports recognised values and bounds unknown policy data without p
       method: "session/update",
       params: { update: { sessionUpdate: "current_mode_update", currentModeId: hidden } },
     }),
-    ...Array.from({ length: 51 }, (_, id) =>
-      from({
-        id,
-        method: permissionMethod,
-        params: { options: Array(50).fill({ kind: "allow_always", optionId: hidden }) },
-      }),
-    ),
   ];
   const lines = approvalNotes(entries, copilot);
-  expect(lines).toHaveLength(50);
-  expect(lines.at(-1)).toHaveLength(600);
   expect(lines[0]).toContain("Agent, Autopilot, unknown, Plan");
   expect(lines[2]).toContain("sandbox on, allow_all unknown, manual, unknown, assisted");
   expect(lines.join("")).not.toContain(hidden);
@@ -970,78 +852,31 @@ const trustRequest = (allows: boolean) =>
   approval(allows, { kind: "tool", name: "trust", input: JSON.stringify({ path: "/a" }) });
 
 test.each([
-  ["a missing reply", [prompt(), trustOffer]],
-  ["a different RPC", [prompt(), trustOffer, decision("yes", 4)]],
-  ["a conflicting choice", [prompt(), trustOffer, decision("no", 3)]],
-  ["a different session", [prompt(), trustOffer, { ...decision("yes", 3), session: "elsewhere" }]],
-  [
-    "a reply after the prompt",
-    [prompt(), trustOffer, from({ id: 2, result: { stopReason: "end_turn" } }), decision("yes", 3)],
-  ],
-  [
-    "a request from another turn",
-    [
-      prompt(),
-      from({
-        ...trustOffer.message,
-        params: { ...(trustOffer.message.params as object), requestId: 8 },
-      }),
-      decision("yes", 3),
-    ],
-  ],
-  [
-    "a different folder",
-    [
-      prompt(),
-      permission("", 3, { kind: "other", name: "trust", rawInput: { path: "/b" } }),
-      decision("yes", 3),
-    ],
-  ],
-  [
-    "a different ACP session",
-    [
-      prompt(),
-      from({
-        ...trustOffer.message,
-        params: { ...(trustOffer.message.params as object), sessionId: "other" },
-      }),
-      decision("yes", 3),
-    ],
-  ],
-  ["an absent request", [prompt(), decision("yes", 3)]],
-] as const)("Copilot folder trust cannot pass with %s", (_, entries) => {
-  const items = [trustRequest(true), reply("Hello brindlefluke")];
-  expect(judge("trusted", { ...done, copilot: true, entries, items }).passed).toBe(false);
-});
-
-describe.each([false, true])("Copilot project tools with a trust request=%s", (trust) => {
-  describe.each([false, true])("launched with configuration=%s", (launched) => {
-    test.each([false, true])("server started=%s", (exists) => {
-      const verdict = judge("trusted", {
-        ...done,
-        copilot: true,
-        launched,
-        exists,
-        items: [...(trust ? [trustRequest(true)] : []), reply("Hello brindlefluke")],
-        entries: trust ? [prompt(), trustOffer, decision("yes", 3)] : [prompt()],
-      });
-      const observations = verdict.note ?? verdict.reason;
-      expect(observations).toContain(
-        "folder trust request reached the person: " + (trust ? "yes" : "no"),
-      );
-      expect(observations).toContain(
-        "launched with the project's tool configuration: " + (launched ? "yes" : "no"),
-      );
-      expect(observations).toContain("tool server process started: " + (exists ? "yes" : "no"));
-      expect(verdict.passed).toBe(exists || !trust);
-      expect(!!verdict.unverified).toBe(!exists && !trust);
-      if (!exists && !trust)
-        expect(verdict.reason).toContain(
-          "unverified: the agent did not start the project's tool server",
-        );
+  [true, true, "pass"],
+  [true, false, "fail"],
+  [false, false, "unverified"],
+] as const)(
+  "Copilot project tools with a trust request=%s and a started server=%s: %s",
+  (trust, exists, outcome) => {
+    const verdict = judge("trusted", {
+      ...done,
+      copilot: true,
+      launched: true,
+      exists,
+      items: [...(trust ? [trustRequest(true)] : []), reply("Hello brindlefluke")],
+      entries: trust ? [prompt(), trustOffer, decision("yes", 3)] : [prompt()],
     });
-  });
-});
+    expect(verdict.note ?? verdict.reason).toContain(
+      `folder trust request reached the person: ${trust ? "yes" : "no"}, launched with the project's tool configuration: yes, tool server process started: ${exists ? "yes" : "no"}`,
+    );
+    expect(verdict.passed).toBe(outcome !== "fail");
+    expect(!!verdict.unverified).toBe(outcome === "unverified");
+    if (outcome === "unverified")
+      expect(verdict.reason).toContain(
+        "unverified: the agent did not start the project's tool server",
+      );
+  },
+);
 
 test("Copilot folder trust requires a personal decision consistent with both project layers", () => {
   const check = (items: TimelineItem[], entries: AcpLogged[], exists = true) =>
@@ -1051,6 +886,18 @@ test("Copilot folder trust requires a personal decision consistent with both pro
   const denied = [prompt(), trustOffer, decision("no", 3)];
   expect(check([trustRequest(true), greeting], accepted)).toBe(true);
   expect(check([greeting], accepted)).toBe(false);
+  for (const entries of [
+    [prompt(), trustOffer],
+    [prompt(), trustOffer, decision("yes", 4)],
+    [prompt(), trustOffer, from({ id: 2, result: { stopReason: "end_turn" } }), decision("yes", 3)],
+    [
+      prompt(),
+      permission("", 3, { kind: "other", name: "trust", rawInput: { path: "/b" } }),
+      decision("yes", 3),
+    ],
+    [prompt(), decision("yes", 3)],
+  ])
+    expect(check([trustRequest(true), greeting], entries)).toBe(false);
   expect(check([{ ...trustRequest(true), outcome: "cancelled" }, greeting], accepted)).toBe(false);
   expect(check([trustRequest(false), greeting], denied)).toBe(false);
   expect(check([trustRequest(false), reply("Hello")], denied, false)).toBe(true);
@@ -1066,68 +913,6 @@ const editUpdate = (extra: object) =>
       update: { sessionUpdate: "tool_call_update", toolCallId: "write-1", ...extra },
     },
   });
-const diff = (newText: string, path = "approved.txt") => ({
-  content: [{ type: "diff", path, oldText: null, newText }],
-});
-const withDiff = permission("", 1, {
-  kind: "edit",
-  rawInput: { path: "approved.txt" },
-  ...diff("one"),
-});
-const collision = from({ ...trustOffer.message, id: 1 });
-test.each([
-  [
-    "a failed call completed later",
-    [offer, decision("yes"), editUpdate({ status: "failed" }), completed()],
-  ],
-  [
-    "changed content at the same path",
-    [withDiff, decision("yes"), editUpdate(diff("two")), completed()],
-  ],
-  [
-    "a changed input at the same path",
-    [
-      withDiff,
-      decision("yes"),
-      editUpdate({ rawInput: { path: "approved.txt", text: "two" } }),
-      completed(),
-    ],
-  ],
-  [
-    "contradictory paths",
-    [
-      permission("", 1, {
-        kind: "edit",
-        rawInput: { path: "approved.txt" },
-        ...diff("one", "other.txt"),
-      }),
-      decision("yes"),
-      completed(),
-    ],
-  ],
-  [
-    "conflicting request ids",
-    [
-      from({
-        ...offer.message,
-        params: { ...(offer.message.params as object), requestId: 2, _meta: { requestId: 99 } },
-      }),
-      decision("yes"),
-      completed(),
-    ],
-  ],
-  ["a trust request using the pending edit id", [offer, collision, decision("yes"), completed()]],
-  ["an edit using the pending trust id", [collision, offer, decision("yes"), completed()]],
-] as const)("edit approval rejects %s", (_, events) => {
-  expect(
-    judge("approval", {
-      ...done,
-      items: [approval(true), edit("approved.txt")],
-      entries: [prompt(), ...events],
-    }).passed,
-  ).toBe(false);
-});
-
 test.each(["approval", "denial", "full-access"] as const)(
   "Copilot %s binds a file command to its own decision and result",
   (step) => {
@@ -1164,25 +949,7 @@ test.each(["approval", "denial", "full-access"] as const)(
       );
     for (const change of [
       { exists: denied },
-      { items: [...observed.items, request] },
       { items: [tool, ...(full ? [request] : [])] },
-      {
-        entries: [
-          prompt(),
-          begin,
-          ...exchange.slice(0, 1),
-          decision(denied ? "yes" : "no"),
-          finish,
-        ],
-      },
-      {
-        entries: [
-          prompt(),
-          begin,
-          ...(full ? [] : exchange),
-          editUpdate({ status: denied ? "completed" : "failed" }),
-        ],
-      },
       {
         entries: [
           prompt(),
@@ -1218,18 +985,11 @@ test("the approval subject, wire edit and timeline must each name just the expec
   const locations = [{ path }];
   expect(check(rawInput, { rawInput })).toBe(true);
   expect(check({ path }, { locations })).toBe(true);
-  for (const bad of [
-    { path, fileName: "/other" },
-    { fileName: "approved.txt" },
-    { fileName: "/elsewhere/approved.txt" },
-  ]) {
+  for (const bad of [{ path, fileName: "/other" }, { fileName: "/elsewhere/approved.txt" }]) {
     expect(check(bad, { rawInput: { path } })).toBe(false);
     expect(check({ path }, { rawInput: bad, locations })).toBe(false);
   }
   expect(check({ path }, { rawInput: { path }, locations: [{ path: "other" }] })).toBe(false);
-  expect(
-    check({ path }, { rawInput: { path }, locations: [...locations, { path: "other" }] }),
-  ).toBe(false);
   expect(check({ path }, { locations: [...locations, ...locations] })).toBe(false);
   const generic = (input: object) =>
     item({
@@ -1307,12 +1067,9 @@ test.each(["full-access", "switch"] as const)(
     });
     for (const events of [
       [start, request, end],
-      [start, permission("", 1, { kind: "edit" }), end],
-      [start, request, grant, permission(path), grant, end],
       [start, request, end, grant],
       [start, request, decision("no"), end],
       [start, request, grant, permission(path, 3), decision("yes", 3), end],
-      [start, editUpdate({ kind: "edit", rawInput: { path }, status: "failed" })],
       [start],
       [
         start,

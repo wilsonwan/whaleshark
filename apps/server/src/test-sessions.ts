@@ -227,6 +227,7 @@ export function testAdapter(
       relayedServers: false,
       images: true,
       files: true,
+      audio: false,
       commands: false,
       ...capabilities,
     },

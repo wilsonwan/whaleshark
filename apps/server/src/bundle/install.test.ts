@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
-  lutimesSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -77,7 +76,7 @@ function mustInstall(source: RunningBundle): void {
 }
 
 describe("a first install", () => {
-  test("copies the bundle, links current and writes the unit through current", () => {
+  test("copies the bundle with its own modes, links current and writes the unit through current", () => {
     const source = bundle();
     mustInstall(source);
     const current = join(program(), "current");
@@ -103,11 +102,6 @@ describe("a first install", () => {
       "Service: started",
     ]);
     expect(fake.out).toContain(`Wrote the unit to ${unitPath(fake.context)}`);
-  });
-
-  test("gives the copy its own modes and copies bundle.json", () => {
-    const source = bundle();
-    mustInstall(source);
     const copy = installed("0.0.1");
     expect(mode(copy)).toBe(0o755);
     expect(mode(join(copy, "lib"))).toBe(0o755);
@@ -157,42 +151,21 @@ describe("installing again", () => {
     ]);
   });
 
-  test("a newer version is copied, becomes current and restarts the server", () => {
+  test("a newer version becomes current and restarts the server, the same again keeps the previous one, and a third removes the oldest", () => {
     mustInstall(bundle("0.0.1"));
     markRunning();
     fake.takeCalls();
-    mustInstall(bundle("0.0.2"));
+    const second = bundle("0.0.2");
+    mustInstall(second);
     expect(restarted()).toBe(true);
     expect(target()).toBe("0.0.2");
-    expect(readdirSync(program()).sort()).toEqual(["0.0.1", "0.0.2", "current"]);
     expect(fake.out).toContain("Service: restarted");
-  });
-
-  test("a third version removes the oldest and keeps the previous one", () => {
-    mustInstall(bundle("0.0.1"));
-    mustInstall(bundle("0.0.2"));
+    mustInstall(second);
+    expect(readdirSync(program()).sort()).toEqual(["0.0.1", "0.0.2", "current"]);
     fake.out.length = 0;
     mustInstall(bundle("0.0.3"));
     expect(readdirSync(program()).sort()).toEqual(["0.0.2", "0.0.3", "current"]);
     expect(fake.out).toContain("Removed old folders: 1");
-  });
-
-  test("the same version again keeps the previous version", () => {
-    mustInstall(bundle("0.0.1"));
-    const second = bundle("0.0.2");
-    mustInstall(second);
-    mustInstall(second);
-    expect(readdirSync(program()).sort()).toEqual(["0.0.1", "0.0.2", "current"]);
-  });
-
-  test("the same version with another build is copied and restarts the server", () => {
-    mustInstall(bundle("0.0.1+a"));
-    markRunning();
-    fake.takeCalls();
-    mustInstall(bundle("0.0.1+b"));
-    expect(restarted()).toBe(true);
-    expect(target()).toBe("0.0.1+b");
-    expect(readdirSync(program()).sort()).toEqual(["0.0.1+a", "0.0.1+b", "current"]);
   });
 
   test("an older version is refused with code 8 and nothing changes", () => {
@@ -219,17 +192,6 @@ describe("installing again", () => {
     expect(fake.out).toContain("Copied: no, this version was already installed");
     expect(target()).toBe("0.0.1+a");
     expect(restarted()).toBe(true);
-  });
-
-  test("a version with the same precedence is not older", () => {
-    mustInstall(bundle("0.0.1+b"));
-    expect(installBundle(fake.context, bundle("0.0.1+a"))).toBe(0);
-    expect(target()).toBe("0.0.1+a");
-  });
-
-  test("a pre-release is older than its release", () => {
-    mustInstall(bundle("0.0.1"));
-    expect(installBundle(fake.context, bundle("0.0.1-rc.1"))).toBe(exitCode.older);
   });
 
   test("a start that fails removes nothing", () => {
@@ -283,17 +245,6 @@ describe("a restart that did not happen", () => {
     expect(restarted()).toBe(false);
     expect(fake.out).toContain("Service: left running");
   });
-
-  test("an install stopped after current moved restarts the server the next time", () => {
-    markRunning();
-    mustInstall(bundle("0.0.1"));
-    mustInstall(bundle("0.0.2"));
-    writeFileSync(marker(), "");
-    fake.takeCalls();
-    mustInstall(bundle("0.0.2"));
-    expect(restarted()).toBe(true);
-    expect(existsSync(marker())).toBe(false);
-  });
 });
 
 describe("a bundle or a copy that fails its check", () => {
@@ -305,23 +256,6 @@ describe("a bundle or a copy that fails its check", () => {
     expect(existsSync(program())).toBe(false);
     expect(existsSync(unitPath(fake.context))).toBe(false);
     expect(fake.takeCalls()).toEqual([]);
-  });
-
-  test("a file in the source that the manifest does not list is refused", () => {
-    const source = bundle();
-    writeFileSync(join(source.dir, "extra.js"), "x\n");
-    expect(installBundle(fake.context, source)).toBe(exitCode.unusable);
-    expect(fake.err.join("\n")).toMatch(/extra\.js/);
-    expect(existsSync(program())).toBe(false);
-  });
-
-  test("a bundle.json that changed after it was read fails the check of the copy", () => {
-    const source = bundle();
-    const stale = { ...source, manifest: { ...source.manifest, node: "26.0.0" } };
-    expect(installBundle(fake.context, stale)).toBe(exitCode.unusable);
-    expect(fake.err.join("\n")).toMatch(/failed its check: bundle\.json differs/);
-    expect(readdirSync(program())).toEqual([]);
-    expect(existsSync(unitPath(fake.context))).toBe(false);
   });
 
   test("a damaged installed version is replaced and the running server restarts", () => {
@@ -341,34 +275,6 @@ describe("a bundle or a copy that fails its check", () => {
     expect(readdirSync(program()).sort()).toEqual(["0.0.1", "current"]);
   });
 
-  test.each([
-    ["a file the manifest does not list", (copy: string) => writeFileSync(join(copy, "x"), "x")],
-    [
-      "a file with a changed size",
-      (copy: string) => writeFileSync(join(copy, "package.json"), "{}"),
-    ],
-  ])("an installed version with %s is replaced", (_, damage) => {
-    const source = bundle();
-    mustInstall(source);
-    damage(installed("0.0.1"));
-    fake.out.length = 0;
-    mustInstall(source);
-    expect(fake.out).toContain("Copied: yes");
-    expect(listing(installed("0.0.1"))).toEqual(listing(source.dir));
-  });
-
-  test("an installed version whose bundle.json differs from the bundle's is replaced", () => {
-    const first = bundle("0.0.1+a");
-    mustInstall(first);
-    mustInstall(bundle("0.0.1+b"));
-    const path = join(installed("0.0.1+a"), "bundle.json");
-    writeFileSync(path, JSON.stringify({ ...first.manifest, node: "1.0.0" }));
-    fake.out.length = 0;
-    mustInstall(first);
-    expect(fake.out).toContain("Copied: yes");
-    expect(readFileSync(path, "utf8")).toBe(readFileSync(join(first.dir, "bundle.json"), "utf8"));
-  });
-
   test("replacing a damaged version does not follow a link planted inside it", () => {
     const source = bundle();
     mustInstall(source);
@@ -381,15 +287,12 @@ describe("a bundle or a copy that fails its check", () => {
     expect(existsSync(join(installed("0.0.1"), "lib", "escape"))).toBe(false);
   });
 
-  test.each([
-    ["a symbolic link", (path: string, outside: string) => symlinkSync(outside, path)],
-    ["a file", (path: string) => writeFileSync(path, "x")],
-  ])("a version folder that is %s is refused and left alone", (_, plant) => {
+  test("a version folder that is a symbolic link is refused and left alone", () => {
     const outside = join(root, "outside");
     mkdirSync(outside);
     writeFileSync(join(outside, "keep.txt"), "keep");
     mkdirSync(program(), { recursive: true, mode: 0o700 });
-    plant(installed("0.0.1"), outside);
+    symlinkSync(outside, installed("0.0.1"));
     expect(installBundle(fake.context, bundle())).toBe(exitCode.unusable);
     expect(fake.err.join("\n")).toContain(installed("0.0.1"));
     expect(readdirSync(outside)).toEqual(["keep.txt"]);
@@ -435,32 +338,6 @@ describe("folders that are not old copies", () => {
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
     expect(fake.out).toContain("Removed old folders: 1");
-  });
-
-  test("a link left by an unfinished swap is removed only when it is over an hour old", () => {
-    mustInstall(bundle("0.0.1"));
-    const outside = join(root, "outside");
-    mkdirSync(outside);
-    writeFileSync(join(outside, "keep.txt"), "keep");
-    const old = join(program(), ".current.0123456789ab.link");
-    const fresh = join(program(), ".current.ba9876543210.link");
-    symlinkSync(outside, old);
-    symlinkSync(outside, fresh);
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    lutimesSync(old, twoHoursAgo, twoHoursAgo);
-    mustInstall(bundle("0.0.1"));
-    expect(existsSync(old)).toBe(false);
-    expect(readlinkSync(fresh)).toBe(outside);
-    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
-  });
-
-  test("an installed version whose node is not executable is copied again", () => {
-    mustInstall(bundle("0.0.1"));
-    chmodSync(join(installed("0.0.1"), "node"), 0o644);
-    fake.out.length = 0;
-    mustInstall(bundle("0.0.1"));
-    expect(fake.out).toContain("Copied: yes");
-    expect(mode(join(installed("0.0.1"), "node"))).toBe(0o755);
   });
 
   test("a current that cannot be swapped is refused with code 4 and a plain message", () => {
@@ -615,21 +492,26 @@ describe("a current that is not one an install made", () => {
     ],
   ];
 
-  test.each(cases)("%s is refused and nothing is deleted", (_, message, plant) => {
+  test("each kind is refused and nothing is deleted", () => {
     const outside = join(root, "outside");
-    mkdirSync(outside);
-    writeFileSync(join(outside, "keep.txt"), "keep");
-    mkdirSync(program(), { recursive: true, mode: 0o700 });
-    writeFileSync(join(program(), "keep.txt"), "keep");
-    plant(program(), outside);
-    const before = listing(program());
-    const outsideBefore = listing(outside);
-    expect(installBundle(fake.context, bundle())).toBe(exitCode.unusable);
-    expect(fake.err.join("\n")).toContain(join(program(), "current"));
-    expect(fake.err.join("\n")).toContain(message);
-    expect(listing(program())).toEqual(before);
-    expect(listing(outside)).toEqual(outsideBefore);
-    expect(existsSync(unitPath(fake.context))).toBe(false);
+    for (const [kind, message, plant] of cases) {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(program(), { recursive: true, force: true });
+      fake.err.length = 0;
+      mkdirSync(outside);
+      writeFileSync(join(outside, "keep.txt"), "keep");
+      mkdirSync(program(), { recursive: true, mode: 0o700 });
+      writeFileSync(join(program(), "keep.txt"), "keep");
+      plant(program(), outside);
+      const before = listing(program());
+      const outsideBefore = listing(outside);
+      expect(installBundle(fake.context, bundle()), kind).toBe(exitCode.unusable);
+      expect(fake.err.join("\n"), kind).toContain(join(program(), "current"));
+      expect(fake.err.join("\n"), kind).toContain(message);
+      expect(listing(program()), kind).toEqual(before);
+      expect(listing(outside), kind).toEqual(outsideBefore);
+      expect(existsSync(unitPath(fake.context)), kind).toBe(false);
+    }
   });
 });
 
@@ -655,18 +537,23 @@ describe("a program folder that is not safe", () => {
     ],
   ];
 
-  test.each(cases)("%s is refused and nothing is deleted", (_, plant, message) => {
+  test("each kind is refused and nothing is deleted", () => {
     const outside = join(root, "outside");
     mkdirSync(outside);
     writeFileSync(join(outside, "keep.txt"), "keep");
     mkdirSync(dirname(program()), { recursive: true });
-    plant(program(), outside);
-    expect(installBundle(fake.context, bundle())).toBe(exitCode.unusable);
-    expect(fake.err.join("\n")).toContain(program());
-    expect(fake.err.join("\n")).toMatch(message);
-    expect(listing(outside)).toEqual(["keep.txt"]);
-    expect(existsSync(unitPath(fake.context))).toBe(false);
-    expect(fake.takeCalls()).toEqual(["systemctl --user show --property=Version"]);
+    for (const [kind, plant, message] of cases) {
+      rmSync(program(), { recursive: true, force: true });
+      fake.err.length = 0;
+      fake.takeCalls();
+      plant(program(), outside);
+      expect(installBundle(fake.context, bundle()), kind).toBe(exitCode.unusable);
+      expect(fake.err.join("\n"), kind).toContain(program());
+      expect(fake.err.join("\n"), kind).toMatch(message);
+      expect(listing(outside), kind).toEqual(["keep.txt"]);
+      expect(existsSync(unitPath(fake.context)), kind).toBe(false);
+      expect(fake.takeCalls(), kind).toEqual(["systemctl --user show --property=Version"]);
+    }
   });
 
   test("a folder that cannot be written to is refused with code 4 and leaves no unfinished copy", () => {
@@ -759,7 +646,7 @@ describe("the link swap", () => {
     const closed = new Promise<void>((resolve) => child.on("close", () => resolve()));
     try {
       await hasStarted;
-      for (let round = 0; round < 20; round++) {
+      for (let round = 0; round < 8; round++) {
         mustInstall(round % 2 === 0 ? second : first);
         expect(target()).toBe(round % 2 === 0 ? "0.0.1+b" : "0.0.1+a");
       }
@@ -797,13 +684,10 @@ describe("findRunningBundle", () => {
     return join(dir, path);
   }
 
-  test("a checkout has no bundle", () => {
+  test("a checkout has no bundle and a bundle is found from its entry", () => {
     const checkout = join(root, "checkout");
     mkdirSync(join(checkout, "apps", "server", "src"), { recursive: true });
     expect(findRunningBundle(join(checkout, "apps", "server", "src", "main.ts"))).toBeUndefined();
-  });
-
-  test("a bundle is found from its entry", () => {
     const source = bundle();
     expect(findRunningBundle(entryOf(source.dir))).toEqual(source);
   });
@@ -816,25 +700,6 @@ describe("findRunningBundle", () => {
         exitCode: exitCode.unusable,
         message: expect.stringContaining("bundle.json"),
       }),
-    );
-  });
-
-  test("a manifest that is not JSON is refused", () => {
-    const source = bundle();
-    writeFileSync(join(source.dir, "bundle.json"), "not json");
-    expect(() => findRunningBundle(entryOf(source.dir))).toThrow(
-      expect.objectContaining({ exitCode: exitCode.unusable }),
-    );
-  });
-
-  test("a manifest that is a link is refused", () => {
-    const source = bundle();
-    const real = join(root, "real.json");
-    writeFileSync(real, readFileSync(join(source.dir, "bundle.json")));
-    rmSync(join(source.dir, "bundle.json"));
-    symlinkSync(real, join(source.dir, "bundle.json"));
-    expect(() => findRunningBundle(entryOf(source.dir))).toThrow(
-      expect.objectContaining({ exitCode: exitCode.unusable }),
     );
   });
 

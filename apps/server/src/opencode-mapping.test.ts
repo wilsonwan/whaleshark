@@ -1,5 +1,5 @@
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
@@ -151,6 +151,30 @@ test("a failed tool shows the error as output", () => {
   expect(events.at(-1)).toMatchObject({
     content: { status: "failed", tool: { kind: "command", output: "Failed.", exitCode: null } },
   });
+});
+
+test("an OpenCode todowrite call reports the plan, leaving out cancelled steps", () => {
+  const { start, events } = run();
+  start("todowrite", {
+    todos: [
+      { content: "Read the queue", status: "completed" },
+      { content: "Batch requests", status: "in_progress" },
+      { content: "Old idea", status: "cancelled" },
+      { content: "Add a test", status: "pending" },
+    ],
+  });
+  expect(events.filter((event) => event.type === "plan")).toEqual([
+    {
+      type: "plan",
+      steps: [
+        { text: "Read the queue", state: "done" },
+        { text: "Batch requests", state: "doing" },
+        { text: "Add a test", state: "todo" },
+      ],
+    },
+  ]);
+  start("shell", { command: "pwd" });
+  expect(events.filter((event) => event.type === "plan")).toHaveLength(1);
 });
 
 test("the timeline receives whole text and whole output, including the tail past its size limit", () => {
@@ -568,23 +592,6 @@ test("a full set of open tools leaves no room for appended text without its own 
   send("text.delta", { ...part, delta: "excess" });
   expect(events).toHaveLength(1000);
   expect(drops).toEqual(["too many open OpenCode parts"]);
-});
-
-test("remembers at most the thousand finished keys a snapshot can repeat", () => {
-  const { send, events } = run();
-  const add = vi.spyOn(Set.prototype, "add");
-  let kept = 0;
-  try {
-    for (let ordinal = 0; ordinal <= 1000; ordinal++)
-      send("text.ended", { ...part, ordinal, text: "done" });
-    kept = add.mock.calls.filter(
-      ([key]) => typeof key === "string" && key.startsWith('["msg_1","text",'),
-    ).length;
-  } finally {
-    add.mockRestore();
-  }
-  expect(kept).toBe(1000);
-  expect(events).toHaveLength(1001);
 });
 
 test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {

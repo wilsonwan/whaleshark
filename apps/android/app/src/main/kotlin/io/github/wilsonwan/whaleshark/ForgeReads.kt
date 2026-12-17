@@ -5,71 +5,216 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-internal fun LazyListScope.commitItems(pull: PullDetail) {
+internal fun LazyListScope.commitItems(pull: PullDetail, now: Long) {
+    item(contentType = "heading") { PullHeading("Commits", Modifier.bleed(20.dp)) }
     if (pull.commits.size < pull.commitsTotal)
-        item { Text("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
-    items(pull.commits) { c ->
-        Revealed(
-            "${c.id.take(8)} · ${c.headline} · ${c.author?.login?:"ghost"} · ${forgeDate(c.committedAt)}"
-                .forgePlain()
-        )
-    }
-}
-
-internal fun LazyListScope.checkItems(store: ForgeStore, pull: PullDetail, enabled: Boolean) {
-    item {
-        val checks = pull.summary.checks
-        with(checks.counts) {
+        item { ForgeQuiet("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
+    items(pull.commits, key = { "commit-${it.id}" }, contentType = { "commit" }) { c ->
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 4.dp)
+                .semantics(mergeDescendants = true) {}
+                .testTag("commit-${c.id.take(8)}"),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(LineIcons.circleDot, contentDescription = null, Modifier.size(16.dp), tint = muted)
             Text(
-                "${checks.summary} · $passed passed · $failed failed · $pending pending · $skipped skipped"
+                remember(c.headline) { forgeLine(c.headline) },
+                Modifier.weight(1f),
+                inlineContent = marks,
+                color = muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
             )
+            Text(c.id.take(7), color = muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Text(ago(c.committedAt, now), color = muted, fontSize = 12.sp)
         }
-        if (pull.truncated) Text("Showing ${pull.checks.size} checks. More on GitHub.")
-    }
-    itemsIndexed(pull.checks.sortedBy { it.state != "failed" }) { i, c ->
-        Revealed("${c.name} · ${c.state}".forgePlain())
-        if (c.run != null && c.job != null)
-            Action("Open run and job", "check-$i", enabled) { store.check(c) }
-        else GitHub(c.url, "check-url-$i")
     }
 }
 
-internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: Boolean) {
+/** Where the phone keeps that a file of [pull] was looked at, for its current head commit. */
+internal fun viewedKey(pull: PullDetail, path: String) =
+    "${pull.summary.number}@${pull.summary.headCommit}/$path"
+
+internal fun LazyListScope.fileItems(
+    store: ForgeStore,
+    view: Browser,
+    enabled: Boolean,
+    viewed: MutableMap<String, Boolean>,
+) {
     val files = view.selection.files
-    itemsIndexed(files?.items.orEmpty()) { i, file ->
-        val name = buildString {
-            append(file.path)
-            file.oldPath?.let { append(" from $it") }
-            append(" · ${file.change.name.lowercase()} +${file.additions} −${file.deletions}")
-            if (file.binary) append(" · Binary")
+    val pull = view.selection.pull
+    val shown = files?.items.orEmpty()
+    if (pull != null && shown.isNotEmpty())
+        item(key = "files-viewed", contentType = "progress") {
+            val seen = shown.count { viewed[viewedKey(pull, it.path)] == true }
+            Column(
+                Modifier.padding(horizontal = 4.dp, vertical = 6.dp).testTag("files-viewed"),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "$seen of ${shown.size} viewed",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
+                LinearProgressIndicator(
+                    progress = { seen.toFloat() / shown.size },
+                    Modifier.fillMaxWidth(),
+                    drawStopIndicator = {},
+                )
+            }
         }
-        ForgeButton(name, "file-$i", enabled) { store.openFile(file.path) }
+    itemsIndexed(shown, key = { _, f -> "file-${f.path}" }, contentType = { _, _ -> "file" }) {
+        i,
+        file ->
+        val key = pull?.let { viewedKey(it, file.path) }
+        FileRow(
+            file,
+            "file-$i",
+            enabled,
+            seen = key != null && viewed[key] == true,
+            onSeen = key?.let { k -> { viewed[k] = viewed[k] != true } },
+        ) {
+            if (key != null) viewed[key] = true
+            store.openFile(file.path)
+        }
     }
     item {
         ForgeStatus(store, view, Part.FILES, enabled)
         if (files != null) {
-            if (files.unreadable > 0) Text("${files.unreadable} unreadable files")
-            if (files.filesCapped) Text("GitHub lists only the first 3,000 changed files.")
+            if (files.unreadable > 0) ForgeQuiet("${files.unreadable} unreadable files")
+            if (files.filesCapped) ForgeQuiet("GitHub lists only the first 3,000 changed files.")
             if (files.next != null)
                 Action(
                     "Load more files",
                     "more-files",
-                    enabled && Part.FILES !in view.busy,
-                    store::moreFiles,
+                    enabled = enabled && Part.FILES !in view.busy,
+                    onClick = store::moreFiles,
                 )
         }
+    }
+}
+
+/** A changed file: its name and folder, its size of change, and a mark for having looked at it. */
+@Composable
+private fun FileRow(
+    file: ChangedFile,
+    tag: String,
+    enabled: Boolean,
+    seen: Boolean,
+    onSeen: (() -> Unit)?,
+    open: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val palette = LocalWhalesharkColors.current
+    val state = file.change.forgeState()
+    val name = file.path.substringAfterLast('/')
+    val folder = file.path.substringBeforeLast('/', "")
+    val below =
+        listOfNotNull(
+                folder.takeIf { it.isNotEmpty() },
+                file.oldPath?.let { "from $it" },
+                "new".takeIf { file.change == ChangeKind.ADDED },
+                "deleted".takeIf { file.change == ChangeKind.DELETED },
+                "Binary".takeIf { file.binary },
+            )
+            .joinToString(" · ")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f)
+                .clickable(
+                    enabled = enabled,
+                    onClickLabel = "Open file",
+                    role = Role.Button,
+                    onClick = open,
+                )
+                .testTag(tag)
+                .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (file.change == ChangeKind.ADDED) LineIcons.plus else LineIcons.file,
+                contentDescription = state.words,
+                Modifier.size(20.dp),
+                tint =
+                    if (file.change == ChangeKind.ADDED) state.tint() else colors.onSurfaceVariant,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    fileLabel(name),
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 15.sp,
+                )
+                if (below.isNotEmpty())
+                    Text(
+                        fileLabel(below),
+                        inlineContent = marks,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 12.sp,
+                    )
+            }
+            Text(
+                "+${file.additions}",
+                color = palette[ColorTokens.statusDone],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "−${file.deletions}",
+                color = palette[ColorTokens.statusError],
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        if (onSeen != null)
+            Box(
+                Modifier.size(48.dp)
+                    .toggleable(seen, role = Role.Checkbox, onValueChange = { onSeen() })
+                    .semantics { contentDescription = "Viewed" }
+                    .testTag("$tag-viewed"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (seen) LineIcons.circleCheck else LineIcons.circle,
+                    contentDescription = null,
+                    Modifier.size(20.dp),
+                    tint = if (seen) colors.primary else colors.onSurfaceVariant,
+                )
+            }
     }
 }
 
@@ -158,7 +303,7 @@ internal fun DiffPane(
                     }
                     .horizontalScroll(rememberScrollState())
             ) {
-                DiffText(row.line, "${row.old?:" "}  ${row.new?:" "}  ")
+                DiffText(row.line, coordinates = "${row.old?:" "}  ${row.new?:" "}  ")
             }
             if (
                 start != null &&
@@ -168,7 +313,7 @@ internal fun DiffPane(
                     for ((side, n) in sides) Action(
                         "Select $side line $n",
                         "side-$side-$index",
-                        selectable,
+                        enabled = selectable,
                     ) {
                         store.choose(view, side, n)
                     }
@@ -177,14 +322,6 @@ internal fun DiffPane(
         }
     }
 }
-
-private fun ForgeTask.description() = buildString {
-    append("$name · $status")
-    result?.let { append(" · " + it.replace('-', ' ')) }
-    startedAt?.let { append(" · Started ${forgeDate(it)}") }
-    completedAt?.let { append(" · Finished ${forgeDate(it)}") }
-}
-    .forgePlain()
 
 internal fun LazyListScope.runItems(
     store: ForgeStore,
@@ -195,37 +332,62 @@ internal fun LazyListScope.runItems(
     val requested = view.selection.requestedJob
     item {
         with(run.summary) {
-            Revealed("Attempt $attempt · $headCommit")
-            Text("Created ${forgeDate(createdAt)}")
-            startedAt?.let { Text("Started ${forgeDate(it)}") }
-            Text("Pull requests " + pullRequests.joinToString { "#$it" }.ifEmpty { "none" })
-            if (pullRequestsMore) Text("More pull requests on GitHub")
+            ForgeFacts(
+                listOfNotNull(
+                    "Attempt" to "$attempt",
+                    "Commit" to headCommit.take(12),
+                    "Created" to forgeDate(createdAt),
+                    startedAt?.let { "Started" to forgeDate(it) },
+                    "Pull requests" to
+                        (pullRequests.joinToString { "#$it" }.ifEmpty { "None" } +
+                            if (pullRequestsMore) ", more on GitHub" else ""),
+                )
+            )
         }
         if (requested != null && run.jobs.any { it.id == requested })
             ForgeButton("Open log for requested job $requested", "requested-log", enabled) {
                 store.openLog(requested)
             }
-        if (run.jobsMore > 0) Text("${run.jobsMore} more jobs")
         if (requested != null && run.jobs.none { it.id == requested }) {
             Revealed("Job $requested is missing from the latest attempt.")
             ForgeButton("Open log for job $requested", "missing-log", enabled) {
                 store.openLog(requested)
             }
         }
+        ForgeHeading("Jobs")
     }
     for (job in
         run.jobs.sortedBy { it.task.result !in setOf("failed", "timed-out", "needs-action") }) {
         item {
-            HorizontalDivider()
-            Revealed(job.task.description())
-            GitHub(job.url, "job-url-${job.id}")
-            ForgeButton("Open log for ${job.task.name} · ${job.id}", "log-${job.id}", enabled) {
-                store.openLog(job.id)
+            val github = githubOpener(job.url)
+            ForgeLine(
+                job.task.forgeState(),
+                fileLabel(job.task.name),
+                job.task.timing()?.let { AnnotatedString(it) },
+                Modifier.padding(top = 8.dp).testTag("log-${job.id}"),
+                enabled = enabled,
+                clickLabel = "Open log",
+                onClick = { store.openLog(job.id) },
+            ) {
+                if (github != null)
+                    IconAction(LineIcons.globe, "Open on GitHub", "job-url-${job.id}") { github() }
             }
         }
-        items(job.steps) { step -> Revealed("${step.number}. ${step.task.description()}") }
-        if (job.stepsMore > 0) item { Text("${job.stepsMore} more steps") }
+        items(job.steps) { step ->
+            ForgeLine(
+                step.task.forgeState(),
+                fileLabel("${step.number}. ${step.task.name}"),
+                step.task.timing()?.let { AnnotatedString(it) },
+                Modifier.padding(start = 32.dp),
+                small = true,
+            )
+        }
+        if (job.stepsMore > 0)
+            item {
+                Box(Modifier.padding(start = 60.dp)) { ForgeQuiet("${job.stepsMore} more steps") }
+            }
     }
+    if (run.jobsMore > 0) item { ForgeQuiet("${run.jobsMore} more jobs") }
 }
 
 @Composable
@@ -253,8 +415,18 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
     }
     val ready = enabled && Part.LOG !in view.busy
     Row(Modifier.horizontalScroll(rememberScrollState())) {
-        Action("Load earlier", "log-earlier", ready && lines.first().line > 1, store::earlier)
-        Action("Load later", "log-later", ready && lines.last().line < page.total, store::later)
+        Action(
+            "Load earlier",
+            "log-earlier",
+            enabled = ready && lines.first().line > 1,
+            onClick = store::earlier,
+        )
+        Action(
+            "Load later",
+            "log-later",
+            enabled = ready && lines.last().line < page.total,
+            onClick = store::later,
+        )
         Action("Copy lines", "log-copy") {
             val text =
                 position.layoutInfo.visibleItemsInfo
@@ -277,7 +449,12 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
             singleLine = true,
             enabled = enabled,
         )
-        Action("Search", "log-search", enabled && log.query.isNotEmpty(), store::find)
+        Action(
+            "Search",
+            "log-search",
+            enabled = enabled && log.query.isNotEmpty(),
+            onClick = store::find,
+        )
     }
     ForgeStatus(store, view, Part.MATCHES, enabled)
     if (hits != null) {
@@ -288,17 +465,17 @@ internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
         )
         LazyRow {
             item {
-                Action("Previous", "log-previous", enabled && log.index > 0) {
+                Action("Previous", "log-previous", enabled = enabled && log.index > 0) {
                     store.jump(log.index - 1)
                 }
             }
             item {
-                Action("Next", "log-next", enabled && log.index + 1 < hits.matches.size) {
+                Action("Next", "log-next", enabled = enabled && log.index + 1 < hits.matches.size) {
                     store.jump(log.index + 1)
                 }
             }
             itemsIndexed(hits.matches) { i, n ->
-                Action("Line $n", "hit-$i", enabled) { store.jump(i) }
+                Action("Line $n", "hit-$i", enabled = enabled) { store.jump(i) }
             }
         }
     }

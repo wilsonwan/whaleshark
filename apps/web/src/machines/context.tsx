@@ -6,9 +6,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { NoticeMachine } from "../connection/status";
-import { localMachine, type ServerState } from "../desktop/server";
-import type { MachineSummary } from "./interface";
 import type { MachinesState, MachinesStore } from "./store";
 
 const MachinesContext = createContext<MachinesStore | null>(null);
@@ -38,12 +35,4 @@ export function useMachines(): MachinesState {
   );
   const get = useCallback(() => (store ? store.get() : none), [store]);
   return useSyncExternalStore(subscribe, get, get);
-}
-
-export function useNoticeMachine(state: ServerState | undefined): NoticeMachine {
-  const { machines } = useMachines();
-  const found = machines.find((machine: MachineSummary) => machine.id === state?.machine);
-  if (found) return { name: found.name, local: found.kind === "local" };
-  if (!state || state.machine === localMachine) return { name: "This computer", local: true };
-  return { name: state.socket || "the machine", local: false };
 }

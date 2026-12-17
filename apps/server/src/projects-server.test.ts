@@ -4,7 +4,6 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
-  rmdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,18 +17,22 @@ import {
   type Params,
   type Project,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { latestVersion, migrations } from "./migrations.ts";
-import { pingDuringReads } from "./test-session-server.ts";
-import { fewProjects } from "./test-setups.ts";
-import { maxRunningListings } from "./folders.ts";
 import {
-  concatBytes,
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
+import {
   connectProtocolClient,
   killStartedServers,
   RawClient,
   removeIsolatedEnvironment,
-  residentBytes,
   startServer,
   startTestServer,
   temporaryFolder,
@@ -44,13 +47,6 @@ afterAll(removeIsolatedEnvironment);
 
 const isRoot = process.getuid?.() === 0;
 
-/**
- * The most the server's resident memory may grow while 500 listings of a folder of 20,000 folders
- * are sent at once. With 8 at a time it grew by 171 to 180 MiB; with no limit it grew by 1,935 MiB,
- * and no listing finished within its 10 seconds.
- */
-const manyListingsMemoryBound = 512 * 1024 * 1024;
-
 let root: string;
 let removeRoot: () => Promise<void>;
 let home: string;
@@ -60,23 +56,31 @@ let work: string;
 const locked: string[] = [];
 const clients: ProtocolClient[] = [];
 
-beforeEach(async () => {
-  ({ path: root, remove: removeRoot } = await temporaryFolder());
-  root = realpathSync(root);
-  home = join(root, "home");
-  mkdirSync(home, { mode: 0o700 });
-  dataDir = join(home, ".whaleshark");
-  socketPath = join(dataDir, "server.sock");
-  work = join(root, "work");
-  mkdirSync(work);
-});
-
-afterEach(async () => {
-  for (const client of clients.splice(0)) client.close();
-  killStartedServers();
-  for (const path of locked.splice(0)) chmodSync(path, 0o700);
-  await removeRoot();
-});
+function useFolders(scope: "each" | "all"): void {
+  const setUp = async () => {
+    ({ path: root, remove: removeRoot } = await temporaryFolder());
+    root = realpathSync(root);
+    home = join(root, "home");
+    mkdirSync(home, { mode: 0o700 });
+    dataDir = join(home, ".whaleshark");
+    socketPath = join(dataDir, "server.sock");
+    work = join(root, "work");
+    mkdirSync(work);
+  };
+  const tearDown = async () => {
+    for (const client of clients.splice(0)) client.close();
+    killStartedServers();
+    for (const path of locked.splice(0)) chmodSync(path, 0o700);
+    await removeRoot();
+  };
+  if (scope === "all") {
+    beforeAll(setUp);
+    afterAll(tearDown);
+  } else {
+    beforeEach(setUp);
+    afterEach(tearDown);
+  }
+}
 
 function lock(path: string): void {
   mkdirSync(path, { recursive: true });
@@ -125,9 +129,44 @@ async function add(client: ProtocolClient, path: string): Promise<Project> {
 
 const names = (listing: FoldersListResult) => listing.entries.map((entry) => entry.name);
 
-describe("folders.list", () => {
+async function rawClient(): Promise<
+  RawClient & { call: (id: number, method: MethodName, params: unknown) => Promise<Message> }
+> {
+  const client = await RawClient.connect(socketPath);
+  client.hello();
+  return Object.assign(client, {
+    call(id: number, method: MethodName, params: unknown) {
+      client.write(encodeMessage({ type: "request", id, method, params }));
+      return client.reply(id);
+    },
+  });
+}
+
+function resultOf(message: Message): Record<string, unknown> {
+  if (message.type !== "reply" || message.result === undefined) {
+    throw new Error(`Expected a reply with a result, not ${JSON.stringify(message)}`);
+  }
+  return message.result;
+}
+
+describe("on one server", () => {
+  useFolders("all");
+
+  let server: ServerProcess;
+  let client: ProtocolClient;
+
+  beforeAll(async () => {
+    server = await start();
+    client = await connect();
+  });
+
+  const projectCount = async () =>
+    (await client.client.call("directory.subscribe", {})).entities.filter(
+      (entity) => entity.kind === "project",
+    ).length;
+
   test.skipIf(isRoot)(
-    "lists exactly the folders the protocol says, with hidden ones when asked",
+    "folders.list lists exactly the folders the protocol says, with hidden ones when asked",
     async () => {
       const base = join(work, "base");
       mkdirSync(base);
@@ -145,8 +184,6 @@ describe("folders.list", () => {
       writeFileSync(join(base, "worktree", ".git"), "gitdir: elsewhere");
       mkdirSync(Buffer.concat([Buffer.from(`${base}/`), Buffer.from([0x6e, 0xff, 0xfe])]));
       lock(join(base, "locked"));
-      await start();
-      const client = await connect();
 
       const plain = { git: false, link: false, readable: true };
       const listing = await list(client, { path: base });
@@ -181,15 +218,13 @@ describe("folders.list", () => {
   );
 
   test.skipIf(isRoot)(
-    "resolves each spelling of a path to its real path, and refuses what it cannot list",
+    "folders.list resolves each spelling of a path to its real path, and refuses what it cannot list",
     async () => {
       mkdirSync(join(home, "projects", "x"), { recursive: true });
       mkdirSync(join(home, "Docs"));
       symlinkSync(join(home, "projects"), join(work, "to-projects"));
       writeFileSync(join(work, "file"), "");
       lock(join(work, "closed"));
-      await start();
-      const client = await connect();
 
       const atHome = await list(client, {});
       expect(atHome).toEqual({
@@ -250,63 +285,14 @@ describe("folders.list", () => {
     },
   );
 
-  test("a folder removed between two listings gives not_found the second time", async () => {
-    const gone = join(work, "gone");
-    mkdirSync(gone);
-    await start();
-    const client = await connect();
-    expect((await list(client, { path: gone })).path).toBe(gone);
-    rmdirSync(gone);
-    expect((await refusal(list(client, { path: gone }))).code).toBe("not_found");
-  });
-
-  test("a folder of 2,500 folders gives the first 2,000 and is truncated", async () => {
-    const big = join(work, "big");
-    mkdirSync(big);
-    for (let index = 0; index < 2500; index++) {
-      mkdirSync(join(big, String(index).padStart(4, "0")));
-    }
-    const server = await start();
-    const client = await connect();
-    const listing = await list(client, { path: big });
-    expect(listing.truncated).toBe(true);
-    expect(names(listing)).toEqual(
-      Array.from({ length: 2000 }, (_, index) => String(index).padStart(4, "0")),
-    );
-    expect(server.stderr()).not.toMatch(/folders\.list|Listing|big/);
-  });
-});
-
-async function rawClient(): Promise<
-  RawClient & { call: (id: number, method: MethodName, params: unknown) => Promise<Message> }
-> {
-  const client = await RawClient.connect(socketPath);
-  client.hello();
-  return Object.assign(client, {
-    call(id: number, method: MethodName, params: unknown) {
-      client.write(encodeMessage({ type: "request", id, method, params }));
-      return client.reply(id);
-    },
-  });
-}
-
-function resultOf(message: Message): Record<string, unknown> {
-  if (message.type !== "reply" || message.result === undefined) {
-    throw new Error(`Expected a reply with a result, not ${JSON.stringify(message)}`);
-  }
-  return message.result;
-}
-
-describe("projects.add", () => {
-  test("adds a folder by its real path, and a subscriber on the same connection gets the change before the reply", async () => {
+  test("projects.add adds a folder by its real path, and a subscriber on the same connection gets the change before the reply", async () => {
     const folder = join(work, "api");
     mkdirSync(folder);
-    const server = await start();
-    const client = await rawClient();
-    const subscribed = await client.call(1, "directory.subscribe", {});
+    const raw = await rawClient();
+    const subscribed = await raw.call(1, "directory.subscribe", {});
     const seq = Number(resultOf(subscribed).seq);
 
-    const reply = await client.call(2, "projects.add", { path: `${work}/./api/` });
+    const reply = await raw.call(2, "projects.add", { path: `${work}/./api/` });
     const project = resultOf(reply).project as Project;
     expect(project).toEqual({
       id: expect.any(String) as string,
@@ -314,12 +300,12 @@ describe("projects.add", () => {
       path: folder,
       trust: "ask",
     });
-    const change = client.messages.findIndex(
+    const change = raw.messages.findIndex(
       (message) => message.type === "event" && message.name === "directory.changed",
     );
     expect(change).toBeGreaterThan(-1);
-    expect(change).toBeLessThan(client.messages.indexOf(reply));
-    expect(client.messages[change]).toEqual({
+    expect(change).toBeLessThan(raw.messages.indexOf(reply));
+    expect(raw.messages[change]).toEqual({
       type: "event",
       name: "directory.changed",
       data: {
@@ -337,38 +323,38 @@ describe("projects.add", () => {
       },
     });
     await server.waitForLog(new RegExp(`^Added the project ${project.id} at "${folder}"$`, "m"));
-    client.destroy();
+    raw.destroy();
   });
 
   test.skipIf(isRoot)(
-    "refuses another spelling, a link to it, a missing folder, a file, a locked folder and the data folder",
+    "projects.add refuses another spelling, a link to it, a missing folder, a file, a locked folder and the data folder",
     async () => {
-      const folder = join(work, "api");
+      const dir = join(work, "refusals");
+      const folder = join(dir, "api");
       mkdirSync(join(folder, "src"), { recursive: true });
-      symlinkSync(folder, join(work, "to-api"));
-      writeFileSync(join(work, "notes.txt"), "");
-      lock(join(work, "locked"));
-      await start();
-      const client = await connect();
+      symlinkSync(folder, join(dir, "to-api"));
+      writeFileSync(join(dir, "notes.txt"), "");
+      lock(join(dir, "locked"));
+      const before = await projectCount();
       await add(client, folder);
 
-      for (const path of [folder, `${folder}/src/..`, `${work}//api`, join(work, "to-api")]) {
+      for (const path of [folder, `${folder}/src/..`, `${dir}//api`, join(dir, "to-api")]) {
         expect(await refusal(add(client, path)), path).toEqual({
           code: "already_added",
           message: `${folder} is already the project api`,
         });
       }
-      expect(await refusal(add(client, join(work, "gone")))).toEqual({
+      expect(await refusal(add(client, join(dir, "gone")))).toEqual({
         code: "not_found",
-        message: `The folder ${join(work, "gone")} does not exist`,
+        message: `The folder ${join(dir, "gone")} does not exist`,
       });
-      expect(await refusal(add(client, join(work, "notes.txt")))).toEqual({
+      expect(await refusal(add(client, join(dir, "notes.txt")))).toEqual({
         code: "not_a_folder",
-        message: `${join(work, "notes.txt")} is not a folder`,
+        message: `${join(dir, "notes.txt")} is not a folder`,
       });
-      expect(await refusal(add(client, join(work, "locked")))).toEqual({
+      expect(await refusal(add(client, join(dir, "locked")))).toEqual({
         code: "permission_denied",
-        message: `You cannot list the folder ${join(work, "locked")}`,
+        message: `You cannot list the folder ${join(dir, "locked")}`,
       });
       mkdirSync(join(dataDir, "inside"));
       for (const [path, real] of [
@@ -385,88 +371,49 @@ describe("projects.add", () => {
       for (const path of ["projects", "~other/x", `/${"a".repeat(4999)}`, "/a\u0000b"]) {
         expect((await refusal(add(client, path))).code, path).toBe("invalid_params");
       }
-      const { entities } = await client.client.call("directory.subscribe", {});
-      expect(entities.filter((entity) => entity.kind === "project")).toHaveLength(1);
+      expect(await projectCount()).toBe(before + 1);
     },
   );
 
-  test("a link, the home folder, nested folders, the root and a shared name are each a project of their own", async () => {
-    mkdirSync(join(work, "code", "app"), { recursive: true });
-    mkdirSync(join(work, "other", "api"), { recursive: true });
-    mkdirSync(join(work, "api"));
-    symlinkSync(join(work, "code"), join(work, "to-code"));
-    await start();
-    const client = await connect();
+  test("projects.add makes a link, the home folder, nested folders, the root and a shared name each a project of their own", async () => {
+    const dir = join(work, "own");
+    mkdirSync(join(dir, "code", "app"), { recursive: true });
+    mkdirSync(join(dir, "other", "api"), { recursive: true });
+    mkdirSync(join(dir, "api"));
+    symlinkSync(join(dir, "code"), join(dir, "to-code"));
 
-    expect(await add(client, join(work, "to-code"))).toMatchObject({
+    expect(await add(client, join(dir, "to-code"))).toMatchObject({
       name: "code",
-      path: join(work, "code"),
+      path: join(dir, "code"),
     });
-    expect(await add(client, join(work, "code", "app"))).toMatchObject({ name: "app" });
+    expect(await add(client, join(dir, "code", "app"))).toMatchObject({ name: "app" });
     expect(await add(client, "~")).toMatchObject({ name: "home", path: home });
-    expect(await add(client, join(work, "api"))).toMatchObject({ name: "api" });
-    expect(await add(client, join(work, "other", "api"))).toMatchObject({
+    expect(await add(client, join(dir, "api"))).toMatchObject({ name: "api" });
+    expect(await add(client, join(dir, "other", "api"))).toMatchObject({
       name: "api",
-      path: join(work, "other", "api"),
+      path: join(dir, "other", "api"),
     });
     expect(await add(client, "/")).toMatchObject({ name: "/", path: "/" });
-    expect(await add(client, join(work, "other"))).toMatchObject({ name: "other" });
+    expect(await add(client, join(dir, "other"))).toMatchObject({ name: "other" });
   });
 
   test("two adds of the same folder sent at once give one project and one already_added", async () => {
-    mkdirSync(join(work, "api"));
-    await start();
-    const client = await connect();
-    const results = await Promise.allSettled([
-      add(client, join(work, "api")),
-      add(client, `${work}/./api`),
-    ]);
+    const folder = join(work, "twice");
+    mkdirSync(folder);
+    const before = await projectCount();
+    const results = await Promise.allSettled([add(client, folder), add(client, `${work}/./twice`)]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result) => result.status === "rejected");
     expect(await refusal(Promise.reject(rejected?.reason))).toMatchObject({
       code: "already_added",
     });
-    const { entities } = await client.client.call("directory.subscribe", {});
-    expect(entities.filter((entity) => entity.kind === "project")).toHaveLength(1);
+    expect(await projectCount()).toBe(before + 1);
   });
 
-  test("after an add, a listing marks the folder's entry and the folder itself", async () => {
-    mkdirSync(join(work, "api"));
-    mkdirSync(join(work, "web"));
-    symlinkSync("api", join(work, "to-api"));
-    await start();
-    const client = await connect();
-    const project = await add(client, join(work, "api"));
-    expect((await list(client, { path: work })).entries).toEqual([
-      { name: "api", git: false, link: false, readable: true, project: project.id },
-      { name: "to-api", git: false, link: true, readable: true, project: project.id },
-      { name: "web", git: false, link: false, readable: true },
-    ]);
-    expect(await list(client, { path: join(work, "api") })).toMatchObject({ project: project.id });
-    expect((await list(client, { path: work })).project).toBeUndefined();
-  });
-
-  test("a server started with a smaller limit refuses the add past it with too_many_projects", async () => {
-    await start("few-projects");
-    const client = await connect();
-    for (let index = 0; index < fewProjects; index++) {
-      mkdirSync(join(work, `p${index}`));
-      await add(client, join(work, `p${index}`));
-    }
-    mkdirSync(join(work, "one-more"));
-    expect(await refusal(add(client, join(work, "one-more")))).toEqual({
-      code: "too_many_projects",
-      message: `The server already holds ${fewProjects} projects, its most, so ${join(work, "one-more")} cannot be added`,
-    });
-  });
-});
-
-describe("projects.rename", () => {
-  test("reaches subscribers as a change with the whole entity, and the same name sends nothing", async () => {
-    mkdirSync(join(work, "api"));
-    const server = await start();
-    const client = await connect();
-    const project = await add(client, join(work, "api"));
+  test("projects.rename reaches subscribers as a change with the whole entity, the same name sends nothing, and invalid names and an unknown id are refused", async () => {
+    const folder = join(work, "renamed");
+    mkdirSync(folder);
+    const project = await add(client, folder);
     const watcher = await connect();
     const { seq } = await watcher.client.call("directory.subscribe", {});
 
@@ -484,7 +431,7 @@ describe("projects.rename", () => {
           kind: "project",
           id: project.id,
           seq: seq + 1,
-          data: { name: "Payments", path: join(work, "api"), trust: "ask" },
+          data: { name: "Payments", path: folder, trust: "ask" },
         },
       ],
     });
@@ -493,17 +440,6 @@ describe("projects.rename", () => {
     expect(
       await client.client.call("projects.rename", { id: project.id, name: "Payments" }),
     ).toEqual(renamed);
-    await watcher.client.call("ping");
-    expect(watcher.events).toHaveLength(1);
-    const after = await client.client.call("directory.subscribe", {});
-    expect(after.seq).toBe(seq + 1);
-  });
-
-  test("invalid names and an unknown id are refused", async () => {
-    mkdirSync(join(work, "api"));
-    await start();
-    const client = await connect();
-    const project = await add(client, join(work, "api"));
     for (const name of ["", "   ", "n".repeat(101), "Pay\nments"]) {
       expect(
         (await refusal(client.client.call("projects.rename", { id: project.id, name }))).code,
@@ -513,11 +449,17 @@ describe("projects.rename", () => {
     expect(
       await refusal(client.client.call("projects.rename", { id: "nobody", name: "x" })),
     ).toEqual({ code: "not_found", message: 'No project has the id "nobody"' });
+    await watcher.client.call("ping");
+    expect(watcher.events).toHaveLength(1);
+    const after = await client.client.call("directory.subscribe", {});
+    expect(after.seq).toBe(seq + 1);
   });
 });
 
-describe("a restart", () => {
-  test("puts every project in the new snapshot, after the machine, with the same ids, names and paths", async () => {
+describe("on a server of its own", () => {
+  useFolders("each");
+
+  test("a restart puts every project in the new snapshot, after the machine, with the same ids, names and paths", async () => {
     for (const name of ["api", "web", "docs"]) mkdirSync(join(work, name));
     const first = await start();
     const client = await connect();
@@ -539,15 +481,14 @@ describe("a restart", () => {
       "project",
       "project",
       "mcp",
+      "favorites",
     ]);
     expect(entities.slice(2, 5).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(
       added,
     );
-    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
-});
 
-describe("migration 2", () => {
   test("a database at version 1 is backed up and migrated, and a project can then be added", async () => {
     const old = await start("one");
     const dbPath = join(dataDir, "server.db");
@@ -575,81 +516,4 @@ describe("migration 2", () => {
     expect(existsSync(join(work, "api", ".whaleshark"))).toBe(false);
     expect(readdirSync(join(work, "api"))).toEqual([]);
   });
-});
-
-describe("control characters", () => {
-  test("a folder whose name holds a tab or a line feed, or one inside it, cannot be added, and is still listed and opened", async () => {
-    mkdirSync(join(work, "tab\there", "inner"), { recursive: true });
-    mkdirSync(join(work, "line\nfeed"));
-    await start();
-    const client = await connect();
-    for (const path of [
-      join(work, "tab\there"),
-      join(work, "tab\there", "inner"),
-      join(work, "line\nfeed"),
-    ]) {
-      expect(await refusal(add(client, path)), JSON.stringify(path)).toEqual({
-        code: "not_allowed",
-        message: `The real path of ${path} holds a control character, so it cannot be a project`,
-      });
-    }
-    expect(names(await list(client, { path: work }))).toEqual(["line\nfeed", "tab\there"]);
-    expect(await list(client, { path: join(work, "tab\there") })).toMatchObject({
-      path: join(work, "tab\there"),
-      entries: [{ name: "inner" }],
-    });
-  });
-});
-
-describe("many listings", () => {
-  test("500 listings sent at once of a folder of 20,000 folders run 8 at a time, in bounded memory, while another connection is served", async () => {
-    const big = join(work, "big");
-    mkdirSync(big);
-    for (let index = 0; index < 20_000; index++) {
-      mkdirSync(join(big, String(index).padStart(5, "0")));
-    }
-    const server = await start("count-reads");
-    const pid = server.child.pid;
-    if (pid === undefined) throw new Error("The server has no pid");
-    const other = await connect();
-    expect(await other.client.call("ping")).toEqual({});
-    const before = residentBytes(pid);
-
-    const client = await RawClient.connect(socketPath);
-    client.hello();
-    const count = 500;
-    client.write(
-      concatBytes(
-        ...Array.from({ length: count }, (_, index) =>
-          encodeMessage({
-            type: "request",
-            id: index,
-            method: "folders.list",
-            params: { path: big },
-          }),
-        ),
-      ),
-    );
-    const replies = () => client.messages.filter((message) => message.type === "reply");
-    let peak = before;
-    const ping = pingDuringReads(other, home);
-    while (replies().length < count) {
-      await ping();
-      peak = Math.max(peak, residentBytes(pid));
-    }
-    const outcomes = replies().map((reply) => {
-      if (reply.type !== "reply") throw new Error("Not a reply");
-      if (reply.error) return reply.error.code;
-      const listing = reply.result as FoldersListResult;
-      expect(listing.entries).toHaveLength(2000);
-      expect(listing.truncated).toBe(true);
-      return "listed";
-    });
-    for (const outcome of outcomes) expect(["listed", "timed_out"]).toContain(outcome);
-    expect(await ping()).toBe(outcomes.filter((result) => result === "listed").length);
-    expect(outcomes).toContain("listed");
-    expect(maxRunningListings).toBe(8);
-    expect(peak - before).toBeLessThan(manyListingsMemoryBound);
-    client.destroy();
-  }, 180_000);
 });

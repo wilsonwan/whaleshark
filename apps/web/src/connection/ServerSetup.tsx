@@ -18,8 +18,10 @@ import {
 } from "../desktop/desktop";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines } from "../machines/context";
+import { inSentence, useMachineName } from "../machines/name";
 import type { MachineSummary } from "../machines/interface";
 import { SetupDialog, type Change, type Choice } from "../machines/SetupDialog";
+import { formatSize } from "../dictation/display";
 import { useConnection, useSourceState } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { sideToUpdate } from "./status";
@@ -178,9 +180,6 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
 export function useDesktop() {
   return useContext(Context).desktop;
 }
-export function useUpdateControl() {
-  return useContext(Context).control;
-}
 export function useSetupRows() {
   return useContext(Context).rows;
 }
@@ -262,8 +261,8 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   return { action, message, exception };
 }
 
-export function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
-  const control = useUpdateControl();
+function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
+  const { control } = useContext(Context);
   return (
     <>
       <span role="status">Update waiting for idle</span>
@@ -290,7 +289,8 @@ export function ServerSetup({
   const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
   const local = id === localMachine;
   const machine = useMachines().machines.find((m) => m.id === id);
-  const name = machine?.name ?? (local ? "This computer" : state.socket);
+  const known = useMachineName(id);
+  const name = inSentence(local ? known! : (machine?.name ?? state.socket));
   const { setup, carriedServer } = desktop;
   const { progress, result, info: checked } = rows[id] ?? {};
   const [dialog, setDialog] = useState<Change>();
@@ -343,7 +343,7 @@ export function ServerSetup({
       {info?.system && row ? (
         <p className="text-muted">
           {info.system.os} · {info.system.arch} · {info.system.libc} ·{" "}
-          {info.system.free.toLocaleString()} KiB free
+          {formatSize(info.system.free * 1024)} free
         </p>
       ) : null}
       {info?.current ? <p>Installed server {info.current}</p> : null}

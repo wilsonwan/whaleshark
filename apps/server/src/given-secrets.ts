@@ -44,11 +44,15 @@ export class GivenSecrets {
     const deferred = this.#deferred;
     this.#deferred = undefined;
     if (!deferred?.size) return;
-    for (const generation of deferred) this.#values.delete(generation);
+    for (const generation of deferred) {
+      this.#values.delete(generation);
+      this.#variables.delete(generation);
+    }
     this.#rebuild();
   }
 
   #values = new Map<number, string[]>();
+  #variables = new Map<number, readonly string[]>();
   #forms: string[] = [];
   #failures: number[][] = [];
 
@@ -101,6 +105,13 @@ export class GivenSecrets {
     this.#rebuild();
   }
 
+  /** The secret environment values an adapter session started with. `count` leaves them out. */
+  addVariables(adapter: number, values: readonly string[]): void {
+    if (!values.length) return;
+    this.#variables.set(adapter, values);
+    this.#rebuild();
+  }
+
   snapshot() {
     const copy = new GivenSecrets();
     copy.#forms = this.#forms;
@@ -108,16 +119,18 @@ export class GivenSecrets {
   }
 
   forget(adapter: number): void {
-    if (this.#deferred && this.#values.has(adapter)) {
+    if (!this.#values.has(adapter) && !this.#variables.has(adapter)) return;
+    if (this.#deferred) {
       this.#deferred.add(adapter);
       return;
     }
-    if (!this.#values.delete(adapter)) return;
+    this.#values.delete(adapter);
+    this.#variables.delete(adapter);
     this.#rebuild();
   }
 
   #rebuild(): void {
-    this.#forms = formsOf([...this.#values.values()].flat());
+    this.#forms = formsOf([...this.#values.values(), ...this.#variables.values()].flat());
     this.#failures = this.#forms.map(failureOf);
   }
 
@@ -125,7 +138,8 @@ export class GivenSecrets {
    * The text with each held value, as written raw, in JSON, in an approval or by `quote`,
    * replaced by `[secret]`. Overlapping matches become one `[secret]`, and scrubbing
    * text a second time changes nothing. Takes time in step with the text times the number of forms:
-   * at most 7 for each of at most 8 values in each adapter session.
+   * at most 7 for each of at most 8 given values, and of each secret variable, in each adapter
+   * session.
    */
   scrub(text: string, options?: ScrubOptions): string {
     if (this.#forms.length === 0) return text;

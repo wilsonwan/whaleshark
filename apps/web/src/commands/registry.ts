@@ -9,7 +9,7 @@ import {
 import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
-import { showToolsTab } from "../shell/tools-tab";
+import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
@@ -17,6 +17,7 @@ import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 import { families, runningBelow } from "../sessions/subagents";
 import { stopAgent } from "../composer/StopDialog";
+import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
@@ -37,9 +38,15 @@ import {
   showGitCommit,
   showGitFiles,
 } from "../git/commands";
-import { canGoBack, canGoForward, goBack, goForward, showView } from "../history/history";
-import { pickerAvailable } from "../machines/current";
-import { openPicker } from "../machines/picker";
+import {
+  canGoBack,
+  canGoForward,
+  currentView,
+  getHistory,
+  goBack,
+  goForward,
+  showView,
+} from "../history/history";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
@@ -63,6 +70,7 @@ import {
   openPalette,
   openSettings,
 } from "../shell/overlays";
+import { openHelp } from "../help/dialogs";
 import { matchesShortcut } from "./shortcuts";
 
 export interface Command {
@@ -99,7 +107,7 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.shortcuts",
-    title: "Open keyboard shortcuts",
+    title: "Open keyboard shortcuts in Settings",
     words: ["settings", "keys", "keybindings", "hotkeys"],
     available: always,
     run: () => openSettings("shortcuts"),
@@ -112,10 +120,49 @@ export const commands: readonly Command[] = [
     run: () => openSettings("projects"),
   },
   {
+    id: "settings.worktrees",
+    title: "Open worktree settings",
+    words: ["settings", "cleanup", "branch", "prefix", "folder"],
+    available: always,
+    run: () => openSettings("worktrees"),
+  },
+  {
+    id: "settings.about",
+    title: "Open about",
+    words: ["settings", "version", "updates", "releases"],
+    available: always,
+    run: () => openSettings("about"),
+  },
+  {
+    id: "help.shortcuts",
+    title: "Show keyboard shortcuts",
+    words: ["help", "keys", "hotkeys", "cheat sheet"],
+    shortcut: "Ctrl+/",
+    available: always,
+    run: () => openHelp("shortcuts"),
+  },
+  {
+    id: "help.notes",
+    title: "What's new",
+    words: ["help", "release notes", "changelog", "version"],
+    available: always,
+    run: () => openHelp("notes"),
+  },
+  {
+    id: "help.report",
+    title: "Report a problem",
+    words: ["help", "bug", "issue", "feedback"],
+    available: always,
+    run: () => openHelp("report"),
+  },
+  {
     id: "update.check",
     title: "Check for updates",
     available: () => canCheck(),
-    run: check,
+    run: () => {
+      check();
+      openSettings("about");
+    },
   },
   {
     id: "update.download",
@@ -132,9 +179,16 @@ export const commands: readonly Command[] = [
   },
   {
     id: "schedules.open",
-    title: "Open schedules",
+    title: "Open automations",
+    words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
     available: always,
     run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
+  },
+  {
+    id: "bots.open",
+    title: "Open bots",
+    available: always,
+    run: () => showView({ kind: "coming-soon", feature: "bots" }),
   },
   {
     id: "session.new",
@@ -149,12 +203,12 @@ export const commands: readonly Command[] = [
     focusAfter: () => composerOf(newSessionKey),
   },
   {
-    id: "machine.switch",
-    title: "Switch machine…",
-    words: ["machine", "computer", "connection", "server", "ssh", "remote", "choose", "picker"],
+    id: "settings.connections",
+    title: "Open connections",
+    words: ["machine", "computer", "server", "ssh", "remote", "settings", "manage connections"],
     shortcut: "Ctrl+Shift+M",
-    available: pickerAvailable,
-    run: openPicker,
+    available: always,
+    run: () => openSettings("connections"),
   },
   {
     id: "layout.sidebar",
@@ -169,7 +223,7 @@ export const commands: readonly Command[] = [
     title: "Toggle tools pane",
     words: ["show", "hide", "panel", "right"],
     shortcut: "Ctrl+Alt+B",
-    available: always,
+    available: () => toolsPaneFits(currentView(getHistory())),
     run: toggleTools,
   },
   {
@@ -251,6 +305,34 @@ export const commands: readonly Command[] = [
     focusAfter: () => null,
   },
   {
+    id: "session.continueIn",
+    title: "Continue in…",
+    words: ["session", "connection", "computer", "move"],
+    available: () => openedSession() !== null,
+    run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
+  },
+  {
+    id: "session.changes",
+    title: "Show changes",
+    words: ["session", "diff", "edits", "files"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("changes"),
+  },
+  {
+    id: "session.subagents",
+    title: "Show subagents",
+    words: ["session", "agents", "tasks"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("subagents"),
+  },
+  {
+    id: "session.archive",
+    title: "Archive this session",
+    words: ["session", "hide", "done", "remove"],
+    available: () => canActOnOpenSession("archive"),
+    run: () => actOnOpenSession("archive"),
+  },
+  {
     id: "session.stop",
     get title() {
       const opened = openedSession();
@@ -329,14 +411,14 @@ export const commands: readonly Command[] = [
   },
   {
     id: "settings.mcp",
-    title: "Open MCP Servers",
+    title: "Open MCP servers",
     words: ["workspace", "credentials", "gateway"],
     available: always,
     run: () => openSettings("mcp"),
   },
   {
     id: "settings.agent-tools",
-    title: "Open Agent Tools",
+    title: "Open agent tools",
     words: ["settings", "subagent", "limits"],
     available: always,
     run: () => openSettings("agent-tools"),
@@ -554,12 +636,23 @@ export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Com
   return command?.press ? { ...command, run: command.press } : command;
 }
 
-/** True when every word typed appears in the command's title or words, ignoring case. */
-export function commandMatches(command: Command, query: string): boolean {
-  const haystack = [command.title, ...(command.words ?? [])].join(" ").toLowerCase();
+/** True when every word typed appears in the text, ignoring case. */
+export function holdsWords(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
   return query
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
     .every((word) => haystack.includes(word));
+}
+
+/** True when every word typed appears in the command's title or words, ignoring case. */
+export function commandMatches(command: Command, query: string): boolean {
+  return holdsWords([command.title, ...(command.words ?? [])].join(" "), query);
+}
+
+/** Puts the commands whose title holds every word typed first, whether or not it has spaces. */
+export function titleMatchesFirst(matches: readonly Command[], query: string): Command[] {
+  const rank = ({ title }: Command) => (holdsWords(title.replace(/\s+/g, ""), query) ? 0 : 1);
+  return matches.toSorted((a, b) => rank(a) - rank(b));
 }

@@ -21,8 +21,9 @@ import type { SessionClock } from "./timeline.ts";
 export const initializeTimeoutMs = 10_000;
 export const requestTimeoutMs = 30_000;
 
-export async function initialise(rpc: CodexRpc, session: boolean): Promise<void> {
-  await rpc.request(
+/** Resolves with the user agent Codex names, or an empty string when it names none. */
+export async function initialise(rpc: CodexRpc, session: boolean): Promise<string> {
+  const result = await rpc.request(
     "initialize",
     {
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
@@ -33,6 +34,7 @@ export async function initialise(rpc: CodexRpc, session: boolean): Promise<void>
     initializeTimeoutMs,
   );
   rpc.notify("initialized");
+  return isFields(result) && typeof result.userAgent === "string" ? result.userAgent : "";
 }
 
 const names = new Map([
@@ -43,12 +45,17 @@ const names = new Map([
   ["high", "High"],
   ["xhigh", "Extra high"],
   ["max", "Max"],
+  ["ultra", "Ultra"],
+  ["persistent", "Persistent"],
 ]);
 
 export interface CodexModel {
   listed: AgentModel;
+  fastTier?: string;
   effort: string | null;
   images: boolean | undefined;
+  /** Whether it takes recordings, from its `inputModalities`. */
+  audio: boolean;
 }
 
 function label(value: unknown, limit: number): string {
@@ -69,8 +76,23 @@ export function readModel(value: unknown): CodexModel | undefined {
     }
   }
   const effort = thinkingLevelIdSchema.safeParse(value.defaultReasoningEffort).data ?? null;
+  const tier: unknown = Array.isArray(value.serviceTiers)
+    ? value.serviceTiers.find(
+        (item) => isFields(item) && (item.id === "fast" || item.id === "priority"),
+      )
+    : undefined;
+  const fastTier =
+    isFields(tier) && typeof tier.id === "string"
+      ? tier.id
+      : Array.isArray(value.additionalSpeedTiers) && value.additionalSpeedTiers.includes("fast")
+        ? "fast"
+        : undefined;
+  const audio = Array.isArray(value.inputModalities) && value.inputModalities.includes("audio");
   return structuredClone({
+    ...(fastTier && { fastTier }),
     listed: {
+      ...(fastTier && { fast: true }),
+      ...(audio && { audio }),
       id: id.data,
       name: label(value.displayName, maxModelNameLength) || id.data,
       description: label(value.description, maxModelDescriptionLength) || null,
@@ -82,6 +104,37 @@ export function readModel(value: unknown): CodexModel | undefined {
     images: Array.isArray(value.inputModalities)
       ? value.inputModalities.includes("image")
       : undefined,
+    audio,
+  });
+}
+
+/** Codex's own resolved configuration, or undefined when Codex does not give it. */
+export async function readConfig(rpc: CodexRpc, cwd?: string): Promise<Fields | undefined> {
+  const answer = await rpc
+    .request(
+      "config/read",
+      { ...(cwd !== undefined && { cwd }), includeLayers: true },
+      requestTimeoutMs,
+    )
+    .catch(() => undefined);
+  return isFields(answer) ? answer : undefined;
+}
+
+/** With the model and the level the person set in Codex's configuration as the defaults. */
+export function configuredModels(models: readonly CodexModel[], answer?: Fields): CodexModel[] {
+  const config = isFields(answer?.config) ? answer.config : {};
+  const { model, model_reasoning_effort: effort } = config;
+  return models.map((entry) => {
+    const level = entry.listed.thinkingLevels.find(({ id }) => id === effort)?.id;
+    return {
+      ...entry,
+      ...(level && { effort: level }),
+      listed: {
+        ...entry.listed,
+        ...(typeof model === "string" && { default: entry.listed.id === model }),
+        ...(level && { defaultThinkingLevel: level }),
+      },
+    };
   });
 }
 
@@ -120,7 +173,7 @@ export async function listCodexModels(
     const models = await readModels((params) =>
       rpc.request("model/list", params, requestTimeoutMs),
     );
-    return models.map((model) => model.listed);
+    return configuredModels(models, await readConfig(rpc)).map((model) => model.listed);
   });
 }
 

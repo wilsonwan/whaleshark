@@ -8,7 +8,7 @@ import {
   temporaryFolder,
   type ServerProcess,
 } from "../apps/server/src/test-support";
-import { connectDesktop, live, until, type Desktop } from "./desktop-support";
+import { connectDesktop, fastBackoff, live, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let desktop: Desktop | undefined;
@@ -41,7 +41,7 @@ describe("the session list through a real server", () => {
       return started;
     };
     let server = await startServer();
-    desktop = connectDesktop(join(dataDir, "server.sock"));
+    desktop = connectDesktop(join(dataDir, "server.sock"), fastBackoff);
     const { source } = desktop;
     const connection = await live(desktop);
 

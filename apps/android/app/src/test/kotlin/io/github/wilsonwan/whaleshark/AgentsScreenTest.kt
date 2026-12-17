@@ -41,8 +41,7 @@ class AgentsScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         fake.agents = agents(64)
         val gate = fake.hold("agents.list")
-        tap("menu-office")
-        tap("menu-Agents")
+        openSettings("agents")
         awaitTag("agents-loading")
         testScheduler.runCurrent()
         tag("agent-fake").assertDoesNotExist()
@@ -76,8 +75,7 @@ class AgentsScreenTest : ShellFixture() {
     fun refreshRetryAndReconnectNeverPresentAnOldSuccess() = runTest {
         val fake = openList()
         testScheduler.runCurrent()
-        tap("menu-office")
-        tap("menu-Agents")
+        openSettings("agents")
         awaitTag("agents")
         testScheduler.runCurrent()
         tag("agent-fake").assertExists()
@@ -105,7 +103,7 @@ class AgentsScreenTest : ShellFixture() {
         tag("agent-a0").assertExists()
         tag("agent-a1").assertDoesNotExist()
         tap("back")
-        tag("machine").assertExists()
+        tag("home").assertExists()
     }
 
     @Test
@@ -114,8 +112,7 @@ class AgentsScreenTest : ShellFixture() {
         val fake = openList()
         testScheduler.runCurrent()
         fake.failNext("agents.list", "later", "W".repeat(300))
-        tap("menu-office")
-        tag("menu-Agents").performScrollTo().performClick()
+        openSettings("agents")
         awaitTag("agents")
         testScheduler.runCurrent()
         compose.onNodeWithText("W".repeat(300)).assertExists()
@@ -140,8 +137,7 @@ class AgentsScreenTest : ShellFixture() {
                 }
             }
         }
-        tap("menu-office")
-        tap("menu-Agents")
+        openSettings("agents")
         awaitTag("agents")
         testScheduler.runCurrent()
         tag("agent-renamed").assertContentDescriptionEquals("Ab⟨U+202E⟩cd, Ready")

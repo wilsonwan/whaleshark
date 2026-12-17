@@ -3,7 +3,7 @@ import { validMachine } from "../desktop/server";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
 
-export const missingMachine = "That machine is no longer in the list of connections.";
+export const missingMachine = "That connection is no longer in the list.";
 
 export function splitId(whole: string) {
   const slash = whole.indexOf("/");

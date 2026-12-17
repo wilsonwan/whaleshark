@@ -9,6 +9,7 @@ import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
 import { TitleQueue } from "./title-queue.ts";
+import { MissingSecretError, type AgentVariableValues } from "./variables.ts";
 
 test("sleep expires hanging agents and all waiters without another send or answer", async ({
   onTestFinished,
@@ -372,3 +373,113 @@ test.each(["boundary", "overflow"] as const)(
   },
   15000,
 );
+
+test("a branch name runs beside two held titles, and its caller can cancel it", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const clock = new TestClock();
+  const now = clock.now();
+  const queue = new TitleQueue({
+    clock,
+    dataDir: home.path,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path }),
+    log: () => {},
+    apply: () => {},
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const held: string[] = [];
+  const hold = ({ text, signal }: { text: string; signal: AbortSignal }) =>
+    new Promise<string>((resolve) => {
+      held.push(text);
+      signal.addEventListener("abort", () => resolve(""), { once: true });
+    });
+  void queue.pullRequest("one", now, hold);
+  void queue.pullRequest("two", now, hold);
+  void queue.pullRequest("three", now, hold);
+  await expect.poll(() => held).toEqual(["one", "two"]);
+  const never = new AbortController();
+  expect(await queue.branchName("name", now, async () => "add-search", never.signal)).toBe(
+    "add-search",
+  );
+  const controller = new AbortController();
+  const cancelled = queue.branchName("cancel", now, hold, controller.signal);
+  await expect.poll(() => held).toEqual(["one", "two", "cancel"]);
+  controller.abort();
+  expect(await cancelled).toBeUndefined();
+  expect(await queue.branchName("late", now, hold, controller.signal)).toBeUndefined();
+  expect(held).toEqual(["one", "two", "cancel"]);
+});
+
+test("a title in a script the message does not use is logged and not applied", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const clock = new TestClock();
+  const logs: string[] = [];
+  const applied: string[] = [];
+  const queue = new TitleQueue({
+    clock,
+    dataDir: home.path,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path }),
+    log: (line) => logs.push(line),
+    apply: (session, title) => applied.push(`${session}: ${title}`),
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const adapter = { ...fakeAdapterWith({}), title: async () => "打招呼" };
+  queue.add("english", "hi", clock.now(), adapter);
+  queue.add("chinese", "你好", clock.now(), adapter);
+  await expect.poll(() => applied).toEqual(["chinese: 打招呼"]);
+  await expect
+    .poll(() => logs)
+    .toEqual(["The agent gave a title in another script for session english"]);
+});
+
+test("a job for an agent runs with its variables over the inherited ones and hides its secret values, and one for no agent runs without them", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const dataDir = join(home.path, "data");
+  mkdirSync(dataDir);
+  const clock = new TestClock();
+  let missing = false;
+  const queue = new TitleQueue({
+    clock,
+    dataDir,
+    processes: new MemoryProcesses(),
+    environment: async () => ({ HOME: home.path, LEVEL: "inherited" }),
+    variables: (agent): AgentVariableValues => {
+      if (missing) throw new MissingSecretError("TOKEN");
+      if (agent !== "keyed") return { env: {}, secrets: [] };
+      return { env: { LEVEL: "set", TOKEN: "secret-value" }, secrets: ["secret-value"] };
+    },
+    log: () => {},
+    apply: () => {},
+    fail: (error) => {
+      throw error;
+    },
+  });
+  onTestFinished(async () => {
+    await queue.close();
+    await home.remove();
+  });
+  const write = async ({ env }: TitleOptions) => `${env.LEVEL} ${env.TOKEN ?? "none"}`;
+  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBe("set [secret]");
+  expect(await queue.pullRequest("text", clock.now(), write)).toBe("inherited none");
+  missing = true;
+  expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBeUndefined();
+});

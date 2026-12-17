@@ -15,7 +15,7 @@ type Request = <M extends Method>(method: M, params: Params<M>) => Promise<Reque
 type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
 export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
-export const updateAdvice = "Update this machine’s server to use schedules.";
+export const updateAdvice = "Update the server on this connection to use automations.";
 export const uncertain =
   "The connection was lost or timed out. The change may have gone through. Check before trying again.";
 export class ScheduleError extends Error {
@@ -38,6 +38,7 @@ export function createSchedules(request: Request, sample = false) {
   const listeners = new Set<() => void>();
   const pending = new Set<string>();
   const awaitingSummary = new Set<string>();
+  const known = new Map<string, Detail>();
   let notice = "";
   const read = () => ({
     rows,
@@ -101,9 +102,12 @@ export function createSchedules(request: Request, sample = false) {
       if (!changed) rows = new Map(rows);
       changed = true;
       awaitingSummary.delete(entity.id);
-      if ("removed" in entity.data) rows.delete(entity.id);
-      else rows.set(entity.id, { ...entity, data: entity.data });
+      if ("removed" in entity.data) {
+        rows.delete(entity.id);
+        known.delete(entity.id);
+      } else rows.set(entity.id, { ...entity, data: entity.data });
     }
+    if (reset) for (const id of known.keys()) if (!rows.has(id)) known.delete(id);
     if (changed) {
       if (rows.size > 100) {
         rows = new Map([...rows].slice(-100));
@@ -141,7 +145,7 @@ export function createSchedules(request: Request, sample = false) {
       await new Promise<void>((resolve, reject) => {
         const cancel = () => {
           queue.delete(start);
-          reject(new ScheduleError("Schedule changed."));
+          reject(new ScheduleError("Automation changed."));
         };
         const start = () => {
           signal.removeEventListener("abort", cancel);
@@ -153,9 +157,9 @@ export function createSchedules(request: Request, sample = false) {
       });
     else active++;
     try {
-      if (!valid()) throw new ScheduleError("Schedule changed.");
+      if (!valid()) throw new ScheduleError("Automation changed.");
       const value = await load();
-      if (!valid()) throw new ScheduleError("Schedule changed.");
+      if (!valid()) throw new ScheduleError("Automation changed.");
       return value;
     } finally {
       const next = queue.values().next().value;
@@ -168,7 +172,7 @@ export function createSchedules(request: Request, sample = false) {
   function get(row: Row, signal: AbortSignal) {
     return limited(row, signal, async () => {
       const { schedule } = await call("schedules.get", { id: row.id });
-      if (schedule.id !== row.id) throw new ScheduleError("Unexpected schedule.");
+      if (schedule.id !== row.id) throw new ScheduleError("Unexpected automation.");
       return schedule;
     });
   }
@@ -176,7 +180,15 @@ export function createSchedules(request: Request, sample = false) {
     let entry = shared.get(row);
     if (!entry) {
       const controller = new AbortController();
-      entry = { controller, users: 0, read: get(row, controller.signal).then(overview) };
+      entry = {
+        controller,
+        users: 0,
+        read: get(row, controller.signal).then((schedule) => {
+          const detail = overview(schedule);
+          known.set(row.id, detail);
+          return detail;
+        }),
+      };
       shared.set(row, entry);
     }
     const current = entry;
@@ -202,7 +214,7 @@ export function createSchedules(request: Request, sample = false) {
     if (method === "schedules.runNow" && snapshot.starting.has(key))
       throw new ScheduleError("A run is starting.", "busy");
     if ((row && rows.get(key) !== row) || ("id" in params && params.id !== key) || pending.has(key))
-      throw new ScheduleError("Schedule changed or busy.");
+      throw new ScheduleError("Automation changed or busy.");
     const version = generation;
     pending.add(key);
     notice = "";
@@ -235,10 +247,12 @@ export function createSchedules(request: Request, sample = false) {
     get,
     detail,
     write,
-    runs: (row: Row, signal: AbortSignal, before?: string) =>
+    runs: (row: Row, signal: AbortSignal, before?: string, limit = 50) =>
       limited(row, signal, () =>
-        call("schedules.runs", { id: row.id, limit: 50, ...(before && { before }) }),
+        call("schedules.runs", { id: row.id, limit, ...(before && { before }) }),
       ),
+    /** The details last read for an automation, kept while its connection is away. */
+    known: (id: string) => known.get(id),
     snapshot: () => snapshot,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);

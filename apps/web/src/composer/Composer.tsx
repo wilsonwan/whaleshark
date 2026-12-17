@@ -1,13 +1,20 @@
 import { LimitStop } from "../usage/LimitStop";
-import type { Attachment } from "@whaleshark/protocol";
+import { quotedReply } from "./quote";
+import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Mic, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { dictationShortcut } from "../dictation/display";
 import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
+import { useSpeechTarget } from "../dictation/place";
 import { useDictationSource } from "../dictation/source";
-import { useNoticeMachine } from "../machines/context";
-import { activeRecording, dictate, finishBeforeSend } from "./dictate";
+import { localMachine } from "../desktop/server";
+import { useNoticeMachine } from "../machines/name";
+import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
+import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
+import { useHearing } from "./hearing";
+import { DeafNotice } from "./DeafNotice";
+import { recordClip, stopRecording, turnIntoText } from "./recording";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
@@ -24,12 +31,20 @@ import { splitId } from "../sessions/whole-id";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { Suggestion } from "./Suggestion";
+import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
+import { worktreeBlock } from "./worktree-block";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { families, runningBelow } from "../sessions/subagents";
 import { StopDialog } from "./StopDialog";
+import {
+  ConversationButton,
+  ConversationPanel,
+  conversationSession,
+  useConversationSession,
+} from "../conversation/VoiceConversation";
 import { QueueList } from "./QueueList";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
@@ -50,47 +65,52 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const caretAtEnd = useRef(false);
   const id = session.id;
   const voice = useDictationSource();
+  const speech = useSpeechTarget(source.machineId ?? localMachine);
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const name = connection.source === "server" ? (connection.machine ?? fallback.name) : machine;
   const offline = !!source.forMachine && connection.source === "server" && !connection.live;
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
   const sending = !!active?.send;
   const held = useRef<HeldShortcut | undefined>(undefined);
+  const agentCapabilities = useCapabilities(source, session.agent);
+  const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
+  const capabilities = { ...agentCapabilities, audio: hearing.hears };
+  const recordsAsIs = useSendRecordings() && hearing.hears;
+  const hears = useRef(hearing.hears);
+  hears.current = hearing.hears;
   useLayoutEffect(() => {
     if (archived || offline) return;
     return registerDictation(
       held,
       () => {
+        if (conversationSession() === id) return;
+        if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
-          dictate(draft, voice, source, id, name, field.current);
+          dictate(draft, speech(), voice, source, id, field.current);
         }
       },
-      () => draft.read().dictation?.kind === "listening",
-      () => activeRecording(draft)?.recording.finish(),
-      () => activeRecording(draft)?.recording.cancel(),
+      () => {
+        const kind = draft.read().dictation?.kind;
+        return kind === "listening" || kind === "recording";
+      },
+      () => stopRecording(draft, "finish"),
+      () => stopRecording(draft, "cancel"),
     );
-  }, [draft, voice, source, id, name, archived, offline]);
+  }, [draft, voice, speech, source, id, archived, offline]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;
-      activeRecording(draft)?.recording.finish();
+      stopRecording(draft, "finish");
     },
     [draft],
   );
   const running = agentRunning(session);
+  const conversing = useConversationSession() === id;
   const children = runningBelow(families(useSourceState()?.sessions), id);
-  const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
-  const tree = session.worktree?.state;
-  const blocked =
-    tree === "missing"
-      ? "The worktree is missing."
-      : tree === "removed"
-        ? "The worktree was removed."
-        : undefined;
+  const blocked = worktreeBlock(session);
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
@@ -102,7 +122,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
   const reason = offline
     ? fallback.name + " is not connected"
-    : (blocked ?? blockedBy(chips, capabilities));
+    : (blocked ??
+      (dictation?.kind === "recording"
+        ? "Stop the recording to attach it."
+        : blockedBy(chips, capabilities)));
+  const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -125,6 +149,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   }, [entries]);
 
   const enterDelivery: Delivery = !running ? "start" : capabilities.steer ? "steer" : "queue";
+  usePredictionDismissals();
+  const predicted =
+    text || chips.length || dictation || taking || conversing || offline || archived
+      ? undefined
+      : predictionOf(session);
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -142,17 +171,19 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     delivery: Delivery,
     files: readonly Attachment[],
     spans?: readonly Span[],
+    quote?: string,
   ) => {
+    const outgoing = quotedReply(quote, text);
     onSent();
     const sentAt = Date.now();
     const sent = files.length
       ? source.send(
           id,
-          text,
+          outgoing,
           delivery,
           files.map((file) => file.id),
         )
-      : source.send(id, text, delivery);
+      : source.send(id, outgoing, delivery);
     void sent.then((outcome) => {
       if (!spans) draft.update({ taking: null });
       if (outcome.ok) {
@@ -174,6 +205,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       draft.update({
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
         ...(restore && {
+          quote,
           insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
           text: [text, current.text].filter(Boolean).join("\n"),
           spans: [
@@ -191,11 +223,17 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const send = (delivery: Delivery) => {
-    const { text, chips, spans } = draft.read();
+    const { text, chips, spans, quote } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
-    draft.update({ text: "", chips: [], failure: null });
+    if (quote && Array.from(quotedReply(quote, current)).length > maxMessageLength) {
+      draft.update({
+        failure: "The quote and reply are too long. Shorten the reply or remove the quote.",
+      });
+      return;
+    }
+    draft.update({ text: "", quote: undefined, chips: [], failure: null });
     field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
@@ -209,11 +247,15 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
+      quote,
     );
   };
 
   const submit = (delivery: Delivery) =>
-    !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
+    !offline &&
+    !blocked &&
+    draft.read().dictation?.kind !== "recording" &&
+    finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
     const opened = openedSession();
@@ -297,8 +339,27 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         </p>
       )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
+      {conversing && (
+        <ConversationPanel
+          session={session}
+          capabilities={capabilities}
+          onSent={onSent}
+          onClosed={() => field.current?.focus()}
+        />
+      )}
+      {deafChip && (
+        <DeafNotice
+          model={hearing.model}
+          busy={micBusy(dictation)}
+          turn={() =>
+            field.current &&
+            void turnIntoText(draft, deafChip, source, voice, speech(), id, field.current)
+          }
+        />
+      )}
       <Suggestion key={JSON.stringify([machine, id])} session={id} machine={machine} />
       <MessageField
+        compact
         key={machine}
         draft={draft}
         target={{ session: id }}
@@ -311,17 +372,30 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
         onAltArrowUp={editNewest}
         placeholder="Send a message"
+        prediction={
+          predicted === undefined
+            ? undefined
+            : {
+                text: predicted,
+                accept: () => {
+                  caretAtEnd.current = true;
+                  type(predicted);
+                },
+                dismiss: () => dismissPrediction(session),
+              }
+        }
         readOnly={offline || taking === "send" || !!active}
         action={
           <>
             <IconButton
-              label="Dictate"
+              label={recordsAsIs ? "Record" : "Dictate"}
               shortcut={dictationShortcut}
               icon={<Mic />}
-              pressed={dictation?.kind === "listening"}
+              pressed={dictation?.kind === "listening" || dictation?.kind === "recording"}
               disabled={
                 offline ||
                 archived ||
+                conversing ||
                 !!taking ||
                 dictation?.kind === "transcribing" ||
                 dictation?.kind === "downloading"
@@ -335,7 +409,9 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
                 finishing={sending}
                 onClick={() => submit(enterDelivery)}
               />
-            ) : null}
+            ) : offline || archived || conversing || taking ? null : (
+              <ConversationButton session={session} />
+            )}
             {running || children.length ? (
               <IconButton
                 label={children.length ? "Stop the agent and running subagents" : "Stop"}

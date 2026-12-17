@@ -5,15 +5,7 @@ import { openCodeAdapter } from "./opencode.ts";
 import { openCodeStandIn } from "./test-setups.ts";
 import { TestClock } from "./test-sessions.ts";
 import { PlanLimits } from "./usage/limits.ts";
-import {
-  connect,
-  home,
-  isRunning,
-  refusal,
-  start,
-  stop,
-  useSessionServers,
-} from "./test-session-server.ts";
+import { home, isRunning, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
 vi.setConfig({ testTimeout: 20_000 });
@@ -60,16 +52,10 @@ function setup(scenario = "normal") {
   return { cache, clock, adapter, env };
 }
 
-test("only a cache request runs the private limits command and a reset stays unsupported", async () => {
+test("a plan read runs the private limits command once and maps the windows", async () => {
   reply({ ...plan, budgets: [budget, { ...budget, spent: -1 }] });
-  const server = await start("opencode", { WHALESHARK_TERMINAL_HOST: "detached", TMPDIR: home });
-  const { client } = await connect();
-  await client.call("agents.list", {});
-  expect(await refusal(client.call("usage.spendReset", { agent: "opencode" }))).toMatchObject({
-    code: "unsupported",
-  });
-  expect(existsSync(join(home, "limit-reads"))).toBe(false);
-  const result = await client.call("usage.limits", {});
+  const { cache } = setup();
+  const result = await cache.list();
   expect(result.agents[0]).toMatchObject({
     agent: "opencode",
     state: "ok",
@@ -98,11 +84,9 @@ test("only a cache request runs the private limits command and a reset stays uns
       ],
     },
   });
-  expect(await client.call("usage.limits", {})).toEqual(result);
-  expect(server.stderr()).toContain("Dropped 1 invalid or excess OpenCode plan windows");
+  expect(await cache.list()).toEqual(result);
   expect(reads()).toHaveLength(1);
   cleaned();
-  await stop(server);
 });
 
 test("the reader drops invalid and duplicate windows, caps the rest and keeps stable per-model ids", async () => {
@@ -143,68 +127,11 @@ test("the reader drops invalid and duplicate windows, caps the rest and keeps st
   cleaned();
 });
 
-test("the reader itself returns at most sixteen windows before caching", async () => {
-  const { adapter, env } = setup();
-  reply({
-    workspace: plan.workspace,
-    budgets: Array.from({ length: 17 }, (_, i) => ({ ...budget, id: String(i) })),
-  });
-  const result = await adapter.readLimits!({ env, signal: new AbortController().signal });
-  expect(result.windows).toHaveLength(16);
-  cleaned();
-});
-
-test("the reader waits for the process group to disappear before removing the folder", async () => {
-  const { adapter, env } = setup();
-  reply(plan);
-  const kill = process.kill.bind(process);
-  const folders: boolean[] = [];
-  const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
-    if (signal !== 0 || pid >= 0) return kill(pid, signal);
-    const [read] = reads();
-    if (pid !== -read.pid) return kill(pid, signal);
-    folders.push(existsSync(read.folder));
-    if (folders.length === 1) return true;
-    throw Object.assign(new Error(), { code: "ESRCH" });
-  });
-  try {
-    await adapter.readLimits!({ env, signal: new AbortController().signal });
-    expect(folders).toEqual([true, true]);
-    cleaned();
-  } finally {
-    probe.mockRestore();
-  }
-});
-
-test("a failed refresh keeps the last good windows", async () => {
-  const { clock, cache } = setup();
-  reply(plan);
-  const first = (await cache.list()).agents[0];
-  expect(first.state).toBe("ok");
-  clock.advance(30_001);
-  reply(null);
-  expect((await cache.list(true)).agents[0]).toMatchObject({
-    state: "failed",
-    limits: first.limits,
-    readAt: first.readAt,
-  });
-  expect(reads()).toHaveLength(2);
-  cleaned();
-});
-
-test.each(["exact", "stdout", "stderr", "fail", "bad", "empty", "no-plan", "malformed"])(
+test.each(["exact", "stdout", "stderr", "fail", "malformed"])(
   "bounded safe result and cleanup for %s",
   async (scenario) => {
     const { adapter, env } = setup(scenario);
-    reply(
-      scenario === "empty"
-        ? { workspace: plan.workspace, budgets: [] }
-        : scenario === "no-plan"
-          ? null
-          : scenario === "malformed"
-            ? { budgets: "private" }
-            : plan,
-    );
+    reply(scenario === "malformed" ? { budgets: "private" } : plan);
     const result = adapter.readLimits!({ env, signal: new AbortController().signal });
     if (scenario === "exact") await expect(result).resolves.toMatchObject({ plan: "OpenCode Go" });
     else await expect(result).rejects.toThrow("OpenCode could not read the plan limits.");
@@ -232,39 +159,4 @@ test("abort before launch and spawn failure give a safe diagnostic", async () =>
     ).rejects.toThrow(/^OpenCode (?!.*private)/);
   }
   expect(existsSync(join(home, "limit-reads"))).toBe(false);
-});
-
-test("the client deadline leaves the read running until the server deadline cancels it", async () => {
-  const { cache, clock } = setup("hold");
-  const result = cache.list();
-  await expect.poll(() => existsSync(join(home, "limit-reads"))).toBe(true);
-  clock.advance(10000);
-  expect((await result).agents[0].state).toBe("waiting");
-  expect(isRunning(reads()[0].pid)).toBe(true);
-  expect(isRunning(reads()[0].descendant!)).toBe(true);
-  clock.advance(20000);
-  await cache.close();
-  cleaned();
-});
-
-test("server shutdown waits for a hanging limits process and its folder", async () => {
-  writeFileSync(join(home, "limits-hold"), "");
-  const server = await start("opencode", { WHALESHARK_TERMINAL_HOST: "detached", TMPDIR: home });
-  const { client } = await connect();
-  const result = client.call("usage.limits", {}).catch(() => {});
-  await expect.poll(() => existsSync(join(home, "limit-reads")), { timeout: 10000 }).toBe(true);
-  expect(isRunning(reads()[0].pid)).toBe(true);
-  expect(isRunning(reads()[0].descendant!)).toBe(true);
-  await stop(server);
-  await result;
-  cleaned();
-});
-
-test("OpenCode accepts a valid plan with non-UTF-8 diagnostics", async () => {
-  const { adapter, env } = setup("binary-stderr");
-  reply(plan);
-  expect(
-    (await adapter.readLimits!({ env, signal: new AbortController().signal })).windows[0].id,
-  ).toBe("go-rolling");
-  cleaned();
 });

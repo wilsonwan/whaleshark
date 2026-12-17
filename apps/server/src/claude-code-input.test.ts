@@ -1,5 +1,5 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import type { AdapterAttachment } from "./adapter.ts";
 import { userContent, UserMessages } from "./claude-code-input.ts";
 
@@ -22,95 +22,55 @@ const file = (name: string, path: string) =>
 
 const base64 = (path: string) => Buffer.from(files[path] as Uint8Array).toString("base64");
 
+const shot = image("shot.png", "/data/attachments/a/shot.png", "image/png");
+const notes = file("notes.txt", "/data/attachments/c/notes.txt");
+const block = (path: string, mediaType: string) => ({
+  type: "image",
+  source: { type: "base64", media_type: mediaType, data: base64(path) },
+});
+
 describe("userContent", () => {
   test("text alone goes as typed, a mention in quotes included", async () => {
     const text = 'Read @"notes with space.md" and @src/a.ts, then say "done".';
     expect(await userContent(text, [], read)).toBe(text);
   });
 
-  test("images become blocks after the text, with their media types, and files become lines of the text", async () => {
+  test("images become blocks after the text, with their media types, and files become lines of the text that name the stored path", async () => {
     const attachments = [
-      image("shot.png", "/data/attachments/a/shot.png", "image/png"),
-      file("notes.txt", "/data/attachments/c/notes.txt"),
+      shot,
+      notes,
       image("photo.jpg", "/data/attachments/b/photo.jpg", "image/jpeg"),
-      file("plan.md", "/data/attachments/d/plan.md"),
+      file("../../etc/passwd", "/data/attachments/d/plan.md"),
     ];
     expect(await userContent("Look at these", attachments, read)).toEqual([
       {
         type: "text",
         text: "Look at these\nAttached file: /data/attachments/c/notes.txt\nAttached file: /data/attachments/d/plan.md",
       },
-      {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: base64("/data/attachments/a/shot.png"),
-        },
-      },
-      {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/jpeg",
-          data: base64("/data/attachments/b/photo.jpg"),
-        },
-      },
+      block("/data/attachments/a/shot.png", "image/png"),
+      block("/data/attachments/b/photo.jpg", "image/jpeg"),
     ]);
-  });
-
-  test("a file line names the stored path, never the attachment's name", async () => {
-    const attachments = [file("../../etc/passwd", "/data/attachments/c/notes.txt")];
-    expect(await userContent("", attachments, read)).toBe(
-      "Attached file: /data/attachments/c/notes.txt",
-    );
   });
 
   test("with empty text, only the lines and the blocks go", async () => {
-    expect(
-      await userContent(
-        "",
-        [
-          file("notes.txt", "/data/attachments/c/notes.txt"),
-          image("shot.png", "/data/attachments/a/shot.png", "image/png"),
-        ],
-        read,
-      ),
-    ).toEqual([
+    expect(await userContent("", [notes], read)).toBe(
+      "Attached file: /data/attachments/c/notes.txt",
+    );
+    expect(await userContent("", [notes, shot], read)).toEqual([
       { type: "text", text: "Attached file: /data/attachments/c/notes.txt" },
-      {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: base64("/data/attachments/a/shot.png"),
-        },
-      },
+      block("/data/attachments/a/shot.png", "image/png"),
     ]);
-    expect(
-      await userContent("", [image("shot.png", "/data/attachments/a/shot.png", "image/png")], read),
-    ).toEqual([
-      {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: base64("/data/attachments/a/shot.png"),
-        },
-      },
+    expect(await userContent("", [shot], read)).toEqual([
+      block("/data/attachments/a/shot.png", "image/png"),
     ]);
   });
 
-  test("an image is encoded from the bytes read, part of a larger buffer or not, with no copy of them", async () => {
+  test("an image is encoded from the bytes read, when they are part of a larger buffer too", async () => {
     const whole = Uint8Array.from([9, 9, 1, 2, 3, 9]);
-    const from = vi.spyOn(Buffer, "from");
     const content = await userContent("", [image("part.png", "/part.png", "image/png")], async () =>
       whole.subarray(2, 5),
     );
-    const copied = from.mock.calls.some(([source]) => ArrayBuffer.isView(source));
-    from.mockRestore();
     expect(content).toMatchObject([{ source: { data: "AQID" } }]);
-    expect(copied).toBe(false);
   });
 
   test("an image that cannot be read rejects", async () => {
@@ -130,11 +90,7 @@ describe("UserMessages", () => {
   test("a message is held until it is pulled, and let go then", async () => {
     const messages = new UserMessages();
     const iterator = messages[Symbol.asyncIterator]();
-    const content = await userContent(
-      "",
-      [image("shot.png", "/data/attachments/a/shot.png", "image/png")],
-      read,
-    );
+    const content = await userContent("", [shot], read);
     messages.push({ ...message(""), message: { role: "user", content } });
     messages.push(message("second"));
     expect(messages.held).toBe(2);

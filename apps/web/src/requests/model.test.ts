@@ -7,6 +7,7 @@ import {
   requestTitle,
   type ApprovalDetails,
   type RequestRecord,
+  shownHunks,
 } from "./model";
 
 const allow = { id: "yes", label: "Yes", allows: true } as const;
@@ -106,4 +107,29 @@ describe("closing a request with an answer", () => {
       trusted: false,
     });
   });
+});
+
+test("a replacement whose place is not known is shown line by line", () => {
+  const removed = ["export function multiply(a, b) {", "  return a * b;", "}"];
+  const added = [...removed, "", "export function subtract(a, b) {", "  return a - b;", "}"];
+  const replacement = {
+    oldStart: 0,
+    newStart: 0,
+    lines: [
+      ...removed.map((text) => ({ kind: "removed" as const, text })),
+      ...added.map((text) => ({ kind: "added" as const, text })),
+    ],
+  };
+  const [shown] = shownHunks([replacement]);
+  expect(shown!.lines.map((line) => line.kind)).toEqual([
+    "context",
+    "context",
+    "context",
+    "added",
+    "added",
+    "added",
+    "added",
+  ]);
+  const placedHunk = { oldStart: 4, newStart: 4, lines: replacement.lines };
+  expect(shownHunks([placedHunk])).toEqual([placedHunk]);
 });

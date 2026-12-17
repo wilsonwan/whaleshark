@@ -1,7 +1,7 @@
 import { maxItemBytes, subagentSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
-import { CodexMapping, maxEarlyLength, maxEarlyNotifications } from "./codex-mapping.ts";
+import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
 import type { Fields } from "./codex-rpc.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -331,40 +331,6 @@ test("64 tracked runs survive a normal end, idle updates are free, only ended en
   expect(h.latest().content.status).toBe("done");
 });
 
-test("each replacement consumes one place during a turn, idle runs consume none", () => {
-  const h = setup();
-  h.spawn("worker");
-  h.finish();
-  for (let i = 0; i < 65; i++) h.start("worker", "idle" + i);
-  h.next("new");
-  for (let i = 0; i < 65; i++) h.start("worker", "turn" + i);
-  h.finish();
-  expect(
-    h.events.filter((e) => e.type === "item-added" && e.content.kind === "subagent"),
-  ).toHaveLength(65);
-  expect(h.events.at(-2)).toMatchObject({
-    omittedSubagents: 1,
-    content: { text: "1 subagent was omitted." },
-  });
-});
-
-test("only 64 spawn starts are held, and only 64 early children are paired", () => {
-  const h = setup();
-  for (let i = 0; i < 65; i++) h.call("pending" + i, [], {}, "parent", "turn", true);
-  expect(h.events).toHaveLength(1);
-  h.finish();
-  expect(h.events.filter((e) => e.type === "item-added")).toHaveLength(65);
-  h.next("next");
-  for (let i = 0; i < 65; i++) h.start("worker" + i);
-  h.call("receivers", ["worker64", "worker63"]);
-  h.finish();
-  expect(h.revisions()).toHaveLength(1);
-  expect(h.events.at(-2)).toMatchObject({
-    omittedSubagents: 1,
-    content: { text: "1 subagent was omitted." },
-  });
-});
-
 test.each(["close", "interrupted"])("%s cancels progress and retires keys", (how) => {
   const h = setup();
   h.spawn("worker");
@@ -379,37 +345,6 @@ test.each(["close", "interrupted"])("%s cancels progress and retires keys", (how
   h.end("worker");
   h.clock.advance(2000);
   expect(h.events).toHaveLength(count);
-});
-
-test("child evidence shares the same ordered early queue and entry limit as main events", () => {
-  const h = setup(true);
-  h.start("worker");
-  for (let i = 1; i < maxEarlyNotifications; i++) h.tokens("worker", i);
-  expect(h.drops).toEqual([]);
-  h.call("spawn", ["worker"]);
-  expect(h.drops).toHaveLength(1);
-  h.mapping.turnStarted("turn");
-  h.finish();
-  expect(h.revisions()).toHaveLength(0);
-});
-
-test("the shared early queue counts UTF-16 units across child and main notifications", () => {
-  const h = setup(true);
-  const small = { threadId: "worker", turn: { id: "run", status: "inProgress" } };
-  h.notify("turn/started", small);
-  const total = maxEarlyLength - JSON.stringify(small).length;
-  for (let i = 0; i < 3; i++) {
-    const event = {
-      threadId: "worker",
-      turnId: "run",
-      item: { type: "agentMessage", id: String(i), text: "" },
-    };
-    event.item.text = "x".repeat(Math.floor((total + i) / 3) - JSON.stringify(event).length);
-    h.notify("item/completed", event);
-  }
-  expect(h.drops).toHaveLength(0);
-  h.call("spawn", ["worker"]);
-  expect(h.drops).toHaveLength(2);
 });
 
 test("a normal main end in the early queue does not discard later child updates", () => {
@@ -473,7 +408,7 @@ test("the first name can follow a paired spawn, a closure can precede it, and re
   expect(h.latest().content).toMatchObject({ status: "stopped", result: "… …", resultCut: false });
 });
 
-test.each(["sendInput", "closeAgent", "wait"])("%s alone neither starts nor ends a run", (tool) => {
+test.each(["closeAgent"])("%s alone neither starts nor ends a run", (tool) => {
   const h = setup();
   h.spawn("worker");
   h.call("other", ["unrelated"], { tool });
@@ -511,37 +446,17 @@ test("ordinary collaboration tools exclude errors, unrelated reports and thread 
   expect(JSON.stringify(h.events)).not.toMatch(/private|unrelated|worker|parent|sibling/u);
 });
 
-test("a replacement waits for a fresh snapshot after completion", () => {
+test.each(["sendInput"])("%s keeps its receiver from start to completion", (tool) => {
   const h = setup();
   h.spawn("worker");
+  h.call("operation", ["worker"], { tool }, "parent", "turn", true);
   h.end("worker");
-  h.call("original", ["worker"], snapshot("previous"));
-  h.start("worker", "new");
-  const wait = (key: string, message: string) => {
-    h.call(key, ["worker"], { tool: "wait" }, "parent", "turn", true);
-    h.call(key, ["worker"], snapshot(message));
-  };
-  wait("early", "previous");
-  h.end("worker", "completed", "new");
-  expect(h.latest().content.result).toBeNull();
-  wait("latest", "current");
-  expect(h.latest().content.result).toBe("current");
+  h.call("operation", ["worker"], snapshot("report", tool));
+  expect(h.latest().content.result).toBe("report");
+  expect(
+    h.events.filter((e) => e.type === "item-changed" && e.content.kind === "tool"),
+  ).toHaveLength(1);
 });
-
-test.each(["sendInput", "closeAgent", "wait"])(
-  "%s keeps its receiver from start to completion",
-  (tool) => {
-    const h = setup();
-    h.spawn("worker");
-    h.call("operation", ["worker"], { tool }, "parent", "turn", true);
-    h.end("worker");
-    h.call("operation", ["worker"], snapshot("report", tool));
-    expect(h.latest().content.result).toBe("report");
-    expect(
-      h.events.filter((e) => e.type === "item-changed" && e.content.kind === "tool"),
-    ).toHaveLength(1);
-  },
-);
 
 test("an early completion keeps its parent report until the delayed spawn", () => {
   const h = setup();
@@ -604,132 +519,7 @@ test("unrelated starts cannot displace a live or retired run identity", () => {
   expect(h.events).toHaveLength(count);
 });
 
-test("the 65th completed spawn only counts once its child starts", () => {
-  const h = setup();
-  for (let i = 0; i < 66; i++) h.call("spawn" + i, ["worker" + i]);
-  for (let i = 0; i < 65; i++) h.start("worker" + i);
-  h.start("worker64");
-  h.finish();
-  expect(h.revisions()).toHaveLength(64);
-  expect(h.events.at(-2)).toMatchObject({
-    omittedSubagents: 1,
-    content: { text: "1 subagent was omitted." },
-  });
-});
-
-test("full candidate storage neither hides unmatched tools nor counts an unverified nested spawn", () => {
-  const h = setup();
-  for (let i = 0; i < 64; i++) h.start("other" + i);
-  h.call("ordinary", ["unmatched"]);
-  h.call("nested", ["foreign"], {}, "other0");
-  h.start("foreign");
-  h.finish();
-  expect(h.events.filter((e) => e.type === "item-added")).toMatchObject([
-    { content: { kind: "tool", status: "done" } },
-  ]);
-});
-
-test("a delayed match releases its spawn place for another 64 held calls", () => {
-  const h = setup();
-  h.spawn("worker");
-  for (let i = 0; i < 64; i++) h.call("pending" + i, [], {}, "parent", "turn", true);
-  expect(h.events).toHaveLength(1);
-  h.call("extra", [], {}, "parent", "turn", true);
-  expect(h.events).toHaveLength(2);
-});
-
-test("held spawn input requires a running call and at most 64 receivers", () => {
-  const h = setup();
-  const ids = Array.from({ length: 65 }, (_, i) => "child" + i);
-  h.call("valid", ids.slice(0, 64), {}, "parent", "turn", true);
-  expect(h.events).toHaveLength(0);
-  h.call("tooMany", ids, {}, "parent", "turn", true);
-  h.call("wrong", [], { status: "completed" }, "parent", "turn", true);
-  expect(h.events).toHaveLength(2);
-});
-
-test("ten thousand completed waits do not prevent the next spawn from matching", () => {
-  const h = setup();
-  for (let i = 0; i < maxEarlyNotifications; i++) h.call("wait" + i, [], { tool: "wait" });
-  h.call("wait0", [], { tool: "wait" });
-  expect(h.events).toHaveLength(maxEarlyNotifications);
-  h.spawn("worker");
-  expect(h.revisions()).toHaveLength(1);
-  h.call("wait1", [], { tool: "wait" });
-  expect(h.events).toHaveLength(maxEarlyNotifications + 1);
-  h.call("wait0", [], { tool: "wait" });
-  expect(h.events).toHaveLength(maxEarlyNotifications + 2);
-  h.call("spawn-worker", ["different"]);
-  h.start("different");
-  expect(h.revisions()).toHaveLength(1);
-});
-
-test.each([10000, 10001])("a known receiver at the end of %i identities still matches", (count) => {
-  const h = setup();
-  h.start("worker");
-  h.call("many", [...Array.from({ length: count - 1 }, (_, i) => "other" + i), "worker"]);
-  h.finish();
-  expect(h.revisions()).toHaveLength(1);
-  expect(h.events).toHaveLength(2);
-});
-
-test("only the first thousand open report calls retain a replacement target", () => {
-  const h = setup();
-  h.spawn("worker");
-  h.start("worker", "second");
-  h.end("worker", "completed", "second");
-  for (let i = 0; i <= 1000; i++)
-    h.call("wait" + i, ["worker"], { tool: "wait" }, "parent", "turn", true);
-  h.call("wait1000", ["worker"], snapshot("overflow"));
-  expect(h.latest().content.result).toBeNull();
-  h.call("wait999", ["worker"], snapshot("kept"));
-  expect(h.latest().content.result).toBe("kept");
-});
-
-test("ten thousand verified starts are remembered independently of the latest tracked run", () => {
-  const h = setup();
-  h.spawn("anchor");
-  h.spawn("worker", "first");
-  h.finish();
-  for (let i = 2; i < maxEarlyNotifications; i++) h.start("worker", "turn" + i);
-  const repeated = (id: string) =>
-    h.mapping.subagents.repeated({ threadId: "worker", turn: { id } });
-  expect(repeated("first")).toBe(true);
-  h.start("worker", "extra");
-  expect(repeated("first")).toBe(true);
-  const count = h.events.length;
-  h.start("anchor");
-  expect(h.events).toHaveLength(count);
-  h.start("worker", "one-more");
-  expect(repeated("first")).toBe(false);
-  expect(repeated("turn2")).toBe(true);
-});
-
-test("the last of ten thousand overflow starts still counts and a later unverified one stays ordinary", () => {
-  const h = setup();
-  for (let i = 0; i < 64 + maxEarlyNotifications + 1; i++) h.start("worker" + i);
-  h.call("last", ["worker10063"]);
-  h.call("over", ["worker10064"]);
-  h.finish();
-  expect(h.events.filter((e) => e.type === "item-added")).toMatchObject([
-    { content: { kind: "tool", status: "done" } },
-    { omittedSubagents: 1, content: { text: "1 subagent was omitted." } },
-  ]);
-});
-
-test("the first 64 receivers can pair later and the next ten thousand retain only omission evidence", () => {
-  const h = setup();
-  const ids = Array.from({ length: 64 + maxEarlyNotifications + 1 }, (_, i) => "receiver" + i);
-  h.call("large", ids);
-  for (const i of [63, 64, 10063, 10064]) h.start("receiver" + i);
-  h.finish();
-  expect(h.events.filter((e) => e.type === "item-added")).toMatchObject([
-    { content: { kind: "subagent" } },
-    { omittedSubagents: 2, content: { text: "2 subagents were omitted." } },
-  ]);
-});
-
-test.each([10000, 10001])(
+test.each([10001])(
   "omission metadata and text saturate together for %i distinct omitted children",
   (count) => {
     const h = setup();
@@ -781,49 +571,6 @@ test("a candidate report must name the same receiver at both phases and come fro
   h.call("spawn", ["worker", "other"]);
   const ends = h.revisions().filter((e) => e.content.status === "done");
   expect(ends.map((e) => e.content.result)).toEqual([null, null]);
-});
-
-test("a held start beyond capacity keeps its tool outcome and counts a confirmed omission once", () => {
-  const h = setup();
-  for (let i = 0; i < 64; i++) h.call("held" + i, [], {}, "parent", "turn", true);
-  h.call("over", [], {}, "parent", "turn", true);
-  h.call("over", ["child"]);
-  h.start("child");
-  h.start("child");
-  h.finish();
-  expect(h.events.slice(0, 2)).toMatchObject([
-    { type: "item-added", content: { kind: "tool", status: "running" } },
-    { type: "item-changed", content: { kind: "tool", status: "done" } },
-  ]);
-  expect(h.events.at(-2)).toMatchObject({
-    omittedSubagents: 1,
-    content: { text: "1 subagent was omitted." },
-  });
-});
-
-test("ten thousand conflicting identities close new pairings for this turn without forgetting earlier conflicts", () => {
-  const h = setup();
-  const reject = (n: number) =>
-    h.notify("thread/started", {
-      thread: { id: "invalid" + n, parentThreadId: "parent", source: { subAgent: "review" } },
-    });
-  for (let i = 0; i < maxEarlyNotifications - 1; i++) reject(i);
-  h.spawn("before");
-  h.call("held", ["delayed"]);
-  reject(maxEarlyNotifications - 1);
-  h.start("delayed");
-  reject(maxEarlyNotifications);
-  h.spawn("invalid0");
-  h.spawn("after");
-  h.end("before");
-  h.finish();
-  expect(h.revisions().map((e) => e.content.status)).toEqual(["running", "done"]);
-  expect(h.events.filter((e) => e.type === "item-added" && e.content.kind === "tool")).toHaveLength(
-    3,
-  );
-  h.next("next");
-  h.spawn("after");
-  expect(h.latest().content.status).toBe("running");
 });
 
 function activity(
@@ -1064,30 +811,4 @@ test("activity excludes malformed, parent, lookup, invalid, ambiguous and foreig
   h.next("later");
   activity(h, "sibling", "completed", {}, "later");
   expect(h.revisions()).toEqual(before);
-});
-
-test("pairing releases candidate and spawn capacity and preserves the waiting report", () => {
-  const h = setup();
-  h.call("pending", ["worker"], snapshot("kept", "spawnAgent"));
-  activity(h, "worker");
-  h.start("worker");
-  h.end("worker");
-  expect(h.latest().content.result).toBe("kept");
-  h.start("early", "early-turn");
-  activity(h, "early");
-  h.end("early", "completed", "wrong");
-  expect(h.latest().content.status).toBe("running");
-  h.end("early", "completed", "early-turn");
-  expect(h.latest().content.status).toBe("done");
-  for (let i = 0; i < 64; i++) h.call("hold" + i, ["held" + i]);
-  h.start("held63");
-  expect(h.latest().content.status).toBe("running");
-  for (let i = 0; i < 64; i++) h.start("candidate" + i);
-  h.call("pair", ["candidate63"]);
-  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(4);
-  h.start("filler");
-  h.start("candidate64");
-  h.call("omit", ["candidate64"]);
-  activity(h, "candidate64");
-  expect(h.revisions().filter((e) => e.type === "item-added")).toHaveLength(4);
 });

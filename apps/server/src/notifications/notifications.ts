@@ -8,12 +8,19 @@ import {
 import type { Directory } from "../directory.ts";
 import { quote } from "../log.ts";
 import type { SessionClock } from "../timeline.ts";
-import { notificationFor } from "./rules.ts";
+import { notificationFor, scheduleNotificationFor } from "./rules.ts";
 
 export interface NotificationSender {
   send(notification: Notification): void;
 }
 
+const sessionKey = (id: string) => "session " + id;
+const scheduleKey = (id: string) => "schedule " + id;
+
+/**
+  Watches the directory for changes that make or end a notification. The snapshot it returns holds
+  the notifications still standing, those about automations only when `automations` is true.
+*/
 export function observeNotifications(
   directory: Directory,
   clock: Pick<SessionClock, "now">,
@@ -21,33 +28,60 @@ export function observeNotifications(
   log: (line: string) => void,
 ) {
   const standing = new Map<string, Notification>();
+  function make(key: string, about: string, notification: Notification, request: string) {
+    standing.set(key, notification);
+    if (standing.size > maxStandingNotifications) {
+      standing.delete(standing.keys().next().value!);
+    }
+    const line = `notification ${notification.id} for ${about}, cause ${notification.cause}, request ${request}`;
+    try {
+      sender.send(notification);
+    } catch {
+      log(`Could not send ${line}`);
+      return;
+    }
+    log(`Made ${line}`);
+  }
   directory.observeSessions({
     log,
+    removed(session) {
+      standing.delete(sessionKey(session));
+    },
     changed(previous, current) {
       const at = clock.now();
       const session = current.id;
-      const decision = notificationFor(previous, current, at, standing.get(session));
+      const key = sessionKey(session);
+      const decision = notificationFor(previous, current, at, standing.get(key));
       if (decision === undefined) return;
-      standing.delete(session);
+      standing.delete(key);
       if (decision === "end") return;
-
-      const notification = { id: randomUUID(), session, ...decision, at };
-      standing.set(session, notification);
-      if (standing.size > maxStandingNotifications) {
-        standing.delete(standing.keys().next().value!);
-      }
-
       const kind = decision.request ? quote(decision.request.kind, maxRequestKindLength) : "none";
-      const line = `notification ${notification.id} for session ${quote(session, maxEntityIdLength)}, cause ${decision.cause}, request ${kind}`;
-      try {
-        sender.send(notification);
-      } catch {
-        log(`Could not send ${line}`);
-        return;
-      }
-      log(`Made ${line}`);
+      make(
+        key,
+        `session ${quote(session, maxEntityIdLength)}`,
+        { id: randomUUID(), session, ...decision, at },
+        kind,
+      );
+    },
+    scheduleChanged(previous, current) {
+      const decision = scheduleNotificationFor(previous, current);
+      if (decision === undefined) return;
+      const key = scheduleKey(current.id);
+      standing.delete(key);
+      if (decision === "end") return;
+      make(
+        key,
+        `schedule ${current.id}`,
+        { id: randomUUID(), schedule: current.id, ...decision, at: clock.now() },
+        "none",
+      );
     },
   });
 
-  return () => ({ epoch: directory.epoch, notifications: [...standing.values()] });
+  return (automations = false) => ({
+    epoch: directory.epoch,
+    notifications: [...standing.values()].filter(
+      (notification) => automations || notification.schedule === undefined,
+    ),
+  });
 }

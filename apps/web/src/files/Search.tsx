@@ -33,7 +33,7 @@ export function Search({ store }: { store: FilesStore }) {
   }
   return (
     <>
-      <div className="flex items-center gap-1 px-3 pb-2">
+      <div className="flex items-center gap-1 px-2 pb-1">
         <Input
           ref={input}
           data-files-search=""
@@ -104,7 +104,7 @@ export function Search({ store }: { store: FilesStore }) {
             <ul ref={list} aria-label="Search results">
               {result.files.map(({ path, lines, more }) => (
                 <li key={path}>
-                  <h3 className="mt-2 font-semibold break-all">
+                  <h3 className="mt-1 truncate font-medium">
                     <PathText text={path} /> ({lines.length + more})
                   </h3>
                   {lines.map((hit) => (

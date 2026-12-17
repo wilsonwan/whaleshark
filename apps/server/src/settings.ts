@@ -3,17 +3,24 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
+  agentPreferencesSchema,
   errorCode,
   settingsUpdateParamsSchema,
   type Approval,
   subagentSettings,
+  branchInstructionsSchema,
+  branchNamingSchema,
   branchPrefixSchema,
+  displayIconSchema,
+  displayNameSchema,
   defaultBranchPrefix,
   maxSettingsBytes,
   permissionModeSchema,
   priceOverridesSchema,
   projectTrustSchema,
+  newSessionAgentUpdateSchema,
   settingsEntityId,
+  type NewSessionAgent,
   type ParsedParams,
   type SettingsValues,
   worktreeFolderSchema,
@@ -37,11 +44,16 @@ export const defaultSettings: SettingsValues = {
   worktreeIdleDays: 14,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
+  newSessionAgent: null,
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
+  branchNaming: "prefix",
+  branchInstructions: "",
   allowPortForwardStreams: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
+  agentPreferences: {},
+  promptSuggestions: true,
 };
 
 interface ValueSchema<T> {
@@ -51,8 +63,13 @@ interface ValueSchema<T> {
 const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValues[Name]> } = {
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
+  newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
+  branchNaming: branchNamingSchema,
+  branchInstructions: branchInstructionsSchema,
+  displayName: displayNameSchema,
+  displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
@@ -62,12 +79,18 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   allowPortForwardStreams: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
+  agentPreferences: agentPreferencesSchema,
+  promptSuggestions: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
+  "branchInstructions",
+  "displayName",
+  "displayIcon",
   "priceOverrides",
+  "agentPreferences",
 ]);
 
 const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
@@ -82,8 +105,13 @@ type Rule =
 
 const settingAccess: Record<Name, Rule> = {
   branchPrefix: { access: "agent", confirm: false },
+  branchNaming: { access: "agent", confirm: false },
+  branchInstructions: { access: "agent", confirm: true },
+  displayName: { access: "agent", confirm: true },
+  displayIcon: { access: "agent", confirm: true },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
+  newSessionAgent: { access: "agent", confirm: true },
   worktreeFolder: { access: "agent", confirm: true },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
@@ -96,6 +124,8 @@ const settingAccess: Record<Name, Rule> = {
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
+  agentPreferences: { access: "person", confirm: false },
+  promptSuggestions: { access: "agent", confirm: true },
 };
 
 export function settingChange(
@@ -134,6 +164,10 @@ function sameStoredValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function isAgentChoice(value: object): value is NewSessionAgent {
+  return "thinkingLevel" in value && "fast" in value;
+}
+
 function checkStrings(scrub: (text: string) => string, value: SettingsValues[Name]) {
   if (typeof value === "string") checkSettingText(scrub, value);
   if (Array.isArray(value)) {
@@ -141,6 +175,9 @@ function checkStrings(scrub: (text: string) => string, value: SettingsValues[Nam
       if (row.agent !== null) checkSettingText(scrub, row.agent);
       checkSettingText(scrub, row.model);
     }
+  } else if (typeof value === "object" && value !== null && isAgentChoice(value)) {
+    for (const part of [value.agent, value.model, value.thinkingLevel])
+      if (part !== null) checkSettingText(scrub, part);
   }
 }
 
@@ -153,7 +190,7 @@ function preview(changes: unknown) {
     );
   return {
     kind: "approval",
-    title: "Change machine settings?",
+    title: "Change this connection's settings?",
     reason: null,
     subject: { kind: "tool", name: "settings_update", input },
     choices: [
@@ -222,7 +259,9 @@ export class Settings {
   }
 
   #value(name: Name) {
-    return name === "priceOverrides" ? (this.#values.priceOverrides ?? []) : this.#values[name];
+    if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
+    if (name === "displayName" || name === "displayIcon") return this.#values[name] ?? "";
+    return this.#values[name];
   }
 
   #checkValue(value: SettingsValues[Name], scrub?: (text: string) => string) {

@@ -9,6 +9,7 @@ import {
   browserChannels,
   pairingChannels,
   microphoneDeniedChannel,
+  openLogsChannel,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
@@ -95,6 +96,17 @@ export function installMicrophoneBridge(
   );
 }
 
+/** Answers the page's request to open the local server's logs folder, with an error or "". */
+export function installLogsBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  open: () => Promise<string>,
+) {
+  ipc.handle(openLogsChannel, (event, ...args) =>
+    !window.isDestroyed() && fromOwnPage(window, event) && !args.length ? open() : undefined,
+  );
+}
+
 export function installMachinesBridge(
   ipc: ServerIpc,
   window: BridgedWindow,
@@ -113,6 +125,7 @@ export function installMachinesBridge(
   answer(machinesChannels.remove, (id) => machines.remove(id));
   answer(machinesChannels.chosen, () => machines.chosen());
   answer(machinesChannels.describe, (id) => machines.describe(id));
+  answer(machinesChannels.check, (id, step) => machines.check(id, step));
   answer(machinesChannels.storeProblem, () => machines.storeProblem());
   tell(machinesChannels.connect, (id) => machines.connect(id));
   tell(machinesChannels.disconnect, (id) => machines.disconnect(id));

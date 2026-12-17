@@ -1,20 +1,80 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { maxMachineNameLength, type MachineEntity } from "@whaleshark/protocol";
+import { maxMachineNameLength, type MachineEntity, type MachineIcon } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
+import { detectMachineIcon } from "./machine-icon.ts";
 
 export interface HostNameSetup {
-  /** Reads the host name as the operating system gives it. It is given the server's data folder. */
+  /** Reads the name people know the machine by. It is given the server's data folder. */
   read(dataDir: string): string;
   /** How long the server waits between two reads, in milliseconds. */
   checkIntervalMs: number;
+  /** Finds what kind of computer the machine is. It is given the server's data folder. */
+  detectIcon?(dataDir: string): MachineIcon | undefined;
 }
 
-/** The production source: the operating system's host name, read every 30 seconds. */
+export interface NameSources {
+  platform: NodeJS.Platform;
+  hostName: () => string;
+  /** The computer name set in macOS. */
+  computerName: () => string;
+  /** The text of `/etc/machine-info`, where systemd keeps the pretty host name. */
+  machineInfo: () => string;
+}
+
+const systemSources: NameSources = {
+  platform: process.platform,
+  hostName: hostname,
+  computerName: () =>
+    execFileSync("/usr/sbin/scutil", ["--get", "ComputerName"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    }),
+  machineInfo: () => readFileSync("/etc/machine-info", "utf8"),
+};
+
+function attempt(read: () => string): string {
+  try {
+    return read().trim();
+  } catch {
+    return "";
+  }
+}
+
+function prettyHostName(machineInfo: string): string {
+  const value = /^[ \t]*PRETTY_HOSTNAME=(.*)$/m.exec(machineInfo)?.[1]?.trim() ?? "";
+  const quoted = /^(["'])(.*)\1$/.exec(value);
+  if (!quoted) return value.replace(/\\(.)/g, "$1");
+  return quoted[1] === '"' ? quoted[2]!.replace(/\\(["\\$`])/g, "$1") : quoted[2]!;
+}
+
+/**
+ * The name the person gave the machine, which is the computer name on macOS and the pretty host
+ * name on Linux. Without one, the host name up to its domain.
+ */
+export function readMachineName(sources: NameSources = systemSources): string {
+  const { platform, hostName, computerName, machineInfo } = sources;
+  const given =
+    platform === "darwin"
+      ? attempt(computerName)
+      : platform === "linux"
+        ? prettyHostName(attempt(machineInfo)).trim()
+        : "";
+  if (given) return given;
+  const full = hostName().trim();
+  return isIP(full) ? full : full.split(".", 1)[0] || full;
+}
+
+/** The production source: the operating system's name for the machine, read every 30 seconds. */
 export const systemHostName: HostNameSetup = {
-  read: () => hostname(),
+  read: () => readMachineName(),
   checkIntervalMs: 30_000,
+  detectIcon: () => detectMachineIcon(),
 };
 
 export const unknownMachineName = "unknown";
@@ -37,6 +97,8 @@ export interface MachineOptions {
   directory: Directory;
   /** Reads the host name. A read that throws gives no name. */
   readHostName: () => string;
+  /** Called once, at start. One that throws finds nothing. */
+  detectIcon?: () => MachineIcon | undefined;
   log: (line: string) => void;
   /** The machine's id. A random one, made at start, unless a test gives its own. */
   id?: string;
@@ -49,7 +111,10 @@ export interface MachineOptions {
 export class Machine {
   readonly id: string;
   #options: MachineOptions;
-  #name: string | undefined;
+  #hostName: string | undefined;
+  #displayName = "";
+  #icon: MachineIcon | "" = "";
+  #detectedIcon: MachineIcon | undefined;
   #archivedSessions: number | undefined;
 
   constructor(options: MachineOptions) {
@@ -59,7 +124,7 @@ export class Machine {
 
   /** The name the directory holds, once started. */
   get name(): string | undefined {
-    return this.#name;
+    return this.#displayName || this.#hostName;
   }
 
   /**
@@ -67,25 +132,44 @@ export class Machine {
    * host name that cannot be read gives `unknown`.
    */
   start(archivedSessions?: number): MachineEntity {
-    this.#name = machineName(this.#read() ?? "");
+    this.#hostName = machineName(this.#read() ?? "");
+    this.#detectedIcon = this.#detect();
     this.#archivedSessions = archivedSessions;
-    return this.#put(this.#name);
+    return this.#put(this.#hostName);
   }
 
   /**
-   * Reads the host name again, and changes the machine when its name changed. A read that fails
-   * changes nothing. Returns whether the machine changed.
+   * How the machine shows to people. An absent part stays as it is, an empty name restores the host
+   * name, and an empty icon the detected one.
+   */
+  setDisplay({
+    name = this.#displayName,
+    icon = this.#icon,
+  }: {
+    name?: string;
+    icon?: MachineIcon | "";
+  }): void {
+    if (this.#hostName === undefined) throw new Error("Start the machine before naming it");
+    if (name === this.#displayName && icon === this.#icon) return;
+    this.#displayName = name;
+    this.#icon = icon;
+    this.#put(this.#hostName);
+  }
+
+  /**
+   * Reads the host name again, and changes the machine when it changed. A display name stays. A
+   * read that fails changes nothing. Returns whether the machine changed.
    */
   check(): boolean {
-    if (this.#name === undefined) throw new Error("Start the machine before checking it");
+    if (this.#hostName === undefined) throw new Error("Start the machine before checking it");
     const read = this.#read();
     if (read === undefined) return false;
     const name = machineName(read);
-    if (name === this.#name) return false;
+    if (name === this.#hostName) return false;
     this.#options.log(
-      `The machine's name changed from ${quote(this.#name, maxMachineNameLength)} to ${quote(name, maxMachineNameLength)}`,
+      `The machine's host name changed from ${quote(this.#hostName, maxMachineNameLength)} to ${quote(name, maxMachineNameLength)}`,
     );
-    this.#name = name;
+    this.#hostName = name;
     this.#put(name);
     return true;
   }
@@ -97,9 +181,10 @@ export class Machine {
   }
 
   setArchivedSessions(count: number): void {
-    if (this.#name === undefined) throw new Error("Start the machine before counting its sessions");
+    if (this.#hostName === undefined)
+      throw new Error("Start the machine before counting its sessions");
     this.#archivedSessions = count;
-    this.#put(this.#name);
+    this.#put(this.#hostName);
   }
 
   #read(): string | undefined {
@@ -110,14 +195,25 @@ export class Machine {
     }
   }
 
-  #put(name: string): MachineEntity {
+  #detect(): MachineIcon | undefined {
+    try {
+      return this.#options.detectIcon?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  #put(hostName: string): MachineEntity {
     return this.#options.directory.put({
       kind: "machine",
       id: this.id,
-      data:
-        this.#archivedSessions === undefined
-          ? { name }
-          : { name, archivedSessions: this.#archivedSessions },
+      data: {
+        name: this.#displayName || hostName,
+        hostName,
+        icon: this.#icon,
+        ...(this.#detectedIcon && { detectedIcon: this.#detectedIcon }),
+        ...(this.#archivedSessions !== undefined && { archivedSessions: this.#archivedSessions }),
+      },
     }) as MachineEntity;
   }
 }

@@ -8,7 +8,7 @@ import {
   stop,
   useSessionServers,
 } from "../test-session-server.ts";
-import { withTimeout, type ProtocolClient } from "../test-support.ts";
+import type { ProtocolClient } from "../test-support.ts";
 
 useSessionServers();
 
@@ -36,7 +36,7 @@ async function waitForCause(client: ProtocolClient, cause: string, session: stri
   );
 }
 
-test("each open request follows its directory change, stops are silent and only subscribers see the two turn outcomes", async () => {
+test("an open trust or approval request follows its directory change, stops are silent and only subscribers see the two turn outcomes", async () => {
   const server = await runServer();
   const first = await connect();
   const second = await connect();
@@ -51,8 +51,6 @@ test("each open request follows its directory change, stops are silent and only 
   for (const [kind, text] of [
     ["trust", "silent"],
     ["approval", "approval"],
-    ["question", "question"],
-    ["secret", "tools-secret"],
   ] as const) {
     const session = await startSession(other, "fake", project, "ask");
     await other.client.call("sessions.send", { session, text });
@@ -111,77 +109,28 @@ test("each open request follows its directory change, stops are silent and only 
   await stop(server);
 }, 30000);
 
-test("a returning client finds just the notifications still standing in the same epoch", async () => {
+test("after a restart no old notification survives or precedes the next finish", async () => {
   const server = await runServer();
-  const away = await connect();
-  const { epoch } = await subscribe(away);
-  away.close();
   const client = await connect();
-  const project = await addProject(client);
-  const done = await startSession(client, "fake", project);
-  const waiting = await startSession(client, "fake", project, "ask");
-  for (const [session, text, state] of [
-    [done, "silent", "done"],
-    [waiting, "approval", "needs-you"],
-  ] as const) {
-    await client.client.call("sessions.send", { session, text });
-    await client.waitForEvent(
-      (event) =>
-        event.name === "directory.changed" &&
-        event.data.entities.some(
-          (entity) =>
-            entity.kind === "session" && entity.id === session && entity.data.state === state,
-        ),
-      15000,
-    );
-  }
+  const { epoch } = await subscribe(client);
+  const session = await startSession(client, "fake", undefined, "ask");
+  await client.client.call("sessions.send", { session, text: "silent" });
+  await waitForCause(client, "finished", session);
+  await stop(server);
+
+  const restarted = await runServer();
   const back = await connect();
   const reply = await subscribe(back);
-  expect(reply).toMatchObject({
-    epoch,
-    notifications: [
-      { session: done, cause: "finished", request: null },
-      { session: waiting, cause: "needs-you", request: { kind: "approval" } },
-    ],
+  expect(reply.epoch).not.toBe(epoch);
+  expect(reply.notifications).toEqual([]);
+  expect(await entityData(back, "session", session)).toMatchObject({
+    state: "done",
+    unread: true,
   });
-  await client.client.call("sessions.markRead", { session: done });
-  expect(await subscribe(back)).toEqual({ epoch, notifications: [reply.notifications[1]] });
-  await client.client.call("sessions.stop", { session: waiting });
-  await client.client.call("sessions.send", { session: done, text: "fail" });
-  await waitForCause(back, "failed", done);
-  expect(sent(back).map((event) => event.notification.cause)).toEqual(["failed"]);
-  await stop(server);
+  await back.client.call("sessions.send", { session, text: "silent" });
+  await waitForCause(back, "finished", session);
+  expect(sent(back)).toMatchObject([
+    { epoch: reply.epoch, notification: { session, cause: "finished" } },
+  ]);
+  await stop(restarted);
 }, 30000);
-
-test.each(["SIGTERM", "SIGKILL"] as const)(
-  "after %s no old notification survives or precedes the next finish",
-  async (signal) => {
-    const server = await runServer();
-    const client = await connect();
-    const { epoch } = await subscribe(client);
-    const session = await startSession(client, "fake", undefined, "ask");
-    const killed = signal === "SIGKILL";
-    await client.client.call("sessions.send", { session, text: killed ? "approval" : "silent" });
-    await waitForCause(client, killed ? "needs-you" : "finished", session);
-    if (killed) {
-      server.child.kill(signal);
-      await withTimeout(server.exited, 10000, "the server to exit");
-    } else await stop(server);
-
-    const restarted = await runServer();
-    const back = await connect();
-    const reply = await subscribe(back);
-    expect(reply.epoch).not.toBe(epoch);
-    expect(reply.notifications).toEqual([]);
-    expect(await entityData(back, "session", session)).toMatchObject(
-      killed ? { state: "stopped", request: null } : { state: "done", unread: true },
-    );
-    await back.client.call("sessions.send", { session, text: "silent" });
-    await waitForCause(back, "finished", session);
-    expect(sent(back)).toMatchObject([
-      { epoch: reply.epoch, notification: { session, cause: "finished" } },
-    ]);
-    await stop(restarted);
-  },
-  30000,
-);

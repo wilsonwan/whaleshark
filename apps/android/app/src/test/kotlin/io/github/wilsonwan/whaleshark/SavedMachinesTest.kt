@@ -95,9 +95,10 @@ class SavedMachinesTest {
             assertThrows(IllegalArgumentException::class.java) { store.write(entries + entry) }
                 .message,
         )
-        assertThrows(IllegalArgumentException::class.java) {
-            store.write(listOf(entry, entry.copy(id = "other", name = "STUDIO")))
-        }
+        val twins = listOf(entry, entry.copy(id = "other"))
+        store.write(twins)
+        assertEquals(twins, store.read().entries)
+        store.write(entries)
         assertThrows(IllegalArgumentException::class.java) {
             store.write(listOf(entry, entry.copy(name = "new")))
         }

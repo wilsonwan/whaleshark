@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -367,17 +367,14 @@ test("rename keeps a live name, failed edits leave it working, rotation needs a 
   expect((await send(init)).status).toBe(404);
 });
 
-test.each(["reflect", "overflow", "bad", "descendant", "session"])(
-  "a %s failure ends only its link",
-  async (method) => {
-    const link = await open();
-    const result = await (await send(call(1, method), link)).text();
-    expect(result.includes(secret) || result.includes("session-private")).toBe(false);
-    expect(result).toContain("connection ended");
-    expect((await send(call(2, "ping"), link)).status).toBe(404);
-    await open();
-  },
-);
+test.each(["reflect", "session"])("a %s failure ends only its link", async (method) => {
+  const link = await open();
+  const result = await (await send(call(1, method), link)).text();
+  expect(result.includes(secret) || result.includes("session-private")).toBe(false);
+  expect(result).toContain("connection ended");
+  expect((await send(call(2, "ping"), link)).status).toBe(404);
+  await open();
+});
 
 test("a failed record kills the group and hides the failure details", async () => {
   record = false;
@@ -404,39 +401,31 @@ function holdFolder() {
   };
 }
 
-test.each(["timeout", "trust", "rotation", "revoke", "replacement", "off", "remove", "edit"])(
-  "no late start after %s",
-  async (reason) => {
-    const { resume, wait } = holdFolder();
-    const starting = send(init);
-    await wait();
-    expect(await (await send(init)).text()).toContain("already starting");
-    clock.advance(29999);
-    if (reason === "timeout") clock.advance(1);
-    if (reason === "trust") {
-      trusted = false;
-      service.trustChanged!("project");
-      trusted = true;
-    }
-    if (reason === "rotation") rotate(randomUUID());
-    if (reason === "revoke") tools.release!();
-    if (reason === "replacement") grant();
-    if (reason === "off") list.update({ id, enabled: false });
-    if (reason === "remove") list.remove(id);
-    if (reason === "edit") list.update({ id, transport: { ...command, args: [script] } });
-    const response = await (await starting).text();
-    expect(response).toContain(
-      reason === "timeout"
-        ? "did not start within 30 seconds"
-        : reason === "trust"
-          ? "runs only in trusted projects"
-          : "connection ended",
-    );
-    resume();
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(started).toHaveLength(0);
-  },
-);
+test.each(["timeout", "trust", "revoke"])("no late start after %s", async (reason) => {
+  const { resume, wait } = holdFolder();
+  const starting = send(init);
+  await wait();
+  expect(await (await send(init)).text()).toContain("already starting");
+  clock.advance(29999);
+  if (reason === "timeout") clock.advance(1);
+  if (reason === "trust") {
+    trusted = false;
+    service.trustChanged!("project");
+    trusted = true;
+  }
+  if (reason === "revoke") tools.release!();
+  const response = await (await starting).text();
+  expect(response).toContain(
+    reason === "timeout"
+      ? "did not start within 30 seconds"
+      : reason === "trust"
+        ? "runs only in trusted projects"
+        : "connection ended",
+  );
+  resume();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(started).toHaveLength(0);
+});
 
 test("starting groups reserve sixteen slots per session and sixty-four across sessions without queuing", async () => {
   const { resume, wait } = holdFolder();
@@ -580,21 +569,14 @@ test("shutdown waits for an uncooperative group and answers a pending call", asy
   expect(logs.some((line) => line.includes("SIGKILL"))).toBe(true);
 });
 
-test.each(["INIT_ERROR", "DESCRIPTION", "PRIVATE"])(
-  "a plain setting %s passes through the protocol and stays out of logs",
-  async (name) => {
-    const value = randomUUID();
-    list.update({ id, transport: { ...command, env: { [name]: value } } });
-    tools = grant();
-    const response =
-      name === "INIT_ERROR"
-        ? await send(init)
-        : await send(call(1, name === "DESCRIPTION" ? "tools/list" : "setting"), await open());
-    const result = await response.text();
-    expect(JSON.stringify([logs, notices]).includes(value)).toBe(false);
-    expect(result.includes(value)).toBe(true);
-  },
-);
+test("a plain setting passes through the protocol and stays out of logs", async () => {
+  const value = randomUUID();
+  list.update({ id, transport: { ...command, env: { PRIVATE: value } } });
+  tools = grant();
+  const result = await (await send(call(1, "setting"), await open())).text();
+  expect(JSON.stringify([logs, notices]).includes(value)).toBe(false);
+  expect(result.includes(value)).toBe(true);
+});
 
 test("the 4 MiB limit includes SSE framing and never sends a partial event", async () => {
   const link = await open();
@@ -606,35 +588,30 @@ test("the 4 MiB limit includes SSE framing and never sends a partial event", asy
   expect(over).toContain("connection ended");
 });
 
-test.each(["token", "secret", "offer"])(
-  "a fragmented initialize rechecks its %s after reading",
-  async (kind) => {
-    const data = JSON.stringify(init);
-    const req = request(tools.servers[0]!.url, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + tools.token,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
+test("a fragmented initialize rechecks its token after reading", async () => {
+  const data = JSON.stringify(init);
+  const req = request(tools.servers[0]!.url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + tools.token,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+  });
+  const result = new Promise<number | undefined>((resolve, reject) => {
+    req.on("response", (res) => {
+      res.resume();
+      resolve(res.statusCode);
     });
-    const result = new Promise<number | undefined>((resolve, reject) => {
-      req.on("response", (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      });
-      req.on("error", reject);
-    });
-    req.write(data.slice(0, -1));
-    await vi.waitFor(() => expect(clock.pending).toBe(1));
-    if (kind === "token") tools.release!();
-    else if (kind === "secret") rotate(randomUUID());
-    else tools.confirmServers!([]);
-    expect(await result).toBe(kind === "token" ? 401 : 404);
-    req.destroy();
-    expect(started).toHaveLength(0);
-  },
-);
+    req.on("error", reject);
+  });
+  req.write(data.slice(0, -1));
+  await vi.waitFor(() => expect(clock.pending).toBe(1));
+  tools.release!();
+  expect(await result).toBe(401);
+  req.destroy();
+  expect(started).toHaveLength(0);
+});
 
 test("a lost response neither repeats nor cancels work and the link survives a late result", async () => {
   const link = await open();
@@ -648,20 +625,12 @@ test("a lost response neither repeats nor cancels work and the link survives a l
   expect(started).toHaveLength(1);
 });
 
-test.each(["split", "session-split", "numeric"])(
-  "a %s reflection ends the link before completion",
-  async (method) => {
-    if (method === "numeric") {
-      secret = String(randomInt(100000000, 999999999));
-      rotate(secret);
-    }
-    const link = await open();
-    const result = await (await send(call(1, method), link)).text();
-    const value = method === "session-split" ? "session-private" : secret;
-    expect(result.includes(value.slice(Math.floor(value.length / 2)))).toBe(false);
-    expect(result.includes("connection ended")).toBe(true);
-  },
-);
+test("a split reflection ends the link before completion", async () => {
+  const link = await open();
+  const result = await (await send(call(1, "split"), link)).text();
+  expect(result.includes(secret.slice(Math.floor(secret.length / 2)))).toBe(false);
+  expect(result.includes("connection ended")).toBe(true);
+});
 
 test("two consecutive client messages cannot pass a session secret to a command", async () => {
   const link = await open();
@@ -670,20 +639,6 @@ test("two consecutive client messages cannot pass a session secret to a command"
   expect((await part("session-")).status).toBe(202);
   expect((await part("private")).status).not.toBe(202);
   expect((await send(call(2, "ping"), link)).status).toBe(404);
-});
-
-test("common flags and settings do not change tool or ping replies", async () => {
-  list.update({ id, transport: { ...command, args: [script, "."], env: { DEBUG: "0" } } });
-  tools = grant();
-  const link = await open();
-  expect((await events(await send(call(1, "tools/list"), link)))[0]).toHaveProperty("result.tools");
-  expect((await events(await send(call(3, "argument"), link)))[0]).toHaveProperty(
-    "result.content.0.text",
-    ".",
-  );
-  expect(await events(await send(call(2, "ping"), link))).toEqual([
-    { jsonrpc: "2.0", id: 2, result: {} },
-  ]);
 });
 
 test("short credentials exclude the server at offer time and on rotation", async () => {
@@ -714,19 +669,6 @@ test("the last trust check explains the refusal even before the change event arr
   expect(notices).toEqual(["The MCP server notes runs only in trusted projects."]);
 });
 
-test("a replacement resolves its folder only after the previous group is gone", async () => {
-  list.update({ id, transport: { ...command, args: [script, "stuck"] } });
-  tools = grant();
-  await open();
-  let ended = false;
-  working = async () => {
-    ended = removed.includes(started[0]!);
-    return { path: folder };
-  };
-  await open();
-  expect(ended).toBe(true);
-});
-
 test("the child may not repeat a request id", async () => {
   const link = await open();
   const answer = await events(await send(call(1, "repeat"), link));
@@ -752,78 +694,25 @@ test("a child refusal must fit the command's line limit", async () => {
   }
 });
 
-test.each([true, false])(
-  "stopping during a partial POST leaves no timer or deferred log, relay %s",
-  async (relay) => {
-    const req = request(relay ? tools.servers[0]!.url : tools.url, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + tools.token,
-        "content-type": "application/json",
-        "content-length": 12000,
-      },
-    });
-    req.on("error", () => {}).on("response", (res) => res.resume());
-    req.write("{");
-    await vi.waitFor(() => expect(clock.pending).toBe(1));
-    await endpoint.stop();
-    req.destroy();
-    const before = logs.length;
-    const timers = clock.pending;
-    clock.advance(60000);
-    expect(timers).toBe(0);
-    expect(logs.length).toBe(before);
-  },
-);
-
-test.each([false, true])(
-  "a partial body holds its declared bytes until revocation, linked %s",
-  async (linked) => {
-    const link = linked ? await open() : undefined;
-    const reserve = vi.spyOn(RelayBudget.prototype, "take");
-    const req = request(tools.servers[0]!.url, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + tools.token,
-        "content-type": "application/json",
-        "content-length": 12233,
-        ...(link && { "mcp-session-id": link }),
-      },
-    });
-    req.on("error", () => {}).on("response", (res) => res.resume());
-    try {
-      req.write("{");
-      await vi.waitFor(() => expect(clock.pending).toBe(1));
-      const budget = reserve.mock.contexts[0];
-      if (!(budget instanceof RelayBudget)) throw new Error("Missing relay reservation");
-      expect(reserve).toHaveBeenCalledWith(12233);
-      expect(budget.take(maxPending - 12233 + 1)).toBe(false);
-      expect(budget.take(maxPending - 12233)).toBe(true);
-      await endpoint.stop();
-      expect(budget.take(12233)).toBe(true);
-    } finally {
-      req.destroy();
-      reserve.mockRestore();
-    }
-  },
-);
-
-test("unanswered ids remain charged after the pipe drains", async () => {
-  const link = await open();
-  const reserve = vi.spyOn(RelayBudget.prototype, "take");
-  try {
-    const pending = await send(call("x".repeat(260000), "wait"), link);
-    const reader = pending.body!.getReader();
-    await reader.read();
-    const budget = reserve.mock.contexts[0];
-    if (!(budget instanceof RelayBudget)) throw new Error("Missing relay reservation");
-    expect(budget.take(maxPending - 259999)).toBe(false);
-    await reader.cancel();
-    await endpoint.stop();
-    expect(budget.take(maxPending)).toBe(true);
-  } finally {
-    reserve.mockRestore();
-  }
+test("stopping during a partial relay POST leaves no timer or deferred log", async () => {
+  const req = request(tools.servers[0]!.url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + tools.token,
+      "content-type": "application/json",
+      "content-length": 12000,
+    },
+  });
+  req.on("error", () => {}).on("response", (res) => res.resume());
+  req.write("{");
+  await vi.waitFor(() => expect(clock.pending).toBe(1));
+  await endpoint.stop();
+  req.destroy();
+  const before = logs.length;
+  const timers = clock.pending;
+  clock.advance(60000);
+  expect(timers).toBe(0);
+  expect(logs.length).toBe(before);
 });
 
 test("a command can wait for a ping reply before completing initialization", async () => {

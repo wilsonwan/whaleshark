@@ -3,7 +3,7 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import { dictationDevices, type DictationDevice, type DictationModel } from "@whaleshark/protocol";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   deviceLine,
   dictationMessage,
@@ -17,16 +17,17 @@ import {
   unavailableLines,
 } from "../dictation/display";
 import { loadMicrophone, saveMicrophone } from "../dictation/microphone";
-import { Select, type SelectItem } from "../ui/Select";
+import { setSendRecordings, useSendRecordings } from "../dictation/send-recordings";
+import { Select, type SelectItem } from "../ui/SearchSelect";
 import { useShortcutMode } from "../dictation/shortcut-mode";
 import {
+  DictationProvider,
   useDictation,
   useDictationSource,
   type DictationSource,
   type MachineDictation,
 } from "../dictation/source";
-import { useNoticeMachine } from "../machines/context";
-import { useConnection, useSource } from "../sessions/data";
+import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -37,8 +38,13 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
-import { Transcription } from "./Transcription";
+import { providerLabel, Transcription } from "./Transcription";
+import { SpeechMachineGroup, useSpeechPlace } from "./SpeechPlace";
+import { chooseSpeechUse, shownProvider, speechEngine, useSpeechChoices } from "../dictation/place";
+import { localMachine } from "../desktop/server";
+import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { getModelSetting, settingNameMark } from "./reveal";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
 const deviceOptions = dictationDevices.map((device) => ({
@@ -48,28 +54,30 @@ const deviceOptions = dictationDevices.map((device) => ({
 const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutModeLabels[mode] }));
 
 export function DictationPage() {
-  const dictation = useDictation();
-  const source = useDictationSource();
-  const connection = useConnection();
-  const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const merged = useSource().forMachine;
-  const machine =
-    connection.source === "server"
-      ? merged
-        ? fallback.name
-        : (connection.machine ?? fallback.name)
-      : null;
+  const own = useDictationSource();
+  const { machines, statuses, runsOn, shown } = useSpeechPlace();
   return (
     <SettingsPageBody>
-      <div className="flex flex-col gap-1 text-ui">
-        <p>
-          {machine
-            ? `Dictation runs on this machine, ${machine}.`
-            : "Dictation runs on this machine."}
-        </p>
+      {machines.length > 1 && (
+        <SpeechMachineGroup machines={machines} statuses={statuses} runsOn={runsOn} />
+      )}
+      <DictationProvider source={shown?.source ?? own}>
+        <ConnectionDictation machineId={shown?.id ?? localMachine} name={shown?.name} />
+      </DictationProvider>
+    </SettingsPageBody>
+  );
+}
+
+function ConnectionDictation({ machineId, name }: { machineId: string; name?: string }) {
+  const dictation = useDictation();
+  const source = useDictationSource();
+  const machine = inSentence(name ?? "this connection");
+  return (
+    <>
+      <div className="contents">
         {source.sample ? (
           <p className="text-muted">
-            This page shows sample data. It is not connected to a machine.
+            This page shows sample data. It is not connected to a server.
           </p>
         ) : null}
         <p role="status" className="text-muted empty:hidden">
@@ -78,14 +86,52 @@ export function DictationPage() {
       </div>
       {dictation.status === "available" ? (
         <DictationControls
+          key={machineId}
           state={dictation.state}
           source={source}
-          machine={machine ?? "this machine"}
+          machine={machine}
+          machineId={machineId}
         />
-      ) : null}
-    </SettingsPageBody>
+      ) : (
+        <OptionsGroup />
+      )}
+    </>
   );
 }
+
+function OptionsGroup({ children }: { children?: ReactNode }) {
+  return (
+    <SettingsGroup title="Options">
+      <MicrophoneRow />
+      <ShortcutRow />
+      <SettingsRow
+        name="Word list"
+        description="Terms to spell right, yours and each project's"
+        control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
+      />
+      {children}
+      <SendRecordingsRow />
+    </SettingsGroup>
+  );
+}
+
+function SendRecordingsRow() {
+  const on = useSendRecordings();
+  return (
+    <SettingsRow
+      name="Send recordings as they are"
+      description="For models that can hear. Others still get text."
+      control={(id) => (
+        <Switch aria-labelledby={id} checked={on} onCheckedChange={setSendRecordings} />
+      )}
+    />
+  );
+}
+
+const useOptions = [
+  { value: "local", label: "Local model" },
+  { value: "cloud", label: "Cloud" },
+] as const;
 
 type ActionPlace = "device" | "cleanUp" | { model: string };
 
@@ -100,8 +146,11 @@ function DictationControls({
   state,
   source,
   machine,
+  machineId,
 }: {
+  /** The connection's name, as used in a sentence. */
   machine: string;
+  machineId: string;
   state: MachineDictation;
   source: DictationSource;
 }) {
@@ -136,29 +185,127 @@ function DictationControls({
   }
 
   const downloading = state.models.find((model) => model.download.state === "downloading");
+  const use = useSpeechChoices().uses[machineId];
+  const { cloud } = state;
+  const onCloud = !!cloud && !!use?.cloud;
+  const provider = cloud && providerLabel(shownProvider(use, cloud));
+  const reach =
+    !cloud || !onCloud
+      ? `Sound goes to ${machine} and no further.`
+      : speechEngine(use, cloud) === "local"
+        ? `Until ${provider} has a key and is allowed, the local model on ${machine} is used.`
+        : `Sound goes to ${machine}, and from there to ${provider}.`;
 
   return (
     <>
       <div aria-live="polite" className="sr-only">
         <p key={news.count}>{news.text}</p>
       </div>
-      <SettingsGroup title="Engine">
-        <SettingsRow
-          name="Compute device"
-          control={(id) => (
-            <SegmentedControl
-              aria-labelledby={id}
-              options={deviceOptions}
-              value={state.device}
-              onValueChange={(device) => void run("device", () => source.configure({ device }))}
+      <SettingsGroup title={`On ${machine}, use`}>
+        {cloud && (
+          <SettingsRow
+            name="Engine"
+            control={(id) => (
+              <SegmentedControl
+                aria-labelledby={id}
+                options={useOptions}
+                value={onCloud ? "cloud" : "local"}
+                onValueChange={(next) =>
+                  chooseSpeechUse(machineId, { ...use, cloud: next === "cloud" })
+                }
+              />
+            )}
+          />
+        )}
+        <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">{reach}</p>
+        {onCloud ? (
+          <Transcription cloud={cloud} machine={machine} machineId={machineId} />
+        ) : (
+          <>
+            <SettingsRow
+              name="Compute device"
+              control={(id) => (
+                <SegmentedControl
+                  aria-labelledby={id}
+                  options={deviceOptions}
+                  value={state.device}
+                  onValueChange={(device) => void run("device", () => source.configure({ device }))}
+                />
+              )}
             />
-          )}
-        />
-        <DeviceStatus
-          state={state}
-          failure={failure?.place === "device" ? failure.message : null}
-          onRetryGpu={() => void run("device", () => source.resetGpu())}
-        />
+            <DeviceStatus
+              state={state}
+              failure={failure?.place === "device" ? failure.message : null}
+              onRetryGpu={() => void run("device", () => source.resetGpu())}
+            />
+          </>
+        )}
+      </SettingsGroup>
+      {!onCloud && (
+        <SettingsGroup title="Models">
+          <RadioGroup
+            aria-label="Model"
+            value={state.model}
+            onValueChange={(model) => {
+              if (typeof model === "string") void run({ model }, () => source.configure({ model }));
+            }}
+            className="overflow-x-auto"
+          >
+            <table className="w-full border-collapse text-left text-small">
+              <thead className="text-muted">
+                <tr className="">
+                  <Heading>Model</Heading>
+                  <Heading>Size</Heading>
+                  <Heading>Languages</Heading>
+                  <Heading tip="Whether the model can be given a list of terms to spell right.">
+                    Word list
+                  </Heading>
+                  <Heading tip="Live text shows words as you speak. Other models show text at each pause.">
+                    Live text
+                  </Heading>
+                  <Heading>Licence</Heading>
+                  <Heading>Download</Heading>
+                </tr>
+              </thead>
+              <tbody className="">
+                {state.models.map((model, index) => (
+                  <ModelRow
+                    key={model.id}
+                    model={model}
+                    isDefault={index === 0}
+                    chosen={model.id === state.model}
+                    otherDownload={
+                      downloading && downloading.id !== model.id ? downloading : undefined
+                    }
+                    dictating={state.dictating}
+                    pending={pending.some((entry) => isModel(entry.place, model.id))}
+                    failure={failure && isModel(failure.place, model.id) ? failure.message : null}
+                    buttonRef={(button) => {
+                      if (button) actionButtons.current.set(model.id, button);
+                      else actionButtons.current.delete(model.id);
+                    }}
+                    onAction={() => {
+                      const { id } = model;
+                      switch (model.download.state) {
+                        case "absent":
+                        case "failed":
+                          return void run({ model: id }, () => source.download(id));
+                        case "downloading":
+                          return void run({ model: id }, () => source.cancelDownload(id));
+                        case "ready":
+                          setFailure(null);
+                          setDeleting(model);
+                          return setConfirming(true);
+                      }
+                    }}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </RadioGroup>
+        </SettingsGroup>
+      )}
+      <OptionsGroup>
         <SettingsRow
           name="Clean-up by model"
           description={
@@ -187,70 +334,7 @@ function DictationControls({
             <Revealed text={failure.message} />
           </p>
         )}
-      </SettingsGroup>
-      <ShortcutGroup />
-      {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}
-      <SettingsGroup title="Models">
-        <RadioGroup
-          aria-label="Model"
-          value={state.model}
-          onValueChange={(model) => {
-            if (typeof model === "string") void run({ model }, () => source.configure({ model }));
-          }}
-          className="overflow-x-auto"
-        >
-          <table className="w-full border-collapse text-left text-small">
-            <thead className="text-muted">
-              <tr className="border-b border-line">
-                <Heading>Model</Heading>
-                <Heading>Size</Heading>
-                <Heading>Languages</Heading>
-                <Heading tip="Whether the model can be given a list of terms to spell right.">
-                  Word list
-                </Heading>
-                <Heading tip="Live text shows words as you speak. Other models show text at each pause.">
-                  Live text
-                </Heading>
-                <Heading>Licence</Heading>
-                <Heading>Download</Heading>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {state.models.map((model, index) => (
-                <ModelRow
-                  key={model.id}
-                  model={model}
-                  isDefault={index === 0}
-                  otherDownload={
-                    downloading && downloading.id !== model.id ? downloading : undefined
-                  }
-                  dictating={state.dictating}
-                  pending={pending.some((entry) => isModel(entry.place, model.id))}
-                  failure={failure && isModel(failure.place, model.id) ? failure.message : null}
-                  buttonRef={(button) => {
-                    if (button) actionButtons.current.set(model.id, button);
-                    else actionButtons.current.delete(model.id);
-                  }}
-                  onAction={() => {
-                    const { id } = model;
-                    switch (model.download.state) {
-                      case "absent":
-                      case "failed":
-                        return void run({ model: id }, () => source.download(id));
-                      case "downloading":
-                        return void run({ model: id }, () => source.cancelDownload(id));
-                      case "ready":
-                        setFailure(null);
-                        setDeleting(model);
-                        return setConfirming(true);
-                    }
-                  }}
-                />
-              ))}
-            </tbody>
-          </table>
-        </RadioGroup>
-      </SettingsGroup>
+      </OptionsGroup>
       <Dialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -291,7 +375,7 @@ function DeviceStatus({
 }) {
   const line = deviceLine(state);
   return (
-    <div className="flex flex-col items-start gap-2 px-3.5 py-2.5 text-small">
+    <div className="flex flex-col items-start gap-2 px-3.5 py-1.5 text-small">
       <p
         role={line.error ? "alert" : undefined}
         className={cx("[overflow-wrap:anywhere]", line.error ? "text-error" : "text-muted")}
@@ -350,27 +434,24 @@ function MicrophoneRow() {
   );
 }
 
-function ShortcutGroup() {
+function ShortcutRow() {
   const [mode, setMode] = useShortcutMode();
   return (
-    <SettingsGroup title="Shortcut">
-      <MicrophoneRow />
-      <SettingsRow
-        name="Shortcut mode"
-        description={shortcutModeLines[mode]}
-        control={(id) => (
-          <div className="flex items-center gap-2">
-            <KeyHint>{dictationShortcut}</KeyHint>
-            <SegmentedControl
-              aria-labelledby={id}
-              options={modeOptions}
-              value={mode}
-              onValueChange={setMode}
-            />
-          </div>
-        )}
-      />
-    </SettingsGroup>
+    <SettingsRow
+      name="Shortcut mode"
+      description={shortcutModeLines[mode]}
+      control={(id) => (
+        <div className="flex items-center gap-2">
+          <KeyHint>{dictationShortcut}</KeyHint>
+          <SegmentedControl
+            aria-labelledby={id}
+            options={modeOptions}
+            value={mode}
+            onValueChange={setMode}
+          />
+        </div>
+      )}
+    />
   );
 }
 
@@ -427,6 +508,7 @@ const actionText = {
 function ModelRow({
   model,
   isDefault,
+  chosen,
   otherDownload,
   dictating,
   pending,
@@ -436,6 +518,7 @@ function ModelRow({
 }: {
   model: DictationModel;
   isDefault: boolean;
+  chosen: boolean;
   otherDownload: DictationModel | undefined;
   dictating: boolean;
   pending: boolean;
@@ -467,10 +550,12 @@ function ModelRow({
           >
             <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
           </Radio.Root>
-          <span id={nameId} className="font-medium">
-            {model.name}
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            <span id={nameId} className="font-medium">
+              {model.name}
+            </span>
+            {isDefault ? <Badge>Default</Badge> : null}
           </span>
-          {isDefault ? <Badge>Default</Badge> : null}
         </span>
       </td>
       <td className="px-3.5 py-2 whitespace-nowrap">{formatSize(model.bytes)}</td>
@@ -478,7 +563,10 @@ function ModelRow({
       <td className="px-3.5 py-2">{model.wordList ? "Yes" : "No"}</td>
       <td className="px-3.5 py-2">{model.liveText ? "Yes" : "At each pause"}</td>
       <td className="px-3.5 py-2">{model.licence}</td>
-      <td className="w-48 px-3.5 py-2">
+      <td
+        className="w-48 px-3.5 py-2"
+        {...(chosen && startsDownload && { [settingNameMark]: getModelSetting })}
+      >
         <span className="flex flex-col items-start gap-1.5">
           <DownloadState model={model} />
           <WhyDisabled reason={blockedBy}>

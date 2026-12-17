@@ -74,6 +74,12 @@ internal constructor(
         scope: CoroutineScope,
     ) : this(entry, parts, scope, attach = null)
 
+    /** What messages and prompts call this connection. Never empty. */
+    @Volatile var name: String = entry.name
+
+    private val named
+        get() = entry.copy(name = name)
+
     private val attacher =
         Attacher(
             scope,
@@ -89,7 +95,7 @@ internal constructor(
     private val attach: suspend (Address, Boolean) -> Attachment =
         attach
             ?: { address, person ->
-                attacher.attachVerified(entry, address, person)
+                attacher.attachVerified(named, address, person) { name }
             }
 
     private sealed interface Command {
@@ -185,7 +191,7 @@ internal constructor(
             var last: AttachResult.Failure? = null
             for (address in routes) {
                 ensureActive()
-                when (val login = attacher.signIn(entry, address, person, required?.key)) {
+                when (val login = attacher.signIn(named, address, person, required?.key)) {
                     is Login.Ready -> {
                         val target = VerifiedTarget(identity, entry, address, login.key)
                         val setup =
@@ -522,7 +528,7 @@ internal constructor(
         connected: CompletableDeferred<Connected>,
     ): Outcome {
         val carrier = attached.carrier
-        val session = ProtocolSession(carrier, entry.name, parts.appVersion)
+        val session = ProtocolSession(carrier, { name }, parts.appVersion)
         try {
             return coroutineScope {
                 launch { session.watchCarrier() }
@@ -533,7 +539,7 @@ internal constructor(
                 val open = withTimeoutOrNull(attached.timeLeft) { session.start(directory) }
                 val outcome =
                     if (open == null) {
-                        session.end(SessionEnd.Ended(parts.limits.unansweredMessage(entry.name)))
+                        session.end(SessionEnd.Ended(parts.limits.unansweredMessage(name)))
                         val end = session.awaitEnd()
                         note(address, end.classification())
                         when (end) {
@@ -564,14 +570,14 @@ internal constructor(
                 outcome
             }
         } finally {
-            session.end(SessionEnd.Ended(cutMessage("The connection to ${entry.name} was closed.")))
+            session.end(SessionEnd.Ended(cutMessage("The connection to $name was closed.")))
             carrier.close()
             withContext(NonCancellable) { carrier.awaitEnd() }
         }
     }
 
     private fun note(address: Address, what: String) =
-        parts.log.note(parts.appVersion, entry, address, what)
+        parts.log.note(parts.appVersion, named, address, what)
 }
 
 private fun SessionEnd.classification() =

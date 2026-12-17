@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { windowChannels } from "./window-channels";
-import { installWindowControls, type ControlledWindow, type WindowIpc } from "./window-controls";
+import {
+  installWindowControls,
+  reportScreenLock,
+  type ControlledWindow,
+  type WindowIpc,
+} from "./window-controls";
 
 type Listener = (event: unknown) => unknown;
 
@@ -28,11 +33,13 @@ function setup() {
     close: vi.fn(),
     on: (event: string, listener: () => void) => windowEvents.set(event, listener),
   } satisfies ControlledWindow;
-  installWindowControls(ipc, window);
+  const restart = vi.fn();
+  installWindowControls(ipc, window, restart);
   const send = (channel: string, event: unknown) => listeners.get(channel)!(event);
   const own = { sender: webContents, senderFrame: mainFrame };
   return {
     window,
+    restart,
     send,
     own,
     windowEvents,
@@ -48,6 +55,8 @@ beforeEach(() => {
 describe("window controls", () => {
   test("act on the window for a message from its own page", async () => {
     const { window, send, own } = context;
+    send(windowChannels.restart, own);
+    expect(context.restart).toHaveBeenCalledOnce();
     send(windowChannels.minimise, own);
     expect(window.minimize).toHaveBeenCalledOnce();
     send(windowChannels.toggleMaximise, own);
@@ -97,5 +106,35 @@ describe("window controls", () => {
       windowChannels.maximisedChanged,
       false,
     );
+  });
+
+  test("tell the page each time the screen locks, until unsubscribed", () => {
+    const { window } = context;
+    const listeners = new Set<() => void>();
+    const power = {
+      on: (_event: "lock-screen", listener: () => void) => listeners.add(listener),
+      off: (_event: "lock-screen", listener: () => void) => listeners.delete(listener),
+    };
+    const stop = reportScreenLock(window, power);
+    for (const listener of listeners) listener();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
+    stop();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("tell the page when the computer goes to sleep, as when the screen locks", () => {
+    const { window } = context;
+    const listeners = new Map<string, Set<() => void>>();
+    const power = {
+      on: (event: "lock-screen" | "suspend", listener: () => void) =>
+        listeners.set(event, (listeners.get(event) ?? new Set()).add(listener)),
+      off: (event: "lock-screen" | "suspend", listener: () => void) =>
+        listeners.get(event)?.delete(listener),
+    };
+    const stop = reportScreenLock(window, power);
+    for (const listener of listeners.get("suspend") ?? []) listener();
+    expect(window.webContents.send).toHaveBeenLastCalledWith(windowChannels.screenLocked);
+    stop();
+    expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
   });
 });

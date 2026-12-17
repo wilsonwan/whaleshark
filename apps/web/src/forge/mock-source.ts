@@ -77,9 +77,14 @@ function ordered<T extends ForgeIssueSummary | ForgePullRequestSummary>(
     );
 }
 const logLine = (n: number) => "Build step " + n;
+/**
+  A forge with made-up items. `session` is linked to pull request 100; `linkedTo` gives the
+  sessions linked to any pull request, as the server finds them.
+*/
 export function createMockForgeSource(
   project: string,
   session?: string | (() => string | undefined),
+  linkedTo?: (number: number) => string[],
 ): ForgeSource {
   const repository = {
     forge: "github" as const,
@@ -115,6 +120,7 @@ export function createMockForgeSource(
     };
   }
   const changes = new Map<number, Partial<ForgePullRequestSummary>>();
+  const seen = new Map<number, number>();
   const mergeability: Record<number, ForgePullRequestSummary["mergeable"]> = {
     5: "conflicting",
     6: "unknown",
@@ -145,7 +151,13 @@ export function createMockForgeSource(
       ...changes.get(n),
       mergeable:
         state === "draft" ? "draft" : (changes.get(n)?.mergeable ?? mergeability[i] ?? "clean"),
-      sessions: n === 100 && linked ? [linked] : [],
+      sessions: [
+        ...new Set([...(n === 100 && linked ? [linked] : []), ...(linkedTo?.(n) ?? [])]),
+      ].slice(0, 10),
+      fromFork: false,
+      unread:
+        (seen.get(n) ?? (n % 5 === 2 ? 0 : Infinity)) <
+        (changes.get(n)?.updatedAt ?? times(n).updatedAt),
     };
   }
   function run(n: number): ForgeRunSummary {
@@ -208,6 +220,12 @@ export function createMockForgeSource(
     result: "passed" as const,
     url: null,
   };
+  function jobOf(row: ForgeRunSummary) {
+    const completedAt =
+      row.status === "completed" && row.startedAt !== null ? row.startedAt + 95_000 : null;
+    const state = { status: row.status, result: row.result, startedAt: row.startedAt, completedAt };
+    return { ...job, ...state, steps: job.steps.map((step) => ({ ...step, ...state })) };
+  }
   function summary(row: ForgeIssueSummary) {
     return row.labels.length > 20
       ? { ...row, labels: row.labels.slice(0, 20), labelsMore: true }
@@ -601,6 +619,8 @@ export function createMockForgeSource(
                 run: String(n + 901),
                 job: job.id,
                 url: null,
+                startedAt: epoch,
+                completedAt: row.checks.summary === "pending" ? null : epoch + 184000,
               },
             ],
             truncated: false,
@@ -625,7 +645,7 @@ export function createMockForgeSource(
             repository,
             run: {
               ...row,
-              jobs: [job],
+              jobs: [jobOf(row)],
               jobsMore: 0,
               canRerun: row.status === "completed",
               canCancel: row.status !== "completed",
@@ -707,6 +727,23 @@ export function createMockForgeSource(
         more: start + lines.length <= 50000,
       });
     },
+    logEnd: ({ job: id }) => {
+      if (id !== job.id) return missing();
+      return ok({
+        lines: Array.from({ length: 4 }, (_, i) => ({
+          line: 49997 + i,
+          text: i === 3 ? "Error: the build failed" : logLine(49997 + i),
+          time: null,
+          cut: false,
+        })),
+        total: 50000,
+      });
+    },
+    markSeen: ({ number, updatedAt }) => {
+      if (!isPullNumber(number)) return missing();
+      seen.set(number, Math.max(seen.get(number) ?? 0, updatedAt));
+      return ok({});
+    },
     logSearch: ({ job: id, text }) => {
       if (id !== job.id) return missing();
       const matches = [];
@@ -780,6 +817,8 @@ export function createMockForgeSource(
     runs: checked("runs"),
     run: checked("run"),
     log: checked("log"),
+    logEnd: checked("logEnd"),
     logSearch: checked("logSearch"),
+    markSeen: checked("markSeen"),
   };
 }

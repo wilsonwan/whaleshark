@@ -77,9 +77,9 @@ class RowActionsTest {
         for (until in listOf(now + 1, last)) {
             rows.choose(target(), RowAction.SNOOZE, until = until)
             testScheduler.runCurrent()
-            assertEquals("s", directory.sessionList(null, now).snoozed.single().id)
+            assertEquals("s", directory.home(now).snoozed.single().row.id)
             now = until
-            assertTrue(directory.sessionList(null, now).snoozed.isEmpty())
+            assertTrue(directory.home(now).snoozed.isEmpty())
         }
         assertEquals(2, fake.params("sessions.snooze").size)
     }
@@ -348,7 +348,7 @@ class RowActionsTest {
         testScheduler.runCurrent()
         val store = machine.timeline.value!!
         val cursor = store.snapshot.value.cursor!!
-        val other = SessionActions(fake, "other", backgroundScope, worker).open("s")
+        val other = SessionActions(fake, { "other" }, backgroundScope, worker).open("s")
         testScheduler.runCurrent()
         assertTrue(other.snapshot.value.current)
         assertEquals(cursor, other.snapshot.value.cursor)
@@ -474,13 +474,13 @@ class RowActionsTest {
         actions.choose(target(), RowAction.ARCHIVE)
         testScheduler.runCurrent()
         assertEquals(archiveSession("s", true).params, fake.params("sessions.archive").single())
-        assertEquals(2, directory.sessionList(null).chosen.count)
+        assertEquals(2, directory.projectList(null).chosen.count)
         fake.flushDirectory()
         testScheduler.runCurrent()
         val archived = target()
         assertNull(archived.row.session.pinnedAt)
         assertNull(archived.row.session.snoozedUntil)
-        assertEquals(1, directory.sessionList(null).chosen.count)
+        assertEquals(1, directory.projectList(null).chosen.count)
         assertEquals(
             listOf(RowAction.RENAME, RowAction.UNREAD, RowAction.UNARCHIVE),
             archived.row.session.choices(archived.section),
@@ -495,7 +495,7 @@ class RowActionsTest {
         actions.choose(target(), RowAction.UNARCHIVE)
         testScheduler.runCurrent()
         assertTrue(actions.busy("s"))
-        assertEquals(2, directory.sessionList(null).chosen.count)
+        assertEquals(2, directory.projectList(null).chosen.count)
         fake.drop()
         held.complete(Unit)
         fake.connect()

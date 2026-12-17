@@ -310,6 +310,7 @@ export function largeChanges(): Record<string, unknown>[] {
 }
 
 export const floodBytes = 64 * 1024 * 1024;
+export const suggestedPrompt = "Run the tests again";
 
 export const approvalChoices = [
   { id: "once", label: "Allow once", allows: true },
@@ -434,6 +435,18 @@ export function answeredText(answers: readonly QuestionAnswer[] | null): string 
 
 export function settingsText(opened: { mode: string; trusted: boolean }, now: string): string {
   return `Opened in ${opened.mode}, ${opened.trusted ? "trusted" : "not trusted"}. Now in ${now}.`;
+}
+
+/** The prefix of the variables the `variables` script reports. */
+export const reportedVariablePrefix = "WS_TEST_";
+
+/** Each reported variable as `NAME=value (length)`, one per line, by name. */
+export function variablesText(env: Record<string, string | undefined>): string {
+  const lines = Object.entries(env)
+    .filter(([name]) => name.startsWith(reportedVariablePrefix))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value = ""]) => `${name}=${value} (${value.length})`);
+  return lines.length ? lines.join("\n") : "none";
 }
 
 export const fakeCommands = [
@@ -583,6 +596,26 @@ function stopped(resetsAt: number | null) {
 }
 
 export const scripts: Record<string, Script> = {
+  async suggest(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.emit(done);
+  },
+  async "suggest-symbols"(player) {
+    await player.emit({ type: "prompt-suggestion", text: " ... ?! " });
+    await player.emit(done);
+  },
+  async "suggest-withdraw"(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.emit({ type: "prompt-suggestion", text: "" });
+    await player.emit(done);
+  },
+  async "suggest-ask"(player) {
+    await player.emit({ type: "prompt-suggestion", text: suggestedPrompt });
+    await player.answer(
+      await ask(player, approval("Run a command", { kind: "command", command: "ls" })),
+    );
+    await player.emit(done);
+  },
   "own-subagent": ownSubagents("done"),
   "own-subagent-stop": ownSubagents("stopped"),
   "own-subagent-fail": ownSubagents("failed"),
@@ -997,6 +1030,11 @@ export const scripts: Record<string, Script> = {
     await player.emit(done);
   },
 
+  async variables(player) {
+    await Item.add(player, agent(variablesText(process.env), false));
+    await player.emit(done);
+  },
+
   async silent(player) {
     await player.emit(done);
   },
@@ -1054,13 +1092,14 @@ async function slow(player: Player): Promise<void> {
 }
 
 async function steps(player: Player, takes: boolean): Promise<void> {
+  const stepMs = Number(process.env.WHALESHARK_FAKE_STEP_MS ?? 500);
   for (let step = 1; step <= 5; step++) {
     const command = await Item.add(player, running(commandTool(`pnpm run step-${step}`)));
-    await player.sleep(500);
+    await player.sleep(stepMs);
     await command.changeTool({ exitCode: 0 }, { status: "done" });
     if (step === 5) break;
     if (takes) await player.take();
-    await player.sleep(500);
+    await player.sleep(stepMs);
   }
   await Item.add(player, agent("All five steps are done.", false));
   await player.emit(done);

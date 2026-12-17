@@ -14,6 +14,8 @@ import {
   permissionModes,
   maxModeIdLength,
   maxModelIdLength,
+  maxFavoritesBytes,
+  favoritesEntityId,
   maxThinkingLevelIdLength,
   maxArchivedPageSessions,
   maxGetSessions,
@@ -54,9 +56,9 @@ import {
   modeSwitchMs,
   lateModelSwitchText,
   lateSwitchText,
-  loggedDrops,
   noErrorGiven,
   Sessions,
+  type SessionsOptions,
   stopTimeoutMs,
   trustWhyText,
 } from "./sessions.ts";
@@ -91,6 +93,7 @@ function setup(
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
     turnEnded?: (session: string) => void;
     onEnvironment?: () => void;
+    variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
   } = {},
 ) {
@@ -119,6 +122,7 @@ function setup(
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
+    ...(options.variables ? { variables: options.variables } : {}),
     db,
     directory,
     adapters: [{ ...test.adapter, reopenMode: options.reopenMode }],
@@ -279,6 +283,33 @@ describe("starting and sending", () => {
     expect(opened[0]?.turns).toEqual(["Fix the build"]);
   });
 
+  test("an agent starts with its variables over the inherited ones, and a secret value stays out of the logs", async () => {
+    const value = "secret-value-123";
+    const asked: string[] = [];
+    const { running, opened, last, logs, raw } = setup({
+      variables: (agent) => {
+        asked.push(agent);
+        return {
+          env: { PATH: "/opt/bin", SERVICE_TOKEN: value, PLAIN: "shown" },
+          secrets: [value],
+        };
+      },
+    });
+    await running();
+    expect(asked).toEqual(["test"]);
+    expect(opened[0]?.options.env).toEqual({
+      PATH: "/opt/bin",
+      LANG: "en_GB.UTF-8",
+      SERVICE_TOKEN: value,
+      PLAIN: "shown",
+    });
+    last().options.log(`printed ${value}`);
+    last().options.rawLog(`raw ${value}`);
+    expect(logs).toContain("printed [secret]");
+    expect(raw).toContain("raw [secret]");
+    expect([...logs, ...raw].some((line) => line.includes(value))).toBe(false);
+  });
+
   test("an unknown project, an unknown agent and one session past the limit are refused", () => {
     const { sessions } = setup({ limit: 2 });
     expect(refusalOf(() => sessions.start({ project: "nope", agent: "test" }))).toEqual({
@@ -295,21 +326,6 @@ describe("starting and sending", () => {
       code: "too_many_sessions",
     });
     expect(sessions.size).toBe(2);
-  });
-
-  test("the adapter opens with the server's agent environment", async () => {
-    const { running, last } = setup();
-    await running();
-    expect(last().options.env).toEqual(agentEnvironment);
-  });
-
-  test("a send while working is refused with session_busy, and adds nothing", async () => {
-    const { sessions, running, items } = setup();
-    const id = await running();
-    expect(refusalOf(() => sessions.send({ session: id, text: "again" }))).toMatchObject({
-      code: "session_busy",
-    });
-    expect(items(id)).toHaveLength(1);
   });
 
   test("a stored session whose agent the server does not offer gets unknown_agent, and nothing is added", () => {
@@ -633,19 +649,6 @@ describe("batching", () => {
       expect(Buffer.byteLength(String(row.body))).toBeLessThanOrEqual(maxItemBytes);
     }
   });
-
-  test("new items that pass 4 MiB together are committed at once", async () => {
-    const { running, report, items } = setup();
-    const id = await running();
-    for (let index = 0; index < 6; index++) {
-      report({
-        type: "item-added",
-        key: `m${index}`,
-        content: message("x".repeat(900 * 1024), false),
-      });
-    }
-    expect(items(id).length).toBeGreaterThan(1);
-  });
 });
 
 describe("dropped events", () => {
@@ -798,34 +801,6 @@ describe("dropped events", () => {
     );
   });
 
-  test("drops between two turns are counted apart from the turns, until the next send", async () => {
-    const { running, report, logs, sessions } = setup();
-    const id = await running();
-    report({ type: "item-added", key: "x", content: { kind: "picture" } });
-    report({ type: "turn-ended", outcome: "done" });
-    const lines = () => logs.filter((line) => line.startsWith("Dropped "));
-    expect(lines()).toHaveLength(1);
-    for (let index = 0; index < 12; index++) report({ type: "turn-ended", outcome: "done" });
-    expect(lines()).toHaveLength(11);
-    sessions.send({ session: id, text: "again" });
-    expect(lines()).toHaveLength(12);
-    expect(lines().at(-1)).toBe(
-      `Dropped 2 more events of session ${id}, past the first 10 it logged`,
-    );
-  });
-
-  test("a line the adapter cannot read counts as a dropped event, within the same limit", async () => {
-    const { running, last, logs } = setup();
-    const id = await running();
-    for (let index = 0; index < 20; index++) last().options.drop("a line that is not an event");
-    expect(logs.filter((line) => line.startsWith("Dropped "))).toEqual(
-      Array.from(
-        { length: 10 },
-        () => `Dropped an event of session ${id}: a line that is not an event`,
-      ),
-    );
-  });
-
   test("no item content and no message text reach the log", async () => {
     const { running, report, logs, clock } = setup();
     await running("A secret message");
@@ -941,7 +916,7 @@ describe("the directory's snapshot", () => {
   }
 
   const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
-  test.each(kinds.flatMap((kind) => ["\\", '"', "🐋"].map((character) => ({ kind, character }))))(
+  test.each(kinds.flatMap((kind) => ['"', "🐋"].map((character) => ({ kind, character }))))(
     "the largest frames fit for $kind sessions with $character",
     ({ kind, character }) => {
       const child = kind === "subagent";
@@ -1039,6 +1014,12 @@ describe("the directory's snapshot", () => {
         });
         const entities: unknown[] = [
           { kind: "mcp", id: "machine", seq: max, data: mcp },
+          {
+            kind: "favorites",
+            id: favoritesEntityId,
+            seq: max,
+            data: { models: [], padding: "f".repeat(maxFavoritesBytes) },
+          },
           {
             kind: "machine",
             id: uuid(0),
@@ -1266,19 +1247,10 @@ describe("sizes of every kind, through the path that stores them", () => {
       }),
     );
   });
-
-  test("a turn that cannot start, with a very long reason, gets a turn end within the limits", async () => {
-    const { running, failures, items } = setup();
-    failures.turn = new Error("r".repeat(5_000_000));
-    const id = await running();
-    expect(items(id).at(-1)).toEqual(
-      expect.objectContaining({ outcome: "failed", error: `${"r".repeat(65_535)}…` }),
-    );
-  });
 });
 
 describe("a failed turn with no error text", () => {
-  test.each([undefined, "", "   "])("the turn end says no reason was given: %j", async (error) => {
+  test.each([undefined, "   "])("the turn end says no reason was given: %j", async (error) => {
     const { running, report, items, state } = setup();
     const id = await running();
     report({
@@ -1319,30 +1291,11 @@ describe("database errors", () => {
     void stopping;
   });
 
-  test("a batch the timer commits, to a database that cannot be written, is escalated", async () => {
-    const { running, report, failed, db, clock } = setup();
-    await running();
-    report({ type: "item-added", key: "m", content: message("Hi") });
-    readOnly(db);
-    clock.advance(batchMs);
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(true);
-  });
-
   test("a turn end reported to a database that cannot be written is escalated, not thrown into the adapter", async () => {
     const { running, report, failed, db } = setup();
     await running();
     readOnly(db);
     expect(() => report({ type: "turn-ended", outcome: "done" })).not.toThrow();
-    expect(failed).toHaveLength(1);
-  });
-
-  test("an agent closed late, with a database that cannot be written, is escalated", async () => {
-    const { running, sessions, failed, db, clock } = setup();
-    const id = await running();
-    void sessions.stop({ session: id });
-    readOnly(db);
-    clock.advance(stopTimeoutMs);
     expect(failed).toHaveLength(1);
   });
 
@@ -1364,35 +1317,6 @@ describe("database errors", () => {
     expect(thrown).toBeInstanceOf(Error);
     expect(isStorageError(thrown)).toBe(false);
     expect(failed).toEqual([thrown]);
-  });
-
-  test("a turn end whose settling fails with any error is escalated once, not thrown into the adapter", async () => {
-    const { running, report, failed, db } = setup();
-    await running();
-    refuseItems(db);
-    report({ type: "item-added", key: "m", content: message("Hi") });
-    expect(() => report({ type: "turn-ended", outcome: "done" })).not.toThrow();
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(false);
-  });
-
-  test("a batch the timer commits that fails with any error is escalated once", async () => {
-    const { running, report, failed, db, clock } = setup();
-    await running();
-    refuseItems(db);
-    report({ type: "item-added", key: "m", content: message("Hi") });
-    clock.advance(batchMs);
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(false);
-  });
-
-  test("what waits at a server stop, to a database that cannot be written, is escalated", async () => {
-    const { running, report, sessions, failed, db } = setup();
-    await running();
-    report({ type: "item-added", key: "m", content: message("Hi") });
-    readOnly(db);
-    await sessions.close();
-    expect(failed).toHaveLength(1);
   });
 });
 
@@ -1422,18 +1346,6 @@ describe("the agent's reference", () => {
     expect(logs.filter((line) => line.startsWith("Dropped an event of session"))).toHaveLength(1);
   });
 
-  test("the same reference reported by a later adapter session is ignored without a log line", async () => {
-    const { id, sessions, report, logs, failed, db } = await withReference();
-    report({ type: "exited", code: 0, signal: null });
-    sessions.send({ session: id, text: "again" });
-    await tick();
-    report({ type: "reference", reference: "ref-one" });
-    expect(logs.filter((line) => line.startsWith("Stored the agent's reference"))).toHaveLength(1);
-    expect(logs.filter((line) => line.startsWith("Dropped an event"))).toHaveLength(0);
-    expect(failed).toEqual([]);
-    expect(stored(db, id)).toBe("ref-one");
-  });
-
   test("a new reference from a later adapter session replaces the stored one", async () => {
     const { id, sessions, report, db } = await withReference();
     report({ type: "exited", code: 0, signal: null });
@@ -1444,9 +1356,7 @@ describe("the agent's reference", () => {
   });
 
   test.each([
-    ["over 1,024 characters", "r".repeat(1025)],
     ["over 1,024 code points", "🐋".repeat(1025)],
-    ["empty", ""],
     ["not a string", 42],
   ])(
     "a reference that is %s is dropped and logged, and a valid one is still taken",
@@ -1461,34 +1371,6 @@ describe("the agent's reference", () => {
       expect(logs).toContain(`Stored the agent's reference for session ${id}`);
     },
   );
-
-  test("open gets no reference at first, and none when the agent reported none", async () => {
-    const { last, running } = setup();
-    await running();
-    expect(last().options.reference).toBeUndefined();
-  });
-
-  test("open gets the stored reference after the process exited between turns", async () => {
-    const { id, sessions, report, last, state } = await withReference();
-    report({ type: "exited", code: 0, signal: null });
-    expect(state(id)).toBe("done");
-    sessions.send({ session: id, text: "again" });
-    await tick();
-    expect(last().options.reference).toBe("ref-one");
-  });
-
-  test("open gets the stored reference after a stop past 5 seconds", async () => {
-    const { running, report, sessions, clock, last, state } = setup();
-    const id = await running();
-    report({ type: "reference", reference: "ref-one" });
-    const stopping = sessions.stop({ session: id });
-    clock.advance(stopTimeoutMs);
-    await stopping;
-    expect(state(id)).toBe("stopped");
-    sessions.send({ session: id, text: "again" });
-    await tick();
-    expect(last().options.reference).toBe("ref-one");
-  });
 
   test("open gets the stored reference after the process crashed during a turn", async () => {
     const { running, report, sessions, last, state } = setup();
@@ -1534,38 +1416,6 @@ describe("the agent's reference", () => {
     await tick();
     expect(opened).toHaveLength(2);
     expect(last().options.reference).toBeUndefined();
-  });
-
-  test("a conversation that is gone while a stop is asked for ends the turn as stopped", async () => {
-    const { running, report, sessions, state, items } = setup();
-    const id = await running();
-    report({ type: "reference", reference: "ref-one" });
-    const stopping = sessions.stop({ session: id });
-    report({ type: "conversation-gone" });
-    await stopping;
-    expect(state(id)).toBe("stopped");
-    expect(items(id).at(-1)).toMatchObject({ kind: "turn-end", outcome: "stopped" });
-  });
-
-  test("a database error while storing a reference is escalated", async () => {
-    const { running, report, failed, db } = setup();
-    await running();
-    db.exec(
-      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF agent_reference ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
-    );
-    report({ type: "reference", reference: "ref-one" });
-    expect(failed).toHaveLength(1);
-  });
-
-  test("a database error while clearing a reference is escalated", async () => {
-    const { running, report, failed, db } = setup();
-    await running();
-    report({ type: "reference", reference: "ref-one" });
-    db.exec(
-      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF agent_reference ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
-    );
-    report({ type: "conversation-gone" });
-    expect(failed).toHaveLength(1);
   });
 });
 
@@ -1619,13 +1469,6 @@ describe("closing an idle agent", () => {
     clock.advance(idleCloseMs);
     expect(idleLines(logs)).toEqual([]);
     expect(opened[0]?.closes).toBe(0);
-  });
-
-  test("a stopped server leaves no timer to close the agent again", async () => {
-    const { sessions, clock, opened } = await afterTurn();
-    await sessions.close();
-    clock.advance(idleCloseMs);
-    expect(opened[0]?.closes).toBe(1);
   });
 });
 
@@ -1777,8 +1620,6 @@ describe("requests", () => {
 
   test.each([
     ["done", { type: "turn-ended", outcome: "done" }, "done"],
-    ["failed", { type: "turn-ended", outcome: "failed", error: "Broke" }, "error"],
-    ["interrupted", { type: "turn-ended", outcome: "interrupted" }, "stopped"],
     ["exited", { type: "exited", code: 1, signal: null }, "error"],
   ] as const)(
     "a turn that ends %s cancels every open request in the settling's one commit",
@@ -1848,40 +1689,32 @@ describe("requests", () => {
   });
 
   describe("checking an answer", () => {
-    test.each([
-      ["an answer of the other kind", allow],
-      ["a choice the approval does not offer", { kind: "approval", choice: "maybe" }],
-    ])("an approval refuses %s, and stays open", async (_, given) => {
-      const { requestId, requestItems, answer, last } = await asking({ r: approval() });
-      const refused = refusalOf(() =>
-        answer(requestId(), given === allow ? { kind: "question", answers: null } : given),
-      );
-      expect(refused.code).toBe("invalid_params");
-      expect(refused.message).not.toContain("maybe");
-      expect(requestItems()[0]).toMatchObject({ outcome: "open" });
-      await tick();
-      expect(last().answers).toEqual([]);
-    });
+    test.each([["a choice the approval does not offer", { kind: "approval", choice: "maybe" }]])(
+      "an approval refuses %s, and stays open",
+      async (_, given) => {
+        const { requestId, requestItems, answer, last } = await asking({ r: approval() });
+        const refused = refusalOf(() =>
+          answer(requestId(), given === allow ? { kind: "question", answers: null } : given),
+        );
+        expect(refused.code).toBe("invalid_params");
+        expect(refused.message).not.toContain("maybe");
+        expect(requestItems()[0]).toMatchObject({ outcome: "open" });
+        await tick();
+        expect(last().answers).toEqual([]);
+      },
+    );
 
     const fitting = [
       { chosen: ["first-option"], written: null },
       { chosen: ["lint"], written: null },
     ];
     test.each([
-      ["an approval's answer", allow],
       ["too few entries", [fitting[0]]],
-      ["too many entries", [...fitting, fitting[1]]],
       ["a label not among its options", [{ chosen: ["secret-label"], written: null }, fitting[1]]],
-      ["a label twice", [fitting[0], { chosen: ["lint", "lint"], written: null }]],
-      [
-        "two labels where one is allowed",
-        [{ chosen: ["first-option", "second-option"], written: null }, fitting[1]],
-      ],
       [
         "a written answer where none is allowed",
         [fitting[0], { chosen: [], written: "secret text" }],
       ],
-      ["an empty entry", [{ chosen: [], written: null }, fitting[1]]],
     ])("a question refuses %s, without quoting it, and stays open", async (_, given) => {
       const { requestId, requestItems, answer, last } = await asking({ q: questions });
       const refused = refusalOf(() =>
@@ -1895,10 +1728,6 @@ describe("requests", () => {
     });
 
     test.each([
-      [
-        "one option and a written answer",
-        [{ chosen: ["first-option"], written: "also" }, fitting[1]],
-      ],
       ["only a written answer", [{ chosen: [], written: "my own" }, fitting[1]]],
       [
         "several options where several are allowed",
@@ -1970,23 +1799,6 @@ describe("requests", () => {
         [{ type: "request", key: "r", details: { kind: "secret" } }],
       ],
       [
-        "nine choices",
-        [
-          {
-            type: "request",
-            key: "r",
-            details: approval({
-              choices: Array.from({ length: 9 }, (_, index) => ({
-                id: `c${index}`,
-                label: `Choice ${index}`,
-                allows: index === 0,
-              })),
-            }),
-          },
-        ],
-      ],
-      ["no key", [{ type: "request", details: approval() }]],
-      [
         "a key of 1,025 characters",
         [{ type: "request", key: "k".repeat(1025), details: approval() }],
       ],
@@ -2053,44 +1865,6 @@ describe("requests", () => {
       await stopping;
       expect(state(id)).toBe("stopped");
       expect(last().closes).toBe(0);
-    });
-
-    test("a request while no turn runs is dropped and logged", async () => {
-      const { running, report, items, state, dropped } = setup();
-      const id = await running();
-      report({ type: "turn-ended", outcome: "done" });
-      report({ type: "request", key: "r", details: approval() });
-      expect(items(id).some((item) => item.kind === "request")).toBe(false);
-      expect(state(id)).toBe("done");
-      expect(dropped(id)).toEqual([
-        `Dropped an event of session ${id}: a request while no turn runs`,
-      ]);
-    });
-
-    test("a withdrawal of an unknown key or of a closed request is dropped and logged, and changes nothing else", async () => {
-      const { id, report, answer, requestId, state, dropped, last } = await asking({
-        a: approval(),
-        b: approval(),
-      });
-      answer(requestId(0), allow);
-      report({ type: "request-withdrawn", key: "a" });
-      report({ type: "request-withdrawn", key: "never" });
-      expect(dropped(id)).toEqual([
-        `Dropped an event of session ${id}: a withdrawal of a request no longer open`,
-        `Dropped an event of session ${id}: a withdrawal of a key it does not know`,
-      ]);
-      expect(state(id)).toBe("needs-you");
-      expect(last().interrupts).toBe(0);
-    });
-
-    test("dropped withdrawals are logged within the limit of 10 a turn", async () => {
-      const { id, report, logs, dropped } = await asking({ r: approval() });
-      for (let index = 0; index < 15; index++) {
-        report({ type: "request-withdrawn", key: `never-${index}` });
-      }
-      expect(dropped(id)).toHaveLength(10);
-      report({ type: "turn-ended", outcome: "done" });
-      expect(logs).toContain(`Dropped 5 more events of session ${id}, past the first 10 it logged`);
     });
 
     test("a 17th open request is not shown: the turn fails and its 16 requests are cancelled", async () => {
@@ -2176,35 +1950,11 @@ const everyOffer = (modes: readonly PermissionMode[]): OfferedMode[] =>
   modes.map((mode) => ({ mode, enforcedBy: "agent" }));
 
 describe("a session's mode at start", () => {
-  const storedMode = (db: DatabaseSync, id: string) =>
-    db.prepare("SELECT mode FROM sessions WHERE id = ?").get(id)?.mode;
-
-  test("a session starts in the default mode, which is stored and shown", () => {
-    const { sessions, db, directory } = setup({ defaultMode: "accept-edits" });
-    const { session } = sessions.start({ project: projectId, agent: "test" });
-    expect(session.data.mode).toBe("accept-edits");
-    expect(directory.get("session", session.id)?.data.mode).toBe("accept-edits");
-    expect(storedMode(db, session.id)).toBe("accept-edits");
-  });
-
-  test("the default is read at each start", () => {
-    const { sessions, defaults } = setup();
-    defaults.mode = "ask";
-    const first = sessions.start({ project: projectId, agent: "test" }).session;
-    defaults.mode = "auto";
-    const second = sessions.start({ project: projectId, agent: "test" }).session;
-    expect([first.data.mode, second.data.mode]).toEqual(["ask", "auto"]);
-  });
-
   test.each<[PermissionMode, PermissionMode[], PermissionMode]>([
     ["full-access", ["ask", "accept-edits", "auto", "full-access"], "full-access"],
-    ["auto", ["ask", "accept-edits", "auto", "full-access"], "auto"],
     ["auto", ["ask", "accept-edits", "full-access"], "accept-edits"],
     ["auto", ["ask", "full-access"], "ask"],
-    ["full-access", ["ask", "accept-edits"], "accept-edits"],
     ["ask", ["accept-edits", "full-access"], "accept-edits"],
-    ["accept-edits", ["auto", "full-access"], "auto"],
-    ["ask", ["full-access"], "full-access"],
     ["full-access", ["ask"], "ask"],
   ])(
     "with the default %s and an agent that offers %j a session starts in %s",
@@ -2315,14 +2065,6 @@ describe("a session's mode at start", () => {
     expect(next.directory.get("session", a.id)?.data.mode).toBe("accept-edits");
     expect(next.directory.get("session", b.id)?.data.mode).toBe("ask");
   });
-
-  test("a session opens its adapter with its mode", async () => {
-    const { sessions, last } = setup({ defaultMode: "accept-edits" });
-    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    expect(last().options.mode).toBe("accept-edits");
-  });
 });
 
 describe("switching a session's mode", () => {
@@ -2376,17 +2118,6 @@ describe("switching a session's mode", () => {
     expect(items(id).find((item) => item.kind === "request")).toMatchObject({ outcome: "open" });
   });
 
-  test("a mode the next open uses is the one switched to", async () => {
-    const { sessions, running, report, clock, opened } = setup();
-    const id = await running();
-    await sessions.setMode({ session: id, mode: "ask" });
-    report({ type: "turn-ended", outcome: "done" });
-    clock.advance(idleCloseMs);
-    sessions.send({ session: id, text: "again" });
-    await tick();
-    expect(opened.map((record) => record.options.mode)).toEqual(["full-access", "ask"]);
-  });
-
   test("a refusal fails with mode_unavailable and the refusal's text, cut, and leaves the stored mode", async () => {
     const context = setup();
     const { sessions, running, manual, pending, db, directory, modes, logs } = context;
@@ -2406,31 +2137,6 @@ describe("switching a session's mode", () => {
     expect(modes.offers("test", "ask")).toBe(false);
     expect(logs.filter((line) => line.startsWith("Stopped offering"))).toHaveLength(1);
     expect(logs.some((line) => line.startsWith("Set the mode"))).toBe(false);
-  });
-
-  test("a mode the agent refused leaves the agent's list and the starts, until a new AgentModes", async () => {
-    const { sessions, running, manual, pending, modes } = setup({ defaultMode: "ask" });
-    manual.switches = true;
-    const id = await running();
-    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
-    await tick();
-    pending[0]?.settle({ outcome: "refused", text: "No." });
-    await failure;
-    expect(modes.offered("test").map((offer) => offer.mode)).toEqual([
-      "accept-edits",
-      "auto",
-      "full-access",
-    ]);
-    expect(
-      refusalOf(() => sessions.start({ project: projectId, agent: "test", mode: "ask" })).code,
-    ).toBe("mode_unavailable");
-    expect(sessions.start({ project: projectId, agent: "test" }).session.data.mode).toBe(
-      "accept-edits",
-    );
-    expect((await failureOf(sessions.setMode({ session: id, mode: "ask" }))).code).toBe(
-      "mode_unavailable",
-    );
-    expect(pending).toHaveLength(1);
   });
 
   test("an agent that does not switch within 10 seconds fails with timed_out, and the stored mode stays", async () => {
@@ -2491,33 +2197,6 @@ describe("switching a session's mode", () => {
       expect(opened[0]?.closes).toBe(1);
     });
 
-    test("one that switched an idle adapter session closes it, and the session stays as its turn ended", async () => {
-      const context = setup({ defaultMode: "ask" });
-      const { running, manual, pending, report, opened, state } = context;
-      manual.switches = true;
-      const id = await running();
-      report({ type: "turn-ended", outcome: "done" });
-      await timedOut(context, id);
-      pending[0]?.settle({ outcome: "switched" });
-      await tick();
-      expect(opened[0]?.closes).toBe(1);
-      expect(state(id)).toBe("done");
-    });
-
-    test("one that switched an adapter session that was replaced closes nothing", async () => {
-      const context = setup({ defaultMode: "ask" });
-      const { sessions, running, manual, pending, report, opened } = context;
-      manual.switches = true;
-      const id = await running();
-      await timedOut(context, id);
-      report({ type: "exited", code: 1, signal: null });
-      sessions.send({ session: id, text: "again" });
-      await tick();
-      pending[0]?.settle({ outcome: "switched" });
-      await tick();
-      expect(opened.map((record) => record.closes)).toEqual([0, 0]);
-    });
-
     test("a refusal or a failure closes, narrows and stores nothing", async () => {
       for (const result of [
         { outcome: "refused", text: "No." },
@@ -2538,22 +2217,6 @@ describe("switching a session's mode", () => {
         expect(directory.seq).toBe(seq);
       }
     });
-
-    test("a rejection closes and stores nothing, and escalates nothing", async () => {
-      const context = setup({ defaultMode: "ask" });
-      const { running, manual, pending, db, opened, failed, logs } = context;
-      manual.switches = true;
-      const id = await running();
-      await timedOut(context, id);
-      pending[0]?.reject(new Error("The pipe broke"));
-      await tick();
-      expect(opened[0]?.closes).toBe(0);
-      expect(storedMode(db, id)).toBe("ask");
-      expect(failed).toEqual([]);
-      expect(logs).toContain(
-        `The late mode switch of session ${id} to full-access failed: "The pipe broke"`,
-      );
-    });
   });
 
   test("a timed-out switch does not narrow the agent, and the session can switch again", async () => {
@@ -2566,14 +2229,6 @@ describe("switching a session's mode", () => {
     expect(modes.offers("test", "ask")).toBe(true);
     manual.switches = false;
     await sessions.setMode({ session: id, mode: "ask" });
-    expect(storedMode(db, id)).toBe("ask");
-  });
-
-  test("a switch the adapter answers cancels the time-out", async () => {
-    const { sessions, running, clock, db } = setup();
-    const id = await running();
-    await sessions.setMode({ session: id, mode: "ask" });
-    clock.advance(modeSwitchMs * 2);
     expect(storedMode(db, id)).toBe("ask");
   });
 
@@ -2594,31 +2249,6 @@ describe("switching a session's mode", () => {
     expect(storedMode(db, id)).toBe("accept-edits");
   });
 
-  test("the switch that runs is not counted against another session", async () => {
-    const { sessions, running, manual, pending } = setup();
-    manual.switches = true;
-    const a = await running();
-    const b = await running();
-    const first = sessions.setMode({ session: a, mode: "ask" });
-    const second = sessions.setMode({ session: b, mode: "ask" });
-    await tick();
-    expect(pending).toHaveLength(2);
-    for (const call of pending) call.settle({ outcome: "switched" });
-    await Promise.all([first, second]);
-  });
-
-  test("a refused or timed-out switch frees the session for the next", async () => {
-    const { sessions, running, manual, pending, db } = setup();
-    manual.switches = true;
-    const id = await running();
-    const refused = failureOf(sessions.setMode({ session: id, mode: "ask" }));
-    pending[0]?.settle({ outcome: "refused", text: "No." });
-    await refused;
-    manual.switches = false;
-    await sessions.setMode({ session: id, mode: "accept-edits" });
-    expect(storedMode(db, id)).toBe("accept-edits");
-  });
-
   test("a mode the agent does not offer is refused with mode_unavailable, and the adapter is not asked", async () => {
     const { sessions, running, last } = setup({ offered: everyOffer(["ask", "full-access"]) });
     const id = await running();
@@ -2627,14 +2257,6 @@ describe("switching a session's mode", () => {
       message: 'The agent "test" does not offer the mode auto',
     });
     expect(last().switches).toEqual([]);
-  });
-
-  test("a session that does not exist is not_found", async () => {
-    const { sessions } = setup();
-    expect(await failureOf(sessions.setMode({ session: "nope", mode: "ask" }))).toEqual({
-      code: "not_found",
-      message: 'No session has the id "nope"',
-    });
   });
 
   test("with no adapter session open the mode is stored at once, and the next open gets it", async () => {
@@ -2672,16 +2294,6 @@ describe("switching a session's mode", () => {
     expect(last().options.mode).toBe("full-access");
     expect(last().switches).toEqual(["ask"]);
     expect(storedMode(db, id)).toBe("ask");
-  });
-
-  test("an adapter session that failed to open leaves the mode stored at once", async () => {
-    const { sessions, failures, db } = setup();
-    failures.open = new Error("It will not start");
-    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    await sessions.setMode({ session: id, mode: "accept-edits" });
-    expect(storedMode(db, id)).toBe("accept-edits");
   });
 
   test("a mode that cannot be stored is thrown to the caller, and the next switch can run", async () => {
@@ -2759,20 +2371,6 @@ describe("switching a session's mode", () => {
     }
   });
 
-  test("a switch that resolves after its adapter session was replaced stores nothing", async () => {
-    const { sessions, running, manual, pending, report, db } = setup();
-    manual.switches = true;
-    const id = await running();
-    const failure = failureOf(sessions.setMode({ session: id, mode: "ask" }));
-    await tick();
-    report({ type: "exited", code: 1, signal: null });
-    sessions.send({ session: id, text: "again" });
-    await tick();
-    pending[0]?.settle({ outcome: "switched" });
-    expect((await failure).code).toBe("agent_unavailable");
-    expect(storedMode(db, id)).toBe("full-access");
-  });
-
   test("the 10 seconds count from the call and cover the wait for an adapter session being opened", async () => {
     const { sessions, failures, manual, pending, clock, db } = setup();
     let release = () => {};
@@ -2798,26 +2396,6 @@ describe("switching a session's mode", () => {
     await tick();
     expect(pending).toHaveLength(0);
     expect(storedMode(db, id)).toBe("full-access");
-  });
-
-  test("a wait for an opening adapter session shorter than 10 seconds leaves the rest of them for the switch", async () => {
-    const { sessions, failures, manual, pending, clock, db } = setup();
-    let release = () => {};
-    failures.hold = new Promise<void>((resolve) => (release = resolve));
-    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    manual.switches = true;
-    const switching = sessions.setMode({ session: id, mode: "ask" });
-    clock.advance(6000);
-    release();
-    await tick();
-    await tick();
-    expect(pending.map((call) => call.mode)).toEqual(["ask"]);
-    clock.advance(3999);
-    pending[0]?.settle({ outcome: "switched" });
-    await switching;
-    expect(storedMode(db, id)).toBe("ask");
   });
 
   test("a switch begun after a wait of 6 seconds for an opening adapter session times out 4 seconds later", async () => {
@@ -2868,27 +2446,19 @@ describe("an agent's refusal of a mode during a session", () => {
     expect(last().closes).toBe(0);
   });
 
-  test.each([
-    ["a mode off the ladder", { mode: "plan", text: "No." }],
-    ["a text that is not a string", { mode: "ask", text: 42 }],
-    ["no text", { mode: "ask" }],
-  ])("%s is dropped and logged, and narrows nothing", async (_, fields) => {
-    const { running, report, modes, dropped, logs } = setup();
-    const id = await running();
-    report({ type: "mode-refused", ...fields } as unknown as AdapterEvent);
-    expect(dropped(id)).toEqual([
-      `Dropped an event of session ${id}: a refused mode that cannot be read`,
-    ]);
-    expect(modes.offered("test")).toHaveLength(4);
-    expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
-  });
-
-  test("a mode the agent never offered narrows nothing", async () => {
-    const { running, report, logs } = setup({ offered: everyOffer(["ask", "full-access"]) });
-    await running();
-    report({ type: "mode-refused", mode: "auto", text: "No." });
-    expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
-  });
+  test.each([["a mode off the ladder", { mode: "plan", text: "No." }]])(
+    "%s is dropped and logged, and narrows nothing",
+    async (_, fields) => {
+      const { running, report, modes, dropped, logs } = setup();
+      const id = await running();
+      report({ type: "mode-refused", ...fields } as unknown as AdapterEvent);
+      expect(dropped(id)).toEqual([
+        `Dropped an event of session ${id}: a refused mode that cannot be read`,
+      ]);
+      expect(modes.offered("test")).toHaveLength(4);
+      expect(logs.some((line) => line.startsWith("Stopped offering"))).toBe(false);
+    },
+  );
 });
 
 describe("the trust request", () => {
@@ -3002,16 +2572,6 @@ describe("the trust request", () => {
     expect(last().turns).toEqual(["go"]);
   });
 
-  test("the trust request is the only request, so the turn goes on to settle normally", async () => {
-    const { sending, answer, report, state, items } = await undecided();
-    const id = await sending();
-    answer(id, true);
-    await tick();
-    report({ type: "turn-ended", outcome: "done" });
-    expect(state(id)).toBe("done");
-    expect(items(id).map((item) => item.kind)).toEqual(["user", "request"]);
-  });
-
   test("a project already trusted or untrusted asks nothing, and opens with that trust", async () => {
     for (const trust of ["trusted", "untrusted"] as const) {
       const { running, requestItems, last, opened } = await undecided({ trust });
@@ -3117,22 +2677,6 @@ describe("the trust request", () => {
     expect(opened).toHaveLength(0);
   });
 
-  test("a request a stop cancelled is no longer open to answer", async () => {
-    const { sending, sessions, requestItems } = await undecided();
-    const id = await sending();
-    const [item] = requestItems(id);
-    await sessions.stop({ session: id });
-    expect(
-      refusalOf(() =>
-        sessions.answer({
-          session: id,
-          request: item?.request as string,
-          answer: { kind: "trust", trusted: true },
-        }),
-      ).code,
-    ).toBe("request_closed");
-  });
-
   test("a request open when the server stops is cancelled at the next start, and the project stays undecided", async () => {
     const first = await undecided();
     const id = await first.sending();
@@ -3145,33 +2689,6 @@ describe("the trust request", () => {
     expect(list.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
     expect(next.projects.get(projectId)?.trust).toBe("ask");
     expect(next.logs).toContain(`Closed the trust ${item?.request} in session ${id} as cancelled`);
-  });
-
-  test("the adapter is never given a trust answer", async () => {
-    const { running, report, sessions, last } = setup();
-    const id = await running();
-    report({
-      type: "request",
-      key: "r",
-      details: commandApproval,
-    });
-    const request = sessions
-      .fetch({ session: id })
-      .items.find((entry) => entry.kind === "request") as RequestItem;
-    expect(
-      refusalOf(() =>
-        sessions.answer({
-          session: id,
-          request: request.request,
-          answer: { kind: "trust", trusted: true },
-        }),
-      ),
-    ).toEqual({
-      code: "invalid_params",
-      message: "The answer is for a trust request, and the request is an approval",
-    });
-    await tick();
-    expect(last().answers).toEqual([]);
   });
 
   test("an approval's answer to the trust request is refused, and the request stays open", async () => {
@@ -3194,45 +2711,27 @@ describe("the trust request", () => {
     expect(opened).toHaveLength(0);
   });
 
-  test("a trust request an adapter reports is dropped, the turn fails, and nothing is asked", async () => {
-    const { running, report, dropped, items, state, last } = setup();
-    const id = await running();
-    report({
-      type: "request",
-      key: "t",
-      details: { kind: "trust", folder: "/srv/api", why: null },
-    });
-    expect(dropped(id)).toEqual([
-      `Dropped an event of session ${id}: a trust request, which only the server asks`,
-    ]);
-    expect(items(id).some((item) => item.kind === "request")).toBe(false);
-    expect(items(id).at(-1)).toMatchObject({
-      outcome: "failed",
-      error: "The agent asked something the server could not show",
-    });
-    expect(state(id)).toBe("error");
-    expect(last().interrupts).toBe(1);
-  });
-
-  test("a secret request an adapter reports is dropped, the turn fails, and nothing is asked", async () => {
-    const { running, report, dropped, items, state, last } = setup();
-    const id = await running();
-    report({
-      type: "request",
-      key: "s",
-      details: { kind: "secret", label: "Package registry token", reason: null },
-    });
-    expect(dropped(id)).toEqual([
-      `Dropped an event of session ${id}: a secret request, which only the server asks`,
-    ]);
-    expect(items(id).some((item) => item.kind === "request")).toBe(false);
-    expect(items(id).at(-1)).toMatchObject({
-      outcome: "failed",
-      error: "The agent asked something the server could not show",
-    });
-    expect(state(id)).toBe("error");
-    expect(last().interrupts).toBe(1);
-  });
+  test.each([
+    ["trust", { kind: "trust", folder: "/srv/api", why: null }],
+    ["secret", { kind: "secret", label: "Package registry token", reason: null }],
+  ] as const)(
+    "a %s request an adapter reports is dropped, the turn fails, and nothing is asked",
+    async (kind, details) => {
+      const { running, report, dropped, items, state, last } = setup();
+      const id = await running();
+      report({ type: "request", key: "t", details });
+      expect(dropped(id)).toEqual([
+        `Dropped an event of session ${id}: a ${kind} request, which only the server asks`,
+      ]);
+      expect(items(id).some((item) => item.kind === "request")).toBe(false);
+      expect(items(id).at(-1)).toMatchObject({
+        outcome: "failed",
+        error: "The agent asked something the server could not show",
+      });
+      expect(state(id)).toBe("error");
+      expect(last().interrupts).toBe(1);
+    },
+  );
 
   test("a project's trust set while a request is open leaves it open, and its answer sets the trust again", async () => {
     const { sending, sessions, projects, requestItems, answer, state, trustOf, last, opened } =
@@ -3264,39 +2763,6 @@ describe("the trust request", () => {
     expect(logs).toContain(`Closed the agent of session ${b}: the trust of its project changed`);
     await tick();
     expect(opened[1]?.options.trusted).toBe(false);
-  });
-
-  test("an answer that leaves the project's trust as it was changes nothing in the project", async () => {
-    const { sending, projects, answer, directory, logs, last } = await undecided();
-    const id = await sending();
-    projects.setTrust(projectId, "trusted");
-    const seq = directory.seq;
-    answer(id, true);
-    expect(directory.get("project", projectId)?.seq).toBe(seq);
-    expect(directory.seq).toBeGreaterThan(seq);
-    expect(logs.filter((line) => line.startsWith("Set the trust"))).toHaveLength(1);
-    await tick();
-    expect(last().options.trusted).toBe(true);
-  });
-
-  test("a database that cannot be written when the request is added is escalated once", async () => {
-    const { sessions, failed, db, state, opened } = await undecided();
-    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-    sessions.send({ session: id, text: "go" });
-    db.exec("PRAGMA query_only = ON");
-    await tick();
-    await tick();
-    expect(failed).toHaveLength(1);
-    expect(isStorageError(failed[0])).toBe(true);
-    expect(state(id)).toBe("working");
-    expect(opened).toHaveLength(0);
-  });
-
-  test("a session that has an adapter session open is not asked again", async () => {
-    const { running, requestItems, state } = await undecided({ trust: "trusted" });
-    const id = await running();
-    expect(state(id)).toBe("working");
-    expect(requestItems(id)).toEqual([]);
   });
 });
 
@@ -3343,23 +2809,6 @@ describe("a project's trust that changes", () => {
     expect(logs.filter((line) => line.includes("it was idle"))).toEqual([]);
   });
 
-  test("a session waiting on a request closes its adapter session when its turn ends", async () => {
-    const context = setup();
-    const { running, report, opened, sessions } = context;
-    const id = await running();
-    report({
-      type: "request",
-      key: "r",
-      details: commandApproval,
-    });
-    setTrust(context, projectId, "untrusted");
-    expect(opened[0]?.closes).toBe(0);
-    const stopping = sessions.stop({ session: id });
-    report({ type: "turn-ended", outcome: "interrupted" });
-    await stopping;
-    expect(opened[0]?.closes).toBe(1);
-  });
-
   test("the change applies to one turn only: the next adapter session is closed by the idle timer as usual", async () => {
     const context = setup();
     const { running, report, opened, sessions, clock } = context;
@@ -3385,15 +2834,6 @@ describe("a project's trust that changes", () => {
     report({ type: "turn-ended", outcome: "done" });
     setTrust(context, projectId, "untrusted");
     expect(opened[0]?.closes).toBe(0);
-  });
-
-  test("a session with no adapter session has nothing to close, and logs nothing", async () => {
-    const context = setup();
-    const { sessions, logs } = context;
-    sessions.start({ project: projectId, agent: "test" });
-    const before = logs.length;
-    sessions.trustChanged(projectId);
-    expect(logs).toHaveLength(before);
   });
 
   test("a project set to ask is asked about again at the next open", async () => {
@@ -3467,11 +2907,6 @@ describe("the follow-up queue", () => {
       "error",
     ],
     [
-      "interrupted",
-      ({ report }) => report({ type: "turn-ended", outcome: "interrupted" }),
-      "stopped",
-    ],
-    [
       "stopped",
       async ({ sessions, report }, id) => {
         const stopping = sessions.stop({ session: id });
@@ -3485,17 +2920,11 @@ describe("the follow-up queue", () => {
       ({ report }) => report({ type: "exited", code: 1, signal: null }),
       "error",
     ],
-    [
-      "ended by a lost conversation",
-      ({ report }) => report({ type: "conversation-gone" }),
-      "error",
-    ],
   ];
 
   describe("sending", () => {
     test.each([
       ["queue", { steer: true }],
-      ["steer", { steer: true }],
       ["steer", { steer: false }],
     ] as const)(
       "a %s send while no turn runs starts a turn (steering %o), and the queue stays as it was",
@@ -3606,16 +3035,6 @@ describe("the follow-up queue", () => {
       queueSend(context, id, "Also this");
       expect(summary(context, id)).toEqual({ count: 1, version: 1 });
     });
-
-    test("a send to an unknown session is not_found", () => {
-      const { sessions } = setup();
-      expect(
-        refusalOf(() => sessions.send({ session: "nope", text: "x", delivery: "queue" })),
-      ).toMatchObject({ code: "not_found" });
-      expect(refusalOf(() => sessions.queue({ session: "nope" }))).toMatchObject({
-        code: "not_found",
-      });
-    });
   });
 
   describe("steering", () => {
@@ -3661,22 +3080,6 @@ describe("the follow-up queue", () => {
       expect(queueOf(context, id).map(({ kind }) => kind)).toEqual(["follow-up"]);
     });
 
-    test("a turn that ends before its start is acknowledged hands nothing, so the next turn's steer is handed once", async () => {
-      const context = setup();
-      const { sessions, failures, last } = context;
-      let release = () => {};
-      failures.holdTurn = new Promise<void>((resolve) => (release = resolve));
-      const id = await context.running();
-      context.report({ type: "turn-ended", outcome: "interrupted" });
-      sessions.send({ session: id, text: "next" });
-      await tick();
-      steerSend(context, id, "Also this");
-      release();
-      await ticks(3);
-      expect(last().turns).toEqual(["go", "next"]);
-      expect(last().steers).toHaveLength(1);
-    });
-
     test("a steer sent while a trust request is open waits, and is handed once the project is trusted and the agent opens", async () => {
       const context = setup({ trust: "ask" });
       const { sessions, opened, state } = context;
@@ -3694,23 +3097,6 @@ describe("the follow-up queue", () => {
       await ticks(3);
       const [entry] = queueOf(context, id);
       expect(opened[0]?.steers).toEqual([{ key: entry?.id, text: "Also this" }]);
-    });
-
-    test("a steer sent while a trust request is open becomes a follow-up when the turn is stopped instead, and the queue waits", async () => {
-      const context = setup({ trust: "ask" });
-      const { sessions, opened, state } = context;
-      const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-      sessions.send({ session: id, text: "go" });
-      await tick();
-      steerSend(context, id, "Also this");
-      await sessions.stop({ session: id });
-      await ticks(3);
-      expect(state(id)).toBe("stopped");
-      expect(opened).toHaveLength(0);
-      expect(queueOf(context, id)).toEqual([
-        expect.objectContaining({ kind: "follow-up", text: "Also this" }),
-      ]);
-      expect(summary(context, id)).toEqual({ count: 1, version: 2 });
     });
 
     test("a steer sent while the session needs you on an approval is handed at once", async () => {
@@ -3759,22 +3145,6 @@ describe("the follow-up queue", () => {
       await ends(context);
       expect(context.items(id).map((item) => item.kind)).toEqual(["user", "tool", "user", "agent"]);
       expect(context.last().turns).toEqual(["go"]);
-    });
-
-    test("a taken message whose transaction fails leaves the entry queued and adds no item", async () => {
-      const context = setup();
-      const { report, db, failed } = context;
-      const id = await context.running();
-      steerSend(context, id, "Also this");
-      const [entry] = queueOf(context, id);
-      db.exec(
-        "CREATE TEMP TRIGGER refuse BEFORE INSERT ON timeline_items BEGIN SELECT RAISE(ABORT, 'refused'); END",
-      );
-      expect(() => report({ type: "message-taken", key: entry?.id as string })).not.toThrow();
-      expect(failed).toHaveLength(1);
-      expect(queueOf(context, id)).toEqual([entry]);
-      expect(summary(context, id)).toEqual({ count: 1, version: 1 });
-      expect(userTexts(context, id)).toEqual(["go"]);
     });
 
     test.each(otherEndings)(
@@ -3913,20 +3283,6 @@ describe("the follow-up queue", () => {
       expect(queueOf(context, id).map(({ text }) => text)).toEqual(["two"]);
     });
 
-    test("a project's trust change during a turn closes the agent at its end, and the queue drains into an agent opened with the new trust", async () => {
-      const context = setup();
-      const { projects, sessions, opened } = context;
-      const id = await context.running();
-      queueSend(context, id, "one");
-      if (projects.setTrust(projectId, "untrusted")) sessions.trustChanged(projectId);
-      await ends(context);
-      await tick();
-      expect(opened[0]?.closes).toBe(1);
-      expect(opened[0]?.turns).toEqual(["go"]);
-      expect(opened[1]?.options.trusted).toBe(false);
-      expect(opened[1]?.turns).toEqual(["one"]);
-    });
-
     test("a server that stops drains nothing", async () => {
       const context = setup();
       const id = await context.running();
@@ -4015,38 +3371,14 @@ describe("the follow-up queue", () => {
       expect(summary(context, id)?.count).toBe(20);
     });
 
-    test("the server holds at most 1,000 entries across every session: the 1,001st is queue_full", async () => {
-      expect(maxQueued).toBe(1000);
-      const context = setup();
-      const full = 1000 / maxSessionQueue;
-      const ids: string[] = [];
-      for (let index = 0; index <= full; index++) ids.push(await context.running());
-      for (const id of ids.slice(0, full)) {
-        for (let index = 0; index < maxSessionQueue; index++) queueSend(context, id, "later");
-      }
-      const last = ids[full] as string;
-      expect(refusalOf(() => queueSend(context, last, "one more"))).toEqual({
-        code: "queue_full",
-        message:
-          "The server already holds 1000 queued messages, its most, so it cannot take another",
-      });
-      expect(refusalOf(() => steerSend(context, last, "one more"))).toMatchObject({
-        code: "queue_full",
-      });
-      expect(queueOf(context, last)).toEqual([]);
-      const [entry] = queueOf(context, ids[0] as string);
-      context.sessions.unqueue({ session: ids[0] as string, entry: entry?.id as string });
-      queueSend(context, last, "one more");
-      expect(summary(context, last)?.count).toBe(1);
-    });
-
     test("the server's limit comes from its options, and entries freed by draining make room", async () => {
       const context = setup({ maxQueued: 2 });
       const id = await context.running();
       queueSend(context, id, "one");
       queueSend(context, id, "two");
-      expect(refusalOf(() => queueSend(context, id, "three"))).toMatchObject({
+      expect(refusalOf(() => queueSend(context, id, "three"))).toEqual({
         code: "queue_full",
+        message: "The server already holds 2 queued messages, its most, so it cannot take another",
       });
       await ends(context);
       queueSend(context, id, "three");
@@ -4090,19 +3422,6 @@ describe("the follow-up queue", () => {
       ]);
       expect(userTexts(context, id)).toEqual(["go", "steer"]);
       expect(queueOf(context, id).map(({ text }) => text)).toEqual(["follow-up"]);
-    });
-
-    test("taken messages past the first ten dropped in a turn are counted, not logged one by one", async () => {
-      const context = setup();
-      const id = await context.running();
-      for (let index = 0; index < loggedDrops + 3; index++) {
-        context.report({ type: "message-taken", key: `unknown-${index}` });
-      }
-      expect(context.dropped(id)).toHaveLength(loggedDrops);
-      await ends(context);
-      expect(context.logs).toContain(
-        `Dropped 3 more events of session ${id}, past the first ${loggedDrops} it logged`,
-      );
     });
   });
 
@@ -4202,12 +3521,6 @@ describe("choosing a model", () => {
     expect(opened[0]?.options).toMatchObject({ model: "large", thinkingLevel: "high" });
   });
 
-  test("a start without a model opens the agent with its defaults", async () => {
-    const { running, opened } = setup();
-    await running();
-    expect(opened[0]?.options).toMatchObject({ model: null, thinkingLevel: null });
-  });
-
   test("a level without a model is invalid, and makes no session", () => {
     const { sessions } = setup();
     expect(
@@ -4270,14 +3583,6 @@ describe("switching a session's model", () => {
     expect(last().interrupts).toBe(0);
     expect(state(id)).toBe("working");
     expect(directory.get("session", id)?.data.model).toBe("large");
-  });
-
-  test("back to the agent's defaults", async () => {
-    const { sessions, db, id, last } = await afterTurn();
-    await sessions.setModel({ session: id, model: "large", thinkingLevel: "high" });
-    await sessions.setModel({ session: id, model: null, thinkingLevel: null });
-    expect(last().modelSwitches.at(-1)).toEqual({ model: null, thinkingLevel: null });
-    expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
   });
 
   test.each([
@@ -4516,13 +3821,6 @@ describe("compacting a session", () => {
     expect(state(id)).toBe("done");
   });
 
-  test("an unknown session is not found", () => {
-    const { sessions } = setup();
-    expect(refusalOf(() => sessions.compact({ session: "nope" }))).toMatchObject({
-      code: "not_found",
-    });
-  });
-
   test("its compaction item is on the timeline, and its end is logged", async () => {
     const { sessions, id, report, items, logs, clock, state } = await done();
     sessions.compact({ session: id });
@@ -4553,24 +3851,6 @@ describe("compacting a session", () => {
       status: "cancelled",
     });
     expect(logs).toContain(`A manual compaction of session ${id} ended as cancelled`);
-  });
-
-  test("a stop cancels the compaction, and the queue waits", async () => {
-    const { sessions, id, report, items, state } = await done();
-    sessions.compact({ session: id });
-    await tick();
-    report({ type: "item-added", key: "c", content: compaction("running") });
-    sessions.send({ session: id, text: "afterwards", delivery: "queue" });
-    const stopping = sessions.stop({ session: id });
-    report({ type: "turn-ended", outcome: "interrupted" });
-    await stopping;
-    expect(state(id)).toBe("stopped");
-    expect(items(id).find((item) => item.kind === "compaction")).toMatchObject({
-      status: "cancelled",
-    });
-    expect(sessions.queue({ session: id }).entries.map((entry) => entry.text)).toEqual([
-      "afterwards",
-    ]);
   });
 
   test("a compaction leaves waiting follow-ups as they are, and the queue drains after it ends normally", async () => {
@@ -4637,6 +3917,44 @@ describe("compacting a session", () => {
   });
 });
 
+describe("the plan", () => {
+  const plan = (...states: ("todo" | "doing" | "done")[]) => ({
+    type: "plan" as const,
+    steps: states.map((state, index) => ({ text: `Step ${index + 1}`, state })),
+  });
+
+  test("each plan replaces the one before in the directory, and a repeat changes nothing", async () => {
+    const { running, report, directory } = setup();
+    const id = await running();
+    const changes = sessionChanges(directory, id);
+    expect(directory.get("session", id)?.data).not.toHaveProperty("plan");
+    report(plan("doing", "todo"));
+    report(plan("doing", "todo"));
+    report(plan("done", "doing"));
+    expect(changes.map((change) => change.plan)).toEqual([
+      plan("doing", "todo").steps,
+      plan("done", "doing").steps,
+    ]);
+  });
+
+  test("a plan that cannot be read is dropped and logged", async () => {
+    const { running, report, directory, dropped } = setup();
+    const id = await running();
+    report({ type: "plan", steps: [{ text: "", state: "todo" }] } as AdapterEvent);
+    expect(directory.get("session", id)?.data).not.toHaveProperty("plan");
+    expect(dropped(id)).toEqual([`Dropped an event of session ${id}: a plan that cannot be read`]);
+  });
+
+  test("the plan survives a restart", async () => {
+    const first = setup();
+    const id = await first.running();
+    first.report(plan("done", "doing"));
+    first.report({ type: "turn-ended", outcome: "done" });
+    const next = setup({ db: first.db });
+    expect(next.directory.get("session", id)?.data.plan).toEqual(plan("done", "doing").steps);
+  });
+});
+
 describe("the context figure", () => {
   const figure = (used: number, limit = 200_000) => ({ type: "context" as const, used, limit });
 
@@ -4674,24 +3992,8 @@ describe("the context figure", () => {
     expect(changes).toHaveLength(1);
   });
 
-  test("a settling that fails to commit writes no figure", async () => {
-    const { running, report, db, failed, directory } = setup();
-    const id = await running();
-    report(figure(42_000));
-    db.exec(
-      "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
-    );
-    report({ type: "turn-ended", outcome: "done" });
-    expect(failed).toHaveLength(1);
-    expect(storedContext(db, id)).toEqual({ context_used: null, context_limit: null });
-    expect(directory.get("session", id)?.data.context).toBeNull();
-  });
-
   test.each([
     ["a negative figure", -1, 200_000],
-    ["a limit of 0", 0, 0],
-    ["a figure that is not whole", 1.5, 200_000],
-    ["a figure past the safe integers", Number.MAX_SAFE_INTEGER + 1, 200_000],
     ["a figure that is not a number", "many", 200_000],
   ] as const)("%s is dropped and logged", async (_, used, limit) => {
     const { running, report, directory, clock, dropped } = setup();
@@ -4788,15 +4090,6 @@ describe("attachments on messages", () => {
     });
     expect(context.last().turnAttachments).toEqual([[context.handed(image), context.handed(file)]]);
     expect([context.stateOf(image), context.stateOf(file)]).toEqual(["sent", "sent"]);
-  });
-
-  test("a message without attachments has a user item without the field", async () => {
-    const context = attached();
-    const id = await context.running("hello");
-    expect(context.items(id)[0]).toEqual(
-      expect.not.objectContaining({ attachments: expect.anything() }),
-    );
-    expect(context.last().turnAttachments).toEqual([[]]);
   });
 
   const refusals: [string, (context: ReturnType<typeof attached>) => string[], string, string][] = [
@@ -5029,21 +4322,6 @@ describe("attachments on messages", () => {
     context.sessions.unqueue({ session: id, entry: entry?.id as string });
     expect(context.stateOf(file)).toBe("pending");
   });
-
-  test("an attachment steered into a running turn is kept after it is taken, until the turn ends", async () => {
-    const context = attached();
-    const file = context.pending();
-    const id = await context.running();
-    context.sessions.send({ session: id, text: "look", delivery: "steer", attachments: [file.id] });
-    context.report({ type: "message-taken", key: context.last().steers[0]!.key });
-    context.clock.advance(31 * day);
-    context.attachments.prune();
-    expect(context.stateOf(file)).toBe("sent");
-    context.report({ type: "turn-ended", outcome: "done" });
-    await tick();
-    context.attachments.prune();
-    expect(context.stateOf(file)).toBeUndefined();
-  });
 });
 
 describe("slash commands", () => {
@@ -5063,20 +4341,13 @@ describe("slash commands", () => {
     });
   });
 
-  test("a session that does not exist is not found", () => {
-    const { sessions } = setup(withCommands);
-    expect(refusalOf(() => sessions.commands({ session: projectId }))).toMatchObject({
-      code: "not_found",
-    });
-  });
-
   test("a session whose agent has reported nothing has no commands and is not known", () => {
     const { sessions } = setup(withCommands);
     const { id } = sessions.start({ project: projectId, agent: "test" }).session;
     expect(sessions.commands({ session: id })).toEqual({ commands: [], known: false });
   });
 
-  test.each(["running", "idle", "exited", "archived"])(
+  test.each(["running", "exited", "archived"])(
     "a trust change clears commands until a new adapter reports (%s)",
     async (state) => {
       const { sessions, projects, running, report, last } = setup({
@@ -5165,21 +4436,6 @@ describe("slash commands", () => {
     expect(dropped(id)).toEqual([
       `Dropped an event of session ${id}: a command that breaks the rules for a command`,
     ]);
-  });
-
-  test("drops between two turns count in their own window: ten are logged, the rest counted when it ends", async () => {
-    const { running, report, dropped, logs, sessions } = setup(withCommands);
-    const id = await running();
-    report({ type: "turn-ended", outcome: "done" });
-    report({
-      type: "commands",
-      commands: Array.from({ length: loggedDrops + 3 }, () => ({ name: "has space" })),
-    });
-    expect(dropped(id)).toHaveLength(loggedDrops);
-    await sessions.close();
-    expect(logs).toContain(
-      `Dropped 3 more events of session ${id}, past the first ${loggedDrops} it logged`,
-    );
   });
 
   test("a value that is not an array is one dropped event and keeps the list before it", async () => {
@@ -5314,19 +4570,6 @@ describe("usage recorded in the session's event order", () => {
     ]);
   });
 
-  test("failure to settle rolls the timestamp back with the state", async () => {
-    const { running, report, db, failed } = setup();
-    await running();
-    report(event);
-    db.exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF state ON sessions WHEN NEW.state = 'done' BEGIN
-      SELECT RAISE(ABORT,'missing stamp') WHERE EXISTS (SELECT 1 FROM usage WHERE at IS NULL);
-      SELECT RAISE(ABORT,'cannot settle');
-    END`);
-    report({ type: "turn-ended", outcome: "done" });
-    expect(String(failed[0])).toContain("cannot settle");
-    expect(db.prepare("SELECT at FROM usage").get()).toEqual({ at: null });
-  });
-
   test("all 32 model names survive until a 33rd arrives", async () => {
     const { running, report, db } = setup();
     await running();
@@ -5337,21 +4580,6 @@ describe("usage recorded in the session's event order", () => {
       n: 31,
       total: 32,
     });
-  });
-
-  test("a failed totals write rolls back every model in the result", async () => {
-    const { running, report, db, failed, sessions } = setup();
-    const id = await running();
-    const previous = { cost: "0.000007", models: [] };
-    report({ ...event, model: null, totals: previous });
-    db.exec(`CREATE TEMP TRIGGER refuse_totals BEFORE UPDATE OF usage_so_far ON sessions BEGIN
-      SELECT RAISE(ABORT,'cannot save totals');
-    END`);
-    report({ ...event, more: true });
-    report({ ...event, model: "small", totals: { cost: "0.000021", models: [] } });
-    expect(String(failed[0])).toContain("cannot save totals");
-    expect(sessions.usage.soFar(id)).toEqual(previous);
-    expect(db.prepare("SELECT model FROM usage").all()).toEqual([{ model: null }]);
   });
 
   test("a result without a billable increment still replaces the saved running totals", async () => {

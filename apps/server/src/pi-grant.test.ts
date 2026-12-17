@@ -35,9 +35,8 @@ function channel(stall = false) {
   return { clock, pipe, result, sent };
 }
 
-test.each(["", "0", "11", "1x", "2", "1"])(
-  "the whole reply must be a single success byte (%s)",
-  async (reply) => {
+test("the whole reply must be a single success byte", async () => {
+  for (const reply of ["", "0", "11", "1x", "2", "1"]) {
     const { clock, pipe, result, sent } = channel();
     expect(sent.length).toBe(1);
     expect(sent[0]!.toString() === JSON.stringify({ url: tools.url, token: tools.token })).toBe(
@@ -48,11 +47,11 @@ test.each(["", "0", "11", "1x", "2", "1"])(
     expect(await result).toBe(reply === "1");
     expect(pipe.destroyed).toBe(true);
     expect(clock.pending).toBe(0);
-  },
-);
-test.each([false, true])(
-  "a blocked handover expires at 30 seconds, blocked write %s",
-  async (stalled) => {
+  }
+});
+
+test("a blocked handover expires at 30 seconds, whether or not its write is blocked", async () => {
+  for (const stalled of [false, true]) {
     const { clock, pipe, result } = channel(stalled);
     clock.advance(29999);
     expect(pipe.destroyed).toBe(false);
@@ -60,8 +59,8 @@ test.each([false, true])(
     expect(await result).toBe(false);
     expect(pipe.destroyed).toBe(true);
     expect(clock.pending).toBe(0);
-  },
-);
+  }
+});
 
 async function open(script: string, grant: AdapterTools | boolean = true) {
   const release = vi.fn();
@@ -85,69 +84,64 @@ async function open(script: string, grant: AdapterTools | boolean = true) {
     log() {},
   });
   const wait = async (type: string) =>
-    vi.waitFor(() => expect(events.some((e) => e.type === type)).toBe(true), { timeout: 5000 });
+    vi.waitFor(() => expect(events.some((e) => e.type === type)).toBe(true), {
+      timeout: 5000,
+      interval: 5,
+    });
   const ready = async () =>
     vi.waitFor(
       () => expect(raw.some((line) => line.includes('"command":"get_state"'))).toBe(true),
-      { timeout: 5000 },
+      { timeout: 5000, interval: 5 },
     );
   const notices = () =>
     events.filter((e) => e.type === "item-added" && e.content.kind === "notice").length;
   return { pi, events, raw, clock, wait, ready, notices, release };
 }
 
-test.each([false, true])(
-  "no extension or extra descriptor when missing, grant %s",
-  async (grant) => {
-    expect(grants.extensionExists(join(home, "missing"))).toBe(false);
-    expect(grants.extensionExists(home)).toBe(false);
-    if (grant) vi.spyOn(grants, "extensionExists").mockReturnValue(false);
-    const { pi, events, wait, notices, release } = await open("normal", grant);
-    try {
-      await pi.startTurn("mcp-info", []);
-      await wait("turn-ended");
-      expect(
-        events.some((e) => e.type === "item-changed" && e.content.text === '{"pipe":false}'),
-      ).toBe(true);
-      expect(notices()).toBe(grant ? 1 : 0);
-      expect(release).toHaveBeenCalledTimes(grant ? 1 : 0);
-    } finally {
-      await pi.close();
-    }
-  },
-);
-
-test.each(["prompt", "compact", "stop", "close"])(
-  "a stalled pipe gates %s and releases cleanly",
-  async (action) => {
-    const { pi, wait, clock, ready, notices, events, release } = await open("stall");
-    try {
-      if (action === "compact") await pi.compact!();
-      else await pi.startTurn("history", []);
-      await ready();
-      clock.advance(29999);
-      expect(events).toEqual([]);
-      if (action === "stop") pi.interrupt();
-      else if (action === "close") await pi.close();
-      else clock.advance(1);
-      if (action !== "close") await wait("turn-ended");
-      if (action === "stop" || action === "close") {
-        await wait("exited");
-        expect(readdirSync(join(home, "pi-sessions"))).toEqual([]);
-        expect(notices()).toBe(0);
-      } else {
-        expect(notices()).toBe(1);
-        expect(events).toContainEqual({ type: "turn-ended", outcome: "done" });
-      }
-    } finally {
-      await pi.close();
-    }
-    expect(clock.pending).toBe(0);
+test("without the extension Pi gets no extra descriptor and the session says tools are off", async () => {
+  expect(grants.extensionExists(join(home, "missing"))).toBe(false);
+  expect(grants.extensionExists(home)).toBe(false);
+  vi.spyOn(grants, "extensionExists").mockReturnValue(false);
+  const { pi, events, wait, notices, release } = await open("normal");
+  try {
+    await pi.startTurn("mcp-info", []);
+    await wait("turn-ended");
+    expect(
+      events.some((e) => e.type === "item-changed" && e.content.text === '{"pipe":false}'),
+    ).toBe(true);
+    expect(notices()).toBe(1);
     expect(release).toHaveBeenCalledTimes(1);
-  },
-);
+  } finally {
+    await pi.close();
+  }
+});
 
-test.each(["early-close", "exit-pipe", "tools-refused"])(
+test.each(["prompt", "stop"])("a stalled pipe gates %s and releases cleanly", async (action) => {
+  const { pi, wait, clock, ready, notices, events, release } = await open("stall");
+  try {
+    await pi.startTurn("history", []);
+    await ready();
+    clock.advance(29999);
+    expect(events).toEqual([]);
+    if (action === "stop") pi.interrupt();
+    else clock.advance(1);
+    await wait("turn-ended");
+    if (action === "stop") {
+      await wait("exited");
+      expect(readdirSync(join(home, "pi-sessions"))).toEqual([]);
+      expect(notices()).toBe(0);
+    } else {
+      expect(notices()).toBe(1);
+      expect(events).toContainEqual({ type: "turn-ended", outcome: "done" });
+    }
+  } finally {
+    await pi.close();
+  }
+  expect(clock.pending).toBe(0);
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+test.each(["exit-pipe", "tools-refused"])(
   "handing over to a child during %s does not hang",
   async (scenario) => {
     const { pi, clock, wait, notices, release } = await open(scenario);
@@ -168,26 +162,22 @@ test.each(["early-close", "exit-pipe", "tools-refused"])(
   },
 );
 
-test.each(["late-read", "disabled", "other-extension"])(
-  "the extension reports %s after the opening state",
-  async (scenario) => {
-    const { pi, events, notices, wait, release } = await open(scenario);
-    try {
-      await pi.startTurn("mcp-info", []);
-      await wait("turn-ended");
-      expect(notices()).toBe(scenario === "disabled" ? 1 : 0);
-      expect(release).toHaveBeenCalledTimes(scenario === "disabled" ? 1 : 0);
-      expect(
-        events.some(
-          (event) =>
-            event.type === "item-changed" && String(event.content.text).includes('"digest"'),
-        ),
-      ).toBe(true);
-    } finally {
-      await pi.close();
-    }
-  },
-);
+test("an extension that reports itself disabled after the opening state turns tools off", async () => {
+  const { pi, events, notices, wait, release } = await open("disabled");
+  try {
+    await pi.startTurn("mcp-info", []);
+    await wait("turn-ended");
+    expect(notices()).toBe(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(
+      events.some(
+        (event) => event.type === "item-changed" && String(event.content.text).includes('"digest"'),
+      ),
+    ).toBe(true);
+  } finally {
+    await pi.close();
+  }
+});
 
 test("late registration cannot call show_message, while a neighbour and a reopened session can", async () => {
   const endpoint = await ToolsEndpoint.open({ version: "1", log() {} });

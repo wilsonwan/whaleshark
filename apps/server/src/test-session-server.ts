@@ -13,7 +13,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vite-plus/test";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -38,13 +38,15 @@ let removeRoot: () => Promise<void>;
 const clients: ProtocolClient[] = [];
 
 /**
- * Registers the hooks of a test file that starts servers: a fresh set of temporary folders before
- * each test, and after it every client closed, every server killed and the folders removed.
+ * Registers the hooks of a test file, or of a `describe`, that starts servers: a fresh set of
+ * temporary folders before each test, and after it every client closed, every server killed and
+ * the folders removed. With `"all"` the folders, clients and servers last for every test of the
+ * block instead, so that its tests can share one server.
  */
-export function useSessionServers(): void {
+export function useSessionServers(scope: "each" | "all" = "each"): void {
   afterAll(removeIsolatedEnvironment);
 
-  beforeEach(async () => {
+  const setUp = async () => {
     ({ path: root, remove: removeRoot } = await temporaryFolder());
     root = realpathSync(root);
     home = join(root, "home");
@@ -53,13 +55,20 @@ export function useSessionServers(): void {
     socketPath = join(dataDir, "server.sock");
     folder = join(root, "project");
     mkdirSync(folder);
-  });
-
-  afterEach(async () => {
+  };
+  const tearDown = async () => {
     for (const client of clients.splice(0)) client.close();
     killStartedServers();
     await removeRoot();
-  });
+  };
+
+  if (scope === "all") {
+    beforeAll(setUp);
+    afterAll(tearDown);
+  } else {
+    beforeEach(setUp);
+    afterEach(tearDown);
+  }
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -138,7 +147,7 @@ export async function startSession(
   return (await client.client.call("sessions.start", params)).session.id;
 }
 
-export function withoutTitleChanges(client: ProtocolClient, from: number) {
+export function withoutTitleOrSuggestionChanges(client: ProtocolClient, from: number) {
   const last = new Map<string, SessionEntity["data"]>();
   return client.events.filter((event, index) => {
     const entity =
@@ -149,17 +158,17 @@ export function withoutTitleChanges(client: ProtocolClient, from: number) {
     const previous = last.get(entity.id);
     last.set(entity.id, entity.data);
     if (index < from) return false;
-    return (
-      !previous ||
-      previous.title === entity.data.title ||
-      !isDeepStrictEqual({ ...previous, title: entity.data.title }, entity.data)
-    );
+    if (!previous) return true;
+    const { title: _title, suggestion: _suggestion, ...rest } = entity.data;
+    const { title, suggestion, ...before } = previous;
+    const same = title === entity.data.title && suggestion === entity.data.suggestion;
+    return same || !isDeepStrictEqual(before, rest);
   });
 }
 
 /** The states a session went through in the directory, as one client saw them. */
 export function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
-  return withoutTitleChanges(client, from).flatMap((event) =>
+  return withoutTitleOrSuggestionChanges(client, from).flatMap((event) =>
     event.name === "directory.changed"
       ? event.data.entities.flatMap((entity) =>
           entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
@@ -299,7 +308,7 @@ export async function waitForOpenRequests(
 
 interface EntityData {
   session: SessionEntity["data"];
-  project: ProjectEntity["data"];
+  project: Exclude<ProjectEntity["data"], { removed: true }>;
   settings: SettingsEntity["data"];
 }
 
@@ -323,10 +332,11 @@ export function directoryChanges(
   from: number,
   sessions: readonly string[] = [],
 ): string[] {
-  return withoutTitleChanges(client, from).flatMap((event) => {
+  return withoutTitleOrSuggestionChanges(client, from).flatMap((event) => {
     if (event.name !== "directory.changed") return [];
     return event.data.entities.flatMap((entity) => {
-      if (entity.kind === "project") return [`project:${entity.data.trust}`];
+      if (entity.kind === "project")
+        return ["removed" in entity.data ? "project:removed" : `project:${entity.data.trust}`];
       if (entity.kind === "settings") return ["settings"];
       if (entity.kind === "session" && sessions.includes(entity.id)) {
         return [`${entity.id === sessions[0] ? "session" : "other"}:${entity.data.state}`];

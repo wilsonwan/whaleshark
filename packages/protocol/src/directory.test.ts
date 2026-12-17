@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
+  maxPlanStepLength,
+  maxPlanSteps,
   cursorSchema,
+  machineIconOf,
   maxModelIdLength,
   maxThinkingLevelIdLength,
   modelIdSchema,
@@ -89,6 +92,7 @@ describe("entities", () => {
       "settings",
       "mcp",
       "schedule",
+      "favorites",
     ]);
     for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
   });
@@ -116,13 +120,36 @@ describe("entities", () => {
     expect(entityListSchema.safeParse([machine({ id: "" })]).success).toBe(false);
   });
 
+  test("a machine's host name is kept, and absent from an older server", () => {
+    const data = { name: "Studio", hostName: "workstation" };
+    expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
+    expect(entityListSchema.safeParse([machine({ data: { name: "w" } })]).success).toBe(true);
+  });
+
+  test("a machine's icons are open strings, and the first known one is its icon", () => {
+    const data = { name: "w", hostName: "w", icon: "toaster", detectedIcon: "laptop" };
+    expect(entityListSchema.parse([machine({ data })])).toEqual([machine({ data })]);
+    expect(machineIconOf(data)).toBe("laptop");
+    expect(machineIconOf({ icon: "board", detectedIcon: "laptop" })).toBe("board");
+    expect(machineIconOf({ icon: "", detectedIcon: "laptop" })).toBe("laptop");
+    expect(machineIconOf({ icon: "toaster" })).toBeUndefined();
+    expect(machineIconOf({})).toBeUndefined();
+  });
+
   test("a machine's name has 1 to 255 characters", () => {
-    const named = (name: unknown) => entityListSchema.safeParse([machine({ data: { name } })]);
-    expect(named("n".repeat(255)).success).toBe(true);
-    expect(named("🐋".repeat(255)).success).toBe(true);
-    expect(named("n".repeat(256)).success).toBe(false);
-    expect(named("").success).toBe(false);
-    expect(named(42).success).toBe(false);
+    const named = (name: unknown) =>
+      entityListSchema.parse([machine({ data: { name } })]).length === 1;
+    expect(named("n".repeat(255))).toBe(true);
+    expect(named("🐋".repeat(255))).toBe(true);
+    expect(named("n".repeat(256))).toBe(false);
+    expect(named("")).toBe(false);
+    expect(named(42)).toBe(false);
+  });
+
+  test("an entity of a known kind whose data it cannot read is left out, and the rest is kept", () => {
+    const newer = machine({ id: "m2", data: { name: 42 } });
+    expect(entityListSchema.parse([newer, machine()])).toEqual([machine()]);
+    expect(entityListSchema.parse([machine({ data: {} })])).toEqual([]);
   });
 
   test("a broken entity of an unknown kind still fails: every entity has kind, id, seq and data", () => {
@@ -363,5 +390,39 @@ describe("a session's hold", () => {
     );
     expect(holds).toContainEqual(expect.objectContaining({ reason: expect.any(String) }));
     expect(holds).toContain(null);
+  });
+});
+
+describe("a session's plan", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+    request: null,
+  };
+  const parse = (plan: unknown) => entityKinds.session.data.safeParse({ ...data, plan });
+
+  test("is absent from an older server, and kept when sent", () => {
+    expect(entityKinds.session.data.parse(data)).not.toHaveProperty("plan");
+    const plan = [
+      { text: "Read the code", state: "done" },
+      { text: "Fix the bug", state: "doing" },
+      { text: "Run the tests", state: "todo" },
+    ];
+    expect(parse(plan)).toMatchObject({ success: true, data: { plan } });
+  });
+
+  test("a state a later server adds still parses", () => {
+    expect(parse([{ text: "Wait", state: "blocked" }]).success).toBe(true);
+  });
+
+  test("steps past the limits fail", () => {
+    const step = { text: "x", state: "todo" };
+    expect(parse(Array.from({ length: maxPlanSteps + 1 }, () => step)).success).toBe(false);
+    expect(parse([{ ...step, text: "x".repeat(maxPlanStepLength + 1) }]).success).toBe(false);
+    expect(parse([{ ...step, text: "" }]).success).toBe(false);
   });
 });

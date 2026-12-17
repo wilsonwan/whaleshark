@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import { chooseTerminalSource } from "../terminals/choose";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import type { TerminalSource } from "../terminals/source";
@@ -14,10 +14,12 @@ import { DictationProvider, type DictationSource } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitSource } from "../git/source";
 import { resetHistory } from "../history/history";
+import { finishGettingStarted } from "../start/progress";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
 import type { SessionSource } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
+import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme/appearance";
 
@@ -84,7 +86,10 @@ export function renderApp({
   terminals = chooseTerminalSource(desktop, () => createMockTerminalSource(source)),
   files = createMockFilesSource({}),
   git = createMockGitSource({ repositories: {} }),
+  fresh = false,
 }: {
+  /** Starts as a first start would, with Getting started not yet finished. */
+  fresh?: boolean;
   workspace?: Workspace;
   desktop?: Desktop;
   width?: number;
@@ -95,10 +100,13 @@ export function renderApp({
   files?: FilesSource;
   terminals?: TerminalSource;
 } = {}) {
+  if (workspace) onTestFinished(() => workspace.close());
   setWindowSize(width, height, false);
   resetOverlays();
+  chooseScope(null);
   resetHistory();
   resetNewSession();
+  if (!fresh) finishGettingStarted();
   initAppearance();
   initLayout();
   const user = userEvent.setup();

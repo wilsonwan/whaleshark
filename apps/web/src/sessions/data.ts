@@ -3,7 +3,12 @@ import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
+  BranchNamingChoice,
   KnownEvent,
+  MachineIcon,
+  NewSessionAgent,
+  AgentPreferences,
+  AgentVariable,
   Notification,
   PriceRow,
   Params,
@@ -14,6 +19,8 @@ import type {
   FilesFindResult,
   GitTarget,
   SessionsCommandsResult,
+  KeptWorktrees,
+  ProjectRemoval,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -39,14 +46,22 @@ export interface MachineSettings {
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
+  newSessionAgent?: NewSessionAgent | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
+  /** Absent or empty while the machine goes by its host name. */
+  displayName?: string;
+  displayIcon?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
   priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
+  agentPreferences?: AgentPreferences;
+  promptSuggestions?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -70,11 +85,17 @@ export type SettingsChange =
   | { subagentDepth: number }
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
+  | { promptSuggestions: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
+  | { newSessionAgent: NewSessionAgent | null }
+  | { agentPreferences: AgentPreferences }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
+  | { branchNaming: BranchNamingChoice }
+  | { branchInstructions: string }
+  | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
@@ -108,6 +129,8 @@ export interface SourceMachine {
   mcp?: Directory;
   id: string;
   name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
   kind: "local" | "ssh";
   active: boolean;
   connection: ConnectionStatus;
@@ -139,6 +162,11 @@ export interface SourceChange {
   /** Sessions added or changed. */
   sessions: readonly Session[];
   removedProjects: readonly string[];
+  /**
+   * The projects among removedProjects that their server removed. The others left for another
+   * reason, such as a lost link or a retired machine.
+   */
+  removedOnServer?: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */
@@ -165,6 +193,11 @@ export type ConnectionStatus =
       state: ServerState;
       /** The machine's name, once the directory has given it. */
       machine: string | null;
+      /** Absent until the directory has given it, and from a server too old to be renamed. */
+      hostName?: string;
+      /** The icon chosen on the server, and empty while none is. Absent as `hostName` is. */
+      icon?: string;
+      detectedIcon?: string;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
       syncFailed?: boolean;
@@ -190,6 +223,8 @@ export interface AgentCapabilities {
   commands: boolean;
   images: boolean;
   files: boolean;
+  /** Recordings with every model. A model of the agent may take them where this is false. */
+  audio: boolean;
   limits: boolean;
   limitStop: boolean;
   spendReset: boolean;
@@ -206,6 +241,7 @@ export const noCapabilities: AgentCapabilities = {
   commands: false,
   images: false,
   files: false,
+  audio: false,
   limits: false,
   limitStop: false,
   spendReset: false,
@@ -277,12 +313,21 @@ export interface Model {
   id: string;
   name: string;
   description: string | null;
+  provider?: string;
   isDefault: boolean;
+  defaultLevel?: string;
+  fast?: boolean;
+  /** It takes recordings. */
+  audio?: boolean;
+  /** A person added it by id on this connection. */
+  added?: boolean;
   /** From the least thinking to the most. */
   levels: readonly ThinkingLevel[];
 }
 
 export interface StartRequest {
+  ultracode?: boolean;
+  fast?: boolean;
   worktree?: { base: Base; branch?: string };
   project: string;
   agent: string;
@@ -295,6 +340,8 @@ export interface StartRequest {
   model: string | null;
   /** Null for the model's default. Always null when `model` is. */
   thinkingLevel: string | null;
+  /** The forge issue or pull request the session starts from. */
+  from?: { kind: "issue" | "pullRequest"; number: number };
 }
 
 /**
@@ -309,6 +356,8 @@ export type StartOutcome =
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   schedules?: import("../schedules/source").Schedules;
+  /** Absent from a source whose favorite models stay in the browser. */
+  favorites?: import("../new-session/favorites").Favorites;
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
@@ -353,6 +402,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
+  /** The project's icon as a `data:` URL, or null when none is known. */
+  projectIcon: (project: string) => string | null;
+  /** Keeps the icon current while it is shown, and calls the listener after each change. */
+  watchProjectIcon: (project: string, listener: () => void) => () => void;
   getConnection: () => ConnectionStatus;
   /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
   subscribeConnection: (listener: () => void) => () => void;
@@ -406,6 +459,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   upload: (
     ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
   ) => Promise<Outcome<Attachment>>;
+  /** Uploads a WAV recording as an attachment of the kind `audio`. */
+  uploadRecording: (
+    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+  ) => Promise<Outcome<Attachment>>;
+  /** The bytes of a stored recording. */
+  readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
   send: (
     session: string,
     text: string,
@@ -421,7 +480,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Switches the session's model and thinking level together. Resolves once the source has
     switched; the new values reach the UI through a change.
   */
-  setModel: (session: string, model: string | null, level: string | null) => Promise<Outcome<void>>;
+  setModel: (
+    session: string,
+    model: string | null,
+    level: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
+  ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
   /** The mock source ignores it unless one is running. */
@@ -460,9 +525,26 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
+  setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
+  /** Saves the value of a secret variable of a project, or deletes it with a null value. */
+  setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
+  /** What removing the project would stop and delete now, as its server counts it. */
+  projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
+  /**
+    Removes the project. It and its sessions leave the UI through a change. The value lists the
+    worktrees kept on disk because they hold unsaved work.
+  */
+  removeProject: (id: string) => Promise<Outcome<KeptWorktrees>>;
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  /**
+    Saves the value of a secret environment variable of an agent, or deletes it with a null value.
+    The value is never sent back; the listing reaches the UI through a change.
+  */
+  setAgentSecret: (
+    ...args: [...T, agent: string, name: string, value: string | null]
+  ) => Promise<Outcome<void>>;
 
   usageReport: (
     ...args: [...T, params: Params<"usage.report">]

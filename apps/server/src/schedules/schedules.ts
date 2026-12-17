@@ -147,11 +147,11 @@ export class Schedules {
   #target(target: Schedule["target"], creator: Schedule["createdBy"]) {
     const { sessions } = this.#options;
     if (target.kind === "self" && sessions.scheduleTarget(target.session).parent)
-      throw new MethodError(errorCode.invalidParams, "A schedule cannot send to a subagent");
+      throw new MethodError(errorCode.invalidParams, "An automation cannot send to a subagent");
     if (creator.kind === "agent") {
       const record = sessions.scheduleTarget(creator.session);
       if (record.parent)
-        throw new MethodError(errorCode.notAllowed, "A subagent cannot make a schedule");
+        throw new MethodError(errorCode.notAllowed, "A subagent cannot make an automation");
       if (target.kind === "new") checkDepth(sessions.conversation(), creator.session);
       if (
         target.kind === "self"
@@ -204,7 +204,7 @@ export class Schedules {
         createdBy.session,
         this.#options.sessions.scrubCheck(
           createdBy.session,
-          `The check script of the schedule "${params.name}" waits for your approval in Schedules.`,
+          `The check script of the automation "${params.name}" waits for your approval in Automations.`,
         ),
       );
     return saved;
@@ -413,7 +413,7 @@ export class Schedules {
 
   #guard(schedule: Schedule) {
     if (this.#stop.signal.aborted || (schedule.check && !this.#store.has(schedule.id)))
-      throw new MethodError("cancelled", "The schedule has stopped");
+      throw new MethodError("cancelled", "The automation has stopped");
     const { target, createdBy, check } = schedule;
     this.#target(target, createdBy);
     if (createdBy.kind === "agent") {

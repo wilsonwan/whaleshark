@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
@@ -42,6 +43,9 @@ import {
   type SessionState,
   type Subagent,
   type WorktreeState,
+  planStepSchema,
+  maxPlanSteps,
+  promptSuggestionSchema,
 } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -50,6 +54,7 @@ import type {
   AgentAdapter,
   ModeSwitch,
 } from "./adapter.ts";
+import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -59,6 +64,7 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
@@ -96,6 +102,7 @@ import {
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
+import { boundedPlan } from "./plan.ts";
 import {
   closed,
   systemSessionClock,
@@ -187,6 +194,8 @@ export const idleCloseMs = 15 * 60_000;
 
 export const modeSwitchMs = 10_000;
 
+const reportedPlanSchema = z.array(planStepSchema).max(maxPlanSteps);
+
 /** The shortest time between two changes of a session's context figure. */
 export const contextIntervalMs = 2000;
 
@@ -226,6 +235,7 @@ export interface SessionsOptions {
   limitSettings?: () => LimitSettings;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
+  promptSuggestions?: () => boolean;
   db: DatabaseSync;
   directory: Directory;
   adapters: readonly AgentAdapter[];
@@ -238,6 +248,13 @@ export interface SessionsOptions {
   rawLog: RawLogWriter;
   /** The environment an agent's process starts with. It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  /** The environment variables set for an agent in its preferences. It may throw to refuse a start. */
+  variables?: (agent: string) => AgentVariableValues;
+  /**
+   * The environment variables set for a project, over its agent's. It may throw to refuse a
+   * start. Title runs do not get them.
+   */
+  projectVariables?: (project: string) => AgentVariableValues;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -311,6 +328,7 @@ interface Turn {
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
+  suggestion?: string;
 }
 
 function changeInProgress() {
@@ -387,13 +405,15 @@ interface Live {
   stopVersion: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
-  closeAfterTurn: boolean;
+  /** Why the agent closes when its turn ends, if it does. */
+  closeAfterTurn: string | undefined;
   takesOnlyItems: boolean;
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
+  suggestion?: string;
 }
 
 const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
@@ -416,6 +436,7 @@ export class Sessions implements ToolSessions {
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
   #stopping = new Set<string>();
+  #removing = new Set<string>();
 
   #depth(record: SessionRecord) {
     let depth = 0;
@@ -662,6 +683,7 @@ export class Sessions implements ToolSessions {
       clock: this.#clock,
       dataDir: options.pages.dataDir,
       environment: options.environment,
+      variables: options.variables,
       processes: options.processes,
       log: options.log,
       fail: this.#escalate,
@@ -825,7 +847,16 @@ export class Sessions implements ToolSessions {
         `No project has the id ${quote(params.project, 200)}`,
       );
     }
+    if (this.#removing.has(params.project))
+      throw new MethodError(errorCode.sessionBusy, "The project is being removed");
     const adapter = this.adapter(params.agent);
+    if (params.ultracode !== undefined && adapter.id !== "claudecode")
+      throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
+    if (params.fast && ((adapter.id !== "codex" && adapter.id !== "claudecode") || !params.model))
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Fast mode needs a supported Codex or Claude Code model",
+      );
     if (params.thinkingLevel !== undefined && params.model === undefined) {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
     }
@@ -867,6 +898,8 @@ export class Sessions implements ToolSessions {
       reference: undefined,
       mode,
       queueVersion: 0,
+      ...(params.ultracode && { ultracode: true }),
+      ...(params.fast && { fast: true }),
       model: params.model ?? null,
       thinkingLevel: params.thinkingLevel ?? null,
       context: null,
@@ -882,6 +915,7 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });
@@ -1140,10 +1174,25 @@ export class Sessions implements ToolSessions {
     const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
     this.#checkModels(adapter);
+    if (params.ultracode !== undefined && adapter.id !== "claudecode")
+      throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
+    if (
+      params.fast !== undefined &&
+      (adapter.id !== "claudecode" || (params.fast && !params.model))
+    )
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Changing fast mode requires a supported Claude Code model",
+      );
+    const fast =
+      adapter.id === "claudecode"
+        ? (params.fast ?? (params.model === live.record.model ? live.record.fast : false))
+        : undefined;
+    const ultracode = params.ultracode ?? live.record.ultracode;
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
-      await this.#options.models.checkChoice(adapter, model, thinkingLevel);
+      await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
       activeSender(params);
       await this.#switch(
         live,
@@ -1153,8 +1202,8 @@ export class Sessions implements ToolSessions {
             ? "another model"
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
-          run: (opened) => opened.setModel(model, thinkingLevel),
-          store: () => this.#storeModel(live, model, thinkingLevel, !!source),
+          run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
+          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode, fast),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -1293,7 +1342,7 @@ export class Sessions implements ToolSessions {
     const attachments = this.#options.attachments.check(
       params.attachments ?? [],
       adapter.id,
-      adapter.capabilities,
+      takenKinds(adapter),
     );
     const now = this.#clock.now();
     const archived = live.record.archivedAt !== null;
@@ -1747,6 +1796,85 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
+  /** How many of the project's sessions run a turn or are held working now. */
+  runningIn(project: string): number {
+    let count = 0;
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()])
+      if (live.record.project === project && (live.turn || live.hold)) count++;
+    return count;
+  }
+
+  /**
+   * Readies a project's sessions for its removal: from now on no session starts in it and none
+   * takes a message or drains its queue, every running turn stops with its requests cancelled, and
+   * every session not archived is archived, which closes its agent and its terminals. A session
+   * that a move or a switch claims fails it with `session_busy`, and then the project works again.
+   */
+  async stopProject(project: string, ids: readonly string[]): Promise<void> {
+    for (const id of ids) this.#refuseClaim(id);
+    this.#removing.add(project);
+    for (const id of ids) this.#stopping.add(id);
+    try {
+      for (const start of this.#starting) {
+        if (ids.includes(start.parent) || (start.child && ids.includes(start.child))) {
+          start.stopped = true;
+          this.#starting.delete(start);
+        }
+      }
+      const running = ids.flatMap((id) => {
+        const live = this.#find(id);
+        if (!live) return [];
+        live.stopVersion++;
+        live.turn?.browserActions?.abort();
+        return live.turn || live.hold ? [{ live, depth: this.#depth(live.record) }] : [];
+      });
+      for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live && live.record.continueAt !== null) this.#change(live, { continueAt: null });
+      }
+      this.#continues.schedule();
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live && live.record.archivedAt === null)
+          await this.archive({ session: id, archived: true });
+      }
+    } catch (error) {
+      this.releaseProject(project, ids);
+      throw error;
+    }
+  }
+
+  /** Lets a project's sessions work again after its removal failed. */
+  releaseProject(project: string, ids: readonly string[]): void {
+    this.#removing.delete(project);
+    for (const id of ids) this.#stopping.delete(id);
+  }
+
+  /** Forgets the sessions of a removed project, which the caller deleted from the database. */
+  forgetProject(project: string, deleted: { sessions: readonly string[]; archived: number }) {
+    for (const id of deleted.sessions) {
+      const live = this.#find(id);
+      if (live) {
+        this.#dispose(live);
+        this.#cancelIdle(live);
+        this.#endDrops(live);
+        if (live.hold) this.#clock.clearTimeout(live.hold.timer);
+        live.hold = undefined;
+      }
+      this.#sessions.delete(id);
+      this.#heldArchived.delete(id);
+      this.#options.archived?.(id);
+    }
+    const gone = new Set(deleted.sessions);
+    this.#commands.clearWhere((id) => gone.has(id));
+    this.#options.directory.forgetSessions(deleted.sessions);
+    if (deleted.archived) this.#countArchived(-deleted.archived);
+    this.#continues.schedule();
+    this.#scheduleWake();
+    this.releaseProject(project, deleted.sessions);
+  }
+
   /** The adapter gets the answer after the reply, once the answer is committed. */
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
     const live = this.#get(params.session);
@@ -1833,21 +1961,26 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  /**
-   * Makes the sessions of a project whose trust changed open their agents again with the new
-   * trust: an adapter session that is open and has no turn closes at once, and one whose turn
-   * runs closes when the turn ends. The next message resumes the conversation.
-   */
+  /** Makes the sessions of a project whose trust changed open their agents again with the new trust. */
   trustChanged(projectId: string): void {
     this.#options.tools?.trustChanged?.(projectId);
     this.#commands.clearWhere(
       (id) => (this.#find(id)?.record ?? this.#store.session(id))?.project === projectId,
     );
+    this.reopenAgents((record) => record.project === projectId, trustChangedReason);
+  }
+
+  /**
+   * Makes the matching sessions open their agents again, so that the next turn starts with what
+   * changed: an agent that is open and has no turn closes at once, and one whose turn runs closes
+   * when the turn ends. The next message resumes the conversation. `reason` goes to the log.
+   */
+  reopenAgents(matches: (record: SessionRecord) => boolean, reason: string): void {
     for (const live of this.#sessions.values()) {
-      if (live.record.project !== projectId) continue;
+      if (!matches(live.record)) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      if (live.turn === undefined) void this.#closeAgent(live, trustChangedReason);
-      else live.closeAfterTurn = true;
+      if (live.turn === undefined) void this.#closeAgent(live, reason);
+      else live.closeAfterTurn ??= reason;
     }
   }
 
@@ -1934,7 +2067,7 @@ export class Sessions implements ToolSessions {
       stopVersion: 0,
       switching: new Set(),
       stoppingSubagents: new Map(),
-      closeAfterTurn: false,
+      closeAfterTurn: undefined,
       takesOnlyItems: false,
       queue: [],
       secrets,
@@ -2007,7 +2140,7 @@ export class Sessions implements ToolSessions {
     if (this.#sessions.size + this.#reserved + count > limit) {
       throw new SessionLimitError(
         errorCode.tooManySessions,
-        `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+        `This connection already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
     }
   }
@@ -2519,13 +2652,17 @@ export class Sessions implements ToolSessions {
         reference: undefined,
         model: null,
         thinkingLevel: null,
+        ultracode: undefined,
+        fast: undefined,
         context: null,
+        plan: undefined,
         limit: undefined,
         continueAt: null,
         continueCount: 0,
       };
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
+      latest.suggestion = undefined;
       latest.usageTurn = undefined;
       latest.pendingResult = undefined;
       this.#commands.clearWhere((id) => id === session);
@@ -2693,11 +2830,20 @@ export class Sessions implements ToolSessions {
     model: string | null,
     thinkingLevel: string | null,
     byAgent: boolean,
+    ultracode?: boolean,
+    fast?: boolean,
   ): void {
     inTransaction(this.#options.db, () =>
       this.#store.setModel(live.record.id, model, thinkingLevel),
     );
-    live.record = { ...live.record, model, thinkingLevel };
+    live.record = {
+      ...live.record,
+      model,
+      thinkingLevel,
+      ultracode,
+      fast: fast ?? live.record.fast,
+    };
+    live.suggestion = undefined;
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
@@ -2724,8 +2870,11 @@ export class Sessions implements ToolSessions {
         const generation = ++live.generation;
         live.referenceReported = false;
         const { id } = live.record;
-        const env = await this.#options.environment();
+        const inherited = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
+        const agentVariables = this.#options.variables?.(live.record.agent);
+        const projectVariables = this.#options.projectVariables?.(live.record.project);
+        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
@@ -2738,6 +2887,10 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
+        live.secrets.addVariables(generation, [
+          ...(agentVariables?.secrets ?? []),
+          ...(projectVariables?.secrets ?? []),
+        ]);
         const granted =
           adapter.tools === undefined
             ? undefined
@@ -2747,7 +2900,7 @@ export class Sessions implements ToolSessions {
                   ? {
                       project: live.record.project,
                       agent: adapter.id,
-                      env,
+                      env: inherited,
                       secrets: live.secrets,
                     }
                   : undefined,
@@ -2763,8 +2916,12 @@ export class Sessions implements ToolSessions {
             latestLimits: () => this.#options.limits?.latest(adapter.id),
             folder: worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
+            ...(live.record.fast &&
+              (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
+            ...(live.record.ultracode && { ultracode: true }),
+            ...(this.#suggestsIn(live) && { promptSuggestions: true }),
             trusted: project.trust === "trusted",
             reference: live.record.reference,
             ...(granted && { tools: granted.tools }),
@@ -2922,8 +3079,12 @@ export class Sessions implements ToolSessions {
       }
       case "context":
         return this.#reportContext(live, event.used, event.limit);
+      case "plan":
+        return this.#reportPlan(live, event.steps);
+      case "prompt-suggestion":
+        return this.#suggest(live, event.text);
       case "commands": {
-        if (live.closeAfterTurn) return;
+        if (live.closeAfterTurn !== undefined) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }
@@ -3120,6 +3281,8 @@ export class Sessions implements ToolSessions {
   ): void {
     turn.requests.set(request.id, request);
     live.record = next;
+    live.suggestion = undefined;
+    if (live.turn) live.turn.suggestion = undefined;
     this.#put(live);
     const open = turn.requests.get(request.id);
     if (next.parent && open?.kind === "question" && !open.personOnly) {
@@ -3490,6 +3653,7 @@ export class Sessions implements ToolSessions {
     }
     if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
+    live.suggestion = this.#suggests() ? turn.suggestion : undefined;
     turn.browserActions?.abort();
     if (turn.firstChildTurn && next.parent) {
       if (outcome.kind === "done") this.#failures.delete(next.parent);
@@ -3513,10 +3677,10 @@ export class Sessions implements ToolSessions {
     }
     this.#logReturned(live.record.id, returned);
     for (const content of ended) this.#logEnded(live.record.id, content);
-    const closeForTrust = live.closeAfterTurn;
-    live.closeAfterTurn = false;
+    const closeReason = live.closeAfterTurn;
+    live.closeAfterTurn = undefined;
     if (live.adapter !== undefined && !this.#closed) {
-      if (closeForTrust) void this.#closeAgent(live, trustChangedReason);
+      if (closeReason !== undefined) void this.#closeAgent(live, closeReason);
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
@@ -3650,6 +3814,7 @@ export class Sessions implements ToolSessions {
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
       if (input.kind === "message") {
+        const turn = { model: next.model, effort: next.thinkingLevel };
         this.#store.finishReport(input.report);
         this.#options.attachments.send(ids(input.attachments), now);
         next.continueAt = null;
@@ -3666,7 +3831,7 @@ export class Sessions implements ToolSessions {
           );
           firstSeq = live.timeline.addNow(
             randomUUID(),
-            { kind: "user", text: input.text, automatic: input.automatic },
+            { kind: "user", turn, text: input.text, automatic: input.automatic },
             now,
           ).seq;
         } else if (
@@ -3678,6 +3843,7 @@ export class Sessions implements ToolSessions {
             randomUUID(),
             {
               kind: "user",
+              turn,
               text: input.text,
               automatic: input.automatic,
               automaticId: input.automaticId,
@@ -3692,7 +3858,7 @@ export class Sessions implements ToolSessions {
         } else {
           if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
-            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment)),
+            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment), turn),
           );
         }
       }
@@ -3720,6 +3886,7 @@ export class Sessions implements ToolSessions {
           ? Math.max(live.hops, input.origin.hops)
           : (input.origin?.hops ?? 0);
     live.turn = turn;
+    live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null };
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
@@ -3963,6 +4130,57 @@ export class Sessions implements ToolSessions {
     live.unwrittenContext = { figure, timer };
   }
 
+  #reportPlan(live: Live, steps: unknown): void {
+    const read = reportedPlanSchema.safeParse(Array.isArray(steps) ? boundedPlan(steps) : steps);
+    if (!read.success) return this.#drop(live, "a plan that cannot be read");
+    const plan = read.data;
+    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return;
+    inTransaction(this.#options.db, () => this.#store.setPlan(live.record.id, plan));
+    live.record = { ...live.record, plan };
+    this.#put(live);
+  }
+
+  #suggests(): boolean {
+    return this.#options.promptSuggestions?.() ?? false;
+  }
+
+  #suggestsIn(live: Live): boolean {
+    return this.#suggests() && !live.record.parent && !live.record.startedBy;
+  }
+
+  #suggest(live: Live, reported: unknown): void {
+    if (!this.#suggestsIn(live)) return;
+    if (typeof reported !== "string")
+      return this.#drop(live, "a prompt suggestion that is not text");
+    const text = reported.trim();
+    const suggestion =
+      /[\p{L}\p{N}]/u.test(text) && promptSuggestionSchema.safeParse(text).success
+        ? text
+        : undefined;
+    const turn = live.turn;
+    if (turn) {
+      if (turn.requests.size === 0) turn.suggestion = suggestion;
+      return;
+    }
+    if (live.replacement?.requests.size) return;
+    this.#showSuggestion(live, suggestion);
+  }
+
+  #showSuggestion(live: Live, suggestion: string | undefined): void {
+    if (live.suggestion === suggestion) return;
+    live.suggestion = suggestion;
+    this.#put(live);
+  }
+
+  /** Withdraws every session's suggestion, as when suggestions are switched off. */
+  withdrawSuggestions(): void {
+    for (const live of this.#sessions.values()) {
+      live.adapter?.stopSuggestions?.();
+      if (live.turn) live.turn.suggestion = undefined;
+      this.#guard(() => this.#showSuggestion(live, undefined));
+    }
+  }
+
   #writeContext(live: Live): void {
     const held = live.unwrittenContext;
     if (held === undefined) return;
@@ -4001,7 +4219,14 @@ export class Sessions implements ToolSessions {
         signal: AbortSignal,
         complete: (result: CleanUpResult) => void,
         finishDeadline = Infinity,
-      ) => this.#titles.cleanUp(text, sent, write, { signal, safe, complete, finishDeadline }),
+      ) =>
+        this.#titles.cleanUp(
+          text,
+          sent,
+          write,
+          { signal, safe, complete, finishDeadline },
+          adapter.id,
+        ),
     };
   }
 
@@ -4020,8 +4245,23 @@ export class Sessions implements ToolSessions {
       worktree: worktree?.folder,
       request: this.#store.firstRequest(session),
       scrub: (text: string) => secrets.scrub(text),
-      write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
+      write: (text: string, startedAt: number) =>
+        this.#titles.pullRequest(text, startedAt, write, agent),
     };
+  }
+
+  /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
+  async branchName(agent: string, hint: string, instructions: string, signal: AbortSignal) {
+    const adapter = this.#adapters.get(agent);
+    const write = adapter?.branchName?.bind(adapter);
+    if (!write) return undefined;
+    return this.#titles.branchName(
+      hint,
+      this.#clock.now(),
+      (options) => write({ ...options, instructions }),
+      signal,
+      agent,
+    );
   }
 
   givenBase(session: string) {
@@ -4094,7 +4334,7 @@ export class Sessions implements ToolSessions {
 
   #data(live: Live): Session["data"] {
     const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
-    return session(live.record, oldest, live.queue.length, live.hold).data;
+    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion).data;
   }
 
   #put(live: Live): void {
@@ -4638,6 +4878,7 @@ function session(
   oldest: OpenRequest | undefined,
   queued: number,
   hold?: SessionHold,
+  suggestion?: string,
 ): Session {
   return {
     id: record.id,
@@ -4654,7 +4895,14 @@ function session(
       mode: record.mode,
       model: record.model,
       thinkingLevel: record.thinkingLevel,
+      ...(record.agent === "claudecode" && record.fast && { fast: true }),
+      ...(record.ultracode && { ultracode: true }),
       context: record.context,
+      ...(record.plan && { plan: [...record.plan] }),
+      ...(suggestion !== undefined &&
+        oldest === undefined &&
+        hold === undefined &&
+        !turnRuns(record.state) && { suggestion }),
       request:
         oldest === undefined
           ? null

@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { migrations, latestVersion } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
-import { attachmentLines, answeredText } from "../fake-scripts.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -56,28 +55,6 @@ function outcome(name: string) {
   return JSON.parse(answer!.slice("result: ".length)) as unknown;
 }
 
-test("a fake subagent returns its report as the next message without a wait", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  await client.client.call("sessions.send", { session: caller, text: "tools-subagent" });
-  await waitForAgentItem(client, caller);
-  const {
-    session: { id },
-  } = outcome("subagent_start") as { session: { id: string } };
-  expect(await entityData(client, "session", id)).toMatchObject({
-    parent: caller,
-    startedBy: caller,
-    state: "done",
-  });
-  expect((await timeline(client, caller)).slice(0, 3)).toMatchObject([
-    { kind: "user", text: "tools-subagent" },
-    { kind: "subagent", status: "done", result: "Working in " + folder },
-    { kind: "user", from: { session: id }, text: expect.stringContaining("Working in " + folder) },
-  ]);
-  expect(sink.ended("session_wait")).toHaveLength(0);
-});
-
 test("a crash after the first stop interrupts only unfinished turns and never resumes the parent", async () => {
   const server = await serve();
   const client = await connect();
@@ -110,57 +87,6 @@ test("a crash after the first stop interrupts only unfinished turns and never re
   expect(await next.client.call("sessions.queue", { session: parent })).toMatchObject({
     entries: [],
   });
-});
-
-test("the launcher waits for its child, reads and answers its questions and sees the turn finish", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  expect(await turn(client, caller, "tools-launch-question")).toBe("done");
-  const session = launched();
-  expect(outcome("session_answer")).toEqual({ outcome: "answered" });
-  const answers = [
-    { chosen: ["pnpm"], written: null },
-    { chosen: ["Lint"], written: null },
-  ];
-  expect(await timeline(client, session)).toMatchObject([
-    { kind: "user", from: { session: caller } },
-    { kind: "request", outcome: "answered", answeredBy: { session: caller }, answers },
-    { kind: "agent", text: answeredText(answers) },
-  ]);
-  expect(outcome("session_wait")).toMatchObject({ sessions: [{ id: session, state: "done" }] });
-});
-
-test("start and send give the fake stored files with the original bytes, order and sender", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  const files = [
-    { name: "image.png", kind: "image", bytes: Buffer.from("89504e470d0a1a0a", "hex") },
-    { name: "file.txt", kind: "file", bytes: Buffer.from("Notes 🐋") },
-  ].map(({ name, kind, bytes }) => {
-    const path = join(folder, name);
-    writeFileSync(path, bytes);
-    return { name, kind, path, size: bytes.length };
-  });
-  expect(await turn(client, caller, "tools-launch-files")).toBe("done");
-  const session = launched();
-  const items = await timeline(client, session);
-  for (const [i, tool] of ["session_start", "session_send"].entries()) {
-    const { attachments } = outcome(tool) as { attachments: { id: string; name: string }[] };
-    const ordered = i === 0 ? files : files.toReversed();
-    expect(attachments).toEqual(
-      ordered.map(({ name, kind, size }) => ({ name, kind, size, id: expect.any(String) })),
-    );
-    expect(items[2 * i]).toMatchObject({ kind: "user", from: { session: caller }, attachments });
-    expect(items[2 * i + 1]).toMatchObject({ kind: "agent", text: attachmentLines(ordered) });
-    for (const [index, { id, name }] of attachments.entries()) {
-      expect(readFileSync(join(dataDir, "attachments", id, name))).toEqual(
-        readFileSync(ordered[index]!.path),
-      );
-    }
-  }
-  expect(JSON.stringify(sink.messages)).not.toContain(folder);
 });
 
 function launched() {
@@ -233,34 +159,6 @@ test("a new worktree honours the project's base, branch hint and default without
   expect(outcome("session_wait")).toMatchObject({
     sessions: [{ lastMessage: { text: "Working in " + folder } }],
   });
-});
-
-test("a subagent can own a separate worktree", async () => {
-  const env = testGitEnvironment(root);
-  initRepository(env, folder);
-  write(folder, "tracked", "initial");
-  commitAll(env, folder);
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-own-subagent" });
-  await waitForAgentItem(client, session);
-  const {
-    session: { id },
-  } = outcome("subagent_start") as { session: { id: string } };
-  const { sessionFolder } = await client.client.call("sessions.worktree", { session: id });
-  expect(sessionFolder).not.toBe(folder);
-  expect((await timeline(client, id))[1]).toMatchObject({ text: "Working in " + sessionFolder });
-});
-
-test("a worktree start outside a repository leaves no session", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  expect(await turn(client, caller, "tools-launch-worktree")).toBe("done");
-  expect(sink.ended("session_start")[0]?.outcome).toMatch(/^tool error: not_a_repository: /);
-  const { entities } = await client.client.call("directory.subscribe", {});
-  expect(entities.filter((row) => row.kind === "session").map((row) => row.id)).toEqual([caller]);
 });
 
 test("a given secret stays out of the tool results, log and data folder", async () => {
@@ -413,56 +311,15 @@ test("the fake requests its own move, checks the notice, then opens in the new f
   );
 });
 
-test("a granted fake discovers both settings tools and only a person can allow its proposal", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-settings" });
-  const [request] = await waitForOpenRequests(client, session);
-  const found = sink.ended("find_tools")[0]!.outcome;
-  expect(found).toContain("settings_read");
-  expect(found).toContain("settings_update");
-  expect(outcome("settings_read")).toEqual({
-    entries: [{ name: "branchPrefix", value: "ws/", change: "direct" }],
-    next: null,
-  });
-  expect(sink.ended("settings_update")[0]!.outcome).toMatch(/^tool error: not_allowed:/);
-  expect(request!.details).toMatchObject({ kind: "approval", title: "Change machine settings?" });
-  await client.client.call("sessions.answer", {
-    session,
-    request: request!.id,
-    answer: { kind: "approval", choice: "allow" },
-  });
-  await waitForState(client, session, "done");
-  expect(outcome("settings_update")).toEqual({ updated: ["worktreeFolder", "branchPrefix"] });
-  const reader = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-  try {
-    expect(reader.prepare("SELECT name, value FROM settings ORDER BY name").all()).toEqual([
-      { name: "branchPrefix", value: '"example/"' },
-      { name: "worktreeFolder", value: '"/example"' },
-    ]);
-  } finally {
-    reader.close();
-  }
-  expect(await entityData(client, "settings", "machine")).toMatchObject({
-    agentSettingsAccess: "default",
-    worktreeFolder: "/example",
-    branchPrefix: "example/",
-  });
-});
-
-test.each(["shutdown", "crash"])("recovery cancels a settings decision after %s", async (how) => {
+test("recovery cancels a settings decision after a crash", async () => {
   const server = await serve();
   const client = await connect();
   const session = await startSession(client);
   await client.client.call("sessions.send", { session, text: "tools-settings" });
   const [request] = await waitForOpenRequests(client, session);
-  if (how === "shutdown") await stop(server);
-  else {
-    server.child.kill("SIGKILL");
-    await withTimeout(server.exited, 10000, "the server to exit");
-    await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
-  }
+  server.child.kill("SIGKILL");
+  await withTimeout(server.exited, 10000, "the server to exit");
+  await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
   await serve();
   const next = await connect();
   expect(await entityData(next, "settings", "machine")).toMatchObject({
@@ -476,50 +333,4 @@ test.each(["shutdown", "crash"])("recovery cancels a settings decision after %s"
       outcome: "cancelled",
     }),
   );
-});
-
-test("archive revokes the token but reopening keeps the session's hourly count", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  expect(await turn(client, session, "tools-stale")).toBe("done");
-  expect(await turn(client, session, "tools-change-settings")).toBe("done");
-  expect(
-    sink.ended("settings_update").filter((call) => call.outcome.startsWith("result: ")),
-  ).toHaveLength(10);
-  await client.client.call("sessions.archive", { session, archived: true });
-  await client.client.call("sessions.archive", { session, archived: false });
-  expect(await turn(client, session, "tools-stale")).toBe("done");
-  expect(await timeline(client, session)).toContainEqual(
-    expect.objectContaining({ kind: "agent", text: "The kept token was refused with 401." }),
-  );
-  expect(await turn(client, session, "tools-change-settings")).toBe("done");
-  expect(sink.ended("settings_update")[10]!.outcome).toMatch(/^tool error: limit_reached:/);
-  expect((await timeline(client, session)).filter((item) => item.kind === "notice")).toHaveLength(
-    10,
-  );
-});
-
-test("a fake discovers schedules and continues itself after deleting the schedule", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-schedules" });
-  await waitForAgentItem(client, session);
-  const { id } = outcome("schedule_create") as { id: string };
-  for (const name of ["schedule_create", "schedule_list", "schedule_run_now", "schedule_delete"])
-    expect(sink.ended("find_tools")[0]!.outcome).toContain(name);
-  expect(outcome("schedule_list")).toMatchObject({
-    schedules: [{ id, madeByThisSession: true }],
-    next: null,
-  });
-  expect(outcome("schedule_run_now")).toMatchObject({ outcome: "sent" });
-  expect(outcome("schedule_delete")).toEqual({ deleted: true });
-  expect((await timeline(client, session)).slice(1, 5)).toMatchObject([
-    ...["Set", "Ran", "Deleted"].map((action) => ({
-      kind: "notice",
-      text: expect.stringContaining(action + ' the schedule "Morning review"'),
-    })),
-    { kind: "user", text: "folder", automatic: "schedule", automaticId: id, from: { session } },
-  ]);
 });

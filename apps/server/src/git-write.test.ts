@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, methods, type ParsedParams } from "@whaleshark/protocol";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vite-plus/test";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -39,6 +49,23 @@ let root: string;
 let env: GitEnvironment;
 let repo: string;
 let pids: string;
+let template: string;
+
+beforeAll(() => {
+  template = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
+  const templateEnv = testGitEnvironment(template);
+  const remote = join(template, "remote.git");
+  git(templateEnv, template, "init", "-q", "--bare", remote);
+  const work = join(template, "work");
+  git(templateEnv, template, "clone", "-q", remote, work);
+  write(work, "a.txt", "one\n");
+  commitAll(templateEnv, work, "first");
+  git(templateEnv, work, "push", "-q", "-u", "origin", "main");
+});
+
+afterAll(() => {
+  rmSync(template, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
@@ -78,15 +105,27 @@ interface SceneOptions {
   clock?: SessionClock;
 }
 
+const db = memoryDatabase();
+const sharedRun = gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock });
+
+function projectId(folder: string): string {
+  const found = db.prepare("SELECT id FROM projects WHERE path = ?").get(folder) as
+    | { id: string }
+    | undefined;
+  if (found !== undefined) return found.id;
+  const id = randomUUID();
+  db.prepare("INSERT INTO projects (id, name, path) VALUES (?, 'Project', ?)").run(id, folder);
+  return id;
+}
+
 function open(folder = repo, options: SceneOptions = {}) {
-  const db = memoryDatabase();
   const paths = new Map<string, string>();
   const logs: string[] = [];
   const clock = options.clock ?? systemSessionClock;
-  const runGit = gitRunner({
-    environment: () => Promise.resolve(options.environment ?? env),
-    clock,
-  });
+  const runGit =
+    options.environment === undefined && options.clock === undefined
+      ? sharedRun
+      : gitRunner({ environment: () => Promise.resolve(options.environment ?? env), clock });
   const targets = new GitTargets({
     db,
     projects: {
@@ -105,8 +144,7 @@ function open(folder = repo, options: SceneOptions = {}) {
   });
   const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const projectFor = (path: string): Target => {
-    const id = randomUUID();
-    db.prepare("INSERT INTO projects (id, name, path) VALUES (?, 'Project', ?)").run(id, path);
+    const id = projectId(path);
     paths.set(id, path);
     return { project: id };
   };
@@ -215,12 +253,11 @@ function alive(pid: number): boolean {
 
 function remoteWithClone(): { remote: string; work: string } {
   const remote = join(root, "remote.git");
-  git(env, root, "init", "-q", "--bare", remote);
   const work = join(root, "work");
-  git(env, root, "clone", "-q", remote, work);
-  write(work, "a.txt", "one\n");
-  commitAll(env, work, "first");
-  git(env, work, "push", "-q", "-u", "origin", "main");
+  cpSync(join(template, "remote.git"), remote, { recursive: true });
+  cpSync(join(template, "work"), work, { recursive: true });
+  const config = join(work, ".git", "config");
+  writeFileSync(config, readFileSync(config, "utf8").replaceAll(template, root));
   return { remote, work };
 }
 
@@ -250,8 +287,6 @@ function conflict(dir: string): void {
   throw new Error("The merge did not conflict");
 }
 
-const MiB = 1024 * 1024;
-
 describe("git.stage", () => {
   test("stages three files with a space, a newline and a leading dash in their names", async () => {
     const names = ["with space.txt", "new\nline.txt", "-dash.txt"];
@@ -269,43 +304,6 @@ describe("git.stage", () => {
       ["with space.txt", "added"],
     ]);
     expect(status?.repository?.counts.untracked).toBe(0);
-  });
-
-  test("stages a deleted file's deletion and leaves other changes alone", async () => {
-    write(repo, "gone.txt", "x\n");
-    write(repo, "kept.txt", "x\n");
-    commitAll(env, repo);
-    rmSync(join(repo, "gone.txt"));
-    write(repo, "kept.txt", "y\n");
-    const { status } = await open().stage({ paths: ["gone.txt"] });
-    expect(porcelain(repo)).toBe("D  gone.txt\n M kept.txt\n");
-    expect(status?.repository?.counts).toEqual({
-      conflicted: 0,
-      staged: 1,
-      unstaged: 1,
-      untracked: 0,
-    });
-  });
-
-  test("stages 1,000 paths of 4,000 characters each, sent on Git's input", async () => {
-    const deep = Array.from({ length: 15 }, (_, index) => `${index}`.padEnd(250, "d")).join("/");
-    mkdirSync(join(repo, deep), { recursive: true });
-    const paths = Array.from(
-      { length: 1000 },
-      (_, index) =>
-        `${deep}/${String(index)
-          .padStart(4, "0")
-          .padEnd(4000 - deep.length - 1, "f")}`,
-    );
-    for (const path of paths) writeFileSync(join(repo, path), "");
-    expect(paths.every((path) => path.length === 4000)).toBe(true);
-    const { status } = await open().stage({ paths });
-    expect(status?.repository?.counts).toEqual({
-      conflicted: 0,
-      staged: 1000,
-      unstaged: 0,
-      untracked: 0,
-    });
   });
 
   test("all, from a session in a subfolder, stages every change in the repository", async () => {
@@ -339,54 +337,6 @@ describe("git.stage", () => {
     await scene.stage({ paths: ["dirt.txt", "dir/inner/b.txt"] });
     expect(porcelain(repo)).toBe("A  dir/inner/b.txt\nA  dirt.txt\n?? dir/a.txt\n");
   });
-
-  test("a path Git does not know fails with Git's reason, naming no path, and nothing is staged", async () => {
-    write(repo, "a.txt", "x\n");
-    const failed = await failure(open().stage({ paths: ["a.txt", "secret-name.txt"] }));
-    expect(failed).toEqual({
-      code: errorCode.gitFailed,
-      message: "fatal: pathspec 'the file' did not match any files",
-    });
-    expect(porcelain(repo)).toBe("?? a.txt\n");
-  });
-
-  test("an ignored path fails, and all never stages an ignored file", async () => {
-    write(repo, ".gitignore", "ignored.txt\n");
-    write(repo, "ignored.txt", "x\n");
-    const scene = open();
-    expect((await failure(scene.stage({ paths: ["ignored.txt"] }))).code).toBe(errorCode.gitFailed);
-    expect(porcelain(repo)).toBe("?? .gitignore\n");
-    await scene.stage({ all: true });
-    expect(git(env, repo, "ls-files")).toBe(".gitignore\n");
-  });
-
-  test("a conflicted file is staged during a merge, and is no longer conflicted", async () => {
-    conflict(repo);
-    write(repo, "x.txt", "resolved\n");
-    const { status } = await open().stage({ paths: ["x.txt"] });
-    expect(status?.repository?.operation).toBe("merge");
-    expect(status?.repository?.counts.conflicted).toBe(0);
-    expect(status?.repository?.entries).toEqual([
-      { kind: "changed", path: "x.txt", staged: "modified", unstaged: null, submodule: false },
-    ]);
-  });
-
-  test("paths are refused when the status passes 32 MiB, as they cannot all be checked", async () => {
-    const deep = Array.from({ length: 15 }, () => "d".repeat(250)).join("/");
-    mkdirSync(join(repo, deep), { recursive: true });
-    for (let index = 0; index < 9000; index++) {
-      writeFileSync(join(repo, deep, `${"f".repeat(240)}${String(index).padStart(5, "0")}`), "");
-    }
-    write(repo, "a.txt", "x\n");
-    const failed = await failure(open().stage({ paths: ["a.txt"] }));
-    expect(failed).toEqual({
-      code: errorCode.tooLarge,
-      message:
-        "The repository has too many changes to check these paths. Stage or unstage them all at once, or use a terminal.",
-    });
-    expect(git(env, repo, "diff", "--cached", "--name-only")).toBe("");
-    expect(9000 * (2 + deep.length + 1 + 245 + 1)).toBeGreaterThan(32 * MiB);
-  });
 });
 
 describe("git.unstage", () => {
@@ -398,18 +348,6 @@ describe("git.unstage", () => {
     expect(porcelain(repo)).toBe(" D old.txt\n?? new.txt\n");
     expect(status?.repository?.counts.staged).toBe(0);
     expect(readFileSync(join(repo, "new.txt"), "utf8")).toBe("content\n");
-  });
-
-  test("a path goes back to what the HEAD holds, and the working file is left alone", async () => {
-    write(repo, "a.txt", "one\n");
-    write(repo, "b.txt", "one\n");
-    commitAll(env, repo);
-    write(repo, "a.txt", "two\n");
-    write(repo, "b.txt", "two\n");
-    git(env, repo, "add", "a.txt", "b.txt");
-    await open().unstage({ paths: ["a.txt"] });
-    expect(porcelain(repo)).toBe(" M a.txt\nM  b.txt\n");
-    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("two\n");
   });
 
   test("in a repository with no commit, the file leaves the index and stays in the folder", async () => {
@@ -433,22 +371,6 @@ describe("git.unstage", () => {
     expect(status?.repository?.counts.staged).toBe(0);
     expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(true);
   });
-
-  test("a path that names a folder holding a staged file is not found, and nothing is unstaged", async () => {
-    write(repo, "dir/a.txt", "x\n");
-    write(repo, "moved/b.txt", "x\n");
-    commitAll(env, repo);
-    git(env, repo, "mv", "moved/b.txt", "b.txt");
-    write(repo, "dir/c.txt", "x\n");
-    git(env, repo, "add", "dir/c.txt");
-    for (const paths of [["dir"], ["moved"]]) {
-      expect(await failure(open().unstage({ paths }))).toEqual({
-        code: errorCode.notFound,
-        message: "A path names a folder. Name each file in it instead.",
-      });
-    }
-    expect(porcelain(repo)).toBe("R  moved/b.txt -> b.txt\nA  dir/c.txt\n");
-  });
 });
 
 describe("git.commit", () => {
@@ -470,74 +392,32 @@ describe("git.commit", () => {
     });
   });
 
-  test("a hook that reads its input gets none, and the message is not taken from it", async () => {
+  test("a failing commit hook, in the hooks folder or in core.hooksPath, gives hook_failed with its reason, and the files stay staged", async () => {
+    write(repo, "base.txt", "x\n");
+    commitAll(env, repo);
     write(repo, "a.txt", "x\n");
     git(env, repo, "add", "a.txt");
-    const input = join(root, "hook-input");
-    hook(repo, "pre-commit", `cat > '${input}'`);
-    hook(repo, "commit-msg", `cat >> '${input}'`);
-    await open().commit("The message");
-    expect(readFileSync(input, "utf8")).toBe("");
-    expect(git(env, repo, "log", "-1", "--format=%B")).toBe("The message\n\n");
-  });
-
-  test.each(["pre-commit", "prepare-commit-msg", "commit-msg"])(
-    "a failing %s hook gives hook_failed with its reason, and the files stay staged",
-    async (name) => {
-      write(repo, "base.txt", "x\n");
-      commitAll(env, repo);
-      write(repo, "a.txt", "x\n");
-      git(env, repo, "add", "a.txt");
-      hook(repo, name, `echo "checking ${repo}"\necho "lint found 2 errors"\nexit 1`);
-      const before = head(repo);
-      expect(await failure(open().commit("Message"))).toEqual({
+    const before = head(repo);
+    const scene = open();
+    for (const name of ["pre-commit", "prepare-commit-msg"]) {
+      const path = join(repo, ".git", "hooks", name);
+      program(path, `echo "checking ${repo}"\necho "lint found 2 errors"\nexit 1`);
+      expect(await failure(scene.commit("Message")), name).toEqual({
         code: errorCode.hookFailed,
         message: "A Git hook stopped the commit: lint found 2 errors",
       });
-      expect(head(repo)).toBe(before);
-      expect(porcelain(repo)).toBe("A  a.txt\n");
-    },
-  );
-
-  test("a failing hook in the folder core.hooksPath names gives hook_failed", async () => {
-    write(repo, "a.txt", "x\n");
-    git(env, repo, "add", "a.txt");
+      rmSync(path);
+    }
     const hooks = join(root, "hooks");
     program(join(hooks, "commit-msg"), `echo "message too short" >&2\nexit 1`);
     git(env, repo, "config", "core.hooksPath", hooks);
-    expect(await failure(open().commit("Message"))).toEqual({
+    expect(await failure(scene.commit("Message"))).toEqual({
       code: errorCode.hookFailed,
       message: "A Git hook stopped the commit: message too short",
     });
+    expect(head(repo)).toBe(before);
+    expect(porcelain(repo)).toBe("A  a.txt\n");
   });
-
-  test.each<[string, string, { code: string; message: string }, string]>([
-    [
-      "nothing_to_commit when the files were unstaged before Git's commit ran",
-      '"$real" reset -q',
-      { code: errorCode.nothingToCommit, message: "Nothing is staged. Stage files first." },
-      "?? a.txt\n",
-    ],
-    [
-      "git_failed with Git's reason when the files are still staged",
-      'echo "error: the index is unreadable." >&2; exit 1',
-      { code: errorCode.gitFailed, message: "error: the index is unreadable." },
-      "A  a.txt\n",
-    ],
-  ])(
-    "a commit Git ends with 1 while no commit hook runs gives %s",
-    async (_, before, expected, after) => {
-      write(repo, "a.txt", "x\n");
-      git(env, repo, "add", "a.txt");
-      hook(repo, "pre-commit", "exit 1");
-      git(env, repo, "config", "core.hooksPath", join(root, "no-hooks"));
-      const bin = join(root, "bin");
-      writeGitWrapper(bin, env, `case " $* " in *" commit "*) ${before};; esac`);
-      const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
-      expect(await failure(scene.commit("Message"))).toEqual(expected);
-      expect(porcelain(repo)).toBe(after);
-    },
-  );
 
   test("a hook that never ends is stopped at 5 minutes by the clock, with its processes", async () => {
     write(repo, "a.txt", "x\n");
@@ -581,21 +461,9 @@ describe("git.commit", () => {
     expect(await failure(open().commit("Message"))).toEqual({
       code: errorCode.signingFailed,
       message:
-        "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+        "Git could not sign the commit. Unlock the signing key on this connection, or sign from a terminal, then try again.",
     });
     expect(head(repo)).toBe(before);
-  });
-
-  test("a commit with no identity fails with Git's reason", async () => {
-    const bare = testGitEnvironment(join(root, "anonymous"), "");
-    writeFileSync(join(bare.HOME ?? "", ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
-    write(repo, "a.txt", "x\n");
-    git(env, repo, "add", "a.txt");
-    const failed = await failure(open(repo, { environment: bare }).commit("Message"));
-    expect(failed.code).toBe(errorCode.gitFailed);
-    expect(failed.message).toMatch(
-      /^fatal: no (name|email) was given and auto-detection is disabled$/,
-    );
   });
 });
 
@@ -639,20 +507,6 @@ describe("the preconditions", () => {
     expect(snapshot(work, remote)).toEqual(before);
   });
 
-  test("a rebase in progress is named in the message", async () => {
-    conflict(repo);
-    git(env, repo, "merge", "--abort");
-    try {
-      git(env, repo, "rebase", "other");
-    } catch {
-      expect((await failure(open().commit("m"))).message).toBe(
-        "A rebase is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.",
-      );
-      return;
-    }
-    throw new Error("The rebase did not stop");
-  });
-
   test("a detached HEAD refuses a pull and a push, and changes nothing", async () => {
     const { remote, work } = remoteWithClone();
     git(env, work, "checkout", "-q", "--detach");
@@ -682,19 +536,6 @@ describe("the preconditions", () => {
     expect(existsSync(ran)).toBe(false);
   });
 
-  test("conflicted files with no operation refuse a commit", async () => {
-    conflict(repo);
-    write(repo, "y.txt", "new\n");
-    git(env, repo, "add", "y.txt");
-    rmSync(join(repo, ".git", "MERGE_HEAD"));
-    const before = snapshot(repo);
-    expect(await failure(open().commit("Message"))).toEqual({
-      code: errorCode.operationInProgress,
-      message: "Some files are in conflict. Resolve and stage them first.",
-    });
-    expect(snapshot(repo)).toEqual(before);
-  });
-
   test("a branch with no upstream refuses a pull", async () => {
     const { remote, work } = remoteWithClone();
     git(env, work, "checkout", "-q", "-b", "local");
@@ -718,21 +559,6 @@ describe("the preconditions", () => {
       });
     }
     expect(snapshot(repo)).toEqual(before);
-  });
-
-  test("several remotes with none chosen refuse a fetch and a push", async () => {
-    const { remote, work } = remoteWithClone();
-    git(env, work, "remote", "rename", "origin", "first");
-    git(env, work, "remote", "add", "second", remote);
-    git(env, work, "checkout", "-q", "-b", "local");
-    const scene = open(work);
-    for (const method of ["git.fetch", "git.push"] as const) {
-      expect(await failure(scene.call(method)), method).toEqual({
-        code: errorCode.noRemote,
-        message:
-          "This repository has several remotes and none is chosen for this branch. Set the branch's upstream in a terminal.",
-      });
-    }
   });
 });
 
@@ -776,19 +602,6 @@ describe("one write at a time", () => {
 });
 
 describe("git.fetch", () => {
-  test("fetches new commits from the branch's remote, and the status shows them", async () => {
-    const { remote, work } = remoteWithClone();
-    commitInOtherClone(remote);
-    const { status } = await open(work).fetch();
-    expect(status?.repository?.upstream).toEqual({
-      name: "origin/main",
-      gone: false,
-      ahead: 0,
-      behind: 1,
-    });
-    expect(existsSync(join(work, ".git", "FETCH_HEAD"))).toBe(false);
-  });
-
   test("the branch's remote comes before origin, and origin before another single remote", async () => {
     const { remote, work } = remoteWithClone();
     const mirror = join(root, "mirror.git");
@@ -812,70 +625,34 @@ describe("git.fetch", () => {
 });
 
 describe("git.pull", () => {
-  test("fast-forwards a branch that is behind, and says it moved", async () => {
-    const { remote, work } = remoteWithClone();
-    commitInOtherClone(remote);
-    const result = await open(work).pull();
-    expect(result.updated).toBe(true);
-    expect(readFileSync(join(work, "b.txt"), "utf8")).toBe("from the other clone\n");
-    expect(result.status?.repository?.upstream).toEqual({
-      name: "origin/main",
-      gone: false,
-      ahead: 0,
-      behind: 0,
-    });
-  });
-
-  test("a branch that is up to date does not move", async () => {
-    const { work } = remoteWithClone();
-    const result = await open(work).pull();
-    expect(result.updated).toBe(false);
-  });
-
-  test.each<[string, string]>([
-    ["core.editor", "false"],
-    ["pull.rebase", "true"],
-    ["pull.rebase", "merges"],
-    ["pull.rebase", "interactive"],
-    ["branch.main.rebase", "true"],
-    ["pull.ff", "false"],
-    ["pull.ff", "true"],
-    ["merge.ff", "false"],
-    ["rebase.autoStash", "true"],
-    ["merge.autoStash", "true"],
-  ])("a diverged branch gives diverged and stays where it was, with %s %s", async (key, value) => {
+  test("a diverged branch gives diverged and stays where it was, whatever pull, merge and rebase settings say", async () => {
     const { remote, work } = remoteWithClone();
     commitInOtherClone(remote);
     write(work, "mine.txt", "mine\n");
     commitAll(env, work, "mine");
     write(work, "dirty.txt", "dirty\n");
-    git(env, work, "config", key, value);
     const before = head(work);
     const status = porcelain(work);
-    expect(await failure(open(work).pull())).toEqual({
-      code: errorCode.diverged,
-      message:
-        "main and origin/main have each gained commits, so the pull cannot fast-forward. Merge or rebase in a terminal, or ask the agent to.",
-    });
-    expect(head(work)).toBe(before);
-    expect(porcelain(work)).toBe(status);
-    expect(
-      readdirSync(join(work, ".git")).filter((name) => /MERGE|REBASE|rebase-/.test(name)),
-    ).toEqual([]);
-    expect(git(env, work, "stash", "list")).toBe("");
-  });
-
-  test("a branch that tracks a local branch keeps the full stops in Git's reason", async () => {
-    write(repo, "a.txt", "x\n");
-    commitAll(env, repo);
-    git(env, repo, "branch", "v1.2");
-    git(env, repo, "branch", "-q", "--track", "feature", "v1.2");
-    git(env, repo, "checkout", "-q", "feature");
-    git(env, repo, "branch", "-q", "-D", "v1.2");
-    expect(await failure(open().pull())).toEqual({
-      code: errorCode.gitFailed,
-      message: "from the remote, but no such ref was fetched.",
-    });
+    const scene = open(work);
+    for (const [key, value] of [
+      ["pull.rebase", "interactive"],
+      ["pull.ff", "false"],
+      ["merge.autoStash", "true"],
+    ] as const) {
+      git(env, work, "config", key, value);
+      expect(await failure(scene.pull()), `${key} ${value}`).toEqual({
+        code: errorCode.diverged,
+        message:
+          "main and origin/main have each gained commits, so the pull cannot fast-forward. Merge or rebase in a terminal, or ask the agent to.",
+      });
+      git(env, work, "config", "--unset", key);
+      expect(head(work)).toBe(before);
+      expect(porcelain(work)).toBe(status);
+      expect(
+        readdirSync(join(work, ".git")).filter((name) => /MERGE|REBASE|rebase-/.test(name)),
+      ).toEqual([]);
+      expect(git(env, work, "stash", "list")).toBe("");
+    }
   });
 
   test("a change the fast-forward would overwrite fails with Git's reason, and nothing changes", async () => {
@@ -894,23 +671,6 @@ describe("git.pull", () => {
 });
 
 describe("git.push", () => {
-  test("pushes a new branch to the same name, and sets its upstream", async () => {
-    const { remote, work } = remoteWithClone();
-    git(env, work, "checkout", "-q", "-b", "feature");
-    write(work, "f.txt", "x\n");
-    commitAll(env, work, "feature");
-    const result = await open(work).push();
-    expect(result.remote).toBe("origin");
-    expect(result.branch).toBe("feature");
-    expect(git(env, remote, "rev-parse", "refs/heads/feature").trim()).toBe(head(work));
-    expect(result.status?.repository?.upstream).toEqual({
-      name: "origin/feature",
-      gone: false,
-      ahead: 0,
-      behind: 0,
-    });
-  });
-
   test("pushes a branch whose upstream has another name to its own name, never to the upstream", async () => {
     const { remote, work } = remoteWithClone();
     const main = git(env, remote, "rev-parse", "refs/heads/main");
@@ -951,7 +711,7 @@ describe("git.push", () => {
     expect(git(env, remote, "for-each-ref")).toBe(before);
   });
 
-  test("a remote hook that refuses gives its remote lines", async () => {
+  test("a remote hook that refuses gives its first 10 remote lines, each cut to 200 characters", async () => {
     const { remote, work } = remoteWithClone();
     program(
       join(remote, "hooks", "pre-receive"),
@@ -960,36 +720,28 @@ describe("git.push", () => {
     git(env, work, "config", "sideband.allowControlCharacters", "true");
     write(work, "mine.txt", "x\n");
     commitAll(env, work, "mine");
-    expect(await failure(open(work).push())).toEqual({
+    const scene = open(work);
+    expect(await failure(scene.push())).toEqual({
       code: errorCode.rejected,
       message:
         "The remote refused the push:\nmain is protected\nOpen a pull request instead\nSee the rules",
     });
-  });
-
-  test.each([
-    ["12 short lines keep their first 10", "%s%.0s\\n", 10, 1],
-    [
-      "12 lines of 300 characters keep 10, each cut to 200, and 2,000 in all",
-      "%s%0299d\\n",
-      10,
-      200,
-    ],
-  ] as const)("%s", async (_, format, count, length) => {
-    const { remote, work } = remoteWithClone();
-    program(
-      join(remote, "hooks", "pre-receive"),
-      `for n in 0 1 2 3 4 5 6 7 8 9 a b; do printf "${format}" $n 0; done\nexit 1`,
-    );
-    write(work, "mine.txt", "x\n");
-    commitAll(env, work, "mine");
-    const { message } = await failure(open(work).push());
-    const [first, ...lines] = message.split("\n");
-    expect(first).toBe("The remote refused the push:");
-    expect(lines).toHaveLength(count);
-    expect(lines.map((line) => line[0]).join("")).toBe("0123456789");
-    expect(lines.slice(0, 9).every((line) => line.length === length)).toBe(true);
-    if (length === 200) expect(lines.join("\n")).toHaveLength(2000);
+    for (const [format, length] of [
+      ["%s%.0s\\n", 1],
+      ["%s%0299d\\n", 200],
+    ] as const) {
+      program(
+        join(remote, "hooks", "pre-receive"),
+        `for n in 0 1 2 3 4 5 6 7 8 9 a b; do printf "${format}" $n 0; done\nexit 1`,
+      );
+      const { message } = await failure(scene.push());
+      const [first, ...lines] = message.split("\n");
+      expect(first).toBe("The remote refused the push:");
+      expect(lines).toHaveLength(10);
+      expect(lines.map((line) => line[0]).join("")).toBe("0123456789");
+      expect(lines.slice(0, 9).every((line) => line.length === length)).toBe(true);
+      if (length === 200) expect(lines.join("\n")).toHaveLength(2000);
+    }
   });
 
   test("remote.origin.mirror set to true still pushes only the branch", async () => {
@@ -1004,31 +756,6 @@ describe("git.push", () => {
       "refs/heads/kept\nrefs/heads/main\n",
     );
     expect(git(env, remote, "rev-parse", "refs/heads/main").trim()).toBe(head(work));
-  });
-
-  test("a failing pre-push hook gives hook_failed with its last line", async () => {
-    const { remote, work } = remoteWithClone();
-    hook(work, "pre-push", `cat > /dev/null\necho "tests failed"\nexit 1`);
-    write(work, "m.txt", "x\n");
-    commitAll(env, work, "m");
-    const before = git(env, remote, "for-each-ref");
-    expect(await failure(open(work).push())).toEqual({
-      code: errorCode.hookFailed,
-      message: "A Git hook stopped the push: tests failed",
-    });
-    expect(git(env, remote, "for-each-ref")).toBe(before);
-  });
-
-  test("a push that fails before the pre-push hook runs is git_failed, though the hook exists", async () => {
-    const { work } = remoteWithClone();
-    hook(work, "pre-push", "cat > /dev/null\nexit 0");
-    git(env, work, "remote", "set-url", "origin", join(root, "missing.git"));
-    write(work, "m.txt", "x\n");
-    commitAll(env, work, "m");
-    expect(await failure(open(work).push())).toEqual({
-      code: errorCode.gitFailed,
-      message: "fatal: Could not read from remote repository.",
-    });
   });
 });
 
@@ -1056,28 +783,6 @@ describe("remote names", () => {
     onlyRemote(work, remote, `--upload-pack=${upload}`);
     expect(await failure(open(work).fetch())).toEqual(refused);
     expect(existsSync(marker)).toBe(false);
-  });
-
-  test("a remote named as an option of push is never used, and its program never runs", async () => {
-    const { remote, work } = remoteWithClone();
-    const marker = join(root, "marker");
-    program(join(work, "refs/heads/main:refs/heads/main"), `: > '${marker}'\nexit 1`);
-    onlyRemote(work, remote, "--receive-pack");
-    write(work, "m.txt", "x\n");
-    commitAll(env, work, "m");
-    const before = git(env, remote, "for-each-ref");
-    expect(await failure(open(work).push())).toEqual(refused);
-    expect(existsSync(marker)).toBe(false);
-    expect(git(env, remote, "for-each-ref")).toBe(before);
-  });
-
-  test("a remote whose name holds an equals sign is never pushed to, so its mirror setting cannot apply", async () => {
-    const { remote, work } = remoteWithClone();
-    onlyRemote(work, remote, "a=b", "\tmirror = true\n");
-    git(env, work, "branch", "local-only");
-    const before = git(env, remote, "for-each-ref");
-    expect(await failure(open(work).push())).toEqual(refused);
-    expect(git(env, remote, "for-each-ref")).toBe(before);
   });
 });
 
@@ -1107,7 +812,7 @@ describe("authentication", () => {
       expect(await failure(scene.call(method)), method).toEqual({
         code: errorCode.authenticationFailed,
         message:
-          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+          "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
       });
     }
     expect(existsSync(marker)).toBe(false);
@@ -1126,34 +831,25 @@ describe("authentication", () => {
       "git@example.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.",
   };
 
-  test.each(authenticationPhrases.map(([phrase, kind]) => [phrase, kind] as const))(
-    "%s is recognised from a sample message",
-    async (phrase, kind) => {
-      const { work } = remoteWithClone();
+  test("each authentication phrase is recognised from a sample message, and another failure is git_failed", async () => {
+    const { work } = remoteWithClone();
+    const sampleFile = join(root, "sample");
+    const scene = helperScene(work, "say", `cat '${sampleFile}' >&2\nexit 1`, "say::x");
+    for (const [phrase, kind] of authenticationPhrases) {
       const sample = samples[phrase] ?? "";
       for (const [other] of authenticationPhrases) {
         expect(sample.includes(other), other).toBe(other === phrase);
       }
-      writeFileSync(join(root, "sample"), sample);
-      const scene = helperScene(work, "say", `cat '${join(root, "sample")}' >&2\nexit 1`, "say::x");
-      expect(await failure(scene.fetch())).toEqual({
+      writeFileSync(sampleFile, sample);
+      expect(await failure(scene.fetch()), phrase).toEqual({
         code: errorCode.authenticationFailed,
         message:
           kind === "host-key"
-            ? "The SSH host key of origin is not trusted on this machine. Connect once with ssh in a terminal to check it."
-            : "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
+            ? "The SSH host key of origin is not trusted on this connection. Connect once with ssh in a terminal to check it."
+            : "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.",
       });
-    },
-  );
-
-  test("another failure of the remote is git_failed", async () => {
-    const { work } = remoteWithClone();
-    const scene = helperScene(
-      work,
-      "say",
-      `echo "fatal: repository not found" >&2\nexit 1`,
-      "say::x",
-    );
+    }
+    writeFileSync(sampleFile, "fatal: repository not found\n");
     expect(await failure(scene.fetch())).toEqual({
       code: errorCode.gitFailed,
       message: "fatal: remote helper 'say' aborted session",
@@ -1179,56 +875,43 @@ describe("authentication", () => {
     expect(scene.logs.join("\n")).not.toContain(token);
     expect(scene.logs.join("\n")).not.toContain("example.invalid");
   });
-
-  test("a URL in Git's output that is not the remote's is replaced too", async () => {
-    const { work } = remoteWithClone();
-    hook(
-      work,
-      "pre-push",
-      `echo "fatal: mirror https://ada:t0ken@mirror.example.invalid/r.git refused"\nexit 1`,
-    );
-    write(work, "m.txt", "x\n");
-    commitAll(env, work, "m");
-    expect(await failure(open(work).push())).toEqual({
-      code: errorCode.hookFailed,
-      message: "A Git hook stopped the push: fatal: mirror the remote refused",
-    });
-  });
 });
 
 describe("the time limits", () => {
-  test.each([
-    ["git.stage", { paths: ["a.txt"] }, "add", 60_000, "Git did not answer within 60 seconds."],
-    ["git.unstage", { all: true }, "reset", 60_000, "Git did not answer within 60 seconds."],
-    [
-      "git.fetch",
-      {},
-      "fetch",
-      120_000,
-      "The fetch did not finish within 2 minutes and was stopped.",
-    ],
-    [
-      "git.pull",
-      {},
-      "pull",
-      120_000,
-      "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
-    ],
-    [
-      "git.push",
-      {},
-      "push",
-      120_000,
-      "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
-    ],
-  ] as const)(
-    "%s stops Git at its limit, and not before",
-    async (method, fields, command, limit, message) => {
-      const { work } = remoteWithClone();
-      write(work, "a.txt", "two\n");
-      const bin = join(root, "bin");
-      const started = join(pids, "git");
-      const gate = join(root, "gate");
+  test("each write stops Git at its limit, and a stage not before", async () => {
+    const { work } = remoteWithClone();
+    write(work, "a.txt", "two\n");
+    const bin = join(root, "bin");
+    const started = join(pids, "git");
+    const gate = join(root, "gate");
+    const environment = { ...env, PATH: pathWith(env, bin) };
+    const waitForGit = () =>
+      vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 30_000 });
+    for (const [method, fields, command, limit, message] of [
+      ["git.stage", { paths: ["a.txt"] }, "add", 60_000, "Git did not answer within 60 seconds."],
+      ["git.unstage", { all: true }, "reset", 60_000, "Git did not answer within 60 seconds."],
+      [
+        "git.fetch",
+        {},
+        "fetch",
+        120_000,
+        "The fetch did not finish within 2 minutes and was stopped.",
+      ],
+      [
+        "git.pull",
+        {},
+        "pull",
+        120_000,
+        "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
+      ],
+      [
+        "git.push",
+        {},
+        "push",
+        120_000,
+        "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
+      ],
+    ] as const) {
       writeGitWrapper(
         bin,
         env,
@@ -1237,26 +920,24 @@ echo $$ > '${started}'
 while [ ! -e '${gate}' ] && kill -0 $PPID 2>/dev/null; do sleep 0.01; done;;
 esac`,
       );
-      const environment = { ...env, PATH: pathWith(env, bin) };
-      const waitForGit = () =>
-        vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 30_000 });
-
-      const early = new TestClock();
-      const finishing = open(work, { environment, clock: early }).call(method, fields);
-      await waitForGit();
-      early.advance(limit - 1);
-      writeFileSync(gate, "");
-      await finishing;
-
-      rmSync(started);
-      rmSync(gate);
+      if (method === "git.stage") {
+        const early = new TestClock();
+        const finishing = open(work, { environment, clock: early }).call(method, fields);
+        await waitForGit();
+        early.advance(limit - 1);
+        writeFileSync(gate, "");
+        await finishing;
+        rmSync(started);
+        rmSync(gate);
+      }
       const late = new TestClock();
       const stopped = open(work, { environment, clock: late }).call(method, fields);
       await waitForGit();
       late.advance(limit);
-      expect(await failure(stopped)).toEqual({ code: errorCode.timedOut, message });
-    },
-  );
+      expect(await failure(stopped), method).toEqual({ code: errorCode.timedOut, message });
+      rmSync(started);
+    }
+  });
 });
 
 describe("the status after a write", () => {

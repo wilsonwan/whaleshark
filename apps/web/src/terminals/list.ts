@@ -1,6 +1,7 @@
 import { maxTerminals, type Terminal } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
 import type { Failure } from "../sessions/project-actions";
+import { asksFirst } from "../settings/confirmations";
 import type { Change, TerminalPort } from "./source";
 
 export function exitText(t: Terminal) {
@@ -170,7 +171,7 @@ export function terminalList(session: string, selection: Selection) {
     const active = port;
     const exists = () => records.some((r) => sameTerminal(r, t));
     if (!active || !exists()) return;
-    if (t.state === "running" && !confirmed) {
+    if (t.state === "running" && !confirmed && asksFirst("closeTerminal")) {
       confirmation = t;
       changed();
       return;

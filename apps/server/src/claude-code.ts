@@ -1,4 +1,5 @@
 import { ClaudeLimits, readClaudeLimits } from "./claude-code-limits.ts";
+import type { ClaudeResets } from "./claude-code-resets.ts";
 import { ownMcpServers } from "./mcp/claude-code.ts";
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -53,8 +54,18 @@ import {
   isCompactCommand,
   type InitDetails,
 } from "./claude-code-mapping.ts";
-import { claudeCodeCleanUp, claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
-import { listClaudeCodeModels } from "./claude-code-models.ts";
+import {
+  claudeCodeBranchName,
+  claudeCodeCleanUp,
+  claudeCodePullRequest,
+  claudeCodeTitle,
+} from "./claude-code-title.ts";
+import {
+  defaultModelValue,
+  listClaudeCodeModels,
+  savedEffort,
+  savedModel,
+} from "./claude-code-models.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
   claudeCodeModes,
@@ -91,13 +102,15 @@ export interface ClaudeCodeOptions {
   /** Finds the program, each time a process is about to start. */
   locate: (env: AgentEnvironment) => ClaudeCodeProgram | undefined;
   clock?: SessionClock;
+  /** Reads and redeems resets with the machine's Claude Code sign-in; absent, none are reported. */
+  resets?: ClaudeResets;
 }
 
 export const claudeCodeId = "claudecode";
 export const claudeCodeName = "Claude Code";
 
 export const notInstalledText =
-  "Claude Code is not installed on this machine. Install it, then send the message again.";
+  "Claude Code is not installed on this connection. Install it, then send the message again.";
 export const unreadableAttachmentText =
   "Whaleshark could not read an attachment of the message, so it did not send the message to Claude Code.";
 export const modelNotRestoredText =
@@ -106,7 +119,7 @@ export const unreadableVersionText =
   "Whaleshark could not read the version of Claude Code, so it did not start it. Check that Claude Code runs, then send the message again.";
 
 export const missingMessage =
-  "Claude Code is not installed on this machine. Install it, then check again.";
+  "Claude Code is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Claude Code. Check that Claude Code runs, then check again.";
 export const signedOutMessage =
@@ -163,7 +176,17 @@ export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | 
  */
 export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
+  const resets = options.resets;
   let cancelsQueued = true;
+  async function installedVersion(
+    program: ClaudeCodeProgram,
+    env: AgentEnvironment,
+    signal: AbortSignal,
+  ) {
+    const cwd = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
+    const version = await readProgramVersion({ ...program, env, cwd, clock, signal });
+    return version && formatVersion(version);
+  }
   return {
     id: claudeCodeId,
     name: claudeCodeName,
@@ -183,7 +206,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       contextUsage: true,
       limits: true,
       limitStop: true,
-      spendReset: false,
+      spendReset: resets?.supported ?? false,
       subagents: true,
       stopSubagent: true,
       relayedServers: true,
@@ -192,6 +215,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       },
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     async cleanUp(request) {
@@ -207,13 +231,34 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     async readLimits({ env, signal }) {
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
-      return readClaudeLimits({ program, env, signal, processes: noRecorder, clock });
+      const [limits, credits] = await Promise.all([
+        readClaudeLimits({ program, env, signal, processes: noRecorder, clock }),
+        resets
+          ? installedVersion(program, env, signal).then((version) =>
+              resets.read(env, signal, version),
+            )
+          : [],
+      ]);
+      return { ...limits, ...(credits.length > 0 && { credits }) };
+    },
+    async spendReset({ env, signal }, _accountKey, handle) {
+      if (!resets) throw new Error("Claude Code resets are not available on this connection.");
+      if (!handle) throw new Error("Choose which Claude Code reset to use on the Limits page.");
+      const program = options.locate(env);
+      if (!program) throw new Error(notInstalledText);
+      await resets.redeem(env, signal, handle, await installedVersion(program, env, signal));
     },
     async title(request) {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
       return claudeCodeTitle(program, request, clock);
     },
+    async branchName(request) {
+      const program = options.locate(request.env);
+      if (!program) throw new Error(notInstalledText);
+      return claudeCodeBranchName(program, request, clock);
+    },
+    defaultModelAlias: defaultModelValue,
     async listModels({ env, signal }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);
@@ -389,10 +434,17 @@ class ClaudeCodeSession implements AdapterSession {
     this.#conversation = open.reference ?? randomUUID();
     const level = open.thinkingLevel;
     const options: Options = {
+      ...((open.ultracode || open.fast) && {
+        settings: {
+          ...(open.ultracode && { ultracode: true }),
+          ...(open.fast && { fastMode: true }),
+        },
+      }),
       cwd: open.folder,
       pathToClaudeCodeExecutable: program.command,
       env: environment,
       includePartialMessages: true,
+      ...(open.promptSuggestions && { promptSuggestions: true }),
       ...permissionOptions(open.mode, open.trusted),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
@@ -512,16 +564,28 @@ class ClaudeCodeSession implements AdapterSession {
     }
   }
 
-  async setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch> {
+  async setModel(
+    model: string | null,
+    thinkingLevel: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
+  ): Promise<ModelSwitch> {
     const target = model === null ? "its default model" : `the model ${model}`;
     if (!this.#alive()) return switchFailure(target, undefined, false);
     try {
-      await this.#query.setModel(model ?? undefined);
+      await this.#useModel(model);
     } catch (error) {
       return switchFailure(target, error, this.#alive());
     }
     try {
-      await this.#query.applyFlagSettings({ effortLevel: thinkingLevel as EffortLevel | null });
+      await this.#query.applyFlagSettings({
+        ...(ultracode !== undefined && { ultracode }),
+        ...(fast !== undefined && { fastMode: fast }),
+        effortLevel: thinkingLevel as EffortLevel | null,
+      });
+      // A null level goes to the model's own default and passes over the one the person saved.
+      const saved = thinkingLevel === null ? await savedEffort(this.#query) : undefined;
+      if (saved) await this.#query.applyFlagSettings({ effortLevel: saved as EffortLevel });
     } catch (error) {
       const failure = switchFailure(target, error, this.#alive());
       await this.#restoreModel();
@@ -531,9 +595,13 @@ class ClaudeCodeSession implements AdapterSession {
     return { outcome: "switched" };
   }
 
+  async #useModel(model: string | null): Promise<void> {
+    await this.#query.setModel(model ?? (await savedModel(this.#query, this.#open.env)));
+  }
+
   async #restoreModel(): Promise<void> {
     try {
-      await this.#query.setModel(this.#model ?? undefined);
+      await this.#useModel(this.#model);
     } catch (error) {
       if (!this.#alive()) return;
       this.#log("Cannot put back the model of Claude Code", error);

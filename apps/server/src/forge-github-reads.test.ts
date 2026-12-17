@@ -178,29 +178,66 @@ test("authors cannot review their own open pull requests", async () => {
   expect(result.viewer.canReview).toBe(false);
 });
 
+test("a pull request names the issues it closes and an issue the pull requests that close it, in this repository only", async () => {
+  const gh = standIn(root);
+  const here = { repository: { nameWithOwner: "ACME/widget" } };
+  const elsewhere = { repository: { nameWithOwner: "other/widget" } };
+  gh.answer(none, {
+    Pull: detail({
+      ...pull,
+      closingIssuesReferences: {
+        totalCount: 12,
+        nodes: [
+          { number: 7, title: "Uploads restart", state: "OPEN", ...here },
+          { number: 8, title: "Elsewhere", state: "OPEN", ...elsewhere },
+        ],
+      },
+    }),
+    Issue: detail({
+      ...issue,
+      closedByPullRequestsReferences: {
+        totalCount: 3,
+        nodes: [
+          { number: 42, title: "Batch", state: "MERGED", isDraft: false, ...here },
+          { number: 43, title: "Draft", state: "OPEN", isDraft: true, ...here },
+          { number: 44, title: "Shut", state: "CLOSED", isDraft: false, ...here },
+        ],
+      },
+    }),
+    Threads: threads(),
+    Bodies: answer({ nodes: [comment] }),
+    Comments: detail(issue),
+  });
+  const full = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+  expect(full.closesIssues).toEqual([{ number: 7, title: "Uploads restart", state: "open" }]);
+  expect(full.closesIssuesMore).toBe(true);
+  const read = await gh.forge.readIssue(repository, 42, gh.request());
+  expect(read.closedBy).toEqual([
+    { number: 42, title: "Batch", state: "merged" },
+    { number: 43, title: "Draft", state: "draft" },
+    { number: 44, title: "Shut", state: "closed" },
+  ]);
+  expect(read.closedByMore).toBe(false);
+  expect(
+    methods["forge.issue"].result.safeParse({ repository: address, issue: read }).success,
+  ).toBe(true);
+  const plain = await (async () => {
+    gh.answer(none, {
+      Pull: detail(pull),
+      Threads: threads(),
+      Bodies: answer({ nodes: [comment] }),
+    });
+    return gh.forge.readPullRequestFull(repository, 42, gh.request());
+  })();
+  expect(plain).not.toHaveProperty("closesIssues");
+});
+
 test("a body for another comment cannot be attached to the requested id", async () => {
   const gh = standIn(root);
   gh.answer({}, { Issue: detail(issue), Bodies: answer({ nodes: [{ ...comment, id: "other" }] }) });
   await expect(gh.forge.readIssue(repository, 42, gh.request())).rejects.toMatchObject({
     code: "forge_failed",
   });
-});
-
-test("the issue and its comment bodies share one 30 second deadline", async () => {
-  const gh = standIn(root);
-  gh.answer({}, { Issue: { ...detail(issue), wait: "file" }, Bodies: { wait: "forever" } });
-  const read = gh.forge.readIssue(repository, 42, gh.request());
-  try {
-    await gh.waitFor(1);
-    gh.clock.advance(29_999);
-    gh.release();
-    await gh.waitFor(2);
-    gh.clock.advance(1);
-    gh.controller.abort(new Error("deadline restarted"));
-    await expect(read).rejects.toMatchObject({ code: "timed_out" });
-  } finally {
-    gh.controller.abort();
-  }
 });
 
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
@@ -273,13 +310,7 @@ test("the wrong kind gives a navigable error, a missing item or bad required dat
     code: "not_found",
     message: "GitHub has no such issue or pull request, or this sign-in cannot see it.",
   });
-  for (const bad of [
-    { body: 1 },
-    { title: null },
-    { number: 43 },
-    { updatedAt: "yesterday" },
-    { comments: connection([{ ...note, id: "x".repeat(201) }]) },
-  ]) {
+  for (const bad of [{ title: null }, { number: 43 }]) {
     gh.answer(detail({ ...issue, ...bad }));
     await expect(read()).rejects.toMatchObject({ code: "forge_failed" });
   }

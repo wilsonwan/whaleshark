@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -107,6 +108,7 @@ internal class MessageInput(
     private val key: DraftKey,
     private val editable: () -> Boolean,
     private val uploadAgent: () -> String?,
+    private val project: () -> String?,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -119,6 +121,10 @@ internal class MessageInput(
     fun invalidatePicker() {
         revision++
         attachmentErrors = emptyList()
+    }
+
+    fun report(error: String) {
+        attachmentErrors = listOf(error)
     }
 
     fun attachmentTarget(): AttachmentTarget? {
@@ -191,7 +197,8 @@ internal class MessageInput(
     val value
         get() = TextFieldValue(draft.text, selection ?: TextRange(draft.text.length), composition)
 
-    private var focused = false
+    var focused by mutableStateOf(false)
+        private set
 
     private class Opening(
         val connection: Connected,
@@ -258,6 +265,77 @@ internal class MessageInput(
             invalidatePicker()
             machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
         }
+    }
+
+    var pastedKey by mutableStateOf<PastedKey?>(null)
+        private set
+
+    /** Takes an edit from the text field, where a pasted key opens [pastedKey] instead. */
+    fun type(next: TextFieldValue) {
+        val paste = pasteBetween(value, next)
+        val match = paste?.let { matchKey(it.text) }
+        val project = project()
+        if (paste == null || match == null || project == null || !editable() || pastedKey != null)
+            return change(next)
+        dismiss()
+        pastedKey = PastedKey(match, project, paste)
+    }
+
+    fun projectVariables(id: String) =
+        machine.link.directory.snapshot.value.project(id)?.variables.orEmpty()
+
+    fun dismissKey(shown: PastedKey) {
+        if (pastedKey === shown && !shown.saving) pastedKey = null
+    }
+
+    fun pasteAsIs(shown: PastedKey) {
+        if (pastedKey !== shown || shown.saving) return
+        pastedKey = null
+        insert(shown.paste, shown.paste.text)
+    }
+
+    fun storeKey(shown: PastedKey) {
+        if (pastedKey !== shown || shown.saving || !shown.validName) return
+        val connection = machine.connection
+        if (connection == null) {
+            shown.error = "Connect to the machine to store the key."
+            return
+        }
+        val name = shown.name
+        shown.saving = true
+        shown.error = null
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val result =
+                try {
+                    machine.actions.write(connection) {
+                        saveSecret(shown.project, name, shown.match.key)
+                    }
+                } finally {
+                    shown.saving = false
+                }
+            when (result) {
+                is SessionResult.Success ->
+                    if (pastedKey === shown) {
+                        pastedKey = null
+                        insert(shown.paste, "\$$name")
+                    }
+                is SessionResult.Failure -> shown.error = result.projectMessage()
+                null -> shown.error = "The connection changed. Try again."
+            }
+        }
+    }
+
+    private fun insert(paste: Paste, text: String) {
+        val current = value
+        val unchanged = current.text == paste.into
+        val start = if (unchanged) paste.start else current.selection.min
+        val end = if (unchanged) paste.end else current.selection.max
+        change(
+            TextFieldValue(
+                current.text.replaceRange(start, end, text),
+                TextRange(start + text.length),
+            )
+        )
     }
 
     fun change(next: TextFieldValue) {

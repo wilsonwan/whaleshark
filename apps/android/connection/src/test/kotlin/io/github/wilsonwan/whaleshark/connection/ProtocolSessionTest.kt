@@ -29,13 +29,16 @@ class ProtocolSessionTest {
             server.greeting = (server.greeting as Hello).copy(features = offered)
             val link = FakeSshLink(server)
             val scope = backgroundScope
-            val carrier = AttachCarrier(scope, link, link, "Workbench", AttachLimits()) {}
-            val session = ProtocolSession(carrier, "Workbench", "1.0")
+            val carrier = AttachCarrier(scope, link, link, { "Workbench" }, AttachLimits()) {}
+            val session = ProtocolSession(carrier, { "Workbench" }, "1.0")
             carrier.start(ByteArray(0))
             link.server.greet()
             scope.launch { session.read(MutableSharedFlow()) }
             val open = checkNotNull(session.start(DirectoryStore(scope)))
-            assertEquals(listOf("dictation"), (server.received.first() as Hello).features)
+            assertEquals(
+                listOf("dictation", "dictation-engines", "favorites", "project-icons"),
+                (server.received.first() as Hello).features,
+            )
             assertEquals(offered - "other", open.features)
         }
     }
@@ -54,8 +57,9 @@ class ProtocolSessionTest {
                         link.write(bytes)
                     }
                 }
-            val carrier = AttachCarrier(backgroundScope, link, command, "desk", AttachLimits()) {}
-            val session = ProtocolSession(carrier, "desk", "1")
+            val carrier =
+                AttachCarrier(backgroundScope, link, command, { "desk" }, AttachLimits()) {}
+            val session = ProtocolSession(carrier, { "desk" }, "1")
             carrier.start(ByteArray(0))
             link.server.greet()
             backgroundScope.launch { session.read(MutableSharedFlow()) }
@@ -119,8 +123,8 @@ class ProtocolSessionTest {
         val dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
         val reading = HeldDispatcher(dispatcher)
         val link = FakeSshLink(ScriptedServer())
-        val carrier = AttachCarrier(scope, link, link, "Workbench", AttachLimits()) {}
-        val session = ProtocolSession(carrier, "Workbench", "1.0")
+        val carrier = AttachCarrier(scope, link, link, { "Workbench" }, AttachLimits()) {}
+        val session = ProtocolSession(carrier, { "Workbench" }, "1.0")
         carrier.start(ByteArray(0))
         link.server.greet()
         scope.launch(reading) { session.read(MutableSharedFlow<Event>()) }
@@ -143,8 +147,8 @@ class ProtocolSessionTest {
     fun endedSessionRefusesBeforeQueueingCall() = runTest {
         val server = ScriptedServer()
         val link = FakeSshLink(server)
-        val carrier = AttachCarrier(backgroundScope, link, link, "desk", AttachLimits()) {}
-        val session = ProtocolSession(carrier, "desk", "1")
+        val carrier = AttachCarrier(backgroundScope, link, link, { "desk" }, AttachLimits()) {}
+        val session = ProtocolSession(carrier, { "desk" }, "1")
         carrier.start(ByteArray(0))
         link.server.greet()
         backgroundScope.launch { session.read(MutableSharedFlow()) }

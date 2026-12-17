@@ -564,7 +564,9 @@ test("exit during output drain cuts traffic, same-route reconnect moves a busy a
   expect(remade.generation).not.toBe(old.generation);
   await f.request({ ...target, action: "open", id, generation: old.generation });
   expect(f.open).not.toHaveBeenCalled();
-  f.registry.save({ ...entry, name: "new" });
+  const named = { name: "new", hostName: "box", archivedSessions: 0 };
+  f.change(1, [{ kind: "machine", id: "machine", seq: 2, data: named }]);
+  await tick();
   expect((await f.list()).name).toBe("new");
   expect((await f.listening()).generation).toBe(remade.generation);
   f.registry.disconnect(entry.id);

@@ -52,7 +52,7 @@ const form = (properties: object) => ({
 });
 const cancelled = { outcome: { outcome: "cancelled" } };
 
-describe.each([antigravity, acpTest])("$name approvals", (hooks) => {
+describe("approvals", () => {
   test.each([
     [
       { kind: "execute", rawInput: { command: ["echo", "hello"] } },
@@ -83,7 +83,7 @@ describe.each([antigravity, acpTest])("$name approvals", (hooks) => {
       { kind: "tool", name: "helper", input: null },
     ],
   ])("merges a %o with the pending call", async (fields, subject) => {
-    const { requests, update, approval, events } = harness(hooks);
+    const { requests, update, approval, events } = harness();
     update(fields);
     const reply = requests.permission(0, ask(), false, false, false);
     expect(approval()).toMatchObject({
@@ -99,7 +99,7 @@ describe.each([antigravity, acpTest])("$name approvals", (hooks) => {
 
   test("a denial with no tool result closes as declined while a successful result stays done", async () => {
     for (const completed of [true, false]) {
-      const { requests, update, approval, events, mapping } = harness(hooks);
+      const { requests, update, approval, events, mapping } = harness();
       update({ kind: "execute", rawInput: { command: "ls" } });
       const reply = requests.permission(0, ask(), false, false, false);
       requests.answer(events.find((e) => e.type === "request")!.key, {
@@ -117,7 +117,7 @@ describe.each([antigravity, acpTest])("$name approvals", (hooks) => {
   });
 
   test("unknown and duplicate ids cannot authorise an action, and both remembered sides map back exactly", async () => {
-    const { requests, events, approval } = harness(hooks);
+    const { requests, events, approval } = harness();
     const long = "a".repeat(1024);
     const choices = [
       { optionId: "d", kind: "allow_once", name: "Deny" },

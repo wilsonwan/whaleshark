@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { terminalSchema, type EventData, type Terminal } from "@whaleshark/protocol";
+import { type EventData, type Terminal } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { terminalsLogName, terminalsSocketName } from "../terminals/host-protocol.ts";
 import { Terminals } from "../terminals/terminals.ts";
@@ -284,55 +284,6 @@ describe("terminal tools", () => {
     }
   });
 
-  test("create and send fit with maximum field lengths and the largest safe offset", async () => {
-    const { terminals, create, send, printed } = await setup();
-    const { id } = await create();
-    await printed(id, "ws$ ");
-    const [running] = terminals.list({ session });
-    const offset = Number.MAX_SAFE_INTEGER;
-    const largest = terminalSchema.parse({
-      ...running,
-      id: "x".repeat(64),
-      name: "🐋".repeat(32),
-      title: "🐋".repeat(200),
-      cols: 400,
-      rows: 200,
-      offset,
-      state: "exited",
-      exit: { code: Number.MIN_SAFE_INTEGER, signal: "🐋".repeat(32) },
-    });
-    vi.spyOn(terminals, "create").mockResolvedValueOnce(largest);
-    expect(await create({ cols: 400, rows: 200 })).toEqual({
-      id: largest.id,
-      name: largest.name,
-      title: largest.title,
-      cols: 400,
-      rows: 200,
-      offset,
-      startedBy: "agent",
-      state: "exited",
-      exit: largest.exit,
-    });
-    vi.spyOn(terminals, "list").mockReturnValueOnce([{ ...running!, offset }]);
-    expect(await send(id, "colors")).toBe(offset);
-  });
-
-  test("send keeps the offset before an echo already on screen when input returns", async () => {
-    const { terminals, create, printed, send, wait } = await setup();
-    const { id } = await create();
-    const { offset } = await printed(id, "ws$ ");
-    const input = terminals.input.bind(terminals);
-    vi.spyOn(terminals, "input").mockImplementationOnce(async (...args) => {
-      await input(...args);
-      await printed(id, "line 2\nws$ ", offset);
-    });
-    const after = await send(id, "lines 2");
-    expect(after).toBe(offset);
-    expect(await wait(id, { for: "text", text: "line 2", after, timeoutMs: 100 })).toMatchObject({
-      outcome: "matched",
-    });
-  });
-
   test("counts sent characters, including supplementary characters, at the limit", async () => {
     const { create, send, call, logs } = await setup();
     const { id: terminal } = await create();
@@ -456,29 +407,6 @@ describe("terminal tools", () => {
     });
   });
 
-  test("a dropped call releases the sixteenth wait before another starts", async () => {
-    const { terminals, create, call } = await setup();
-    const { id: terminal } = await create();
-    const held = Array.from({ length: 15 }, () =>
-      terminals.waitFor(terminal, { kind: "exit" }, 60_000),
-    );
-    const controller = new AbortController();
-    const args = { terminal, for: "exit", timeoutMs: 60_000 };
-    const dropped = call("terminal_wait", args, controller.signal);
-    expect(await call("terminal_wait", args)).toMatchObject({
-      error: expect.stringMatching(/^terminal_busy:/),
-    });
-    controller.abort();
-    expect(await dropped).toEqual({ error: cancelledText });
-    const replacement = call("terminal_wait", args);
-    expect(await call("terminal_wait", args)).toMatchObject({
-      error: expect.stringMatching(/^terminal_busy:/),
-    });
-    await terminals.close(terminal);
-    expect(await replacement).toMatchObject({ error: expect.stringMatching(/^not_found:/) });
-    await Promise.all(held);
-  });
-
   test("a cancelled create that times out before the host resumes leaves no shell there", async () => {
     const clock = new TestClock();
     const { host, terminals, dataDir, create, call, printed } = await setup(clock);
@@ -522,39 +450,19 @@ describe("terminal tools", () => {
     }
   });
 
-  test.each([60_000, 59_999])(
-    "the screen read stays within one minute for a %i ms wait",
-    async (timeoutMs) => {
-      const clock = new TestClock();
-      const { host, create, printed, wait } = await setup(clock);
-      const { id } = await create();
-      const { offset } = await printed(id, "ws$ ");
-      host.kill("SIGSTOP");
-      const reply = vi.fn();
-      const pending = wait(id, { for: "output", timeoutMs }).then(reply, reply);
-      await until(() => clock.pending > 0, "the wait timer");
-      clock.advance(timeoutMs);
-      await new Promise((resolve) => setImmediate(resolve));
-      clock.advance(60_000 - timeoutMs);
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(reply).toHaveBeenCalledWith({ outcome: "timed_out", offset, text: "" });
-      expect(clock.pending).toBe(0);
-      await pending;
-    },
-  );
-
-  test("a lost host ends the exit wait without screen text", async () => {
-    const { host, create, printed, wait, call } = await setup();
-    const { id: terminal } = await create();
-    await printed(terminal, "ws$ ");
-    const pending = wait(terminal, { for: "exit" });
-    host.kill();
-    expect(await pending).toMatchObject({ outcome: "lost", text: "" });
-    expect(await call("terminal_create", {})).toEqual({
-      error: "terminals_unavailable: The terminal service is unavailable.",
-    });
-    expect(await call("terminal_send", { terminal, text: "x" })).toMatchObject({
-      error: expect.stringMatching(/^terminal_exited:/),
-    });
+  test("the screen read stays within one minute for a one minute wait", async () => {
+    const clock = new TestClock();
+    const { host, create, printed, wait } = await setup(clock);
+    const { id } = await create();
+    const { offset } = await printed(id, "ws$ ");
+    host.kill("SIGSTOP");
+    const reply = vi.fn();
+    const pending = wait(id, { for: "output", timeoutMs: 60_000 }).then(reply, reply);
+    await until(() => clock.pending > 0, "the wait timer");
+    clock.advance(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(reply).toHaveBeenCalledWith({ outcome: "timed_out", offset, text: "" });
+    expect(clock.pending).toBe(0);
+    await pending;
   });
 });

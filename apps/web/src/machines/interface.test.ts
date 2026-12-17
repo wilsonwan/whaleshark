@@ -199,7 +199,7 @@ describe("saving and removing", () => {
   test("pass the entry on and read a good result", async () => {
     const { raw } = rawMachines();
     const machines = readMachines(raw)!;
-    const entry = { name: "Forge", host: "forge", connectAtStart: true };
+    const entry = { host: "forge", connectAtStart: true };
     expect(await machines.save(entry)).toEqual({ ok: true, id });
     expect(raw.save).toHaveBeenCalledWith(entry);
     expect(await machines.remove(id)).toEqual({ ok: true, id });
@@ -210,18 +210,18 @@ describe("saving and removing", () => {
     const { raw } = rawMachines();
     const machines = readMachines(raw)!;
     raw.save.mockResolvedValueOnce({ ok: false, field: "host", message: "Enter a host." });
-    expect(await machines.save({ name: "a", host: "", connectAtStart: true })).toEqual({
+    expect(await machines.save({ host: "", connectAtStart: true })).toEqual({
       ok: false,
       field: "host",
       message: "Enter a host.",
     });
     raw.save.mockResolvedValueOnce({ ok: false, message: "At most 32 connections can be saved." });
-    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual({
+    expect(await machines.save({ host: "a", connectAtStart: true })).toEqual({
       ok: false,
       message: "At most 32 connections can be saved.",
     });
     raw.save.mockResolvedValueOnce({ ok: false, field: "colour", message: "No." });
-    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual({
+    expect(await machines.save({ host: "a", connectAtStart: true })).toEqual({
       ok: false,
       message: "No.",
     });
@@ -241,7 +241,7 @@ describe("saving and removing", () => {
     raw.remove.mockResolvedValueOnce(answer);
     const machines = readMachines(raw)!;
     const failed = { ok: false, message: unreadableResultText };
-    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual(failed);
+    expect(await machines.save({ host: "a", connectAtStart: true })).toEqual(failed);
     expect(await machines.remove(id)).toEqual(failed);
   });
 
@@ -251,7 +251,7 @@ describe("saving and removing", () => {
     raw.remove.mockRejectedValueOnce(new Error("bridge"));
     const machines = readMachines(raw)!;
     const failed = { ok: false, message: unreadableResultText };
-    expect(await machines.save({ name: "a", host: "a", connectAtStart: true })).toEqual(failed);
+    expect(await machines.save({ host: "a", connectAtStart: true })).toEqual(failed);
     expect(await machines.remove(id)).toEqual(failed);
   });
 });
@@ -348,4 +348,19 @@ test("rejects invalid machine ids, mismatched kinds and names outside the saved 
   expect(await machines.chosen()).toBeNull();
   raw.remove.mockResolvedValueOnce({ ok: true, id: "invalid" });
   expect(await machines.remove(id)).toEqual({ ok: false, message: unreadableResultText });
+});
+
+test("equal names get their address, in the list and in a pushed change", async () => {
+  const { raw, push } = rawMachines();
+  const equal = [{ ...localSummary, name: "Forge" }, sshSummary];
+  const expected = ["Forge (this computer)", "Forge (ada@forge.example:2222)"];
+  raw.list.mockResolvedValueOnce(equal);
+  const machines = readMachines(raw)!;
+  expect((await machines.list()).map((machine) => machine.name)).toEqual(expected);
+  const heard = vi.fn();
+  machines.onChange(heard);
+  push(equal);
+  expect(heard.mock.lastCall![0].map((machine: { name: string }) => machine.name)).toEqual(
+    expected,
+  );
 });

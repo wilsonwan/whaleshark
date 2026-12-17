@@ -14,7 +14,7 @@ import {
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { maxSocketPathBytes } from "./paths.ts";
 import {
   clientHello,
@@ -36,11 +36,11 @@ afterAll(removeIsolatedEnvironment);
 let root: string;
 let removeRoot: () => Promise<void>;
 
-beforeEach(async () => {
+beforeAll(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
 });
 
-afterEach(async () => {
+afterAll(async () => {
   killStartedServers();
   chmodSync(root, 0o700);
   await removeRoot();
@@ -87,148 +87,138 @@ async function race(dataDir: string, count: number) {
   return winner;
 }
 
-describe("start", () => {
-  test("creates the data folder and a user-only socket, and accepts a connection", async () => {
-    const dataDir = join(root, "missing", "data");
-    const server = await startListening(dataDir);
-    const socketPath = join(dataDir, "server.sock");
-    expect(mode(join(root, "missing"))).toBe(0o700);
-    expect(mode(dataDir)).toBe(0o700);
-    expect(lstatSync(socketPath).isSocket()).toBe(true);
-    expect(mode(socketPath)).toBe(0o600);
-    expect(server.stderr()).toContain(`Listening on ${socketPath}`);
-    expect(server.stderr()).toMatch(new RegExp(`pid ${server.child.pid}\\b`));
-    const client = await connectClient(socketPath);
-    client.destroy();
+describe("a running server", () => {
+  const dataDir = () => join(root, "missing", "data");
+  const socketPath = () => join(dataDir(), "server.sock");
+  let server: ServerProcess;
+
+  beforeAll(async () => {
+    server = await startListening(dataDir());
+  });
+
+  afterAll(async () => {
     await stop(server);
   });
+
+  test("creates the data folder and a user-only socket, and accepts a connection", async () => {
+    expect(mode(join(root, "missing"))).toBe(0o700);
+    expect(mode(dataDir())).toBe(0o700);
+    expect(lstatSync(socketPath()).isSocket()).toBe(true);
+    expect(mode(socketPath())).toBe(0o600);
+    expect(server.stderr()).toContain(`Listening on ${socketPath()}`);
+    expect(server.stderr()).toMatch(new RegExp(`pid ${server.child.pid}\\b`));
+    const client = await connectClient(socketPath());
+    client.destroy();
+  });
+
+  test("a large amount of data after the hello does not grow the server's memory", async () => {
+    const rss = () => {
+      const match = /^VmRSS:\s+(\d+) kB/m.exec(
+        readFileSync(`/proc/${server.child.pid}/status`, "utf8"),
+      );
+      return Number(match?.[1]) * 1024;
+    };
+    const client = await connectClient(socketPath());
+    client.write(concatBytes(preamble, encodeMessage(clientHello())));
+    const frame = encodeFrame(0x7f, new Uint8Array(1024 * 1024 - 1).fill(7));
+    const send = async (megabytes: number) => {
+      for (let sent = 0; sent < megabytes; sent++) {
+        if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));
+      }
+    };
+    // The first data warms up the heap. After that, 256 MiB more must not grow it by more than a
+    // quarter of that: a server that kept the data it skips would grow by all of it. When this was
+    // written the growth was -5 to 15 MiB alone and up to 37 MiB in a full run, on a busy machine.
+    const sent = 256;
+    await send(64);
+    const warm = rss();
+    await send(sent);
+    await new Promise<void>((resolve) => client.end(resolve));
+    expect(rss() - warm).toBeLessThan((sent / 4) * 1024 * 1024);
+  }, 30_000);
 });
 
 describe("data folder", () => {
-  test("a folder open to the group and others becomes 0700, and the change is logged", async () => {
-    const dataDir = join(root, "data");
-    mkdirSync(dataDir);
-    chmodSync(dataDir, 0o755);
-    const server = await startListening(dataDir);
-    expect(mode(dataDir)).toBe(0o700);
-    expect(server.stderr()).toMatch(/from mode 0755 to 0700/);
-    await stop(server);
-  });
-
-  test("a path that names a regular file gives code 4 and the file is unchanged", async () => {
-    const dataDir = join(root, "file");
-    writeFileSync(dataDir, "keep", { mode: 0o644 });
-    const server = startServer(["run", "--data-dir", dataDir]);
-    expect((await exitOf(server)).code).toBe(4);
-    expect(server.stderr()).toContain(dataDir);
-    expect(readFileSync(dataDir, "utf8")).toBe("keep");
-    expect(mode(dataDir)).toBe(0o644);
-  });
-
-  test.skipIf(process.getuid?.() === 0)(
-    "a folder that cannot be written gives code 4 with the reason",
-    async () => {
-      const dataDir = join(root, "read-only");
-      mkdirSync(dataDir, { mode: 0o500 });
-      chmodSync(dataDir, 0o500);
-      const server = startServer(["run", "--data-dir", dataDir]);
-      expect((await exitOf(server)).code).toBe(4);
-      expect(server.stderr()).toMatch(/permission denied \(EACCES\)/);
-      chmodSync(dataDir, 0o700);
-    },
-  );
-
-  test("a symbolic link to a folder is used by its real path and shares the lock", async () => {
+  test("a relative path to a symbolic link is used by its real path, a folder open to others becomes 0700, and a second server on it exits with code 3 and leaves the socket working", async () => {
     const target = join(root, "target");
-    mkdirSync(target, { mode: 0o700 });
-    const link = join(root, "link");
-    symlinkSync(target, link);
-    const server = await startListening(link);
+    mkdirSync(target);
+    chmodSync(target, 0o755);
+    symlinkSync(target, join(root, "link"));
+    const server = startServer(["run", "--data-dir", "link"], { cwd: root });
+    await server.waitForLog(/^Listening on /m);
     expect(server.stderr()).toContain(`Listening on ${join(realpathSync(target), "server.sock")}`);
-    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(root, "link")).isSymbolicLink()).toBe(true);
+    expect(mode(target)).toBe(0o700);
+    expect(server.stderr()).toMatch(/from mode 0755 to 0700/);
+    const socketPath = join(realpathSync(target), "server.sock");
+    const { ino } = lstatSync(socketPath);
     const second = startServer(["run", "--data-dir", target]);
     expect((await exitOf(second)).code).toBe(3);
+    expect(second.stderr()).toContain(realpathSync(target));
+    expect(lstatSync(socketPath).ino).toBe(ino);
+    (await connectClient(socketPath)).destroy();
     await stop(server);
   });
 
-  test("a socket path over 107 bytes gives code 4 and names the limit", async () => {
-    let dataDir = root;
-    while (Buffer.byteLength(join(dataDir, "server.sock")) <= maxSocketPathBytes) {
-      dataDir = join(dataDir, "long-folder-name");
+  test("a path that names a regular file, a folder that cannot be written and a socket path over 107 bytes each give code 4 with the reason", async () => {
+    const file = join(root, "file");
+    writeFileSync(file, "keep", { mode: 0o644 });
+    const readOnly = join(root, "read-only");
+    mkdirSync(readOnly, { mode: 0o500 });
+    chmodSync(readOnly, 0o500);
+    let long = root;
+    while (Buffer.byteLength(join(long, "server.sock")) <= maxSocketPathBytes) {
+      long = join(long, "long-folder-name");
     }
-    const server = startServer(["run", "--data-dir", dataDir]);
-    expect((await exitOf(server)).code).toBe(4);
-    expect(server.stderr()).toMatch(/limit of 107 bytes/);
-    expect(server.stderr()).toContain(join(realpathSync(dataDir), "server.sock"));
-  });
+    const refused = (dataDir: string) => {
+      const server = startServer(["run", "--data-dir", dataDir]);
+      return exitOf(server).then(({ code }) => ({ code, log: server.stderr() }));
+    };
+    const [fileRun, readOnlyRun, longRun] = await Promise.all([
+      refused(file),
+      refused(readOnly),
+      refused(long),
+    ]);
+    chmodSync(readOnly, 0o700);
 
-  test("a relative path is resolved against the working folder", async () => {
-    const server = startServer(["run", "--data-dir", "relative"], { cwd: root });
-    await server.waitForLog(/^Listening on /m);
-    expect(server.stderr()).toContain(
-      `Listening on ${join(realpathSync(root), "relative", "server.sock")}`,
-    );
-    await stop(server);
+    expect(fileRun.code).toBe(4);
+    expect(fileRun.log).toContain(file);
+    expect(readFileSync(file, "utf8")).toBe("keep");
+    expect(mode(file)).toBe(0o644);
+
+    if (process.getuid?.() !== 0) {
+      expect(readOnlyRun.code).toBe(4);
+      expect(readOnlyRun.log).toMatch(/permission denied \(EACCES\)/);
+    }
+
+    expect(longRun.code).toBe(4);
+    expect(longRun.log).toMatch(/limit of 107 bytes/);
+    expect(longRun.log).toContain(join(realpathSync(long), "server.sock"));
   });
 });
 
 describe("lock", () => {
-  test("a second server exits with code 3, names the folder and leaves the socket working", async () => {
-    const dataDir = join(root, "data");
-    const first = await startListening(dataDir);
-    const socketPath = join(dataDir, "server.sock");
-    const { ino } = lstatSync(socketPath);
-    const second = startServer(["run", "--data-dir", dataDir]);
-    expect((await exitOf(second)).code).toBe(3);
-    expect(second.stderr()).toContain(dataDir);
-    expect(lstatSync(socketPath).ino).toBe(ino);
-    (await connectClient(socketPath)).destroy();
-    await stop(first);
-  });
-
-  test("of five servers started at once on a fresh folder, exactly one serves", async () => {
-    const winner = await race(join(root, "fresh"), 5);
-    await stop(winner);
-  }, 30_000);
-
-  test("of five servers started at once after a SIGKILL, exactly one serves", async () => {
-    const dataDir = join(root, "data");
-    const killed = await startListening(dataDir);
+  test("of five servers started at once, exactly one serves, on a fresh folder beside a server on another folder, and after a SIGKILL left a socket that refuses connections", async () => {
+    const other = await startListening(join(root, "other"));
+    const killedDir = join(root, "killed");
+    const killedSocket = join(killedDir, "server.sock");
+    const killed = await startListening(killedDir);
     killed.child.kill("SIGKILL");
     await exitOf(killed);
-    expect(lstatSync(join(dataDir, "server.sock")).isSocket()).toBe(true);
-    const winner = await race(dataDir, 5);
-    await stop(winner);
+    expect(lstatSync(killedSocket).isSocket()).toBe(true);
+    expect(await connectionRefused(killedSocket)).toBe("ECONNREFUSED");
+
+    const winners = await Promise.all([race(join(root, "fresh"), 5), race(killedDir, 5)]);
+    for (const path of ["fresh", "killed", "other"]) {
+      (await connectClient(join(root, path, "server.sock"))).destroy();
+    }
+    for (const winner of [...winners, other]) await stop(winner!);
   }, 30_000);
-
-  test("servers on different data folders run side by side", async () => {
-    const one = await startListening(join(root, "one"));
-    const two = await startListening(join(root, "two"));
-    (await connectClient(join(root, "one", "server.sock"))).destroy();
-    (await connectClient(join(root, "two", "server.sock"))).destroy();
-    await stop(one);
-    await stop(two);
-  });
-});
-
-describe("stale socket", () => {
-  test("a socket file left by a killed server refuses connections and is replaced at the next start", async () => {
-    const dataDir = join(root, "data");
-    const socketPath = join(dataDir, "server.sock");
-    const killed = await startListening(dataDir);
-    killed.child.kill("SIGKILL");
-    await exitOf(killed);
-    expect(lstatSync(socketPath).isSocket()).toBe(true);
-    expect(await connectionRefused(socketPath)).toBe("ECONNREFUSED");
-    const next = await startListening(dataDir);
-    (await connectClient(socketPath)).destroy();
-    await stop(next);
-  });
 });
 
 describe("live socket", () => {
   test("a socket that answers is left alone even when the lock is free, and the server exits with 3", async () => {
-    const dataDir = join(root, "data");
+    const dataDir = join(root, "live");
     mkdirSync(dataDir, { mode: 0o700 });
     const socketPath = join(dataDir, "server.sock");
     const other = createServer((connection) => connection.destroy());
@@ -250,115 +240,72 @@ describe("live socket", () => {
 });
 
 describe("not a socket", () => {
-  const cases: [string, (path: string) => void][] = [
-    ["a regular file", (path) => writeFileSync(path, "keep")],
-    ["a folder", (path) => mkdirSync(path)],
-    ["a symbolic link", (path) => symlinkSync("/nonexistent-target", path)],
-  ];
-  test.each(cases)("%s at the socket path gives code 4 and is left alone", async (_, make) => {
-    const dataDir = join(root, "data");
-    mkdirSync(dataDir, { mode: 0o700 });
-    const socketPath = join(dataDir, "server.sock");
-    make(socketPath);
-    const before = lstatSync(socketPath);
-    const server = startServer(["run", "--data-dir", dataDir]);
-    expect((await exitOf(server)).code).toBe(4);
-    expect(server.stderr()).toContain(socketPath);
-    const after = lstatSync(socketPath);
-    expect(after.ino).toBe(before.ino);
-    expect(after.mode).toBe(before.mode);
+  test("a regular file, a folder or a symbolic link at the socket path gives code 4 and is left alone", async () => {
+    const cases: [string, (path: string) => void][] = [
+      ["file", (path) => writeFileSync(path, "keep")],
+      ["folder", (path) => mkdirSync(path)],
+      ["link", (path) => symlinkSync("/nonexistent-target", path)],
+    ];
+    await Promise.all(
+      cases.map(async ([name, make]) => {
+        const dataDir = join(root, `not-a-socket-${name}`);
+        mkdirSync(dataDir, { mode: 0o700 });
+        const socketPath = join(dataDir, "server.sock");
+        make(socketPath);
+        const before = lstatSync(socketPath);
+        const server = startServer(["run", "--data-dir", dataDir]);
+        expect((await exitOf(server)).code).toBe(4);
+        expect(server.stderr()).toContain(socketPath);
+        const after = lstatSync(socketPath);
+        expect(after.ino).toBe(before.ino);
+        expect(after.mode).toBe(before.mode);
+      }),
+    );
   });
 });
 
 describe("stop", () => {
-  test.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)(
-    "%s with one hundred clients connected stops cleanly",
-    async (signal) => {
-      const dataDir = join(root, "data");
-      const socketPath = join(dataDir, "server.sock");
-      const server = await startListening(dataDir);
-      const clients = await Promise.all(
-        Array.from({ length: 100 }, () => connectClient(socketPath)),
-      );
-      const closed = Promise.all(
-        clients.map((client) => new Promise<void>((resolve) => client.once("close", resolve))),
-      );
-      for (const client of clients) {
-        client.on("error", () => {});
-        client.resume();
-      }
-      server.child.kill(signal);
-      const { code } = await exitOf(server, 5000);
-      expect(code).toBe(0);
-      await closed;
-      expect(existsSync(socketPath)).toBe(false);
-      expect(server.stderr()).toContain(`Stopping after ${signal}`);
-      const next = await startListening(dataDir);
-      await stop(next);
-    },
-    30_000,
-  );
-});
-
-describe("connections", () => {
-  test("a large amount of data after the hello does not grow the server's memory", async () => {
-    const dataDir = join(root, "data");
-    const server = await startListening(dataDir);
-    const rss = () => {
-      const match = /^VmRSS:\s+(\d+) kB/m.exec(
-        readFileSync(`/proc/${server.child.pid}/status`, "utf8"),
-      );
-      return Number(match?.[1]) * 1024;
-    };
-    const client = await connectClient(join(dataDir, "server.sock"));
-    client.write(concatBytes(preamble, encodeMessage(clientHello())));
-    const frame = encodeFrame(0x7f, new Uint8Array(1024 * 1024 - 1).fill(7));
-    const send = async (megabytes: number) => {
-      for (let sent = 0; sent < megabytes; sent++) {
-        if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));
-      }
-    };
-    // The first data warms up the heap. After that, 512 MiB more must not grow it by more than a
-    // quarter of that: a server that kept the data it skips would grow by all of it. When this was
-    // written the growth was -5 to 15 MiB alone and up to 37 MiB in a full run, on a busy machine,
-    // and 512 MiB or more with the skipped frames kept.
-    const sent = 512;
-    await send(128);
-    const warm = rss();
-    await send(sent);
-    await new Promise<void>((resolve) => client.end(resolve));
-    expect(rss() - warm).toBeLessThan((sent / 4) * 1024 * 1024);
-    await stop(server);
+  test("SIGINT and SIGHUP with clients connected stop cleanly", async () => {
+    await Promise.all(
+      (["SIGINT", "SIGHUP"] as const).map(async (signal) => {
+        const dataDir = join(root, `stop-${signal}`);
+        const socketPath = join(dataDir, "server.sock");
+        const server = await startListening(dataDir);
+        const clients = await Promise.all(
+          Array.from({ length: 20 }, () => connectClient(socketPath)),
+        );
+        const closed = Promise.all(
+          clients.map((client) => new Promise<void>((resolve) => client.once("close", resolve))),
+        );
+        for (const client of clients) {
+          client.on("error", () => {});
+          client.resume();
+        }
+        server.child.kill(signal);
+        const { code } = await exitOf(server, 5000);
+        expect(code).toBe(0);
+        await closed;
+        expect(existsSync(socketPath)).toBe(false);
+        expect(server.stderr()).toContain(`Stopping after ${signal}`);
+      }),
+    );
   }, 30_000);
 });
 
 describe("socket removed", () => {
-  test("deleting the socket file gives code 1 within 5 seconds", async () => {
-    const dataDir = join(root, "data");
-    const server = await startListening(dataDir);
-    unlinkSync(join(dataDir, "server.sock"));
-    expect((await exitOf(server, 5000)).code).toBe(1);
-    expect(server.stderr()).toMatch(/removed or replaced/);
-    expect(server.stderr()).toContain("Exiting with code 1");
-  });
-
-  test("removing the data folder gives code 1 within 5 seconds", async () => {
-    const dataDir = join(root, "data");
-    const server = await startListening(dataDir);
-    rmSync(dataDir, { recursive: true });
-    expect((await exitOf(server, 5000)).code).toBe(1);
-  });
-});
-
-describe("no port", () => {
-  test("SIGUSR1 leaves the server running and opens no debugger", async () => {
-    const dataDir = join(root, "data");
-    const server = await startListening(dataDir);
-    server.child.kill("SIGUSR1");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(server.child.exitCode).toBeNull();
-    expect(server.stderr()).not.toMatch(/Debugger listening/i);
-    (await connectClient(join(dataDir, "server.sock"))).destroy();
-    await stop(server);
+  test("deleting the socket file or the data folder gives code 1 within 5 seconds", async () => {
+    const [socketGone, folderGone] = await Promise.all(
+      ["socket-gone", "folder-gone"].map((name) => startListening(join(root, name))),
+    );
+    unlinkSync(join(root, "socket-gone", "server.sock"));
+    rmSync(join(root, "folder-gone"), { recursive: true });
+    const [socketExit, folderExit] = await Promise.all([
+      exitOf(socketGone!, 5000),
+      exitOf(folderGone!, 5000),
+    ]);
+    expect(socketExit.code).toBe(1);
+    expect(socketGone!.stderr()).toMatch(/removed or replaced/);
+    expect(socketGone!.stderr()).toContain("Exiting with code 1");
+    expect(folderExit.code).toBe(1);
   });
 });

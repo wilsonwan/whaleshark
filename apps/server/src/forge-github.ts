@@ -1,4 +1,5 @@
-import { checkJob, runStatus, validRunId, runOrJobId } from "./forge-github-runs-map.ts";
+import { checkJob, runResult, runStatus, validRunId, runOrJobId } from "./forge-github-runs-map.ts";
+import { nullable, time } from "./forge-github-map.ts";
 import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
@@ -33,7 +34,8 @@ const remotePattern =
   /^(?:https:\/\/(?:[^\s@/?#\\]+@)?github\.com\/|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/|git@github\.com:)([^/]+)\/([a-zA-Z0-9._-]+)\/?$/;
 
 function checkRun(value: unknown, path: string, scrub?: ForgeRequest["scrub"]): Check {
-  const { name, status, conclusion, html_url, app, details_url } = record(value);
+  const { name, status, conclusion, html_url, app, details_url, started_at, completed_at } =
+    record(value);
   if (typeof status !== "string" || (status === "completed" && typeof conclusion !== "string"))
     throw unreadable();
   const state =
@@ -48,18 +50,24 @@ function checkRun(value: unknown, path: string, scrub?: ForgeRequest["scrub"]): 
     name: text(name, 200, false, scrub),
     url: address(html_url),
     state,
+    result: status === "completed" ? runResult(conclusion) : null,
+    startedAt: nullable(started_at, time),
+    completedAt: status === "completed" ? nullable(completed_at, time) : null,
     ...checkJob(path, app, html_url, details_url),
   };
 }
 
 function commitStatus(value: unknown, scrub?: ForgeRequest["scrub"]): Check {
-  const { state, context, target_url } = record(value);
+  const { state, context, target_url, updated_at } = record(value);
   if (state !== "success" && state !== "pending" && state !== "error" && state !== "failure")
     throw unreadable();
   return {
     name: text(context, 200, false, scrub),
     url: address(target_url),
     state: state === "success" ? "passed" : state === "pending" ? "pending" : "failed",
+    result: state === "success" ? "passed" : state === "pending" ? null : "failed",
+    startedAt: null,
+    completedAt: state === "pending" ? null : nullable(updated_at, time),
   };
 }
 

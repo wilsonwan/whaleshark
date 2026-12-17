@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import { checkDraft, messages, type EntryDraft } from "./fields";
+import { checkDraft, messages, nameProblem, type EntryDraft } from "./fields";
 
 const draft = (change: Partial<EntryDraft> = {}): EntryDraft => ({
-  name: "Forge",
   host: "forge.example",
   user: "",
   port: "",
@@ -11,37 +10,20 @@ const draft = (change: Partial<EntryDraft> = {}): EntryDraft => ({
   ...change,
 });
 
-const check = (change: Partial<EntryDraft>, others: string[] = []) =>
-  checkDraft(draft(change), others);
+const check = (change: Partial<EntryDraft>, others = 0) => checkDraft(draft(change), others);
 
-describe("the name", () => {
-  test("is 1 to 64 characters", () => {
-    expect(check({ name: "x".repeat(64) }).errors).toEqual({});
-    expect(check({ name: "x".repeat(65) }).errors).toEqual({ name: messages.nameLong });
-    expect(check({ name: "😀".repeat(64) }).errors).toEqual({});
-    expect(check({ name: "😀".repeat(65) }).errors).toEqual({ name: messages.nameLong });
+describe("a display name", () => {
+  test("is at most 64 characters, and may be empty", () => {
+    expect(nameProblem("")).toBeUndefined();
+    expect(nameProblem("x".repeat(64))).toBeUndefined();
+    expect(nameProblem("x".repeat(65))).toBe(messages.nameLong);
+    expect(nameProblem("😀".repeat(64))).toBeUndefined();
+    expect(nameProblem("😀".repeat(65))).toBe(messages.nameLong);
   });
 
   test("has no control characters", () => {
-    expect(check({ name: "a\u0007b" }).errors).toEqual({ name: messages.nameControl });
-    expect(check({ name: "a\tb" }).errors).toEqual({ name: messages.nameControl });
-  });
-
-  test("is unique among the others, ignoring case", () => {
-    expect(check({ name: "FORGE" }, ["forge"]).errors).toEqual({ name: messages.nameTaken });
-    expect(check({ name: "Forge" }, ["Anvil"]).errors).toEqual({});
-  });
-
-  test("is filled from the host when empty, and the host's own rules still apply", () => {
-    expect(check({ name: "", host: "anvil" }).entry?.name).toBe("anvil");
-    expect(check({ name: "  ", host: "anvil" }).entry?.name).toBe("anvil");
-    expect(check({ name: "", host: "forge" }, ["Forge"]).errors).toEqual({
-      name: messages.nameTaken,
-    });
-    expect(check({ name: "", host: "" }).errors).toEqual({
-      name: messages.nameEmpty,
-      host: messages.hostEmpty,
-    });
+    expect(nameProblem("a\u0007b")).toBe(messages.nameControl);
+    expect(nameProblem("a\tb")).toBe(messages.nameControl);
   });
 });
 
@@ -152,26 +134,23 @@ describe("the identity file", () => {
 describe("the entry", () => {
   test("holds only the fields that are set, trimmed", () => {
     expect(check({}).entry).toEqual({
-      name: "Forge",
       host: "forge.example",
       connectAtStart: true,
     });
     expect(
       checkDraft(
         draft({
-          name: " Forge ",
           host: " forge ",
           user: " ada ",
           port: " 22 ",
           identityFile: " ~/.ssh/id ",
           connectAtStart: false,
         }),
-        [],
+        0,
         "0123456789ab",
       ).entry,
     ).toEqual({
       id: "0123456789ab",
-      name: "Forge",
       host: "forge",
       user: "ada",
       port: 22,
@@ -186,9 +165,8 @@ describe("the entry", () => {
   });
 
   test("is refused when 32 others are saved, and not when 31 are", () => {
-    const others = (count: number) => Array.from({ length: count }, (_, index) => `m${index}`);
-    expect(check({}, others(31))).toMatchObject({ entry: { name: "Forge" } });
-    const full = check({}, others(32));
+    expect(check({}, 31)).toMatchObject({ entry: { host: "forge.example" } });
+    const full = check({}, 32);
     expect(full.entry).toBeUndefined();
     expect(full.formError).toBe(messages.tooMany);
     expect(full.errors).toEqual({});
@@ -197,7 +175,7 @@ describe("the entry", () => {
 
 test("Windows drive and home identities use the saved byte limit", () => {
   const identity = (identityFile: string) =>
-    checkDraft(draft({ identityFile }), [], undefined, false);
+    checkDraft(draft({ identityFile }), 0, undefined, false);
   for (const value of ["C:/id", "c:\\my key", "~\\file", "~/file", "D:/" + "é".repeat(510) + "x"])
     expect(identity(value).entry?.identityFile).toBe(value);
   expect(identity("").entry?.identityFile).toBeUndefined();
@@ -224,7 +202,7 @@ test.each([
   "~/com³",
   "C:/keys/conout$.txt",
 ])("Windows refuses the device %s as an identity", (identityFile) => {
-  expect(checkDraft(draft({ identityFile }), [], undefined, false).errors.identityFile).toBe(
+  expect(checkDraft(draft({ identityFile }), 0, undefined, false).errors.identityFile).toBe(
     messages.windowsIdentity,
   );
 });

@@ -1,34 +1,31 @@
-import { UpdateSettings } from "../update/Updates";
-import { ForwardSetting } from "./ForwardSetting";
-import { appVersionLabel } from "./app-version";
-import { useDesktop } from "../connection/ServerSetup";
-import { MachineWorktrees } from "./MachineWorktrees";
+import {
+  groupingItems,
+  useSidebarGrouping,
+  setSidebarGrouping,
+} from "../sessions/sidebar-grouping";
+import { rowIconItems, setRowIcon, useRowIcon } from "../sessions/row-icon";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useState } from "react";
 import {
-  modeName,
-  modeNames,
-  permissionModes,
-  projectTrusts,
-  trustNames,
-  type PermissionMode,
-  type ProjectTrust,
-} from "../permissions/modes";
-import { useSource, useSourceState, type SettingsChange } from "../sessions/data";
-import {
+  codeFontLabels,
+  codeFonts,
   fontPresetLabels,
   fontPresets,
   modeLabels,
   modes,
   setAppearance,
+  textSizeLabels,
+  textSizePercent,
+  textSizes,
   uiScaleLabels,
   uiScales,
   useAppearance,
   type UiScale,
 } from "../theme/appearance";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { Select, type SelectItem } from "../ui/Select";
-import { useSelectAction } from "../ui/useSelectAction";
+import { Switch } from "../ui/Switch";
+import { confirmations, setAsksFirst, useAsksFirst, type Confirmation } from "./confirmations";
+import { Select } from "../ui/SearchSelect";
+import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
@@ -46,91 +43,16 @@ const scaleItems = uiScales.map((scale) => ({
   label: `${uiScaleLabels[scale]} (${scalePercent[scale]}%)`,
 }));
 
-const defaultModeOptions = permissionModes.map((mode) => ({ value: mode, label: modeNames[mode] }));
-const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
-
-function MachineSetting<Value extends string>({
-  name,
-  description,
-  items,
-  value,
-  change,
-}: {
-  name: string;
-  description: string;
-  items: readonly SelectItem<Value>[];
-  value: string | null;
-  change: (value: Value) => SettingsChange;
-}) {
-  const source = useSource();
-  const { busy, wrapper, run } = useSelectAction();
-  const [failure, setFailure] = useState<string | null>(null);
-  const shown: readonly SelectItem<string>[] =
-    value === null || items.some((item) => item.value === value)
-      ? items
-      : [{ value, label: modeName(value), disabled: true }, ...items];
-  return (
-    <SettingsRow
-      name={name}
-      description={description}
-      failure={failure}
-      control={(id) => (
-        <div ref={wrapper}>
-          <Select
-            aria-labelledby={id}
-            aria-busy={busy || undefined}
-            className="w-56"
-            items={shown}
-            value={value}
-            placeholder="Not available"
-            disabled={value === null || busy}
-            onValueChange={(next) => {
-              setFailure(null);
-              void run(() => source.updateSettings(change(next as Value))).then((outcome) => {
-                if (!outcome.ok) setFailure(outcome.failure.message);
-              });
-            }}
-          />
-        </div>
-      )}
-    />
-  );
-}
-
-function SecurityDefaults() {
-  const state = useSourceState();
-  const owner = state?.machines.find((m) => m.id === (state.filter ?? "local"));
-  const settings = state?.settings ?? null;
-  return (
-    <SettingsGroup title="Security and session defaults">
-      {owner && <p className="px-3.5 text-muted">On {owner.name}</p>}
-      <MachineSetting<PermissionMode>
-        name="Default permission mode"
-        description="New sessions start in this mode, or in the nearest mode their agent offers."
-        items={defaultModeOptions}
-        value={settings?.defaultPermissionMode ?? null}
-        change={(defaultPermissionMode) => ({ defaultPermissionMode })}
-      />
-      <MachineSetting<ProjectTrust>
-        name="Default project trust"
-        description="What a newly added project starts with."
-        items={trustItems}
-        value={settings?.defaultProjectTrust ?? null}
-        change={(defaultProjectTrust) => ({ defaultProjectTrust })}
-      />
-      <ForwardSetting />
-      {settings === null ? (
-        <p className="px-3.5 py-2.5 text-small text-muted">
-          Connect to the machine to change these.
-        </p>
-      ) : null}
-    </SettingsGroup>
-  );
-}
+const sizeItems = textSizes.map((size) => ({
+  value: size,
+  label: `${textSizeLabels[size]} (${textSizePercent[size]}%)`,
+}));
+const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
 
 export function GeneralPage() {
-  const { app, sandboxOff } = useDesktop();
   const appearance = useAppearance();
+  const grouping = useSidebarGrouping();
+  const rowIcon = useRowIcon();
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -148,7 +70,7 @@ export function GeneralPage() {
         />
         <SettingsRow
           name="Font"
-          description="The typeface for the interface and for code."
+          description="The typeface for the interface, and for code unless a code font is chosen."
           control={(id) => (
             <Select
               aria-labelledby={id}
@@ -172,23 +94,94 @@ export function GeneralPage() {
             />
           )}
         />
-      </SettingsGroup>
-      <SecurityDefaults />
-      <MachineWorktrees />
-      <UpdateSettings />
-      {app && (
-        <SettingsGroup title="About">
-          <SettingsRow
-            name="App version"
-            control={() => <span>{appVersionLabel(app.version)}</span>}
-          />
-          {sandboxOff && (
-            <p className="px-3.5 py-2.5 text-small text-muted">
-              Chromium’s sandbox is off because this system blocks user namespaces.
-            </p>
+        <SettingsRow
+          name="Message text"
+          description="The size of the text of messages and of the message box."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={sizeItems}
+              value={appearance.messageSize}
+              onValueChange={(messageSize) => setAppearance({ messageSize })}
+            />
           )}
-        </SettingsGroup>
-      )}
+        />
+        <SettingsRow
+          name="Code size"
+          description="The size of code in messages, diffs, files and terminals."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={sizeItems}
+              value={appearance.codeSize}
+              onValueChange={(codeSize) => setAppearance({ codeSize })}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Code font"
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={codeFontItems}
+              value={appearance.codeFont}
+              onValueChange={(codeFont) => setAppearance({ codeFont })}
+            />
+          )}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Sidebar">
+        <SidebarEntriesSetting />
+        <SettingsRow
+          name="Group sessions by"
+          description="Organise the sidebar below pinned sessions."
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={groupingItems}
+              value={grouping}
+              onValueChange={setSidebarGrouping}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Icon in session lists"
+          description="The icon in front of each session: its project's or its agent's."
+          control={(id) => (
+            <SegmentedControl
+              aria-labelledby={id}
+              options={rowIconItems}
+              value={rowIcon}
+              onValueChange={setRowIcon}
+            />
+          )}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Confirmations">
+        {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
+          <ConfirmationSetting key={confirmation} confirmation={confirmation} />
+        ))}
+      </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
+  const asks = useAsksFirst(confirmation);
+  return (
+    <SettingsRow
+      {...confirmations[confirmation]}
+      control={(id) => (
+        <Switch
+          aria-labelledby={id}
+          checked={asks}
+          onCheckedChange={(checked) => setAsksFirst(confirmation, checked)}
+        />
+      )}
+    />
   );
 }

@@ -564,7 +564,7 @@ async function commitFailure(scene: Scene, output: GitOutput): Promise<MethodErr
   if (output.stderr.includes("failed to write commit object") && (await signsCommits(scene))) {
     return new MethodError(
       errorCode.signingFailed,
-      "Git could not sign the commit. Unlock the signing key on this machine, or sign from a terminal, then try again.",
+      "Git could not sign the commit. Unlock the signing key on this connection, or sign from a terminal, then try again.",
     );
   }
   return failed(scene, output.stderr);
@@ -628,8 +628,8 @@ export function authenticationMessage(stderr: string, remote: string): string | 
   const kind = authenticationPhrases.find(([phrase]) => stderr.includes(phrase))?.[1];
   if (kind === undefined) return undefined;
   return kind === "host-key"
-    ? `The SSH host key of ${name(remote)} is not trusted on this machine. Connect once with ssh in a terminal to check it.`
-    : `Git could not sign in to ${name(remote)}. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.`;
+    ? `The SSH host key of ${name(remote)} is not trusted on this connection. Connect once with ssh in a terminal to check it.`
+    : `Git could not sign in to ${name(remote)}. Set up a credential helper or an SSH key that works without a prompt on this connection, then try again.`;
 }
 
 async function pushFailure(

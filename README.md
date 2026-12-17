@@ -2,6 +2,35 @@
 
 Work in progress.
 
+Whaleshark runs coding agents, such as Claude Code, Codex and OpenCode, in sessions on your
+own computers. A server on each computer runs the agents. The desktop app, the web app and
+the Android app connect to one or more of these servers. Each server is a connection.
+
+## What it does
+
+- **Getting started** opens on a fresh profile. It checks the server on this computer, the
+  agents and a first project. Help → Getting started opens it again.
+- **Sessions** hold a conversation with one agent in a project, in the project's folder or in
+  its own worktree. You can approve or refuse what the agent asks, steer or queue messages,
+  and see changes, the agent's plan and the pull request in the tools pane.
+- **Agents and models**: Settings → Agents turns agents off and arranges, hides and adds
+  their models, for each connection.
+- **Voice**: dictation turns speech into text on the server, and Read aloud reads answers.
+  The **Voice conversation** button in an empty message box listens, sends what you say after
+  a pause, and reads the answer and the agent's questions aloud. You can answer a question
+  with yes or no; a risky request still needs a click. Settings → Voice conversation sets the
+  pause and how much of an answer is read.
+- **Forge** lists GitHub pull requests, issues and runs for your projects. Open one to read it,
+  review, comment, merge, rerun failed checks or read a failed job's log. **Work on this**
+  starts a session from an item. The server uses the GitHub CLI (`gh`) signed in on its
+  computer.
+- **Automations** run a prompt in a project on a schedule or by hand, each run in a new
+  session. Each automation keeps a run history. Templates help with common tasks. A new
+  automation stays off until you switch it on, and Settings → Notifications can tell you when
+  a run fails.
+- **Command menu** (Ctrl+K) finds commands, sessions, projects, automations and settings.
+  Type `>` for commands only.
+
 ## Download and verify
 
 Download all nine assets from [GitHub Releases](https://github.com/wilsonwan/whaleshark/releases)

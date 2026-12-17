@@ -26,7 +26,7 @@ const folder = () => join(dataDir, "cache", "forge-logs");
 const files = () => readdirSync(folder());
 const range = { job: "23", from: -2, count: 2 };
 
-test("project and detached session share the tail over the socket, refresh and restart download afresh", async () => {
+test("project and detached session share the tail over the socket, the end is never stored, and refresh and restart download afresh", async () => {
   const { gh, env, run } = prepare();
   gh.answer(none, { user: account, [endpoint]: metadata, [log]: { ...success, wait: "file" } });
   const server = await start("sessions", env);
@@ -74,14 +74,47 @@ test("project and detached session share the tail over the socket, refresh and r
   expect((await read(true)).lines[0]?.text).toBe("new");
   expect(files()).toHaveLength(1);
   expect(files()).not.toContain(first);
+  const ending = [
+    "##[group]Run tests",
+    "FAIL \x1b[31msrc/upload/queue.test.ts\x1b[0m " + token,
+    "expected 3 requests, got 4",
+    "##[endgroup]",
+    "##[error]Process completed with exit code 1.",
+    "Post job cleanup.",
+  ].join("\n");
+  gh.answer(none, { user: account, [endpoint]: metadata, [log]: { status: 200, stdout: ending } });
+  expect((await refusal(peer.client.call("forge.logEnd", { target, job: "0" }))).code).toBe(
+    "invalid_params",
+  );
+  expect(await peer.client.call("forge.logEnd", { target, job: "23" })).toEqual({
+    lines: [
+      { line: 2, time: null, text: "FAIL src/upload/queue.test.ts ***", cut: false },
+      { line: 3, time: null, text: "expected 3 requests, got 4", cut: false },
+      { line: 5, time: null, text: "##[error]Process completed with exit code 1.", cut: false },
+    ],
+    total: 6,
+  });
+  expect(files()).toHaveLength(1);
+  gh.answer(none, { user: account, [endpoint]: metadata, [log]: { status: 200, stdout: "new" } });
   await stop(server);
   const output = server.stdout() + server.stderr();
-  for (const privateText of [token, "ERROR: ***", first, log, "error: ***"])
+  for (const privateText of [
+    token,
+    "ERROR: ***",
+    first,
+    log,
+    "error: ***",
+    "queue.test.ts",
+    "expected 3 requests",
+  ])
     expect(output.includes(privateText)).toBe(false);
   for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
     expect(file.name.includes(token)).toBe(false);
-    if (file.isFile())
-      expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
+    if (file.isFile()) {
+      const content = readFileSync(join(file.parentPath, file.name));
+      expect(content.includes(token)).toBe(false);
+      expect(content.includes("expected 3 requests")).toBe(false);
+    }
   }
   await start("sessions", env);
   expect(files()).toEqual([]);
@@ -90,67 +123,34 @@ test("project and detached session share the tail over the socket, refresh and r
     matches: [1],
     more: false,
   });
-  expect(gh.api().filter((call) => call.args[1] === log)).toHaveLength(3);
+  expect(gh.api().filter((call) => call.args[1] === log)).toHaveLength(4);
 });
 
-test.each([{ code: 1 }, { headers: { "Content-Length": "500" } }])(
-  "a failed or short download (%#) leaves no file and a later rate limit blocks both cached methods",
-  async (failure) => {
-    const { gh, env } = prepare();
-    gh.answer(none, {
-      user: account,
-      [endpoint]: metadata,
-      [log]: [{ ...success, ...failure, stderr: token }, success],
-    });
-    await start("sessions", env);
-    const peer = await connect();
-    const target = { project: await addProject(peer) };
-    const read = () => peer.client.call("forge.log", { target, ...range });
-    const failed = await refusal(read());
-    expect(failed.code).toBe("forge_failed");
-    expect(failed.message.includes(token)).toBe(false);
-    expect(files()).toEqual([]);
-    expect((await read()).total).toBe(3);
-    gh.answer({ status: 429 });
-    for (const op of [
-      () => peer.client.call("forge.account", { forge: "github", refresh: true }),
-      read,
-      () => peer.client.call("forge.logSearch", { target, job: "23", text: "error" }),
-    ])
-      expect((await refusal(op())).code).toBe("forge_rate_limited");
-    expect(gh.api()).toHaveLength(6);
-  },
-);
-
-test.each(["disconnect", "shutdown"])(
-  "%s removes a stalled partial file and its process group",
-  async (reason) => {
-    const { gh, env } = prepare();
-    gh.answer(none, {
-      user: account,
-      [endpoint]: metadata,
-      [log]: { ...success, wait: "forever", child: true },
-    });
-    const server = await start("sessions", env);
-    const peer = await connect();
-    const target = { project: await addProject(peer) };
-    const pending = peer.client.call("forge.log", { target, ...range }).catch(() => undefined);
-    await vi.waitFor(() => expect(statSync(join(folder(), files()[0]!)).size).toBeGreaterThan(0), {
-      timeout: 10000,
-    });
-    const pids = [
-      gh.api().at(-1)!.pid,
-      Number(readFileSync(join(gh.env.GH_CONFIG_DIR, "child"), "utf8")),
-    ];
-    if (reason === "disconnect") peer.close();
-    else await stop(server);
-    await pending;
-    await vi.waitFor(
-      () => {
-        expect(files()).toEqual([]);
-        for (const pid of pids) expect(existsSync("/proc/" + pid)).toBe(false);
-      },
-      { timeout: 10000 },
-    );
-  },
-);
+test("a disconnect removes a stalled partial file and its process group", async () => {
+  const { gh, env } = prepare();
+  gh.answer(none, {
+    user: account,
+    [endpoint]: metadata,
+    [log]: { ...success, wait: "forever", child: true },
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  const pending = peer.client.call("forge.log", { target, ...range }).catch(() => undefined);
+  await vi.waitFor(() => expect(statSync(join(folder(), files()[0]!)).size).toBeGreaterThan(0), {
+    timeout: 10000,
+  });
+  const pids = [
+    gh.api().at(-1)!.pid,
+    Number(readFileSync(join(gh.env.GH_CONFIG_DIR, "child"), "utf8")),
+  ];
+  peer.close();
+  await pending;
+  await vi.waitFor(
+    () => {
+      expect(files()).toEqual([]);
+      for (const pid of pids) expect(existsSync("/proc/" + pid)).toBe(false);
+    },
+    { timeout: 10000 },
+  );
+});

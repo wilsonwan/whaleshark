@@ -1,3 +1,5 @@
+import { placed, type Hunk } from "../diff/model";
+import { lineChanges } from "../git/line-diff";
 import type { FileChange } from "../diff/model";
 
 export const requestKinds = ["approval", "question", "secret", "trust"] as const;
@@ -201,4 +203,17 @@ export function closeRecord(details: RequestDetails, answer: Answer): ClosedReco
     return { details, outcome: "answered", trusted: answer.trusted };
   }
   return null;
+}
+
+/**
+ * An agent asking to replace text gives the old text and the new, each whole. A replacement is
+ * shown line by line, so that the lines both keep read as unchanged.
+ */
+export function shownHunks(hunks: readonly Hunk[]): Hunk[] {
+  return hunks.map((hunk) => {
+    if (placed(hunk) || hunk.lines.some((line) => line.kind === "context")) return hunk;
+    const text = (kind: "removed" | "added") =>
+      hunk.lines.filter((line) => line.kind === kind).map((line) => line.text);
+    return { ...hunk, lines: lineChanges(text("removed"), text("added")) };
+  });
 }

@@ -35,10 +35,15 @@ export function fromOwnPage(window: { webContents: { mainFrame: unknown } }, eve
 /**
   Messages from any other page are ignored.
 */
-export function installWindowControls(ipc: WindowIpc, window: ControlledWindow) {
+export function installWindowControls(
+  ipc: WindowIpc,
+  window: ControlledWindow,
+  restart: () => void,
+) {
   const act = (action: () => void) => (event: SenderEvent) => {
     if (fromOwnPage(window, event) && !window.isDestroyed()) action();
   };
+  ipc.on(windowChannels.restart, act(restart));
   ipc.on(
     windowChannels.minimise,
     act(() => window.minimize()),
@@ -61,4 +66,24 @@ export function installWindowControls(ipc: WindowIpc, window: ControlledWindow) 
   };
   window.on("maximize", report);
   window.on("unmaximize", report);
+}
+
+/** Tells the window's page each time the screen locks or the computer goes to sleep. Returns an unsubscribe. */
+export function reportScreenLock(
+  window: Pick<ControlledWindow, "webContents" | "isDestroyed">,
+  power: {
+    on(event: "lock-screen" | "suspend", listener: () => void): unknown;
+    off(event: "lock-screen" | "suspend", listener: () => void): unknown;
+  },
+) {
+  const report = () => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send(windowChannels.screenLocked);
+  };
+  power.on("lock-screen", report);
+  power.on("suspend", report);
+  return () => {
+    power.off("lock-screen", report);
+    power.off("suspend", report);
+  };
 }

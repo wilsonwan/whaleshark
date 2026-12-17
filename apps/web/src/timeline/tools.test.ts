@@ -40,9 +40,11 @@ describe("verbs and subjects", () => {
   test("each kind has a verb while running and another after; other tools show their name", () => {
     const command: Tool = { kind: "command", command: "ls", output: null, exitCode: null };
     expect(toolVerb(command, "running")).toBe("Running");
-    for (const status of ["done", "failed", "declined", "cancelled"] as const) {
+    for (const status of ["done", "failed"] as const) {
       expect(toolVerb(command, status)).toBe("Ran");
     }
+    expect(toolVerb(command, "cancelled")).toBe("Cancelled");
+    expect(toolVerb(command, "declined")).toBe("Declined");
     const other: Tool = {
       kind: "other",
       name: "update_plan",

@@ -207,7 +207,7 @@ test("a missing credential target gives fixed reload guidance without echoing th
   });
   expect(reply.ok).toBe(false);
   if (!reply.ok) {
-    expect(reply.failure.message).toMatch(/server.*no longer.*machine.*reload/i);
+    expect(reply.failure.message).toMatch(/server.*no longer.*connection.*reload/i);
     expect(reply.failure.message).not.toContain("echo-from-fixture");
   }
 });

@@ -57,6 +57,19 @@ test("only the built desktop and web app belong in the archive", () => {
   );
   expect(() => checkArchive(files.slice(1))).toThrow();
   expect(() => checkArchive([...files, "/node_modules"])).toThrow();
+  checkArchive([
+    ...files,
+    "/web/assets/index.css",
+    "/web/assets/inter.woff2",
+    "/web/assets/antigravity-color-DgAQAdn3.svg",
+  ]);
+  for (const asset of [
+    "/web/assets/photo.png",
+    "/web/assets/index.js.map",
+    "/web/assets/icons/mark.svg",
+    "/web/mark.svg",
+  ])
+    expect(() => checkArchive([...files, asset]), asset).toThrow("Unexpected asar entry");
 });
 test("the desktop command supplies the class and keeps the sandbox", () => {
   checkEntry("Exec=AppRun --class=whaleshark %U");

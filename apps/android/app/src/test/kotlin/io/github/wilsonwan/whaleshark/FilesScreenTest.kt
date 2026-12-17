@@ -20,7 +20,9 @@ class FilesScreenTest : ShellFixture() {
         tap("session-s1")
         settle()
         tap("menu-New session")
-        tap("menu-Files")
+        tap("session-files")
+        settle()
+        tap("tab-all-files")
         settle()
         compose.awaitNodes(hasTestTag("entry-0"))
     }
@@ -29,7 +31,7 @@ class FilesScreenTest : ShellFixture() {
     fun browserRotationCopyAndBackKeepTheOpenTimeline() = runTest {
         val fake = openList()
         enter()
-        tag("machine").assertDoesNotExist()
+        tag("home").assertDoesNotExist()
         tag("entry-0").assertTextContains("docs").assertHeightIsAtLeast(48.dp)
         tag("entry-6").assert(hasContentDescription("ignored, 13 B, ignored"))
         tag("entry-3").assertHasNoClickAction()

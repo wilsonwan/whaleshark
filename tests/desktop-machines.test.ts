@@ -34,7 +34,7 @@ import type { TimelineItem } from "../apps/web/src/timeline/model";
 import { ClientConnection } from "../packages/protocol/src/index";
 import { createMachinesStore } from "../apps/web/src/machines/store";
 import { mergedSource } from "../apps/web/src/sessions/merged-source";
-import { pageBridge, live, status, until } from "./desktop-support";
+import { fastBackoff, pageBridge, live, status, until } from "./desktop-support";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -126,7 +126,14 @@ function startApp(local: Machine, remote: Machine) {
       nextConnection,
     }),
     store,
-    ...sshLinks({ app, env, spawn: processes.spawn, log: () => {}, nextConnection }),
+    ...sshLinks({
+      app,
+      env,
+      spawn: processes.spawn,
+      log: () => {},
+      nextConnection,
+      backoff: fastBackoff,
+    }),
   });
   page = connectMachines(registry);
   registry.start();
@@ -137,7 +144,8 @@ const projectNames = (shown: ReturnType<typeof connectMachines>) =>
   shown.source.getState()?.projects.map(({ name }) => name);
 
 test("the page follows both directories once and keeps both links through filter changes", async () => {
-  const { machines, page } = startApp(await startMachine("here"), await startMachine("there"));
+  const [local, remote] = await Promise.all([startMachine("here"), startMachine("there")]);
+  const { machines, page } = startApp(local, remote);
   const here = await live(page);
   await until(
     () =>
@@ -167,8 +175,8 @@ test("the page follows both directories once and keeps both links through filter
 });
 
 test("with a conversation open, the page holds what happened while the link was down", async () => {
-  const there = await startMachine("there");
-  const { machines, page } = startApp(await startMachine("here"), there);
+  const [here, there] = await Promise.all([startMachine("here"), startMachine("there")]);
+  const { machines, page } = startApp(here, there);
   const { session } = await there.client.call("sessions.start", {
     project: there.project,
     agent: "fake",

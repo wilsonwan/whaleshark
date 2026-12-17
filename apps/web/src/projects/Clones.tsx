@@ -1,23 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
-import { useNoticeMachine } from "../machines/context";
+import { inSentence, useMachineName } from "../machines/name";
 import type { Clone } from "../sessions/clones";
-import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
+import { useClones, useConnection, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { entryPath } from "../sessions/project-actions";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject, reviewClone } from "../shell/overlays";
 import { Button } from "../ui/Button";
-
-export function useMachineName() {
-  const connection = useConnection();
-  const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
-  const source = useSource();
-  return (
-    useSourceState()?.machines.find((row) => row.id === source.machineId)?.name ?? fallback.name
-  );
-}
 
 const phases = {
   connecting: "Connecting",
@@ -85,10 +76,11 @@ export function CloneNotice() {
   const source = useSource();
   const connection = useConnection();
   const { current, failure } = useClones();
+  const machine = inSentence(useMachineName() ?? "this connection");
   if (source.forMachine && !ready(connection))
     return <p role="status">Disconnected. Clone information may be out of date.</p>;
   if (failure?.code === "unknown_method")
-    return <p role="alert">Update the server on this machine to use cloning.</p>;
+    return <p role="alert">Update the server on {machine} to use cloning.</p>;
   if (failure)
     return (
       <div role="alert" className="wrap-anywhere">
@@ -114,7 +106,7 @@ export function CloneRow({
 }) {
   const source = useSource();
   const snapshot = useClones();
-  const machine = useMachineName();
+  const machine = useMachineName() ?? "this connection";
   const live = ready(useConnection()) && snapshot.current;
   const destination = entryPath(job.parent, job.name);
   const stop = snapshot.stops.get(job.id);
@@ -167,7 +159,7 @@ export function CloneRow({
 export function Clones() {
   const { clones, dismissed, current } = useClones();
   const source = useSource();
-  const machine = useMachineName();
+  const machine = inSentence(useMachineName() ?? "this connection");
   const visible = clones.filter((job) => !dismissed.has(job.id));
   if (current && !visible.length) return null;
   return (

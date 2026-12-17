@@ -1,4 +1,3 @@
-import { floodWriter } from "../apps/server/src/test-load.ts";
 import { testTitle } from "../apps/server/src/test-title.ts";
 import { digest, loadExtension, playTools } from "./pi-stand-in-tools.ts";
 import { fstatSync, closeSync } from "node:fs";
@@ -127,16 +126,6 @@ async function play(script: string, args: string[], history: number) {
       writeFileSync(path, "blue green\n");
       message("done");
       break;
-    case "blocks":
-      message("one", "two");
-      tool("read", { path }, "read");
-      message("three");
-      break;
-    case "errors":
-      tool("bash", { command: "false" }, "failed", true);
-      tool("extension", { x: 1 }, "error", true);
-      message("finished");
-      break;
     case "fail":
       send("message_end", {
         message: {
@@ -146,10 +135,6 @@ async function play(script: string, args: string[], history: number) {
           errorMessage: "Provider has no credentials",
         },
       });
-      break;
-    case "retry-fail":
-      for (const attempt of [1, 2]) send("auto_retry_start", { attempt, delayMs: attempt * 1000 });
-      send("auto_retry_end", { success: false, finalError: "Retries exhausted" });
       break;
     case "ui":
       send("extension_ui_request", { method: "notify", message: "Notice", id: "n" });
@@ -168,18 +153,6 @@ async function play(script: string, args: string[], history: number) {
       setInterval(() => {}, 60000);
       message("ready");
       break;
-    case "missing-end":
-      send("message_start", { message: { role: "assistant" } });
-      update("text_delta", { delta: "first" });
-      send("message_end", {
-        message: {
-          role: "assistant",
-          stopReason: "stop",
-          content: [{ type: "text", text: "hidden" }, null],
-        },
-      });
-      message("second");
-      break;
     case "unfinished":
       process.stdout.write(JSON.stringify({ type: "agent_settled", aborted: false }));
       process.exitCode = 1;
@@ -191,48 +164,11 @@ async function play(script: string, args: string[], history: number) {
       message("before exit");
       settle();
       return;
-    case "late":
-      settle();
-      update("text_delta", { delta: "late one" });
-      update("text_delta", { delta: "late two" });
-      return;
-    case "malformed":
-      process.stdout.write("broken\n");
-      send("mystery");
-      update("text_delta", { delta: 5 });
-      send("response", { command: "abort", id: "other", success: true });
-      send("response", { command: "parse", success: false });
-      message("a\u2028b\u2029c");
-      process.stdout.write("x".repeat(17 * 1024 * 1024) + "\n");
-      message("recovered");
-      break;
-    case "flood": {
-      const wrotePayload = await floodWriter(64 * 1024 * 1024);
-      for (let i = 0; i < 1024; i++) {
-        if (!update("text_delta", { delta: "a".repeat(65536) }))
-          await once(process.stdout, "drain");
-        wrotePayload(65536);
-      }
-      tool("bash", { command: "print" }, "x".repeat(2 * 1024 * 1024) + "end");
-      tool(
-        "edit",
-        {
-          path,
-          edits: [{ oldText: "a".repeat(2 * 1024 * 1024), newText: "b".repeat(2 * 1024 * 1024) }],
-        },
-        "changed",
-      );
-      break;
-    }
     case "env":
       message(JSON.stringify({ args, folder: process.cwd(), names: Object.keys(process.env) }));
       break;
     case "history":
       message(String(history));
-      break;
-    case "extension-error":
-      send("extension_error", { event: "tool_call", extensionPath: "test.ts", error: "private" });
-      message("after extension");
       break;
     default:
       update("thinking_start");
@@ -266,6 +202,22 @@ const models = [
   { provider: "bad provider", id: "invalid", name: "Invalid", reasoning: false, input: ["text"] },
 ];
 const levels = ["off", "minimal", "low", "medium", "high"];
+const leveledModels = [
+  ...models,
+  {
+    provider: "other",
+    id: "lofty",
+    name: "Lofty",
+    reasoning: true,
+    input: ["text"],
+    thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, max: "max" },
+  },
+];
+const savedLevels: Readonly<Record<string, string>> = { vision: "high", "reason/v2": "low" };
+
+function levelAfterSwitch(id: string, current: string) {
+  return savedLevels[id] ?? (id === "lofty" && current !== "max" ? "high" : current);
+}
 const commands = [
   { name: "example", source: "extension" },
   { name: "quick", source: "prompt", description: "Quick reply" },
@@ -351,10 +303,6 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         pid: process.pid,
       }) + "\n",
     );
-    if (existsSync(join(process.env.HOME!, "hold-listing"))) {
-      setInterval(() => {}, 60000);
-      return;
-    }
     if (version === "hang-listing") {
       process.stdin.resume();
       await once(process.stdin, "end");
@@ -364,9 +312,9 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   const argument = (name: string) =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   let model = models.find((m) => m.provider + "/" + m.id === argument("--model")) ?? models[0]!;
-  if (listing && argument("--model") && existsSync(join(process.env.HOME!, "wrong-default")))
-    model = models[0]!;
   let thinkingLevel = argument("--thinking") ?? (model.reasoning ? "medium" : "off");
+  const offered = scenario === "levels" ? leveledModels : models;
+  if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
   let stats = 0;
   let prompt: RecordData = {};
   let steering: RecordData | undefined;
@@ -611,7 +559,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
                   ...model,
                   cost: { input: 1, output: [5, 0, 2, 0][index] },
                 }))
-              : models,
+              : offered,
         });
         break;
       case "get_available_thinking_levels":
@@ -621,13 +569,14 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         respond({ commands: args.includes("--approve") ? commands : commands.slice(1) });
         break;
       case "set_model": {
-        const target = models.find(
+        const target = offered.find(
           (m) => m.provider === record.provider && m.id === record.modelId,
         );
         if (!target || script === "refuse-model")
           send("response", { id, command: type, success: false, error: "Model refused" });
         else {
           model = target;
+          if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
           respond(model);
         }
         break;

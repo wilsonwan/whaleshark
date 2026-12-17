@@ -110,7 +110,7 @@ export function mockClones(folders: CloneFolders, directoryFull: () => boolean) 
           state: "failed",
           endedAt: Date.now(),
           code: "authentication_failed",
-          message: "Git could not authenticate. Check access on this machine.",
+          message: "Git could not authenticate. Check access on this connection.",
         });
         return;
       }

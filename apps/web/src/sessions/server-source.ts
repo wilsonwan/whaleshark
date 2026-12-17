@@ -1,4 +1,6 @@
 import { createForgeServerSource } from "../forge/server-source";
+import { createProjectIcons } from "../projects/icon-store";
+import { browserKey, createFavorites } from "../new-session/favorites";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -68,7 +70,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
-import type { Project, Session, SessionState } from "./model";
+import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
   appFailures,
@@ -137,6 +139,15 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
+const planStates: readonly string[] = ["todo", "doing", "done"];
+
+function planStep(step: { text: string; state: string }): PlanStep {
+  return {
+    text: step.text,
+    state: planStates.includes(step.state) ? (step.state as PlanStep["state"]) : "todo",
+  };
+}
+
 function sessionOf(
   { id, data }: Pick<SessionEntity, "id" | "data">,
   agentName: string,
@@ -162,7 +173,11 @@ function sessionOf(
     queue: data.queue ?? { count: 0, version: 0 },
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
+    ...(data.fast && { fast: true }),
+    ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
+    ...(data.plan && { plan: data.plan.map(planStep) }),
+    ...(data.suggestion && { suggestion: data.suggestion }),
     hold: data.hold ?? null,
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
@@ -211,6 +226,7 @@ function agentOf({
           commands: capabilities.commands,
           images: capabilities.images,
           files: capabilities.files,
+          audio: capabilities.audio ?? false,
           limits: capabilities.limits ?? false,
           limitStop: capabilities.limitStop ?? false,
           spendReset: capabilities.spendReset ?? false,
@@ -350,6 +366,8 @@ export function createServerSource(
   }
 
   const schedules = createSchedules(ask);
+  const icons = createProjectIcons((params) => ask("projects.icon", params));
+  const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
     (id) => sessions.has(id),
@@ -364,6 +382,9 @@ export function createServerSource(
       source: "server",
       state,
       machine: machine?.data.name ?? null,
+      ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
+      ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
+      ...(machine?.data.detectedIcon !== undefined && { detectedIcon: machine.data.detectedIcon }),
       live,
       tooOld,
       ...(syncFailed && { syncFailed }),
@@ -373,6 +394,8 @@ export function createServerSource(
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
+    icons.sync(next);
+    favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const listener of connectionListeners) listener();
@@ -416,24 +439,48 @@ export function createServerSource(
   function apply(
     entities: readonly Entity[],
     epoch: string,
-  ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
+  ): Pick<
+    SourceChange,
+    | "projects"
+    | "sessions"
+    | "settings"
+    | "mcp"
+    | "removedProjects"
+    | "removedOnServer"
+    | "removedSessions"
+  > {
     schedules.apply(entities);
+    favorites.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
+    const removedProjects: string[] = [];
+    const removedSessions: string[] = [];
     let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
       if (entity.kind === "machine") machines.set(entity.id, entity);
       else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
-        const { name, path } = entity.data;
+        const { data } = entity;
+        if ("removed" in data) {
+          projects.delete(entity.id);
+          removedProjects.push(entity.id);
+          for (const [id, session] of sessions) {
+            if (session.project !== entity.id) continue;
+            forget(id);
+            removedSessions.push(id);
+          }
+          continue;
+        }
+        const { name, path } = data;
         if (typeof name !== "string" || typeof path !== "string") continue;
         const project = {
           machine: state.machine ?? "local",
           id: entity.id,
           name,
           path,
-          trust: entity.data.trust ?? null,
+          trust: data.trust ?? null,
+          ...(data.env ? { env: data.env } : {}),
         };
         const before = projects.get(project.id);
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
@@ -446,8 +493,13 @@ export function createServerSource(
         const {
           defaultPermissionMode,
           defaultProjectTrust,
+          newSessionAgent,
           worktreeFolder,
           branchPrefix,
+          branchNaming,
+          branchInstructions,
+          displayName,
+          displayIcon,
           worktreeIdleDays,
           allowPortForwardStreams,
           agentSettingsAccess,
@@ -459,12 +511,19 @@ export function createServerSource(
           priceOverrides,
           continueAfterLimit,
           snoozeUntilLimit,
+          agentPreferences,
+          promptSuggestions,
         } = entity.data;
         const next = {
           defaultPermissionMode,
           defaultProjectTrust,
+          ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
+          ...(branchNaming !== undefined && { branchNaming }),
+          ...(branchInstructions !== undefined && { branchInstructions }),
+          ...(displayName !== undefined && { displayName }),
+          ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(agentSettingsAccess !== undefined && { agentSettingsAccess }),
@@ -475,7 +534,9 @@ export function createServerSource(
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
+          ...(agentPreferences !== undefined && { agentPreferences }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
+          ...(promptSuggestions !== undefined && { promptSuggestions }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
@@ -483,8 +544,11 @@ export function createServerSource(
     }
     return {
       ...(previousMcp !== mcp && { mcp }),
-      projects: changedProjects,
-      sessions: changedSessions,
+      projects: changedProjects.filter((project) => projects.has(project.id)),
+      sessions: changedSessions.filter((session) => sessions.has(session.id)),
+      removedProjects,
+      ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
+      removedSessions,
       ...(changedSettings && { settings: changedSettings }),
     };
   }
@@ -648,6 +712,7 @@ export function createServerSource(
   function startOver() {
     clones.disconnect(true);
     notifications.reset();
+    icons.clear();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -749,6 +814,12 @@ export function createServerSource(
         const before = { projects, sessions, settings, mcp };
         if (result.reset) reset(result.entities);
         const changed = apply(result.entities, result.epoch);
+        const removedOnServer = [
+          ...new Set([
+            ...(changed.removedOnServer ?? []),
+            ...[...before.projects.keys()].filter((id) => !projects.has(id)),
+          ]),
+        ];
         if (mcp && mcp === before.mcp) {
           mcp = { ...mcp };
           changed.mcp = mcp;
@@ -761,8 +832,14 @@ export function createServerSource(
             ...changed,
             ...(before.mcp && !mcp && { mcp: null }),
             ...(before.settings !== null && settings === null && { settings: null }),
-            removedProjects: [...before.projects.keys()].filter((id) => !projects.has(id)),
-            removedSessions: [...before.sessions.keys()].filter((id) => !sessions.has(id)),
+            removedProjects: [...new Set([...changed.removedProjects, ...removedOnServer])],
+            ...(removedOnServer.length > 0 && { removedOnServer }),
+            removedSessions: [
+              ...new Set([
+                ...changed.removedSessions,
+                ...[...before.sessions.keys()].filter((id) => !sessions.has(id)),
+              ]),
+            ],
           },
           data === undefined,
         );
@@ -786,6 +863,7 @@ export function createServerSource(
 
   function reset(entities: readonly Entity[]) {
     schedules.apply([], true);
+    favorites.apply(entities, true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
     );
@@ -1070,7 +1148,7 @@ export function createServerSource(
     if (change.previous !== cursor.seq) return subscribe();
     const changed = apply(change.entities, change.epoch);
     cursor = { epoch: change.epoch, seq: change.seq };
-    report({ ...changed, removedProjects: [], removedSessions: [] });
+    report(changed);
     notifyConnection();
   }
 
@@ -1261,7 +1339,10 @@ export function createServerSource(
     mode,
     model,
     thinkingLevel,
+    fast,
+    ultracode,
     worktree,
+    from,
   }: StartRequest): Promise<StartOutcome> {
     const startedOn = state.machine;
     const on = connection;
@@ -1285,6 +1366,9 @@ export function createServerSource(
         ...(mode !== null && { mode }),
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
+        ...(fast && { fast }),
+        ...(ultracode && { ultracode }),
+        ...(from && { from }),
       },
       (result) => result,
       worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,
@@ -1351,7 +1435,7 @@ export function createServerSource(
         return lost();
       if (reply.outcome === "error") {
         if (reply.code === "not_found") return failed("This project is no longer available.");
-        if (reply.code === "unknown_method") return failed("Update this machine’s server.");
+        if (reply.code === "unknown_method") return failed("Update the server on this connection.");
         return failed("Request refused. The entries may be too large.");
       }
       if (reply.connection !== on) return lost();
@@ -1367,6 +1451,7 @@ export function createServerSource(
       return cursor;
     },
     schedules,
+    favorites,
     close() {
       schedules.apply([], true);
       closed = true;
@@ -1374,6 +1459,8 @@ export function createServerSource(
       live = false;
       status = currentStatus();
       schedules.sync(status);
+      icons.close();
+      favorites.sync(status);
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();
@@ -1388,6 +1475,8 @@ export function createServerSource(
     },
     subscribeNotifications: (listener) => notifications.listen(listener),
     getState: () => data,
+    projectIcon: icons.read,
+    watchProjectIcon: icons.watch,
     ...clones.actions,
     subscribe: (listener) => {
       dataListeners.add(listener);
@@ -1437,6 +1526,18 @@ export function createServerSource(
         ? ok(outcome.result.attachment)
         : { ok: false, failure: failureOf(outcome) };
     },
+    uploadRecording: async (name, bytes, signal) => {
+      const outcome = await onMachine<"attachments.upload">(() =>
+        server.upload({ name, size: bytes.byteLength, audio: true }, bytes, signal),
+      );
+      return outcome.outcome === "result"
+        ? ok(outcome.result.attachment)
+        : { ok: false, failure: failureOf(outcome) };
+    },
+    readRecording: (id) =>
+      call("attachments.read", { id }, ({ data }) =>
+        Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
+      ),
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
@@ -1460,19 +1561,43 @@ export function createServerSource(
         "agents.models",
         { agent },
         ({ models }) =>
-          models.map(({ id, name, description, default: isDefault, thinkingLevels }) => ({
-            id,
-            name,
-            description,
-            isDefault,
-            levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
-          })),
+          models.map(
+            ({
+              id,
+              name,
+              description,
+              provider,
+              default: isDefault,
+              thinkingLevels,
+              defaultThinkingLevel,
+              fast,
+              audio,
+              added,
+            }) => ({
+              ...(fast && { fast }),
+              ...(audio && { audio }),
+              ...(added && { added }),
+              ...(provider && { provider }),
+              ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
+              id,
+              name,
+              description,
+              isDefault,
+              levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
+            }),
+          ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel) =>
+    setModel: (session, model, thinkingLevel, ultracode, fast) =>
       call(
         "sessions.setModel",
-        { session, model, thinkingLevel },
+        {
+          session,
+          model,
+          thinkingLevel,
+          ...(fast !== undefined && { fast }),
+          ...(ultracode !== undefined && { ultracode }),
+        },
         () => undefined,
         modelCallTimeoutMs,
       ),
@@ -1503,6 +1628,11 @@ export function createServerSource(
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
+    setProjectVariables: (project, env) => call("projects.setVariables", { project, env }, done),
+    setProjectSecret: (project, name, value) =>
+      call("projects.setSecret", { project, name, value }, done),
+    projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
+    removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const machine = state.machine ?? "local";
@@ -1546,6 +1676,7 @@ export function createServerSource(
       const error = machineSettingsError(change);
       return error ? failed(error, "invalid_params") : call("settings.update", change, done);
     },
+    setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     fetchTimeline: async (session, before) => {
       const outcome = await ask(

@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.watch.*
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.JsonPrimitive
 
 internal class NoticeFeed(
     private val scope: CoroutineScope,
@@ -42,6 +43,17 @@ internal class NoticeFeed(
             val collector =
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     link.events.collect { event ->
+                        if (event.name == LEFT_OUT_EVENT && link.state.value === connection) {
+                            Log.w(
+                                "WhalesharkProtocol",
+                                "left out ${event.data["name"]} at ${event.data["path"]}",
+                            )
+                            if (event.data["name"] == JsonPrimitive("notifications.sent"))
+                                scope.launch {
+                                    follow(null)
+                                    follow(connection)
+                                }
+                        }
                         if (
                             isActive &&
                                 link.state.value === connection &&

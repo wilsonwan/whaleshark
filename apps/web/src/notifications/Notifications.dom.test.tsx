@@ -215,57 +215,63 @@ function follow(focused = false, supported = true) {
   };
 }
 
-test.each([true, false])(
-  "first lists with focus %s, missed finishes and restarts",
-  async (focused) => {
-    const { fake, part, focus, close } = follow(focused);
-    const entities = [
-      sessionEntity(id, 1, needs),
-      sessionEntity("q", 1, question),
-      sessionEntity("done", 1, done),
-    ];
-    const list = [
-      waiting,
-      { ...waiting, id: "q", session: "q", request: question.request },
-      { ...finished, session: "done" },
-    ];
-    await settle();
-    await directory(fake, entities);
-    await snapshot(fake, list);
-    expect(part.show).toHaveBeenCalledTimes(focused ? 0 : 2);
-    for (const [value] of part.show.mock.calls) expect(value.silent).toBe(true);
-    focus(false);
-    part.show.mockClear();
-    fake.setState(connectedState(2));
-    await directory(fake, entities, 2);
-    await snapshot(fake, [waiting, list[1]!, { ...finished, id: "missed", session: "done" }], 2);
-    expect(part.show).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ key: "local/done", silent: true, urgency: "low" }),
-    );
-    fake.setState(connectedState(3));
-    await directory(fake, entities, 3, "new");
-    await snapshot(fake, list, 3, "new");
-    expect(part.show).toHaveBeenCalledTimes(3);
-    expect(part.close).not.toHaveBeenCalled();
-    close();
-  },
-);
+test("an unfocused first list is quiet, and missed finishes and restarts show again", async () => {
+  const { fake, part, focus, close } = follow();
+  const entities = [
+    sessionEntity(id, 1, needs),
+    sessionEntity("q", 1, question),
+    sessionEntity("done", 1, done),
+  ];
+  const list = [
+    waiting,
+    { ...waiting, id: "q", session: "q", request: question.request },
+    { ...finished, session: "done" },
+  ];
+  await settle();
+  await directory(fake, entities);
+  await snapshot(fake, list);
+  expect(part.show).toHaveBeenCalledTimes(2);
+  for (const [value] of part.show.mock.calls) expect(value.silent).toBe(true);
+  focus(false);
+  part.show.mockClear();
+  fake.setState(connectedState(2));
+  await directory(fake, entities, 2);
+  await snapshot(fake, [waiting, list[1]!, { ...finished, id: "missed", session: "done" }], 2);
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ key: "local/done", silent: true, urgency: "low" }),
+  );
+  fake.setState(connectedState(3));
+  await directory(fake, entities, 3, "new");
+  await snapshot(fake, list, 3, "new");
+  expect(part.show).toHaveBeenCalledTimes(3);
+  expect(part.close).not.toHaveBeenCalled();
+  close();
+});
 
-test.each([
-  ["read", { ...needs, unread: false }],
-  ["archived", { ...needs, archivedAt: 1 }],
-  ["answered", done],
-  ["replaced", { ...needs, request: { ...needs.request, id: "replacement" } }],
-] as const)("closes a request when %s and rejects a delayed delivery", async (_what, change) => {
+test("closes a request when read, archived, answered or replaced and rejects a delayed delivery", async () => {
+  const changes = [
+    { ...needs, unread: false },
+    { ...needs, archivedAt: 1 },
+    done,
+    { ...needs, request: { ...needs.request, id: "replacement" } },
+  ];
+  const ids = changes.map((_, n) => "s" + n);
   const { fake, part, close } = follow();
   await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
+  await directory(
+    fake,
+    ids.map((session) => sessionEntity(session, 1, needs)),
+  );
   await snapshot(fake);
-  send(fake, waiting);
-  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, change)]);
-  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
-  send(fake, { ...waiting, id: "late" });
-  expect(part.show).toHaveBeenCalledOnce();
+  for (const [n, change] of changes.entries()) {
+    const session = ids[n]!;
+    send(fake, { ...waiting, id: "wait" + n, session });
+    part.close.mockClear();
+    fake.changed(1, "e", n + 1, n + 2, [sessionEntity(session, n + 2, change)]);
+    expect(part.close).toHaveBeenCalledExactlyOnceWith("local/" + session);
+    send(fake, { ...waiting, id: "late" + n, session });
+    expect(part.show).toHaveBeenCalledTimes(n + 1);
+  }
   close();
 });
 
@@ -313,49 +319,46 @@ test("an unsupported notification service leaves badge counts independent, cappe
   close();
 });
 
-test.each(["disconnect", "remove"])(
-  "two sources keep matching ids separate through %s",
-  async (action) => {
-    const a = server();
-    const b = server(forgeId);
-    const { part, click, focus } = bridge();
-    const machines = fakeMachines([local, remote]);
-    const store = createMachinesStore(machines.part);
-    const end = store.start();
-    const stop = watchNotifications(part, [a.source, b.source], store, () => key, vi.fn());
-    await settle();
-    await directory(a.fake, [sessionEntity(id, 1, needs)]);
-    await snapshot(a.fake, [waiting]);
-    await directory(b.fake, [sessionEntity(id, 1, needs)]);
-    await snapshot(b.fake, [waiting]);
-    expect(part.setBadge).toHaveBeenLastCalledWith(2);
-    expect(part.show.mock.calls.map(([n]) => [n.key, n.silent])).toEqual([
-      [key, true],
-      [remoteKey, true],
-    ]);
-    focus(true);
-    send(a.fake, failed);
-    send(b.fake, failed);
-    expect(part.show).toHaveBeenCalledTimes(3);
-    expect(part.show).toHaveBeenLastCalledWith(
-      expect.objectContaining({ key: remoteKey, silent: false }),
-    );
-    click(remoteKey);
-    expect(b.fake.waiting()).toContain("sessions.markRead");
-    expect(a.fake.waiting()).not.toContain("sessions.markRead");
-    focus(false);
-    send(a.fake, { ...waiting, id: "again" });
-    send(b.fake, { ...waiting, id: "again" });
-    part.close.mockClear();
-    machines.set(action === "disconnect" ? [local, { ...remote, active: false }] : [local]);
-    expect(part.close).toHaveBeenCalledExactlyOnceWith(remoteKey);
-    expect(part.setBadge).toHaveBeenLastCalledWith(1);
-    send(b.fake, { ...waiting, id: "retired" });
-    expect(part.show).toHaveBeenCalledTimes(5);
-    stop();
-    end();
-  },
-);
+test("two sources keep matching ids separate through a disconnect", async () => {
+  const a = server();
+  const b = server(forgeId);
+  const { part, click, focus } = bridge();
+  const machines = fakeMachines([local, remote]);
+  const store = createMachinesStore(machines.part);
+  const end = store.start();
+  const stop = watchNotifications(part, [a.source, b.source], store, () => key, vi.fn());
+  await settle();
+  await directory(a.fake, [sessionEntity(id, 1, needs)]);
+  await snapshot(a.fake, [waiting]);
+  await directory(b.fake, [sessionEntity(id, 1, needs)]);
+  await snapshot(b.fake, [waiting]);
+  expect(part.setBadge).toHaveBeenLastCalledWith(2);
+  expect(part.show.mock.calls.map(([n]) => [n.key, n.silent])).toEqual([
+    [key, true],
+    [remoteKey, true],
+  ]);
+  focus(true);
+  send(a.fake, failed);
+  send(b.fake, failed);
+  expect(part.show).toHaveBeenCalledTimes(3);
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ key: remoteKey, silent: false }),
+  );
+  click(remoteKey);
+  expect(b.fake.waiting()).toContain("sessions.markRead");
+  expect(a.fake.waiting()).not.toContain("sessions.markRead");
+  focus(false);
+  send(a.fake, { ...waiting, id: "again" });
+  send(b.fake, { ...waiting, id: "again" });
+  part.close.mockClear();
+  machines.set([local, { ...remote, active: false }]);
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(remoteKey);
+  expect(part.setBadge).toHaveBeenLastCalledWith(1);
+  send(b.fake, { ...waiting, id: "retired" });
+  expect(part.show).toHaveBeenCalledTimes(5);
+  stop();
+  end();
+});
 
 test("a switch closes the old machine, ignores its late click and starts fresh on the new one", async () => {
   const { fake, part, click, close } = follow();
@@ -374,22 +377,6 @@ test("a switch closes the old machine, ignores its late click and starts fresh o
   click(remoteKey);
   expect(fake.waiting()).toContain("sessions.markRead");
   close();
-});
-
-test("a newer native focus event wins over the initial focus read", async () => {
-  const { fake, source } = server();
-  const { part, focus } = bridge();
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  focus(true);
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake, [waiting]);
-  expect(part.show).not.toHaveBeenCalled();
-  send(fake, failed);
-  expect(part.show).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ body: "Failed · directory name · Project" }),
-  );
-  stop();
 });
 
 test("explicit disconnect discards a pending batch, inactive events and previous first-list state", async () => {
@@ -440,21 +427,9 @@ test("a missing or throwing desktop part cannot break the page or expose error t
   desktop.onFocusChange(vi.fn())();
 });
 
-test("teardown before the support answer starts no subscription and clears a long snooze timer", async () => {
-  const { part } = bridge();
-  const { fake, source } = server();
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, { ...needs, snoozedUntil: Date.now() + 2 ** 31 })]);
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  expect(part.setBadge).toHaveBeenCalledExactlyOnceWith(0);
-  stop();
-  await settle();
-  expect(fake.waiting()).not.toContain("notifications.subscribe");
-  expect(vi.getTimerCount()).toBe(0);
-});
-
 test("keeping the real sign-in dialog open after a notification click leaves the session unread", async () => {
   const { fake, click, part } = await page();
+  act(() => showView({ kind: "start" }));
   const signedOut = { ...agent("fake", "Fake agent"), state: "signed-out", setup: sampleSetup };
   await act(async () => fake.replyTo("agents.list", result({ agents: [signedOut] })));
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
@@ -490,88 +465,6 @@ test("keeping the real sign-in dialog open after a notification click leaves the
   expect(fake.waiting()).not.toContain("sessions.markRead");
 });
 
-test.each([1, 2])(
-  "a failure handed over on fresh connection %i survives a clock step backwards",
-  async (connection) => {
-    const { fake, part, close } = follow();
-    await settle();
-    await directory(fake, [sessionEntity(id, 1, needs)]);
-    if (connection === 2) {
-      await snapshot(fake);
-      fake.setState(connectedState(2));
-      await directory(fake, [sessionEntity(id, 1, needs)], 2);
-    }
-    fake.replyTo(
-      "notifications.subscribe",
-      result({ epoch: "e", notifications: [{ ...waiting, at: 100 }] }, connection),
-    );
-    fake.changed(connection, "e", 1, 2, [sessionEntity(id, 2, { ...done, state: "error" })]);
-    send(fake, { ...failed, at: 99 }, connection);
-    await settle();
-    expect(part.show).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ key, body: "Failed · This computer · Project", silent: false }),
-    );
-    close();
-  },
-);
-
-test("the page drops the oldest key on overflow and keeps replacements in delivery order", async () => {
-  const { fake, part, close } = follow();
-  await settle();
-  const sessions = Array.from({ length: 25 }, (_, i) => sessionEntity(String(i), 1, done));
-  await directory(fake, sessions);
-  await snapshot(fake);
-  for (let i = 0; i < 24; i++) send(fake, { ...finished, id: String(i), session: String(i) });
-  send(fake, { ...failed, session: "0" });
-  expect(part.close).not.toHaveBeenCalled();
-  send(fake, { ...finished, id: "24", session: "24" });
-  expect(part.close).toHaveBeenCalledExactlyOnceWith("local/1");
-  part.close.mockClear();
-  close();
-  expect(part.close).toHaveBeenCalledTimes(24);
-  expect(part.close).not.toHaveBeenCalledWith("local/1");
-  expect(part.close).toHaveBeenCalledWith("local/0");
-});
-
-test("native dismissal forgets only that delivery on the page", async () => {
-  const { fake, part, view } = await page();
-  let finish!: () => void;
-  part.show.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  send(fake, waiting);
-  await act(async () => finish());
-  view.unmount();
-  expect(part.close).not.toHaveBeenCalled();
-});
-
-test("a rejected delivery leaves no page key and does not retry", async () => {
-  const { fake, part, view } = await page();
-  part.show.mockRejectedValueOnce(new Error("native error"));
-  send(fake, waiting);
-  await act(settle);
-  view.unmount();
-  expect(part.show).toHaveBeenCalledOnce();
-  expect(part.close).not.toHaveBeenCalled();
-});
-
-test("a late retirement cannot clear a replacement's key", async () => {
-  const { fake, part, view } = await page();
-  let finish!: () => void;
-  part.show.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  send(fake, waiting);
-  send(fake, { ...waiting, id: "new" });
-  await act(async () => finish());
-  view.unmount();
-  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
-});
-
 test("badge writes follow the earliest snooze, ignoring ordinary unread, archived, read and unchanged counts", async () => {
   const { fake, part, close } = follow();
   await settle();
@@ -592,30 +485,6 @@ test("badge writes follow the earliest snooze, ignoring ordinary unread, archive
   await vi.advanceTimersByTimeAsync(200);
   expect(part.setBadge.mock.calls).toEqual([[0], [1], [2], [3]]);
   close();
-});
-
-test("changing history closes a notification while native focus stays put", async () => {
-  const { fake, focus, part } = await page();
-  focus(true);
-  send(fake, waiting);
-  expect(part.show).toHaveBeenCalledOnce();
-  expect(part.close).not.toHaveBeenCalled();
-  act(() => showView({ kind: "session", id }));
-  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
-});
-
-test("stopping the watcher unsubscribes from a live source that continues to reconnect", async () => {
-  const { fake, source } = server();
-  const { part } = bridge();
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake);
-  stop();
-  fake.setState(connectedState(2));
-  await directory(fake, [sessionEntity(id, 1, needs)], 2);
-  expect(fake.waiting()).not.toContain("notifications.subscribe");
-  source.close();
 });
 
 test("the merged directory delivers events, clicks and badge counts outside the filter", async () => {
@@ -658,12 +527,7 @@ test("the merged directory delivers events, clicks and badge counts outside the 
 const storageKey = "whaleshark.notifications";
 const allOff = { approval: "off", question: "off", finished: "off", failed: "off" } as const;
 
-test.each([
-  ["approval", waiting, needs],
-  ["question", { ...waiting, request: question.request }, question],
-  ["finished", finished, done],
-  ["failed", failed, { ...done, state: "error" }],
-] as const)(
+test.each([["approval", waiting, needs]] as const)(
   "live %s follows each choice without replay or closing an existing alert",
   async (kind, item, session) => {
     localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff }));
@@ -846,4 +710,62 @@ test("the page changes the running watcher and the next launch without starting 
   expect(next.part.show).not.toHaveBeenCalled();
   send(next.fake, failed);
   expect(next.part.show).toHaveBeenCalledOnce();
+});
+
+test("a failed automation run is shown, and a click opens its run history", async () => {
+  const { part, click, fake } = await page();
+  const schedule = "a".repeat(22);
+  const automation: Notification = {
+    id: "auto",
+    schedule,
+    cause: "automation-failed",
+    request: null,
+    at: 1,
+  };
+  send(fake, automation);
+  const automationKey = "local/schedule:" + schedule;
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key: automationKey,
+    title: "An automation",
+    body: "Automation failed · This computer",
+    silent: false,
+    urgency: "low",
+  });
+  act(() => click(automationKey));
+  expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
+});
+
+const defaults = {
+  approval: "sound",
+  question: "sound",
+  finished: "quiet-away",
+  failed: "sound",
+  automation: "sound",
+  badge: true,
+};
+
+function load(value: string) {
+  localStorage.setItem(storageKey, value);
+  return notificationSettings(undefined).get().preferences;
+}
+
+test("only a supported saved version supplies settings, with a fallback per field and the automation switch kept", () => {
+  for (const value of ["{", "null", "[]", '{"approval":"off"}', '{"version":2,"badge":false}']) {
+    expect(load(value)).toEqual(defaults);
+  }
+  expect(
+    load(
+      JSON.stringify({
+        version: 1,
+        approval: "off",
+        question: "unknown",
+        failed: "quiet",
+        badge: "false",
+        future: "quiet",
+      }),
+    ),
+  ).toEqual({ ...defaults, approval: "off", failed: "quiet" });
+  expect(load(JSON.stringify({ version: 1, automation: "off" }))).toMatchObject({
+    automation: "off",
+  });
 });

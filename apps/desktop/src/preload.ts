@@ -1,7 +1,7 @@
 import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
-import { maxFileBytes } from "@whaleshark/protocol";
+import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   browserChannels,
@@ -10,6 +10,7 @@ import {
   pairingChannels,
   machinesChannels,
   microphoneDeniedChannel,
+  openLogsChannel,
   promptChannels,
   serverChannels,
   startupSwitch,
@@ -96,11 +97,20 @@ contextBridge.exposeInMainWorld("whaleshark", {
   ...(startup?.platform === "windows" && {
     microphoneDenied: async () => (await ipcRenderer.invoke(microphoneDeniedChannel)) === true,
   }),
+  ...(startup?.localServer !== false && {
+    logs: {
+      open: async () => {
+        const failure: unknown = await ipcRenderer.invoke(openLogsChannel);
+        return typeof failure === "string" ? failure : "The logs folder could not be opened.";
+      },
+    },
+  }),
   sshMultiplexing: startup?.sshMultiplexing,
   instance: startup?.instance,
   ...(startup?.localServer !== false &&
     startup?.carriedServer && { carriedServer: startup.carriedServer }),
   window: {
+    restart: () => ipcRenderer.send(windowChannels.restart),
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
     close: () => ipcRenderer.send(windowChannels.close),
@@ -113,6 +123,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+    onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
   },
   ...(startup?.localServer !== false && startup?.pairing
     ? {
@@ -185,6 +196,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     choose: (id: unknown) => ipcRenderer.send(machinesChannels.choose, id),
     chosen: () => ipcRenderer.invoke(machinesChannels.chosen),
     describe: (id: unknown) => ipcRenderer.invoke(machinesChannels.describe, id),
+    check: (id: unknown, step: unknown) => ipcRenderer.invoke(machinesChannels.check, id, step),
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },
   server: {
@@ -257,6 +269,7 @@ if (process.argv.includes("--smoke")) {
         step: (name) => ipcRenderer.send("smoke-step", name),
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
+        machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),
       },
       startup?.packaged,
       startup?.localServer === false ? startup.app.version : undefined,

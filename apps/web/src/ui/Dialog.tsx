@@ -44,7 +44,7 @@ export function DialogFrame({
     >
       {trigger ? <BaseDialog.Trigger render={trigger} /> : null}
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[4px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Popup
           ref={ref}
           aria-label={ariaLabel}
@@ -83,7 +83,7 @@ export interface DialogProps {
   initialFocus?: FocusTarget;
   /** Where focus goes when the dialog closes. Back to the trigger when missing. */
   finalFocus?: FocusTarget;
-  size?: "default" | "large";
+  size?: "default" | "large" | "sheet" | "wide";
 }
 
 const tabbable =
@@ -119,22 +119,26 @@ export function Dialog({
       finalFocus={finalFocus}
       className={cx(
         "top-1/2 left-1/2 max-h-[calc(100dvh-48px)] max-w-[calc(100vw-48px)] -translate-1/2",
-        size === "large" ? "w-160" : "w-130",
+        size === "wide"
+          ? "w-240"
+          : size === "sheet"
+            ? "w-180"
+            : size === "large"
+              ? "w-160"
+              : "w-130",
       )}
     >
-      <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
+      <div className="flex items-center gap-3 py-2.5 pr-2.5 pl-5">
         <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
         {showClose && <DialogCloseButton />}
       </div>
-      <div ref={body} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 text-ui">
+      <div ref={body} className="flex min-h-0 flex-col gap-2 overflow-y-auto px-5 py-3 text-ui">
         {description ? (
           <BaseDialog.Description className="text-muted">{description}</BaseDialog.Description>
         ) : null}
         {children}
       </div>
-      {footer ? (
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>
-      ) : null}
+      {footer ? <div className="flex justify-end gap-2 px-5 py-3">{footer}</div> : null}
     </DialogFrame>
   );
 }

@@ -1,3 +1,4 @@
+import { planAccount } from "./usage/identity.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { maxLimitText, maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, CheckOptions } from "./adapter.ts";
@@ -81,7 +82,20 @@ export function codexLimits(reply: unknown): Limits {
   const available = isFields(reply.rateLimitResetCredits)
     ? reply.rateLimitResetCredits.availableCount
     : null;
+  const details = isFields(reply.rateLimitResetCredits)
+    ? reply.rateLimitResetCredits.credits
+    : null;
+  const credits = Array.isArray(details)
+    ? details
+        .filter((c: unknown) => isFields(c) && c.status === "available")
+        .map((c: Fields) => ({
+          kind: "full" as const,
+          count: 1,
+          expiresAt: count(c.expiresAt) && count(c.expiresAt * 1000) ? c.expiresAt * 1000 : null,
+        }))
+    : [];
   return {
+    ...(credits.length && credits.length === available ? { credits } : {}),
     plan,
     windows: [...windows.values()],
     banked: count(available) && available <= 1000 ? available : null,
@@ -89,30 +103,60 @@ export function codexLimits(reply: unknown): Limits {
 }
 
 export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock) {
-  async function request(check: CheckOptions, method: string, params: Fields) {
+  async function request(check: CheckOptions, method: string, params: Fields, accountKey?: string) {
     const program = locate(check.env);
     if (!program) throw new Error("Codex is unavailable");
     return isolatedCodex(program, check, clock, "limits", async (rpc) => {
+      if (accountKey) {
+        const status = await rpc.request(
+          "account/rateLimits/read",
+          { excludeResetCreditDetails: false },
+          requestTimeoutMs,
+        );
+        const profile = await rpc.request("account/read", { refreshToken: false }, 2500);
+        const email =
+          isFields(profile) && isFields(profile.account) ? profile.account.email : undefined;
+        if (
+          !isFields(status) ||
+          planAccount(email, status.accountId).account?.key !== accountKey ||
+          !codexLimits(status).banked
+        )
+          throw new Error("The reset is no longer available for this account.");
+      }
       let observed = 0;
       const reply = await rpc.request(method, params, requestTimeoutMs, () => {
         observed = nextLimitObservation();
       });
-      return { reply, observed };
+      const info =
+        method === "account/rateLimits/read"
+          ? await rpc.request("account/read", { refreshToken: false }, 2500).catch(() => null)
+          : null;
+      const profile = isFields(info) && isFields(info.account) ? info.account : null;
+      return {
+        reply,
+        observed,
+        ...planAccount(profile?.email, isFields(reply) ? reply.accountId : undefined),
+      };
     });
   }
   return {
     async readLimits(check: CheckOptions) {
-      const { reply, observed } = await request(check, "account/rateLimits/read", {
-        excludeResetCreditDetails: true,
+      const { reply, observed, account } = await request(check, "account/rateLimits/read", {
+        excludeResetCreditDetails: false,
       }).catch(() => {
         throw new Error("Codex could not read the plan limits");
       });
-      return { ...codexLimits(reply), observed };
+      return { ...codexLimits(reply), observed, ...(account && { account }) };
     },
-    async spendReset(check: CheckOptions) {
-      const { reply } = await request(check, "account/rateLimitResetCredit/consume", {
-        idempotencyKey: randomUUID(),
-      }).catch(() => {
+    async spendReset(check: CheckOptions, accountKey?: string) {
+      const { reply } = await request(
+        check,
+        "account/rateLimitResetCredit/consume",
+        {
+          idempotencyKey: randomUUID(),
+        },
+        accountKey,
+      ).catch(() => {
         throw new Error("Codex did not confirm spending a banked reset");
       });
       const outcome = isFields(reply) ? reply.outcome : undefined;

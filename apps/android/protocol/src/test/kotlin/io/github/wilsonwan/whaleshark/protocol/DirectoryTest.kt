@@ -3,16 +3,23 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectoryTest {
-    private fun read(vararg entities: String): Result<List<Entity>> = runCatching {
+    private fun readKept(vararg entities: String): Result<List<Entity>> = runCatching {
         val result =
             """{"epoch":"e","seq":1,"reset":true,"entities":[${entities.joinToString(",")}]}"""
         readDirectorySubscribeResult(Fields(Json.parseToJsonElement(result).jsonObject, "result"))
             .entities
     }
+
+    private fun read(vararg entities: String): Result<List<Entity>> =
+        readKept(*entities).mapCatching {
+            check(it.size == entities.size) { "an entity was left out" }
+            it
+        }
 
     private fun entity(kind: String, data: String, id: String = "\"i\"") =
         """{"kind":"$kind","id":$id,"seq":1,"data":$data}"""
@@ -26,12 +33,12 @@ class DirectoryTest {
     private fun readSession(fields: String = "") =
         read(session(fields)).getOrThrow().single().data as EntityData.Session
 
-    private fun assertFails(vararg entities: String) {
-        val result = read(*entities)
-        assertTrue(
-            "${entities.toList()} gave $result",
-            result.exceptionOrNull() is JsonReadException,
-        )
+    private fun assertLeftOut(vararg entities: String) {
+        val kept = session().replace("\"id\":\"i\"", "\"id\":\"kept\"")
+        for (entity in entities) {
+            val result = readKept(entity, kept)
+            assertEquals("$entity gave $result", listOf("kept"), result.getOrThrow().map { it.id })
+        }
     }
 
     @Test
@@ -48,7 +55,7 @@ class DirectoryTest {
             WatchSummary("later", null, null, 5),
             link(""","watch":{"state":"later","wakes":5,"future":true}""").watch,
         )
-        assertFails(session(""","pullRequest":{}"""))
+        assertLeftOut(session(""","pullRequest":{}"""))
     }
 
     @Test
@@ -70,11 +77,11 @@ class DirectoryTest {
             readSession(""","pinnedAt":2,"snoozedUntil":3,"archivedAt":1"""),
         )
         for (field in listOf("pinnedAt", "snoozedUntil", "archivedAt")) {
-            for (bad in listOf("-1", "0.5", "9007199254740992", "\"1\"")) assertFails(
+            for (bad in listOf("-1", "0.5", "9007199254740992", "\"1\"")) assertLeftOut(
                 session(""","$field":$bad""")
             )
         }
-        for (bad in listOf("null", "1", "\"true\"")) assertFails(session(""","unread":$bad"""))
+        for (bad in listOf("null", "1", "\"true\"")) assertLeftOut(session(""","unread":$bad"""))
     }
 
     @Test
@@ -85,9 +92,28 @@ class DirectoryTest {
             EntityData.Machine("box", n),
             read(machine(n.toString())).getOrThrow().single().data,
         )
-        for (bad in listOf("-1", "0.1", "9007199254740992", "null", "true")) assertFails(
+        for (bad in listOf("-1", "0.1", "9007199254740992", "null", "true")) assertLeftOut(
             machine(bad)
         )
+    }
+
+    @Test
+    fun nameAndIconAreOptionalAndBounded() {
+        fun data(fields: String) = entity("machine", """{"name":"Studio"$fields}""")
+        assertEquals(
+            EntityData.Machine("Studio", null, "box", "", "laptop"),
+            read(data(""","hostName":"box","icon":"","detectedIcon":"laptop""""))
+                .getOrThrow()
+                .single()
+                .data,
+        )
+        for (bad in
+            listOf(
+                ""","hostName":"" """,
+                ""","detectedIcon":"" """,
+                ""","icon":"${"a".repeat(33)}" """,
+                ""","detectedIcon":"${"a".repeat(33)}" """,
+            )) assertLeftOut(data(bad))
     }
 
     @Test
@@ -141,22 +167,34 @@ class DirectoryTest {
                 .trust,
         )
         val session = readSession()
-        assertEquals(listOf(null, null, null), listOf(session.request, session.mode, session.queue))
+        assertEquals(
+            listOf(null, null, null, null),
+            listOf(session.request, session.mode, session.queue, session.suggestion),
+        )
+    }
+
+    @Test
+    fun readsTheSuggestedNextPrompt() {
+        assertEquals(
+            "Run the tests again",
+            readSession(""","suggestion":"Run the tests again"""").suggestion,
+        )
+        assertLeftOut(session(""","suggestion":null"""), session(""","suggestion":3"""))
     }
 
     @Test
     fun aSessionRequestMayBeNullButNoOtherOptionalField() {
         assertEquals(null, readSession(""","request":null""").request)
-        assertFails(session(""","mode":null"""))
-        assertFails(session(""","queue":null"""))
-        assertFails(entity("project", """{"name":"a","path":"/a","trust":null}"""))
+        assertLeftOut(session(""","mode":null"""))
+        assertLeftOut(session(""","queue":null"""))
+        assertLeftOut(entity("project", """{"name":"a","path":"/a","trust":null}"""))
     }
 
     @Test
     fun anEntityOfAnUnknownKindIsLeftOut() {
         assertEquals(
             listOf("machine"),
-            read(
+            readKept(
                     entity("worktree", """{"anything":[1]}"""),
                     entity("machine", """{"name":"box"}"""),
                 )
@@ -167,16 +205,16 @@ class DirectoryTest {
 
     @Test
     fun everyEntityHasItsEnvelopeCheckedWhateverItsKind() {
-        assertFails(entity("worktree", "{}", id = "\"\""))
-        assertFails(entity("worktree", "[]"))
-        assertFails("""{"kind":"worktree","id":"i","seq":-1,"data":{}}""")
-        assertFails("""{"kind":1,"id":"i","seq":1,"data":{}}""")
-        assertFails("[]")
+        assertLeftOut(entity("worktree", "{}", id = "\"\""))
+        assertLeftOut(entity("worktree", "[]"))
+        assertLeftOut("""{"kind":"worktree","id":"i","seq":-1,"data":{}}""")
+        assertLeftOut("""{"kind":1,"id":"i","seq":1,"data":{}}""")
+        assertLeftOut("[]")
     }
 
     @Test
-    fun aKnownKindWithBadDataFailsTheWholeList() {
-        assertFails(entity("machine", """{"name":"box"}"""), entity("machine", """{"name":""}"""))
+    fun aKnownKindWithBadDataIsLeftOutOfTheList() {
+        assertLeftOut(entity("machine", """{"name":""}"""))
     }
 
     @Test
@@ -240,7 +278,7 @@ class DirectoryTest {
             SessionQueue(1000, 0),
             readSession(""","queue":{"count":1000,"version":0}""").queue,
         )
-        assertFails(session(""","queue":{"count":-1,"version":0}"""))
+        assertLeftOut(session(""","queue":{"count":-1,"version":0}"""))
     }
 
     @Test
@@ -259,6 +297,7 @@ class DirectoryTest {
                     entity("machine", """{"name":"m"}""", id = "\"${astral.repeat(n)}\"")
                 } to 200,
                 { n: Int -> session(""","mode":"${astral.repeat(n)}"""") } to 64,
+                { n: Int -> session(""","suggestion":"${astral.repeat(n)}"""") } to 2000,
                 { n: Int ->
                     session().replace("\"project\":\"p\"", "\"project\":\"${astral.repeat(n)}\"")
                 } to 200,
@@ -317,5 +356,154 @@ class DirectoryTest {
         assertEquals(DirectoryChange("e", 3, 5, emptyList()), change(3, 5).getOrThrow())
         assertTrue(change(3, 3).isFailure)
         assertTrue(change(4, 3).isFailure)
+    }
+
+    @Test
+    fun readsServerSettingsAndTheirAbsenceFromOlderServers() {
+        val full =
+            read(
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"auto","defaultProjectTrust":"trusted",
+                        "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
+                        "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
+                        "branchInstructions":"Say why","continueAfterLimit":true,
+                        "snoozeUntilLimit":false,"promptSuggestions":true,"worktreeSweep":false,
+                        "worktreeIdleDays":14,
+                        "later":1}""",
+                    )
+                )
+                .getOrThrow()
+                .single()
+                .data as EntityData.Settings
+        assertEquals(
+            EntityData.Settings(
+                "auto",
+                ProjectTrust.TRUSTED,
+                knowsNewSessionAgent = true,
+                newSessionAgent = NewSessionAgent("codex", "m", null, true),
+                branchPrefix = "",
+                branchNaming = BranchNaming.SEMANTIC,
+                branchInstructions = "Say why",
+                continueAfterLimit = true,
+                snoozeUntilLimit = false,
+                promptSuggestions = true,
+                worktreeSweep = false,
+                worktreeIdleDays = 14,
+            ),
+            full,
+        )
+        val old =
+            read(
+                    entity(
+                        "settings",
+                        """{"defaultPermissionMode":"ask","defaultProjectTrust":"x"}""",
+                    )
+                )
+                .getOrThrow()
+                .single()
+                .data
+        assertEquals(EntityData.Settings("ask", ProjectTrust.ASK), old)
+        assertLeftOut(
+            entity(
+                "settings",
+                """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask","worktreeIdleDays":0}""",
+            )
+        )
+    }
+
+    @Test
+    fun readsAgentPreferencesAndChangesThemWhole() {
+        fun settings(preferences: String) =
+            read(
+                entity(
+                    "settings",
+                    """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask",
+                    "agentPreferences":$preferences}""",
+                )
+            )
+        val read =
+            settings(
+                    """{"codex":{"off":true,"hidden":["a"],"order":["b","a"],
+                    "added":[{"id":"x/y","name":"Mine"},{"id":"z"}],"startWith":"b"},
+                    "claudecode":{}}"""
+                )
+                .getOrThrow()
+                .single()
+                .data as EntityData.Settings
+        val codex =
+            AgentPreference(
+                off = true,
+                hidden = listOf("a"),
+                order = listOf("b", "a"),
+                added = listOf(AddedModel("x/y", "Mine"), AddedModel("z")),
+                startWith = "b",
+            )
+        assertEquals(
+            mapOf("codex" to codex, "claudecode" to AgentPreference()),
+            read.agentPreferences,
+        )
+        assertTrue(settings("""{"Codex":{}}""").isFailure)
+        assertTrue(settings("""{"codex":{"added":[{"id":"z"},{"id":"z"}]}}""").isFailure)
+        assertTrue(settings("""{"codex":{"hidden":["a b"]}}""").isFailure)
+        val params =
+            changeSettings(
+                    SettingsChange(
+                        agentPreferences =
+                            mapOf("codex" to codex, "claudecode" to AgentPreference())
+                    )
+                )
+                .params
+        assertEquals(
+            """{"agentPreferences":{"codex":{"off":true,"hidden":["a"],"order":["b","a"],""" +
+                """"added":[{"id":"x/y","name":"Mine"},{"id":"z"}],"startWith":"b"}}}""",
+            params.toString(),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            changeSettings(
+                SettingsChange(
+                    agentPreferences =
+                        mapOf("codex" to AgentPreference(added = List(21) { AddedModel("m$it") }))
+                )
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            changeSettings(
+                SettingsChange(
+                    agentPreferences =
+                        (1..40).associate {
+                            "a$it" to AgentPreference(hidden = List(100) { "model-number-$it" })
+                        }
+                )
+            )
+        }
+    }
+
+    @Test
+    fun readsMcpServers() {
+        val servers =
+            (read(
+                        entity(
+                            "mcp",
+                            """{"servers":[
+                            {"id":"a","name":"files","enabled":true,"status":"ok","createdAt":1,"updatedAt":1,
+                            "transport":{"kind":"command","command":"npx","args":[],"env":{},"secretEnv":[]}},
+                            {"id":"b","name":"docs","enabled":false,"status":"later","createdAt":1,"updatedAt":1,
+                            "transport":{"kind":"http","url":"https://example.com/mcp","headers":{},"auth":"none","secretHeaders":[]}}
+                            ],"switches":[]}""",
+                            id = "\"machine\"",
+                        )
+                    )
+                    .getOrThrow()
+                    .single()
+                    .data as EntityData.Mcp)
+                .servers
+        assertEquals(
+            listOf(
+                McpServer("a", "files", true, McpStatus.OK, false, "npx"),
+                McpServer("b", "docs", false, null, true, "https://example.com/mcp"),
+            ),
+            servers,
+        )
     }
 }

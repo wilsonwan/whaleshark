@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -349,6 +350,17 @@ function command(script: string, args: string[], cwd = root) {
   });
 }
 
+async function commandAsync(script: string, args: readonly string[]) {
+  const child = spawn(process.execPath, [resolve("scripts", script + ".ts"), ...args], {
+    cwd: root,
+    env: { HOME: root, TMPDIR: root, PATH: root },
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+  const [status] = (await once(child, "close")) as [number | null];
+  return { status, stderr };
+}
+
 test("release:check requires an explicit unsigned switch for the draft", () => {
   assemble(folder, version);
   const check = (...args: string[]) => command("release-check", args, process.cwd());
@@ -360,17 +372,25 @@ test("release:check requires an explicit unsigned switch for the draft", () => {
   expect(check("--unsigned-draft", folder).status).toBe(1);
 });
 
-test.each([
-  ["release-check", ["--unsigned-draft", "files"], "Usage: pnpm release:check"],
-  ["set-version", ["1.2.3"], "Usage: pnpm version:set"],
-  ["release-collect", ["incoming", "files", version], "Expected source, folder and version."],
-  ...["release-assemble", "release-draft", "release-rehearse"].map(
-    (name) => [name, ["files", version], "Expected folder and version."] as const,
-  ),
-] as const)("%s refuses missing and extra arguments", (script, args, message) => {
-  for (const input of [args.slice(0, -1), [...args, "extra"]]) {
-    const result = command(script, input);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(message);
+test("each release script refuses missing and extra arguments", async () => {
+  const cases = [
+    ["release-check", ["--unsigned-draft", "files"], "Usage: pnpm release:check"],
+    ["set-version", ["1.2.3"], "Usage: pnpm version:set"],
+    ["release-collect", ["incoming", "files", version], "Expected source, folder and version."],
+    ...["release-assemble", "release-draft", "release-rehearse"].map(
+      (name) => [name, ["files", version], "Expected folder and version."] as const,
+    ),
+  ] as const;
+  const runs = cases.flatMap(([script, args, message]) =>
+    [args.slice(0, -1), [...args, "extra"]].map(async (input) => ({
+      script,
+      input,
+      message,
+      ...(await commandAsync(script, input)),
+    })),
+  );
+  for (const { script, input, message, status, stderr } of await Promise.all(runs)) {
+    expect({ script, input, status }).toEqual({ script, input, status: 1 });
+    expect(stderr, script).toContain(message);
   }
 });

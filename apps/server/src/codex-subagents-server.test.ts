@@ -1,9 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { releaseFileName, subagentOutput, subagentSecretText } from "./codex-stand-in-scripts.ts";
+import type { ServerProcess } from "./test-support.ts";
 import {
+  addProject,
   connect,
   dataDir,
   home,
@@ -19,12 +21,20 @@ import {
 } from "./test-session-server.ts";
 
 vi.setConfig({ testTimeout: 60000 });
-useSessionServers();
+useSessionServers("all");
+
+let server: ServerProcess | undefined;
+let project = "";
+
+beforeEach(() => rmSync(join(home, ".codex-stand-in", releaseFileName), { force: true }));
 
 async function open() {
-  const server = await start("codex");
+  if (!server) {
+    server = await start("codex");
+    project = await addProject(await connect());
+  }
   const client = await connect();
-  const session = await startSession(client, "codex");
+  const session = await startSession(client, "codex", project);
   await client.client.call("timeline.subscribe", { session });
   const items = async (from = client) => known(await timeline(from, session));
   const children = async (from = client) =>
@@ -99,35 +109,23 @@ test("an idle child's later figures and end reach a reconnected client on the sa
   expect(JSON.stringify(again.events)).not.toContain("idle-child");
 });
 
-test.each(["continue", "stop"] as const)(
-  "refusing a child stop leaves both children and the parent alone until %s",
-  async (action) => {
-    const { client, children, items, release, stopChild, log, session } = await open();
-    await client.client.call("sessions.send", { session, text: "subagent-stop" });
-    await vi.waitFor(async () => expect(await children()).toHaveLength(2), { timeout: 10000 });
-    const first = (await children())[0]!;
-    expect(await stopChild(first.id)).toMatchObject({ code: errorCode.unsupported });
-    expect(await stopChild("unknown")).toMatchObject({ code: errorCode.notFound });
-    expect(log()).not.toContain("turn/interrupt");
-    expect((await children()).map((i) => i.status)).toEqual(["running", "running"]);
-    if (action === "stop") await client.client.call("sessions.stop", { session });
-    else release();
-    const state = action === "stop" ? "stopped" : "done";
-    await waitForState(client, session, state);
-    expect((await children()).map((i) => i.status)).toEqual([state, state]);
-    if (action === "continue")
-      expect((await items()).at(-1)).toMatchObject({ text: "Both finished." });
-  },
-);
-
-test("server shutdown settles an idle child and restart keeps the same final row", async () => {
-  const { play, children, server } = await open();
-  expect(await play("subagent-after-turn")).toBe("done");
+test("refusing a child stop leaves both children and the parent alone until they finish", async () => {
+  const { client, children, items, release, stopChild, log, session } = await open();
+  await client.client.call("sessions.send", { session, text: "subagent-stop" });
+  await vi.waitFor(async () => expect(await children()).toHaveLength(2), { timeout: 10000 });
   const first = (await children())[0]!;
-  expect(first.status).toBe("running");
-  await stop(server);
-  await start("codex");
-  expect(await children(await connect())).toMatchObject([{ id: first.id, status: "stopped" }]);
+  expect(await stopChild(first.id)).toMatchObject({ code: errorCode.unsupported });
+  expect(await stopChild("unknown")).toMatchObject({ code: errorCode.notFound });
+  expect(
+    log()
+      .split("\n")
+      .filter((line) => line.includes(session)),
+  ).not.toContainEqual(expect.stringContaining("turn/interrupt"));
+  expect((await children()).map((i) => i.status)).toEqual(["running", "running"]);
+  release();
+  await waitForState(client, session, "done");
+  expect((await children()).map((i) => i.status)).toEqual(["done", "done"]);
+  expect((await items()).at(-1)).toMatchObject({ text: "Both finished." });
 });
 
 test("Codex output ending retires the idle child before the session is resumed", async () => {
@@ -172,15 +170,15 @@ test("the activity announcement stays running through wait and receives the chil
 });
 
 test("restart ignores the old activity and child turn but shows a fresh run on the same thread", async () => {
-  const { server, session, children, play, release } = await open();
+  const { session, children, play, release } = await open();
   const pending = play("subagent-check");
   await vi.waitFor(async () => expect(await children()).toHaveLength(1), { timeout: 10000 });
   release();
   expect(await pending).toBe("done");
   const [first] = await children();
   expect(first).toMatchObject({ status: "done", result: "OK" });
-  await stop(server);
-  await start("codex");
+  await stop(server!);
+  server = await start("codex");
   const client = await connect();
   await client.client.call("timeline.subscribe", { session });
   expect(await turn(client, session, "activity-resume")).toBe("done");

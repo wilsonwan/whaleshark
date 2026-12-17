@@ -63,12 +63,14 @@ export interface SetupOptions {
   files?: boolean;
   model?: string;
   device?: "auto" | "gpu" | "cpu";
+  /** Left out of `closeDictations`, for a world that several tests share; `close` ends it. */
+  kept?: boolean;
 }
 
 export type Client = ReturnType<typeof connect>;
 
 export function setup(options: SetupOptions = {}) {
-  const dataDir = temporaryFolder();
+  const dataDir = options.kept ? mkdtempSync(join(tmpdir(), "ws-dictate-")) : temporaryFolder();
   if (options.files !== false) placeTestModels(dataDir);
   const scripts = options.scripts ?? [{ name: "echo" }];
   let starts = 0;
@@ -81,7 +83,7 @@ export function setup(options: SetupOptions = {}) {
     { db, dataDir, log: (line) => logs.push(line), onStop: (close) => stops.push(close) },
     testDictation(() => scripts[Math.min(starts++, scripts.length - 1)] as FakeScript, clock),
   );
-  dictations.push(made.dictation);
+  if (!options.kept) dictations.push(made.dictation);
   if (options.model !== undefined || options.device !== undefined) {
     made.dictation.configure({
       ...(options.model === undefined ? {} : { model: options.model }),
@@ -98,6 +100,10 @@ export function setup(options: SetupOptions = {}) {
     stops,
     handlers,
     connect: () => connect(handlers),
+    close: async () => {
+      await made.dictation.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
     pids: () =>
       logs.flatMap((line) => {
         const match = /^Started the speech engine process (\d+)$/.exec(line);
@@ -127,8 +133,8 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-export function begin(client: Client, project?: string, agent?: string) {
-  const reply = client.call("dictation.begin", { project, agent });
+export function begin(client: Client, project?: string, agent?: string, more: object = {}) {
+  const reply = client.call("dictation.begin", { project, agent, ...more });
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);
   const result = reply.result as { dictation: string; model: string; liveText: boolean };
   const id = result.dictation;

@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { notificationSettings } from "../notifications/settings";
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
@@ -35,7 +35,7 @@ export function NotificationsPage() {
     <SettingsPageBody>
       <SettingsGroup title="Desktop notifications">
         {!supported && (
-          <p className="px-3.5 py-2.5 text-small text-muted">
+          <p className="px-3.5 py-1.5 text-small text-muted">
             Desktop notifications are unavailable.
           </p>
         )}
@@ -56,6 +56,22 @@ export function NotificationsPage() {
             )}
           />
         ))}
+        <SettingsRow
+          name="Automation failed"
+          description={
+            <span className="whitespace-normal">
+              A run of an automation failed. Choosing the notification opens its run history.
+            </span>
+          }
+          control={(id) => (
+            <Switch
+              aria-labelledby={id}
+              disabled={!supported}
+              checked={preferences.automation !== "off"}
+              onCheckedChange={(on) => settings.change({ automation: on ? "sound" : "off" })}
+            />
+          )}
+        />
         {badgeSupported && (
           <SettingsRow
             name="Count sessions that need you on the app's icon"
@@ -69,30 +85,38 @@ export function NotificationsPage() {
           />
         )}
       </SettingsGroup>
-      <div className="flex flex-col items-start gap-2 text-small text-muted">
-        <p>Whether a sound plays depends on your system's notification settings.</p>
-        <p>Do not disturb is your system's: Whaleshark's notifications follow it.</p>
-        <Button
-          disabled={!supported}
-          onClick={() =>
-            void notifications?.show({
-              key: "test",
-              title: "Whaleshark",
-              body: "Notifications are working",
-              silent: false,
-              urgency: "normal",
-            })
+      <SettingsGroup title="Test">
+        <SettingsRow
+          name="Test notification"
+          description={
+            <span className="whitespace-normal">
+              If no notification appears, check that your system allows notifications for
+              Whaleshark.
+            </span>
           }
-        >
-          Send a test notification
-        </Button>
-        <p>
-          If no notification appears, check that your system allows notifications for Whaleshark.
+          control={() => (
+            <Button
+              disabled={!supported}
+              onClick={() =>
+                void notifications?.show({
+                  key: "test",
+                  title: "Whaleshark",
+                  body: "Notifications are working",
+                  silent: false,
+                  urgency: "normal",
+                })
+              }
+            >
+              Send a test notification
+            </Button>
+          )}
+        />
+        <p className="px-3.5 py-1.5 text-small text-muted">
+          Whether a sound plays depends on your system's notification settings. Do not disturb is
+          your system's: Whaleshark's notifications follow it. The Android app has its own
+          notification settings, in the system's settings for the app.
         </p>
-        <p>
-          The Android app has its own notification settings, in the system's settings for the app.
-        </p>
-      </div>
+      </SettingsGroup>
     </SettingsPageBody>
   );
 }

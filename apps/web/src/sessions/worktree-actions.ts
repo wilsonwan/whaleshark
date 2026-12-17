@@ -1,6 +1,7 @@
 import { agentRunning } from "./current";
 import { folderOwner, type Session } from "./model";
 import {
+  branchInstructionsSchema,
   branchPrefixSchema,
   copyIgnoredSchema,
   maxCopyIgnoredEntries,
@@ -41,6 +42,11 @@ export function machineSettingsError(change: SettingsChange) {
     return "Use an absolute path of at most 4,096 UTF-8 bytes without control characters.";
   if ("branchPrefix" in change && !branchPrefixSchema.safeParse(change.branchPrefix).success)
     return "Use at most 50 UTF-8 bytes that form a valid branch name with a slug.";
+  if (
+    "branchInstructions" in change &&
+    !branchInstructionsSchema.safeParse(change.branchInstructions).success
+  )
+    return "Use at most 480 UTF-8 bytes without control characters.";
   return null;
 }
 
@@ -50,7 +56,7 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
     connection.source === "server" &&
     (!connection.live || connection.state.state !== "connected" || connection.tooOld)
   )
-    return "Not connected to this machine";
+    return "Not connected";
   const state = source.getState();
   const row = state?.sessions.find((s) => s.id === session.id && s.machine === session.machine);
   if (

@@ -1,5 +1,6 @@
 import {
   ServerConnection,
+  type Backoff,
   type Carrier,
   type ServerEvent,
 } from "../apps/desktop/src/server-connection";
@@ -9,6 +10,8 @@ import { socketCarrier } from "../apps/desktop/src/socket-carrier";
 import { readDesktop } from "../apps/web/src/desktop/desktop";
 import type { RequestOutcome } from "../apps/web/src/desktop/server";
 import { createServerSource } from "../apps/web/src/sessions/server-source";
+
+export { fastBackoff } from "../apps/desktop/src/ssh/test-support";
 
 const plain = <T>(value: T): T => structuredClone(value);
 
@@ -64,12 +67,13 @@ export function connectPage(connection: ServerConnection) {
   return { ...bridge, source: createServerSource(bridge.server) };
 }
 
-export function connectDesktop(socketPath: string) {
+export function connectDesktop(socketPath: string, backoff?: Backoff) {
   let carrier: Carrier | undefined;
   const open = socketCarrier(socketPath);
   const connection = new ServerConnection({
     socket: socketPath,
     app: { name: "whaleshark-desktop", version: "0.0.0" },
+    backoff,
     openCarrier: (events) => (carrier = open(events)),
   });
   const page = connectPage(connection);

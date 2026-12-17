@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
@@ -29,9 +31,9 @@ internal val Agent.displayName
 
 internal enum class SendAction(val label: String, val delivery: Delivery?) {
     SEND("Send", null),
-    STEER("Steer", Delivery.STEER),
-    QUEUE("Queue", Delivery.QUEUE),
-    INSTEAD("Queue instead", Delivery.QUEUE),
+    STEER("Send now", Delivery.STEER),
+    QUEUE("Send when done", Delivery.QUEUE),
+    INSTEAD("Send when done", Delivery.QUEUE),
 }
 
 internal fun EntityData.Session.sendAction(agent: Agent?) =
@@ -48,40 +50,50 @@ internal enum class Operation {
     STOP,
     MODE,
     MODEL,
+    AGENT,
     COMPACT,
 }
 
-internal class ComposerState(val machine: MachineSessions, val id: String, val epoch: String) {
+internal class ComposerState(
+    override val machine: MachineSessions,
+    val id: String,
+    val epoch: String,
+) : Dictated {
     private val key = DraftKey(machine.machineId, id)
-    var cleanUpFailure by mutableStateOf<String?>(null)
-    val dictating
-        get() = machine.dictation.locked(this)
-
-    val reserved
+    override var cleanUpFailure by mutableStateOf<String?>(null)
+    override val reserved
         get() = machine.drafts.reserved(key)
 
     val canRecover
         get() = !dictating && machine.drafts.canReserve(key)
 
-    var draft: Draft
+    override var draft: Draft
         get() = machine.drafts[key]
         set(value) {
             machine.drafts[key] = value
         }
 
-    val input =
-        MessageInput(machine, key, { !reserved && !dictating }, { session()?.agent }) { connection
-            ->
+    override val input: MessageInput =
+        MessageInput(
+            machine,
+            key,
+            { !reserved && !dictating },
+            { session()?.agent },
+            { place?.project },
+        ) { connection ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 
     private var pending by mutableStateOf(emptySet<Operation>())
 
+    override val sending
+        get() = busy(Operation.SEND)
+
     fun busy(operation: Operation) =
         if (operation == Operation.SEND) machine.drafts.sending(key) else operation in pending
 
     private var error by mutableStateOf<String?>(null)
-    var failure: String?
+    override var failure: String?
         get() = error ?: machine.drafts.warnings[key]
         set(value) {
             if (value == null) machine.drafts.warnings.remove(key)
@@ -94,14 +106,44 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
 
     var request by mutableStateOf<PendingRequest?>(null)
 
-    fun live(connection: Connected): EntityData.Session? {
-        if (
-            machine.composer !== this ||
-                machine.selected.value != id ||
-                machine.connection !== connection
-        )
-            return null
-        return session()
+    /** The voice conversation running in this session's message box, or null. */
+    var conversation by mutableStateOf<VoiceConversation?>(null)
+
+    /** Counts the messages a voice conversation sent, so that the timeline can go to its end. */
+    var spokenSent by mutableIntStateOf(0)
+
+    override val shown
+        get() = machine.composer === this && machine.selected.value == id
+
+    override val place
+        get() =
+            session()
+                ?.takeIf { it.archivedAt == null }
+                ?.let { DictationPlace(it.project, it.agent) }
+
+    fun live(connection: Connected): EntityData.Session? =
+        if (shown && machine.connection === connection) session() else null
+
+    /** The session's suggested next prompt, while the box is empty and the session waits. */
+    fun prediction(session: EntityData.Session): String? {
+        val text = session.suggestion ?: return null
+        val waiting =
+            !session.running &&
+                session.request == null &&
+                session.hold == null &&
+                session.archivedAt == null
+        val empty = draft.empty && !dictating && !reserved && conversation == null
+        return text.takeIf { waiting && empty && machine.dismissedPredictions[id] != session.turn }
+    }
+
+    /** Puts [text] in the box to edit, without sending it. */
+    fun acceptPrediction(text: String) {
+        input.change(TextFieldValue(text, TextRange(text.length)))
+    }
+
+    /** Hides the session's suggestion until it suggests again after another turn. */
+    fun dismissPrediction(session: EntityData.Session) {
+        machine.dismissedPredictions[id] = session.turn
     }
 
     fun session(): EntityData.Session? {
@@ -110,29 +152,14 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         return snapshot.session(id)?.data as? EntityData.Session
     }
 
-    @Volatile private var visit = 0L
-
-    fun leftComposer() {
-        visit++
-    }
-
     fun send(
         connection: Connected,
         sent: Draft,
         agent: String,
         action: SendAction,
-        dictated: Boolean = false,
     ) {
-        val requested = visit
         fun eligible(row: EntityData.Session): Boolean {
-            if (
-                dictating ||
-                    (dictated && (row.archivedAt != null || visit != requested)) ||
-                    reserved ||
-                    row.agent != agent ||
-                    draft !== sent ||
-                    !sent.sendable
-            )
+            if (dictating || reserved || row.agent != agent || draft !== sent || !sent.sendable)
                 return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
@@ -173,13 +200,35 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
     }
 
     fun changeModel(connection: Connected, shown: EntityData.Session, choice: ModelChoice) {
+        if (choice == shown.choice) return
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
         write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
-            setModel(id, choice.model, choice.level)
+            val kept = shown.fast && choice.model == shown.model
+            setModel(
+                id,
+                choice.model,
+                choice.level,
+                choice.fast.takeIf { it != kept },
+                choice.ultracode.takeIf { it != shown.ultracode },
+            )
+        }
+    }
+
+    /** Gives the session to another agent, which reads a record of the conversation so far. */
+    fun switchAgent(connection: Connected, from: String, to: String) {
+        fun allowed(session: EntityData.Session) =
+            session.agent == from && session.agent != to && session.switchBlock() == null
+        write(
+            connection,
+            Operation.AGENT,
+            ::allowed,
+            explain = { it.switchFailure(machine.name) },
+        ) {
+            switchAgent(id, to)
         }
     }
 
@@ -232,6 +281,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         sent: Draft? = null,
         agent: String? = null,
         action: SendAction? = null,
+        explain: (SessionResult.Failure) -> String = { it.displayMessage() },
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
         fun eligible() = live(connection)?.let(allowed) == true
@@ -262,8 +312,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     }
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
-                        failure =
-                            if (sent != null) result.sendFailure(sent) else result.displayMessage()
+                        failure = if (sent != null) result.sendFailure(sent) else explain(result)
                     if (
                         result.code == ErrorCodes.MODE_UNAVAILABLE ||
                             (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)
@@ -277,3 +326,47 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         }
     }
 }
+
+private val EntityData.Session.turn
+    get() = "$lastActivity\n$suggestion"
+
+/** Why the session cannot go to another agent now, or null. */
+internal fun EntityData.Session.switchBlock() =
+    when {
+        state == SessionState.NEEDS_YOU -> "Answer the open request before switching."
+        hold != null -> "An agent holds this session working. Stop it before switching."
+        state == SessionState.WORKING ->
+            "Wait for the agent to finish, or stop it, before switching."
+        (queue?.count ?: 0) > 0 -> "Send or remove the queued messages before switching."
+        worktree == WorktreeState.MISSING -> "The worktree is missing."
+        worktree == WorktreeState.REMOVED -> "The worktree was removed."
+        else -> null
+    }
+
+/**
+ * The mode the session would run in after a switch to an agent offering [offers]: the highest that
+ * is no higher than its own. [Switched.Refused] when the agent offers none of those, and
+ * [Switched.Unknown] when the session's mode is not known, which leaves it to the server.
+ */
+internal fun EntityData.Session.switchMode(offers: List<OfferedMode>): Switched {
+    val own = PermissionMode.entries.find { it.wire == mode } ?: return Switched.Unknown
+    val mode = offers.map { it.mode }.filter { it <= own }.maxOrNull()
+    return if (mode == null) Switched.Refused else Switched.To(mode)
+}
+
+internal sealed interface Switched {
+    data object Unknown : Switched
+
+    data object Refused : Switched
+
+    data class To(val mode: PermissionMode) : Switched
+}
+
+private fun SessionResult.Failure.switchFailure(machine: String) =
+    when {
+        code == ErrorCodes.UNKNOWN_METHOD ->
+            "The server on ${machine.oneLine()} cannot switch agents. Update the server."
+        replyLost ->
+            "The server did not reply. The agent may have switched. Check the session before trying again."
+        else -> displayMessage()
+    }

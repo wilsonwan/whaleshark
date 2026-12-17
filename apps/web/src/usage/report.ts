@@ -6,6 +6,7 @@ export type Figures = Report["totals"];
 export type Row = Report["rows"][number];
 export const counts = ["input", "output", "cacheRead", "cacheWrite"] as const;
 const amounts = [...counts, "reportedCostMicros", "estimatedCostMicros", "unpricedTokens"] as const;
+const bounded = [...amounts, "cacheSavingsMicros"] as const;
 
 export function interval(days: number, now = Date.now()) {
   const first = new Date(now);
@@ -17,7 +18,10 @@ export function readable(report: Report, by: Query["by"]) {
   return (
     report.rows.every((row) => by in row) &&
     [report.totals, ...report.rows].every((row) =>
-      amounts.every((key) => typeof row[key] !== "string" || row[key].length <= 64),
+      bounded.every((key) => {
+        const value = row[key];
+        return typeof value !== "string" || value.length <= 64;
+      }),
     )
   );
 }
@@ -51,9 +55,19 @@ export function combine(rows: Figures[]) {
   for (const key of amounts)
     total[key] = rows.reduce((sum, row) => sum + BigInt(row[key]), 0n).toString();
   total.priced = rows.every((row) => row.priced === first.priced) ? first.priced : "mixed";
+  if (rows.every((row) => row.cacheSavingsMicros !== undefined))
+    total.cacheSavingsMicros = rows
+      .reduce((sum, row) => sum + BigInt(row.cacheSavingsMicros ?? 0), 0n)
+      .toString();
+  else delete total.cacheSavingsMicros;
   const read = BigInt(total.cacheRead);
   const denominator = read + BigInt(total.input);
   total.cacheHitRate =
     denominator === 0n ? null : Number((read * 10000n + denominator / 2n) / denominator) / 10000;
   return total;
+}
+
+/** A project's name in the usage breakdown, marked when the project was removed. */
+export function projectLabel(row: { name: string; removed?: true }): string {
+  return row.removed ? `${row.name} (removed)` : row.name;
 }

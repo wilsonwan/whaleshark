@@ -247,3 +247,59 @@ test("one session can cross a page boundary with different agents and their own 
   expect(last.totals).toEqual(first.totals);
   expect(last.next).toBeNull();
 });
+
+test("trend buckets follow the supplied local boundaries and restart with the report", async () => {
+  const { db, history } = setup();
+  db.exec(
+    "INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write,cost_micros) VALUES ('s','p','fake',1,10,'m',1,2,3,4,500),('s','p','fake',2,15,'m',2,3,4,5,600)",
+  );
+  const result = await usageReport(history, { ...params, buckets: [10, 14, 15] }, [], 1);
+  expect(usageReportResultSchema.parse(result).trend).toEqual([
+    {
+      agent: "fake",
+      values: [
+        [10, 500],
+        [0, 0],
+        [14, 600],
+      ],
+    },
+  ]);
+  db.close();
+});
+
+test("cache savings price cache reads at the input rate less the cache rate, for priced models only, reported costs included", async () => {
+  const { db, clock, history } = setup();
+  history.start();
+  const at = clock.now();
+  const read = { ...event, input: 0, cacheRead: 2_000_000 };
+  history.record(session, { seq: 1, at }, read);
+  history.record(session, { seq: 2, at }, { ...read, model: "reported", cost: 5 });
+  history.record(session, { seq: 3, at }, { ...read, model: "dearer-cache" });
+  history.record(session, { seq: 4, at }, { ...read, model: "unpriced" });
+  const cheap = { ...rate, input: 3, cacheRead: 0.3 };
+  const report = await usageReport(history, { ...params, since: at, until: at + 1 }, [
+    cheap,
+    { ...cheap, model: "reported" },
+    { ...rate, model: "dearer-cache" },
+  ]);
+  expect(report.totals.cacheSavingsMicros).toBe(10_800_000);
+  expect(
+    Object.fromEntries(
+      report.rows.map((row) => ["model" in row && row.model, row.cacheSavingsMicros]),
+    ),
+  ).toEqual({ m: 5_400_000, reported: 5_400_000, "dearer-cache": 0, unpriced: 0 });
+  expect(usageReportResultSchema.safeParse(report).success).toBe(true);
+  history.stop();
+  db.close();
+});
+
+test("the session count covers each session once, whatever the grouping, and follows the agent filter", async () => {
+  const { history } = setup();
+  history.record(session, { seq: 1, at: 11 }, event);
+  history.record(session, { seq: 2, at: 12 }, { ...event, model: "other" });
+  history.record({ id: "t", project: "q", agent: "other" }, { seq: 1, at: 12 }, event);
+  for (const by of ["project", "session", "model"] as const)
+    expect((await usageReport(history, { ...params, by })).sessions).toBe(2);
+  expect((await usageReport(history, { ...params, agent: "other" })).sessions).toBe(1);
+  expect((await usageReport(history, { ...params, since: 13 })).sessions).toBe(0);
+});

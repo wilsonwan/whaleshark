@@ -1,3 +1,4 @@
+import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
@@ -11,6 +12,8 @@ export interface MachineEntry {
   port?: number;
   identityFile?: string;
   connectAtStart: boolean;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
 }
 
 export const maxEntries = 32;
@@ -34,7 +37,6 @@ export const messages = {
   nameEmpty: "Enter a name.",
   nameLong: "Use at most 64 characters.",
   nameControl: "Use no control characters.",
-  nameTaken: "Another connection has this name.",
   hostEmpty: "Enter a host.",
   hostDash: "A host cannot start with -.",
   host: "Use a host name, an address, an alias from your SSH configuration, or an IPv6 address in [ ].",
@@ -45,6 +47,11 @@ export const messages = {
   tooMany: "At most 32 connections can be saved.",
   notAnEntry: "The connection is not valid.",
 } as const;
+
+/** A host or a server's name, cut to the length a connection's name can have. */
+export function connectionName(text: string): string {
+  return Array.from(text).slice(0, maxNameCharacters).join("").trimEnd();
+}
 
 export function newMachineId(): string {
   return randomBytes(6).toString("hex");
@@ -73,7 +80,13 @@ export function checkEntry(
   const given = input as Record<string, unknown>;
   if (otherEntries.length >= maxEntries) return { ok: false, message: messages.tooMany };
 
-  const { name, host, user, port, identityFile, connectAtStart, id } = given;
+  const { name, host, user, port, identityFile, connectAtStart, id, icon } = given;
+  if (typeof host !== "string" || host === "") {
+    return { ok: false, field: "host", message: messages.hostEmpty };
+  }
+  if (host.startsWith("-")) return { ok: false, field: "host", message: messages.hostDash };
+  if (!isHost(host)) return { ok: false, field: "host", message: messages.host };
+
   if (typeof name !== "string" || name === "") {
     return { ok: false, field: "name", message: messages.nameEmpty };
   }
@@ -83,16 +96,6 @@ export function checkEntry(
   if (controlCharacter.test(name)) {
     return { ok: false, field: "name", message: messages.nameControl };
   }
-  const lowered = name.toLowerCase();
-  if (otherEntries.some((other) => other.name.toLowerCase() === lowered)) {
-    return { ok: false, field: "name", message: messages.nameTaken };
-  }
-
-  if (typeof host !== "string" || host === "") {
-    return { ok: false, field: "host", message: messages.hostEmpty };
-  }
-  if (host.startsWith("-")) return { ok: false, field: "host", message: messages.hostDash };
-  if (!isHost(host)) return { ok: false, field: "host", message: messages.host };
 
   if (!unset(user)) {
     if (
@@ -138,6 +141,7 @@ export function checkEntry(
   if (!unset(user)) entry.user = user as string;
   if (port !== undefined) entry.port = port as number;
   if (!unset(identityFile)) entry.identityFile = identityFile as string;
+  if (isMachineIcon(icon)) entry.icon = icon;
   return { ok: true, entry };
 }
 

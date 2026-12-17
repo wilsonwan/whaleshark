@@ -232,6 +232,11 @@ export class Pages {
     }
   }
 
+  /** Removes the files of pages whose rows were deleted. */
+  removeFiles(files: readonly string[]): void {
+    for (const file of files) this.#files.remove(file);
+  }
+
   #log(action: string, { id, session, size }: StoredPage): void {
     this.#options.log(`${action} page ${id} in session ${session}, ${size} bytes`);
   }

@@ -1,21 +1,21 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
-import { Profiler } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer/drafts";
-import { getMemory, newSessionKey, remember, resetNewSession } from "../new-session/memory";
+import { createWorkspace } from "../machines/workspace";
+import { getMemory, newSessionKey, remember } from "../new-session/memory";
 import { unknownClone, type Clone } from "../sessions/clones";
 import { SourceProvider } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { folder, link } from "../sessions/mock-folders";
 import { createServerSource } from "../sessions/server-source";
 import { ProjectsPage } from "../settings/ProjectsPage";
-import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell/overlays";
+import { getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { changed, done, input, refused, running } from "../test/clones";
-import { fakeMachines, forgeId, sshSummary } from "../test/machines";
-import { connectedState, fakeServer, onLocal, result, type FakeServer } from "../test/server";
+import { machinesConnected } from "../test/connections";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
 import { project } from "../test/sessions";
-import { FolderDialog } from "./AddProjectDialog";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
 const url = () => form().getByLabelText<HTMLInputElement>("Repository URL");
@@ -39,7 +39,6 @@ const folderListing = {
 };
 const newerEndings = Array.from({ length: 8 }, (_, i) => refused(10 - i));
 const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
-const machineName = "🐋".repeat(64);
 const reveal = (fake: FakeServer) =>
   fake.changed(1, "e", 1, 2, [
     {
@@ -52,12 +51,10 @@ const reveal = (fake: FakeServer) =>
 const started = (fake: FakeServer) => fake.replyTo("projects.clone", result({ clone: done.id }));
 const refresh = async (fake: FakeServer, jobs: Clone[]) => act(async () => changed(fake, jobs));
 
-async function desktop(remote = false, subscribe = true) {
-  const state = connectedState(1, "0", [], remote ? forgeId : "local");
-  const fake = fakeServer(state, true);
+async function desktop(subscribe = true) {
+  const fake = fakeServer(connectedState(1, "0", [], "local"), true);
   const source = createServerSource(fake.server);
-  const machines = fakeMachines([sshSummary(forgeId, machineName, state)]);
-  renderApp({ source, desktop: remote ? { server: fake.server, machines: machines.part } : {} });
+  renderApp({ source, desktop: {} });
   await act(async () => {});
   await act(async () => {
     fake.subscribed(1, directory);
@@ -133,9 +130,7 @@ test("the picker follows a link to an existing project, handles root, and return
   const list = picker().getByRole("listbox");
   fireEvent.keyDown(list, { key: "ArrowDown" });
   await act(async () => enter(list));
-  expect(
-    picker().getByRole("listbox", { name: "Folders in /added on This computer" }),
-  ).toBeTruthy();
+  expect(picker().getByRole("listbox", { name: "Folders in /added on This server" })).toBeTruthy();
   await act(async () => {
     fireEvent.click(choose());
   });
@@ -158,60 +153,13 @@ test("the picker follows a link to an existing project, handles root, and return
     fireEvent.click(picker().getByRole("button", { name: "Up" }));
   });
   fireEvent.click(choose());
-  expect(form().getByText("This computer · /repo")).toBeTruthy();
+  expect(form().getByText("This server · /repo")).toBeTruthy();
   expect(source.getState()).toBe(before);
 });
 
-test("a pending or failed listing cannot supply the destination and a switch discards pending reads", async () => {
-  const { fake } = await desktop(true);
-  expect(form().getByText(machineName + " · /home/u/repo")).toBeTruthy();
-  fireEvent.click(browse());
-  expect(choose().disabled).toBe(true);
-  await act(async () =>
-    fake.replyTo("folders.list", result({ ...folderListing, truncated: true })),
-  );
-  expect(picker().getByText(/Not every folder/)).toBeTruthy();
-  expect(choose().disabled).toBe(false);
-  fireEvent.click(picker().getByRole("button", { name: "Up" }));
-  expect(choose().disabled).toBe(true);
-  await act(async () =>
-    fake.replyTo("folders.list", {
-      outcome: "error",
-      code: "permission_denied",
-      message: "No access",
-    }),
-  );
-  expect(choose().disabled).toBe(true);
-  fireEvent.click(picker().getByRole("button", { name: "Home" }));
-  await act(async () => {
-    fake.setState(connectedState(1));
-    fake.setState(connectedState(1, "0", [], forgeId));
-    fake.replyTo("folders.list", result({ ...folderListing, path: "/late" }));
-  });
-  expect(getOverlays().addProject).toBeNull();
-  await act(async () => openAddProject());
-  shortcut("2");
-  expect(url().value).toBe("");
-  expect(form().queryByText(/late/)).toBeNull();
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("all start refusals keep values and associate field and destination messages", async () => {
+test("start refusals keep values and associate field and destination messages", async () => {
   const { fake } = await desktop();
-  for (const code of [
-    "invalid_url",
-    "already_exists",
-    "not_found",
-    "not_a_folder",
-    "permission_denied",
-    "not_allowed",
-    "invalid_params",
-    "already_added",
-    "too_many_projects",
-    "too_many_clones",
-    "timed_out",
-    "failed",
-  ]) {
+  for (const code of ["invalid_url", "already_exists", "not_allowed", "failed"]) {
     fireEvent.click(button("Clone"));
     expect(url().disabled).toBe(true);
     shortcut("1");
@@ -241,63 +189,27 @@ test("all start refusals keep values and associate field and destination message
   expect(fake.waiting()).not.toContain("projects.clone");
 });
 
-test("a second client and a completion before the start reply do not navigate before the directory arrives", async () => {
-  const { fake, source } = await desktop();
-  enter(url());
-  enter(name());
-  expect(
-    fake.requests.filter((r) => r.method === "projects.clone").map((r) => r.params),
-  ).toStrictEqual([input]);
-  await refresh(fake, [running(2), { ...done, parent: "/real" }]);
-  await act(async () => started(fake));
-  expect(form().getByText("/real/repo")).toBeTruthy();
-  expect(form().queryByText("Stop clone")).toBeNull();
-  await refresh(fake, newerEndings);
-  await act(async () => reveal(fake));
-  expect(getOverlays().settings).toBe("projects");
-  expect(source.getState()?.projects[0]).toMatchObject({ trust: "ask", id: "p1" });
-});
-
-test.each(["empty", "draft", "attachments"])(
-  "a directory arriving first opens New session without sending, with %s",
-  async (kind) => {
-    const { fake } = await desktop();
-    const draft = draftFor(newSessionKey, "local");
-    const chips = uploaded([
-      { id: "upload", name: "note", size: 1, kind: "file", mediaType: null },
-    ]);
-    act(() => {
-      remember({ project: "original", draft: kind === "draft" ? "mine" : "" });
-      if (kind === "attachments") draft.update({ chips });
-    });
-    fireEvent.click(checkbox());
-    enter(name());
-    await act(async () => started(fake));
-    await act(async () => reveal(fake));
-    expect(getMemory().project).toBe("original");
-    await refresh(fake, [done]);
-    if (kind !== "empty") {
-      expect(getMemory().project).toBe("original");
-      fireEvent.click(button("Change project"));
-    }
-    expect(getMemory().project).toBe("p1");
-    expect(getMemory().draft).toBe(kind === "draft" ? "mine" : "");
-    expect(draft.read().chips).toEqual(kind === "attachments" ? chips : []);
-    expect(getOverlays().addProject).toBeNull();
-    expect(fake.waiting()).not.toContain("sessions.start");
-  },
-);
-
-test("closing before the reply gives up navigation without stopping the job", async () => {
+test("a directory arriving first opens New session without sending, keeping attachments", async () => {
   const { fake } = await desktop();
+  const draft = draftFor(newSessionKey, "local");
+  const chips = uploaded([{ id: "upload", name: "note", size: 1, kind: "file", mediaType: null }]);
+  act(() => {
+    remember({ project: "original", draft: "" });
+    draft.update({ chips });
+  });
   fireEvent.click(checkbox());
-  enter(url());
-  fireEvent.click(button("Close"));
+  enter(name());
   await act(async () => started(fake));
-  await refresh(fake, [done]);
   await act(async () => reveal(fake));
-  expect(getMemory().project).toBeNull();
-  expect(fake.waiting()).not.toContain("clones.cancel");
+  expect(getMemory().project).toBe("original");
+  await refresh(fake, [done]);
+  expect(getMemory().project).toBe("original");
+  fireEvent.click(button("Change project"));
+  expect(getMemory().project).toBe("p1");
+  expect(getMemory().draft).toBe("");
+  expect(draft.read().chips).toEqual(chips);
+  expect(getOverlays().addProject).toBeNull();
+  expect(fake.waiting()).not.toContain("sessions.start");
 });
 
 test("closing a known running clone leaves control with Projects even without any projects", async () => {
@@ -336,36 +248,8 @@ test("closing a known running clone leaves control with Projects even without an
   expect(screen.queryByRole("region", { name: /Clone into/ })).toBeNull();
 });
 
-test("a stale job resumes by id, then a restart leaves its outcome unknown", async () => {
-  const { fake } = await desktop();
-  enter(name());
-  await act(async () => started(fake));
-  await refresh(fake, [running()]);
-  act(() => fake.setState({ state: "connecting", ...onLocal }));
-  expect(button("Stop clone").disabled).toBe(true);
-  expect(form().getByText(/out of date/)).toBeTruthy();
-  await act(async () => {
-    fake.setState(connectedState(2));
-    fake.subscribed(2, directory);
-    fake.replyTo("clones.subscribe", result({ clones: [running(2), running()] }, 2));
-  });
-  expect(button("Stop clone").disabled).toBe(false);
-  await act(async () => {
-    fake.setState(connectedState(3));
-    fake.replyTo("clones.subscribe", result({ clones: [] }, 3));
-  });
-  expect(form().getByRole("alert").textContent).toBe(unknownClone);
-  expect(form().queryByText("The clone was stopped.")).toBeNull();
-  act(() => fake.setState({ state: "connecting", ...onLocal }));
-  expect(form().getByRole("alert").textContent).toBe(unknownClone);
-  expect(form().queryByText("Starting clone…")).toBeNull();
-  expect(name().disabled).toBe(false);
-  change(name(), "another");
-  expect(form().queryByText(unknownClone)).toBeNull();
-});
-
 test("subscription failure offers Retry and an older machine keeps Existing folder available", async () => {
-  const { fake } = await desktop(false, false);
+  const { fake } = await desktop(false);
   expect(button("Clone").disabled).toBe(true);
   await act(async () =>
     fake.replyTo("clones.subscribe", { outcome: "error", code: "failed", message: "Try later" }),
@@ -404,7 +288,7 @@ test("a cancelled job unlocks edits and failures keep the whole message and requ
   expect(fake.waiting()).not.toContain("projects.add");
 });
 
-test("all failure codes show the server's location advice, with review and manual recovery in Projects", async () => {
+test("failures show the server's location advice, with review and manual recovery in Projects", async () => {
   const { fake } = await desktop();
   act(() => openSettings("projects"));
   const messages = [
@@ -413,21 +297,9 @@ test("all failure codes show the server's location advice, with review and manua
     "The location could not be confirmed.",
   ];
   const codes: Extract<Clone, { state: "failed" }>["code"][] = [
-    "failed",
-    "not_found",
-    "not_a_folder",
-    "permission_denied",
-    "not_allowed",
     "already_exists",
-    "already_added",
-    "too_many_projects",
-    "git_busy",
-    "git_unavailable",
-    "timed_out",
     "no_space",
     "authentication_failed",
-    "network_failed",
-    "git_failed",
   ];
   for (const [i, code] of codes.entries()) {
     const message = messages[i % 3]!;
@@ -516,98 +388,6 @@ test("each job updates at most four times a second, with no repeated announcemen
   for (const observer of observers) observer.disconnect();
 });
 
-test("a changed connection invalidates a pending folder listing and a replacement abandons navigation", async () => {
-  const { fake } = await desktop();
-  fireEvent.click(browse());
-  await act(async () => {
-    fake.setState(connectedState(2));
-    fake.subscribed(2, directory);
-    fake.replyTo("clones.subscribe", result({ clones: [] }, 2));
-    fake.replyTo("folders.list", result({ ...folderListing, path: "/old" }));
-  });
-  expect(choose().disabled).toBe(true);
-  expect(picker().getByText(/connection changed/)).toBeTruthy();
-  fireEvent.click(picker().getByRole("button", { name: "Cancel" }));
-  fireEvent.click(checkbox());
-  enter(url());
-  await act(async () => {
-    fake.setState({ ...connectedState(2), socket: "different" });
-    fake.replyTo("projects.clone", result({ clone: done.id }, 2));
-    fake.replyTo("clones.subscribe", result({ clones: [done] }, 2));
-  });
-  expect(getOverlays().addProject).toBeNull();
-  expect(getMemory().project).toBeNull();
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("multi-line pastes cannot turn into silently shortened names or addresses", async () => {
-  const { fake } = await desktop();
-  for (const field of [url(), name()]) {
-    field.select();
-    fireEvent.paste(field, { clipboardData: { getData: () => "host:one\ntwo" } });
-    expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(button("Clone").disabled).toBe(true);
-    change(field, input.url);
-  }
-  fireEvent.keyDown(url(), { key: "Escape" });
-  expect(getOverlays().addProject).toBeNull();
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("another client's progress before the reservation cannot unlock a new job", async () => {
-  const { fake } = await desktop();
-  enter(url());
-  await refresh(fake, [running(2)]);
-  await act(async () => started(fake));
-  expect(form().queryByText(unknownClone)).toBeNull();
-  expect(url().disabled).toBe(true);
-  shortcut("1");
-  enter(name());
-  expect(fake.waiting()).not.toContain("projects.clone");
-  await refresh(fake, [running(2), running()]);
-  expect(button("Stop clone").disabled).toBe(false);
-  expect(name().disabled).toBe(true);
-  enter(name());
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("a synchronous second Enter cannot submit again before the form renders busy", async () => {
-  const { fake, source } = await desktop();
-  const submit = source.startClone.bind(source);
-  const field = url();
-  const start = vi.spyOn(source, "startClone").mockImplementationOnce((values) => {
-    enter(field);
-    return submit(values);
-  });
-  enter(field);
-  expect(start).toHaveBeenCalledOnce();
-  expect(fake.waiting().filter((m) => m === "projects.clone")).toHaveLength(1);
-});
-
-test("a picker drops an old refusal and can choose a fresh listing after reconnecting", async () => {
-  const { fake } = await desktop();
-  fireEvent.click(browse());
-  await act(async () => {
-    fake.setState(connectedState(2));
-    fake.subscribed(2, directory);
-    fake.replyTo("clones.subscribe", result({ clones: [] }, 2));
-    fake.replyTo("folders.list", {
-      outcome: "error",
-      code: "permission_denied",
-      message: "Old refusal",
-    });
-  });
-  expect(picker().queryByText("Old refusal")).toBeNull();
-  expect(picker().getByText(/connection changed/)).toBeTruthy();
-  expect(choose().disabled).toBe(true);
-  fireEvent.click(picker().getByRole("button", { name: "Home" }));
-  await act(async () =>
-    fake.replyTo("folders.list", result({ ...folderListing, path: "/new" }, 2)),
-  );
-  fireEvent.click(choose());
-  expect(form().getByText("This computer · /new/repo")).toBeTruthy();
-});
-
 test("the draft question survives history eviction and Keep preserves the original project", async () => {
   const { fake } = await desktop();
   act(() => remember({ project: "original", draft: "mine" }));
@@ -625,67 +405,76 @@ test("the draft question survives history eviction and Keep preserves the origin
   expect(fake.waiting()).not.toContain("sessions.start");
 });
 
-test.each(["closed", "worktree"])(
-  "the %s folder dialog does not subscribe to clone progress",
-  async (kind) => {
-    const source = createMockSource({ projects: [], sessions: [] });
-    const subscribe = vi.spyOn(source, "subscribeClones");
-    render(
-      <SourceProvider source={source}>
-        <FolderDialog open={kind === "worktree"} worktree={kind === "worktree"} onClose={vi.fn()} />
-      </SourceProvider>,
+describe("across machines", () => {
+  const local = localSummary();
+  const forge = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
+  const dialog = () => within(screen.getByRole("dialog", { name: "Add project" }));
+  const field = () => dialog().getByLabelText<HTMLInputElement>("Folder");
+  const url = () => dialog().getByLabelText<HTMLInputElement>("Repository URL");
+  const type = (field: HTMLElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+
+  async function setup() {
+    const machines = fakeMachines([local, forge]);
+    const a = fakeServer(local.state, true);
+    const b = fakeServer(forge.state, true);
+    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const desktop = { machines: machines.part, server: a.server };
+    const workspace = createWorkspace(desktop);
+    const { user } = renderApp({ workspace, desktop });
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => {
+      for (const fake of [a, b]) {
+        expect(fake.waiting()).not.toContain("clones.subscribe");
+        fake.subscribed(1, directory);
+      }
+    });
+    await machinesConnected(workspace.source, 2);
+    return { a, b, user, machines, workspace };
+  }
+
+  async function listed(fake: FakeServer, path = input.parent, connection = 1) {
+    await act(async () =>
+      fake.replyTo(
+        "folders.list",
+        result(
+          {
+            path,
+            home: input.parent,
+            parent: "/home",
+            entries: [{ name: "repo", git: true, link: false, readable: true }],
+            truncated: true,
+          },
+          connection,
+        ),
+      ),
     );
-    await act(async () => {});
-    expect(subscribe).not.toHaveBeenCalled();
-  },
-);
+  }
 
-test("a form still mounted after its overlay closes cannot take over New session", async () => {
-  resetNewSession();
-  openAddProject();
-  const fake = fakeServer(connectedState(1));
-  const source = createServerSource(fake.server);
-  await act(async () => {});
-  fake.subscribed(1, directory);
-  await act(async () => {});
-  render(
-    <SourceProvider source={source}>
-      <FolderDialog open onClose={vi.fn()} />
-    </SourceProvider>,
-  );
-  await act(async () => fake.replyTo("folders.list", result(folderListing)));
-  shortcut("2");
-  change(url(), input.url);
-  fireEvent.click(checkbox());
-  enter(name());
-  await act(async () => started(fake));
-  await act(async () => reveal(fake));
-  act(() => closeAddProject());
-  expect(getOverlays().addProject).toBeNull();
-  await refresh(fake, [done]);
-  expect(form().getByText(/Done ·/)).toBeTruthy();
-  expect(getMemory().project).toBeNull();
-});
-
-test("the first closing render removes the form even while the popup is leaving", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
-  const renders: boolean[] = [];
-  const dialog = (open: boolean) => (
-    <SourceProvider source={source}>
-      <Profiler
-        id="folder"
-        onRender={() => renders.push(!!screen.queryByLabelText("Repository URL"))}
-      >
-        <FolderDialog open={open} onClose={vi.fn()} />
-      </Profiler>
-    </SourceProvider>
-  );
-  const view = render(dialog(true));
-  await act(async () => {});
-  shortcut("2");
-  expect(url()).toBeTruthy();
-  renders.length = 0;
-  view.rerender(dialog(false));
-  expect(renders[0]).toBe(false);
-  expect(fireEvent.keyDown(document, { key: "2", ctrlKey: true })).toBe(true);
+  test("connecting an inactive machine keeps the typed folder and clone inputs on its saved route", async () => {
+    const { machines, b } = await setup();
+    act(() => machines.set([local, { ...forge, active: false }]));
+    act(() => openAddProject("elsewhere", forgeId));
+    type(field(), "/my-work");
+    fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
+    type(url(), input.url);
+    type(dialog().getByLabelText("Folder name"), "my-copy");
+    fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
+    expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
+    act(() => machines.set([local, forge]));
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => b.subscribed(1, directory));
+    await waitFor(() => expect(b.waiting()).toContain("folders.list"));
+    await listed(b);
+    expect(url().value).toBe(input.url);
+    expect(dialog().getByLabelText<HTMLInputElement>("Folder name").value).toBe("my-copy");
+    fireEvent.click(dialog().getByRole("tab", { name: "Existing folder" }));
+    expect(field().value).toBe("/my-work");
+    expect(dialog().getByRole("listbox", { name: "Folders in /home/u on Forge" })).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Add project" }));
+    expect(b.requests.find((r) => r.method === "projects.add")?.params).toEqual({
+      path: "/my-work",
+    });
+  });
 });

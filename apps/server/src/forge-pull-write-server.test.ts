@@ -1,5 +1,5 @@
 import { forgeCommentFooter } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeAll, expect, test, vi } from "vite-plus/test";
 import { date, thread } from "./forge-read-test-support.ts";
 import {
   answers,
@@ -25,18 +25,34 @@ import {
   useSessionServers,
 } from "./test-session-server.ts";
 
-useSessionServers();
+useSessionServers("all");
 vi.setConfig({ testTimeout: 60_000 });
+
+let scene: Awaited<ReturnType<typeof setup>>;
+beforeAll(async () => {
+  scene = await setup();
+});
 
 async function setup() {
   const { gh, env, run, answers: base } = prepare();
   const script = { ...base, ...answers, [open()]: { json: [pull] } };
-  gh.answer(none, script);
   const server = await start("sessions", env);
   const peer = await connect();
   const project = await addProject(peer);
   const params = { target: { project }, repository, login, number: 42 };
   return { gh, server, peer, client: peer.client, params, run, script };
+}
+
+function fresh() {
+  const { gh, script } = scene;
+  gh.answer(none, script);
+  const calls = gh.api().length;
+  const writes = changes(gh).length;
+  return {
+    ...scene,
+    api: () => gh.api().slice(calls),
+    changes: () => changes(gh).slice(writes),
+  };
 }
 
 const graph = (field: string, input: object) => ({
@@ -48,7 +64,7 @@ const pullRequestId = target.id;
 const expectedUpdatedAt = Date.parse(date);
 
 test("comment on the current name, reply, submit all review events and resolve in both directions", async () => {
-  const { gh, client, params, server, script } = await setup();
+  const { gh, client, params, script, api, changes } = fresh();
   gh.answer(none, {
     ...script,
     [reviewPath]: ["APPROVED", "COMMENTED", "CHANGES_REQUESTED"].map(reviewed),
@@ -97,7 +113,7 @@ test("comment on the current name, reply, submit all review events and resolve i
     endpoint: path + "/reviews",
     body: { event, body, comments, commit_id: sha },
   });
-  expect(changes(gh)).toEqual([
+  expect(changes()).toEqual([
     { method: "POST", endpoint: path + "/comments", body: { ...range, commit_id: sha } },
     graph("AddPullRequestReviewThreadReply", {
       pullRequestReviewThreadId: thread.id,
@@ -114,7 +130,7 @@ test("comment on the current name, reply, submit all review events and resolve i
       graph(prefix + "ReviewThread", { threadId: thread.id }),
     ),
   ]);
-  const calls = gh.api();
+  const calls = api();
   expect(calls).toHaveLength(29);
   expect(calls.filter((c) => c.args[1] === "user")).toHaveLength(8);
   expect(
@@ -126,15 +142,12 @@ test("comment on the current name, reply, submit all review events and resolve i
     expect(args.slice(2, 5)).toEqual(["--hostname", "github.com", "--include"]);
     if (input) expect(args.slice(-2)).toEqual(["--input", "-"]);
   }
-  await stop(server);
-  for (const text of [sha, line.path, hostile, login, marked]) {
+  for (const text of [sha, line.path, hostile, login, marked])
     expect(calls.some((c) => c.args.join(" ").includes(text))).toBe(false);
-    expect((server.stderr() + server.stdout()).includes(text)).toBe(false);
-  }
 });
 
 test("send only selected edit, state and merge fields and confirm the returned settings", async () => {
-  const { gh, client, params, script } = await setup();
+  const { gh, client, params, script, api, changes } = fresh();
   gh.answer(none, {
     ...script,
     UpdatePullRequest: [
@@ -176,7 +189,7 @@ test("send only selected edit, state and merge fields and confirm the returned s
   expect(
     await client.call("forge.merge", { ...squash, title: "  Squashed  ", message: hostile }),
   ).toEqual({ merged: true, commit: merged.json.sha });
-  expect(changes(gh)).toEqual([
+  expect(changes()).toEqual([
     graph("UpdatePullRequest", { pullRequestId, title: "Title" }),
     graph("UpdatePullRequest", { pullRequestId, body: "" }),
     graph("ConvertPullRequestToDraft", { pullRequestId }),
@@ -196,50 +209,11 @@ test("send only selected edit, state and merge fields and confirm the returned s
       body: { sha, merge_method: "squash", commit_title: "Squashed", commit_message: hostile },
     },
   ]);
-  expect(gh.api()).toHaveLength(30);
-});
-
-test("invalid local requests cannot start gh and sign-in or destination changes cannot write", async () => {
-  const { gh, client, params, run } = await setup();
-  for (const reply of [
-    client.call("forge.lineComment", { ...params, ...line, line: 1, commit: sha }),
-    client.call("forge.reply", { ...params, thread: "?", body: "hey" }),
-    client.call("forge.review", {
-      ...params,
-      event: "approve",
-      body: "",
-      comments: [line, { ...line, path: "../bad" }],
-      commit: sha,
-    }),
-    client.call("forge.resolveThread", { ...params, thread: "\0", resolved: true }),
-    client.call("forge.editPullRequest", { ...params, expectedUpdatedAt }),
-    client.call("forge.setDraft", { ...params, number: 0, draft: true }),
-    client.call("forge.updateBranch", { ...params, expectedHead: "zz" }),
-    client.call("forge.merge", { ...params, ...head, method: "rebase", message: "" }),
-    client.call("forge.setAutoMerge", {
-      ...params,
-      enabled: true,
-      expectedHead: "bad",
-      method: "merge",
-    }),
-    client.call("forge.setPullRequestState", { ...params, login: "", state: "open" }),
-  ].map(refusal))
-    expect((await reply).code).toBe("invalid_params");
-  expect(gh.calls()).toEqual([]);
-  const close = () => client.call("forge.setPullRequestState", { ...params, state: "closed" });
-  run("remote", "set-url", "--push", "origin", "git@github.com:elsewhere/widget.git");
-  expect((await refusal(close())).code).toBe("forge_conflict");
-  expect(gh.calls()).toEqual([]);
-  run("remote", "set-url", "--push", "origin", "git@github.com:acme/widget.git");
-  gh.answer({ json: { login: "other" } });
-  expect((await refusal(close())).code).toBe("forge_conflict");
-  gh.answer({ status: 401 });
-  expect((await refusal(close())).code).toBe("forge_signed_out");
-  expect(gh.api().map((c) => c.args[1])).toEqual(["user", "user"]);
+  expect(api()).toHaveLength(30);
 });
 
 test("review, resolve and squash refresh both linked directory rows inside the ordinary interval", async () => {
-  const { gh, client, peer, params, script } = await setup();
+  const { gh, client, peer, params, script, api } = fresh();
   const sessions: string[] = [];
   for (let i = 0; i < 2; i++) {
     const session = await startSession(peer, "fake", params.target.project);
@@ -272,16 +246,51 @@ test("review, resolve and squash refresh both linked directory rows inside the o
     },
     { timeout: 10000 },
   );
-  expect(gh.api().filter((c) => c.args[1] === path)).toHaveLength(2);
+  expect(api().filter((c) => c.args[1] === path)).toHaveLength(2);
 });
 
-test("thread writes reject ids that would be redacted before starting gh", async () => {
-  const { gh, client, params } = await setup();
-  const thread = "thread_GHP_ExampleOnly";
-  const replies = await Promise.all([
-    refusal(client.call("forge.reply", { ...params, thread, body: "Thanks" })),
-    refusal(client.call("forge.resolveThread", { ...params, thread, resolved: true })),
-  ]);
-  expect.soft(replies.map((reply) => reply.code)).toEqual(["invalid_params", "invalid_params"]);
-  expect(gh.calls().length).toBe(0);
+test("invalid or redacted requests cannot start gh, sign-in or destination changes cannot write and no write logs its values", async () => {
+  const { gh, client, params, run, server, api } = fresh();
+  const redacted = "thread_GHP_ExampleOnly";
+  const calls = gh.calls().length;
+  for (const reply of [
+    client.call("forge.lineComment", { ...params, ...line, line: 1, commit: sha }),
+    client.call("forge.reply", { ...params, thread: "?", body: "hey" }),
+    client.call("forge.review", {
+      ...params,
+      event: "approve",
+      body: "",
+      comments: [line, { ...line, path: "../bad" }],
+      commit: sha,
+    }),
+    client.call("forge.resolveThread", { ...params, thread: "\0", resolved: true }),
+    client.call("forge.editPullRequest", { ...params, expectedUpdatedAt }),
+    client.call("forge.setDraft", { ...params, number: 0, draft: true }),
+    client.call("forge.updateBranch", { ...params, expectedHead: "zz" }),
+    client.call("forge.merge", { ...params, ...head, method: "rebase", message: "" }),
+    client.call("forge.setAutoMerge", {
+      ...params,
+      enabled: true,
+      expectedHead: "bad",
+      method: "merge",
+    }),
+    client.call("forge.setPullRequestState", { ...params, login: "", state: "open" }),
+    client.call("forge.reply", { ...params, thread: redacted, body: "Thanks" }),
+    client.call("forge.resolveThread", { ...params, thread: redacted, resolved: true }),
+  ].map(refusal))
+    expect((await reply).code).toBe("invalid_params");
+  expect(gh.calls()).toHaveLength(calls);
+  const close = () => client.call("forge.setPullRequestState", { ...params, state: "closed" });
+  run("remote", "set-url", "--push", "origin", "git@github.com:elsewhere/widget.git");
+  expect((await refusal(close())).code).toBe("forge_conflict");
+  expect(gh.calls()).toHaveLength(calls);
+  run("remote", "set-url", "--push", "origin", "git@github.com:acme/widget.git");
+  gh.answer({ json: { login: "other" } });
+  expect((await refusal(close())).code).toBe("forge_conflict");
+  gh.answer({ status: 401 });
+  expect((await refusal(close())).code).toBe("forge_signed_out");
+  expect(api().map((c) => c.args[1])).toEqual(["user", "user"]);
+  await stop(server);
+  for (const text of [sha, line.path, hostile, login, marked])
+    expect((server.stderr() + server.stdout()).includes(text)).toBe(false);
 });

@@ -308,7 +308,7 @@ test("pending starts and stops cannot queue and a disconnected store refuses Sta
   expect(fake.waiting()).toEqual([]);
   expect(await offline).toMatchObject({
     ok: false,
-    failure: { message: "Connect to the machine first." },
+    failure: { message: "Connect first." },
   });
 });
 

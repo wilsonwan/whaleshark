@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -60,6 +61,44 @@ class DirectoryStoreTest {
         val subscribe = subscribing(store)
         server.send(reply(subscribes().last().first, seq, true, machine(1)))
         subscribe.await().getOrThrow()
+    }
+
+    @Test
+    fun aChangeThatCannotBeReadIsReadAfreshAtOnce() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 1))
+        testScheduler.runCurrent()
+        assertEquals(2, subscribes().size)
+        assertEquals(null, subscribes().last().second)
+        assertEquals(false, store.activity.value.current)
+        server.send(reply(subscribes().last().first, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        assertEquals(true, store.activity.value.current)
+    }
+
+    @Test
+    fun aReplyThatCannotBeReadIsAskedForAgainWithGrowingPauses() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 1))
+        testScheduler.runCurrent()
+        server.send("""{"type":"reply","id":${subscribes().last().first},"result":{}}""")
+        testScheduler.runCurrent()
+        assertEquals(2, subscribes().size)
+        delay(2_001)
+        assertEquals(3, subscribes().size)
+        server.send("""{"type":"reply","id":${subscribes().last().first},"result":{}}""")
+        testScheduler.runCurrent()
+        delay(2_001)
+        assertEquals(3, subscribes().size)
+        delay(2_000)
+        assertEquals(4, subscribes().size)
+        assertEquals(false, store.activity.value.current)
+        server.send(reply(subscribes().last().first, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        assertEquals(true, store.activity.value.current)
+        assertEquals("box", machineName(store))
     }
 
     @Test
@@ -542,5 +581,82 @@ class DirectoryStoreTest {
         assertEquals(2L, snapshot.session("s")?.seq)
         assertEquals(2L, snapshot.session("s10000")?.seq)
         assertTrue(server.connection.state.value is ConnectionState.Open)
+    }
+
+    private fun sessionIn(project: String, id: String, seq: Long, state: String) =
+        """{"kind":"session","id":"$id","seq":$seq,"data":{"project":"$project","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1,"unread":true}}"""
+
+    @Test
+    fun aRemovedProjectGoesWithAllItsSessionsAndTheDirectoryStaysCurrent() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(
+            reply(
+                0,
+                4,
+                true,
+                machine(1),
+                project(1),
+                project(2),
+                sessionIn("p1", "working", 2, "working"),
+                sessionIn("p1", "archived", 3, "idle").dropLast(2) + ""","archivedAt":1}}""",
+                sessionIn("p2", "kept", 4, "idle"),
+            )
+        )
+        subscribe.await().getOrThrow()
+        val before = store.snapshot.value
+        server.send(
+            changed(
+                4,
+                5,
+                """{"kind":"project","id":"p1","seq":5,"data":{"removed":true}}""",
+            )
+        )
+        testScheduler.runCurrent()
+        val after = store.snapshot.value
+        assertEquals(
+            setOf(
+                EntityKey("machine", "m"),
+                EntityKey("project", "p2"),
+                EntityKey("session", "kept"),
+            ),
+            after.entities.keys,
+        )
+        assertEquals(setOf("kept"), after.unreadSince.keys)
+        assertEquals(mapOf("p1" to "p"), after.removedProjects)
+        assertEquals(Cursor("e", 5), after.cursor)
+        assertTrue(after.archiveRevision > before.archiveRevision)
+        assertTrue(store.activity.value.current && !store.activity.value.busy)
+        assertEquals(1, subscribes().size)
+
+        val late = Entity("archived", 3, readSession(Fields(sessionData("p1"), "data")))
+        assertTrue(store.mergeSessions("e", after.reset, listOf(late)))
+        assertEquals(null, store.snapshot.value.session("archived"))
+
+        server.send(changed(5, 6, project(1, 6)))
+        testScheduler.runCurrent()
+        assertEquals(emptyMap<String, String>(), store.snapshot.value.removedProjects)
+        assertTrue(EntityKey("project", "p1") in store.snapshot.value.entities)
+    }
+
+    private fun sessionData(project: String) =
+        kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"project":"$project","agent":"a","title":"s","state":"idle","created":1,"lastActivity":1,"archivedAt":1}"""
+            )
+            .jsonObject
+
+    @Test
+    fun aResetForgetsRemovedProjects() = runTest {
+        val store = store()
+        val subscribe = subscribing(store)
+        server.send(reply(0, 2, true, machine(1), project(1, 2)))
+        subscribe.await().getOrThrow()
+        server.send(
+            changed(2, 3, """{"kind":"project","id":"p1","seq":3,"data":{"removed":true}}""")
+        )
+        testScheduler.runCurrent()
+        assertEquals(mapOf("p1" to "p"), store.snapshot.value.removedProjects)
+        subscribedAt(store, 4)
+        assertEquals(emptyMap<String, String>(), store.snapshot.value.removedProjects)
     }
 }

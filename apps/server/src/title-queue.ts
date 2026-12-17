@@ -4,7 +4,8 @@ import { setImmediate } from "node:timers/promises";
 import type { AgentAdapter } from "./adapter.ts";
 import type { EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
-import { agentTitle, prefix } from "./session-title.ts";
+import { agentEnvironment, type AgentVariablesReader } from "./variables.ts";
+import { agentTitle, prefix, sharesScripts } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const timeoutMs = 120_000;
@@ -42,18 +43,25 @@ interface CleanUpRequest {
 }
 
 interface TitleJob {
-  result: { session: string } | { resolve: (answer: string | undefined) => void } | CleanUpRequest;
+  result:
+    | { session: string }
+    | { resolve: (answer: string | undefined) => void; urgent?: true }
+    | CleanUpRequest;
   text: string;
   write: NonNullable<AgentAdapter["title"]>;
+  agent: string | undefined;
   deadline: number;
   controller: AbortController;
 }
+
+const urgent = ({ result }: TitleJob) => "urgent" in result && result.urgent === true;
 
 interface TitleQueueOptions {
   clock: SessionClock;
   dataDir: string;
   processes: AgentProcessRecorder;
   environment: EnvironmentReader;
+  variables?: AgentVariablesReader;
   log: (line: string) => void;
   apply: (session: string, title: string) => void;
   fail: (error: unknown) => void;
@@ -72,23 +80,58 @@ export class TitleQueue {
 
   add(session: string, text: string, sent: number, adapter: AgentAdapter): void {
     if (adapter.title)
-      this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter));
+      this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter), adapter.id);
   }
 
   pullRequest(
     text: string,
     startedAt: number,
     write: TitleJob["write"],
+    agent?: string,
   ): Promise<string | undefined> {
-    return new Promise((resolve) => this.#enqueue({ resolve }, text, startedAt, write));
+    return new Promise((resolve) => this.#enqueue({ resolve }, text, startedAt, write, agent));
   }
 
-  cleanUp(text: string, sent: number, write: TitleJob["write"], request: CleanUpRequest) {
+  /** Runs at once beside the other jobs, because a start waits for it. */
+  branchName(
+    text: string,
+    startedAt: number,
+    write: TitleJob["write"],
+    signal: AbortSignal,
+    agent?: string,
+  ): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const job = this.#enqueue(
+        { resolve, urgent: true },
+        prefix(text, 2000),
+        startedAt,
+        write,
+        agent,
+      );
+      if (signal.aborted) job.abort();
+      else signal.addEventListener("abort", () => job.abort(), { once: true });
+    });
+  }
+
+  cleanUp(
+    text: string,
+    sent: number,
+    write: TitleJob["write"],
+    request: CleanUpRequest,
+    agent?: string,
+  ) {
     if (request.signal.aborted || !request.safe(text)) return request.complete("skipped");
-    this.#enqueue(request, text, sent, write);
+    this.#enqueue(request, text, sent, write, agent);
   }
 
-  #enqueue(result: TitleJob["result"], text: string, startedAt: number, write: TitleJob["write"]) {
+  /** A job without an agent runs with the inherited environment alone. */
+  #enqueue(
+    result: TitleJob["result"],
+    text: string,
+    startedAt: number,
+    write: TitleJob["write"],
+    agent: string | undefined,
+  ) {
     const controller = new AbortController();
     if ("resolve" in result)
       controller.signal.addEventListener("abort", () => result.resolve(undefined), { once: true });
@@ -96,7 +139,7 @@ export class TitleQueue {
       "complete" in result
         ? cleanUpDeadline(startedAt, result.finishDeadline)
         : startedAt + timeoutMs;
-    const job: TitleJob = { result, text, write, deadline, controller };
+    const job: TitleJob = { result, text, write, agent, deadline, controller };
     if ("complete" in result) {
       const cancel = () => {
         this.#waiting.delete(job);
@@ -114,7 +157,7 @@ export class TitleQueue {
     }
     if (this.#closed) {
       controller.abort();
-      return;
+      return controller;
     }
     this.#expireDue();
     if (this.#waiting.size >= maxWaiting && !this.#eligible(job)) {
@@ -123,11 +166,12 @@ export class TitleQueue {
           `Skipped the title of session ${result.session} because 50 jobs are waiting`,
         );
       controller.abort();
-      return;
+      return controller;
     }
-    if (!this.#current(job)) return;
+    if (!this.#current(job)) return controller;
     this.#waiting.add(job);
     this.#startNext();
+    return controller;
   }
 
   async close(): Promise<void> {
@@ -173,10 +217,11 @@ export class TitleQueue {
   }
 
   #eligible(job: TitleJob) {
+    if (urgent(job)) return true;
+    const running = [...this.#running.keys()].filter((active) => !urgent(active));
     return (
-      this.#running.size < maxRunning &&
-      (!("complete" in job.result) ||
-        ![...this.#running.keys()].some((active) => "complete" in active.result))
+      running.length < maxRunning &&
+      (!("complete" in job.result) || !running.some((active) => "complete" in active.result))
     );
   }
 
@@ -197,7 +242,7 @@ export class TitleQueue {
   }
 
   async #run(job: TitleJob): Promise<void> {
-    const { log, environment, dataDir, processes, apply } = this.#options;
+    const { log, environment, variables, dataDir, processes, apply } = this.#options;
     const { signal } = job.controller;
     const { result } = job;
     let answer: string;
@@ -210,6 +255,10 @@ export class TitleQueue {
         ),
       ]);
       if (!env || !this.#current(job)) return;
+      const run =
+        job.agent === undefined
+          ? { env, scrub: (text: string) => text }
+          : agentEnvironment(env, job.agent, variables);
       const folder = await mkdtemp(join(dataDir, folderPrefix));
       try {
         if (!this.#current(job)) return;
@@ -217,7 +266,9 @@ export class TitleQueue {
           job.controller.abort();
           return;
         }
-        answer = await job.write({ text: job.text, env, signal, folder, processes });
+        answer = run.scrub(
+          await job.write({ text: job.text, env: run.env, signal, folder, processes }),
+        );
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
@@ -234,6 +285,8 @@ export class TitleQueue {
     if ("resolve" in result) return result.resolve(answer);
     const title = agentTitle(answer);
     if (title === "") log(`The agent gave an empty title for session ${result.session}`);
+    else if (!sharesScripts(title, job.text))
+      log(`The agent gave a title in another script for session ${result.session}`);
     else apply(result.session, title);
   }
 }

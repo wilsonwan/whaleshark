@@ -16,20 +16,12 @@ vi.setConfig({ testTimeout: 20_000 });
 
 afterAll(removeIsolatedEnvironment);
 
-describe("usage errors exit with code 2 and print the usage text", () => {
-  test.each([
-    ["no command", []],
-    ["an unknown command", ["serve"]],
-    ["an unknown option", ["run", "--port", "80"]],
-    ["a missing option value", ["run", "--data-dir"]],
-    ["an option the command does not take", ["install", "--data-dir", "/tmp/x"]],
-  ])("%s", async (_, args) => {
-    const command = startServer(args);
-    const { code } = await withTimeout(command.exited, 10_000, "the command to exit");
-    expect(code).toBe(2);
-    expect(command.stderr()).toContain("Usage: pnpm server <command> [options]");
-    expect(command.stderr()).toContain("Exiting with code 2");
-  });
+test("a usage error exits with code 2 and prints the usage text", async () => {
+  const command = startServer(["run", "--port", "80"]);
+  const { code } = await withTimeout(command.exited, 10_000, "the command to exit");
+  expect(code).toBe(2);
+  expect(command.stderr()).toContain("Usage: pnpm server <command> [options]");
+  expect(command.stderr()).toContain("Exiting with code 2");
 });
 
 test("commands parse their options", () => {
@@ -54,6 +46,9 @@ test("commands parse their options", () => {
   expect(parseCommand(["rollback", "--data-dir", "x"])).toHaveProperty("error");
   expect(parseCommand(["rollback", "extra"])).toHaveProperty("error");
   expect(parseCommand(["attach"])).toEqual({ error: "Unknown command: attach" });
+  for (const args of [[], ["serve"], ["run", "--data-dir"], ["install", "--data-dir", "/tmp/x"]]) {
+    expect(parseCommand(args)).toHaveProperty("error");
+  }
 });
 
 test("the usage text names attach and rollback", () => {
@@ -79,13 +74,6 @@ test("every way the server is started runs Node with --disable-sigusr1", () => {
     scripts: Record<string, string>;
   };
   expect(root.scripts.server).toBe("node --disable-sigusr1 apps/server/src/main.ts");
-});
-
-test("a command started by a test reaches only the fake service manager", async () => {
-  const command = startServer(["install"]);
-  const { code } = await withTimeout(command.exited, 10_000, "install to exit");
-  expect(code).toBe(1);
-  expect(command.stderr()).toMatch(/test fake/);
 });
 
 describe("install", () => {

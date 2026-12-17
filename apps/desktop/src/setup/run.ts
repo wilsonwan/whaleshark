@@ -78,7 +78,7 @@ class Preamble {
       at > maxBytesBeforeStatus ||
       (at < 0 && this.bytes.length >= maxBytesBeforeStatus + marker.length)
     )
-      throw new SetupError("The machine printed more than 64 KiB before setup.");
+      throw new SetupError("The computer printed more than 64 KiB before setup.");
     if (at < 0) return;
     this.done = true;
     const rest = this.bytes.subarray(at + marker.length);

@@ -36,7 +36,9 @@ import {
 } from "./agent-versions.ts";
 import { codexInput, readSkills } from "./codex-input.ts";
 import {
+  configuredModels,
   initialise,
+  readConfig,
   listCodexModels,
   readModels,
   requestTimeoutMs,
@@ -45,6 +47,7 @@ import {
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { CodexSteers } from "./codex-steers.ts";
+import { CodexSuggestions } from "./codex-suggestions.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, countCodexDrop, isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -64,7 +67,7 @@ export interface CodexOptions {
 export const codexId = "codex";
 
 export const notInstalledText =
-  "Codex is not installed on this machine. Install it, then send the message again.";
+  "Codex is not installed on this connection. Install it, then send the message again.";
 export const unreadableVersionText =
   "Whaleshark could not read the version of Codex, so it did not start it. Check that Codex runs, then send the message again.";
 export const untrustedText =
@@ -77,7 +80,7 @@ export const unreadableAnswerText =
   "Codex gave an answer Whaleshark could not read, so Whaleshark ended it.";
 
 export const missingMessage =
-  "Codex is not installed on this machine. Install it, then check again.";
+  "Codex is not installed on this connection. Install it, then check again.";
 export const unreadableVersionMessage =
   "Whaleshark could not read the version of Codex. Check that Codex runs, then check again.";
 export const signedOutMessage =
@@ -143,8 +146,10 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
+    modelAudio: true,
     ...codexAccount(options.locate, clock),
     async listModels(check) {
       const program = options.locate(check.env);
@@ -216,7 +221,7 @@ type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
 
 interface Turn {
   steers?: CodexSteers;
-  images?: boolean;
+  model?: CodexModel;
   starting?: Promise<void>;
   compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
@@ -251,6 +256,7 @@ class CodexSession implements AdapterSession {
   #turn: Turn | undefined;
   #failure: string | undefined;
   #over = false;
+  #suggestions: CodexSuggestions | undefined;
 
   static async start(
     open: AdapterOpenOptions,
@@ -332,7 +338,7 @@ class CodexSession implements AdapterSession {
         },
         receipt: (id) => this.#turn?.steers?.receipt(id),
         rerouted: (model) => {
-          if (this.#turn) this.#turn.images = this.#find(model)?.images;
+          if (this.#turn) this.#turn.model = this.#find(model);
         },
         drop,
       },
@@ -352,6 +358,15 @@ class CodexSession implements AdapterSession {
       scrub: this.#tools && ((line) => this.#tools?.output?.scrub(line) ?? line),
       clock,
     });
+    if (open.promptSuggestions)
+      this.#suggestions = new CodexSuggestions(this.#rpc, {
+        report: (text) => this.#report({ type: "prompt-suggestion", text }),
+        log: open.log,
+      });
+  }
+
+  stopSuggestions(): void {
+    this.#suggestions?.stop();
   }
 
   startTurn(text: string, attachments: readonly AdapterAttachment[]): void {
@@ -360,7 +375,7 @@ class CodexSession implements AdapterSession {
       interrupt: "none",
     };
     turn.steers = new CodexSteers({
-      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.images),
+      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.model),
       send: (expectedTurnId, clientUserMessageId, input) =>
         this.#request("turn/steer", {
           threadId: this.#thread,
@@ -392,6 +407,7 @@ class CodexSession implements AdapterSession {
   }
 
   #start(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): void {
+    this.#suggestions?.turnStarting();
     this.#turn = turn;
     for (const text of this.#notices.splice(0)) this.#notice(text);
     turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
@@ -548,7 +564,7 @@ class CodexSession implements AdapterSession {
             requestTimeoutMs,
             (answer) => {
               if (isFields(answer) && answer.status === "applied" && turn === this.#turn) {
-                turn.images = this.#find(pair.model)?.images;
+                turn.model = this.#find(pair.model);
                 this.#mapping.setModel(pair.model);
               }
             },
@@ -595,6 +611,7 @@ class CodexSession implements AdapterSession {
   }
 
   async close(): Promise<void> {
+    this.#suggestions?.stop();
     this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
@@ -626,11 +643,11 @@ class CodexSession implements AdapterSession {
         return;
       }
       const pair = this.#selection(this.#choice);
-      turn.images = this.#find(pair.model)?.images;
+      turn.model = this.#find(pair.model);
       this.#mapping.setModel(pair.model);
       let input: Fields[];
       try {
-        input = await codexInput(text, attachments, this.#paths, turn.images);
+        input = await codexInput(text, attachments, this.#paths, turn.model);
       } catch (error) {
         throw new CodexAnswerError(
           error instanceof Error ? error.message : "The attachment could not be read",
@@ -802,22 +819,33 @@ class CodexSession implements AdapterSession {
   }
 
   async #openThread(): Promise<void> {
-    await initialise(this.#rpc, true);
+    const agent = await initialise(this.#rpc, true);
+    if (this.#suggestions) this.#suggestions.agent = agent;
     this.#initialized = true;
     const { reference } = this.#open;
-    this.#models = await readModels((params) => this.#request("model/list", params));
+    const models = await readModels((params) => this.#request("model/list", params));
+    const config = await readConfig(this.#rpc, this.#open.folder);
+    this.#models = configuredModels(models, config);
     const model =
       this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
     const access = threadAccess(this.#mode);
     const request = (config: Fields) => {
-      const settings = { ...access, ...(model && { model }), config };
+      const serviceTier = this.#open.fast && model ? this.#find(model)?.fastTier : undefined;
+      if (this.#open.fast && !serviceTier)
+        throw new CodexAnswerError("Fast mode is unavailable for this model");
+      const settings = {
+        ...access,
+        ...(model && { model }),
+        ...(serviceTier && { serviceTier }),
+        config,
+      };
       return reference === undefined
         ? this.#request("thread/start", settings)
         : this.#request("thread/resume", { threadId: reference, ...settings, excludeTurns: true });
     };
     let result: unknown;
     try {
-      const tools = await this.#tools?.config(this.#rpc, this.#open.folder);
+      const tools = this.#tools?.config(config);
       if (this.#over || this.#outputEnded || this.#failure) return;
       if (this.#turn?.interrupt !== "none")
         return this.#report({ type: "turn-ended", outcome: "interrupted" });
@@ -922,6 +950,7 @@ class CodexSession implements AdapterSession {
 
   #report(event: AdapterEvent): void {
     if (this.#over) return;
+    const ended = event.type === "turn-ended" ? this.#turn : undefined;
     if (event.type === "turn-ended") {
       if (this.#turn?.interrupt !== "none" || event.outcome === "interrupted")
         this.#mapping.subagents.close();
@@ -932,6 +961,8 @@ class CodexSession implements AdapterSession {
     }
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
+    if (ended && !ended.compact && this.#thread && event.type === "turn-ended")
+      this.#suggestions?.turnEnded(this.#thread, ended.id, event.outcome === "done");
   }
 }
 

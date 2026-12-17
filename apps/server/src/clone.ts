@@ -327,14 +327,17 @@ function gitFailure(
   )
     return new MethodError(
       errorCode.notFound,
-      "There is no repository at that URL, or this machine is not allowed to see it.",
+      "There is no repository at that URL, or this connection is not allowed to see it.",
     );
   if (
     /Could not resolve host|Connection refused|Connection timed out|Network is unreachable/i.test(
       stderr,
     )
   )
-    return new MethodError(errorCode.networkFailed, `This machine could not reach ${host}.`);
+    return new MethodError(
+      errorCode.networkFailed,
+      `This connection's computer could not reach ${host}.`,
+    );
   if (/fetch\.fsckObjects|transfer\.fsckObjects|fsck error/i.test(stderr))
     return new MethodError(
       errorCode.gitFailed,
@@ -449,7 +452,7 @@ export class Clones {
     if (this.#running.size >= maxRunningClones)
       throw new MethodError(
         errorCode.tooManyClones,
-        "Two clones are already running on this machine. Wait for one to finish.",
+        "Two clones are already running on this connection. Wait for one to finish.",
       );
     if (this.#stopping) throw new MethodError(errorCode.failed, "The server is stopping.");
     const state: Running = {

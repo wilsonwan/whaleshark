@@ -2,13 +2,14 @@ import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  agentVariablesSchema,
+  type AgentVariable,
   copyIgnoredSchema,
   defaultCopyIgnored,
   errorCode,
   maxPathLength,
   maxProjectNameLength,
   type Project,
-  type ProjectEntity,
   projectTrustSchema,
   type ProjectTrust,
   type ParsedParams,
@@ -51,7 +52,7 @@ export interface ProjectsOptions {
   defaultTrust: () => ProjectTrust;
 }
 
-export type StoredProject = Project & { trust: ProjectTrust };
+export type StoredProject = Omit<Project, "env"> & { trust: ProjectTrust; env: AgentVariable[] };
 
 /**
  * Every change is one transaction, and the directory changes only after it committed. Everything
@@ -73,16 +74,20 @@ export class Projects {
   /** Reads every stored project and puts each in the directory, in the order they were added. */
   load(): void {
     const rows = this.#options.db
-      .prepare("SELECT id, name, path, trust FROM projects ORDER BY rowid")
+      .prepare(
+        "SELECT id, name, path, trust, env FROM projects WHERE removed_at IS NULL ORDER BY rowid",
+      )
       .all();
     for (const row of rows) {
       const trust = projectTrustSchema.safeParse(row.trust);
-      const project = {
+      const env = agentVariablesSchema.safeParse(parseJson(row.env));
+      const project: StoredProject = {
         id: String(row.id),
         name: String(row.name),
         path: String(row.path),
         trust: trust.success ? trust.data : "ask",
-      } as const;
+        env: env.success ? env.data : [],
+      };
       this.#remember(project);
       this.#put(project);
     }
@@ -185,6 +190,7 @@ export class Projects {
       name: projectName(realPath),
       path: realPath,
       trust: this.#options.defaultTrust(),
+      env: [],
     };
     this.#transaction((db) => {
       db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
@@ -230,6 +236,37 @@ export class Projects {
     return this.trustStored(id, trust);
   }
 
+  /** Replaces the project's environment variables. Returns whether they changed. */
+  setVariables(id: string, env: AgentVariable[]): boolean {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    if (JSON.stringify(current.env) === JSON.stringify(env)) return false;
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET env = ? WHERE id = ?").run(JSON.stringify(env), id);
+    });
+    const project = { ...current, env };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Changed the environment variables of the project ${id}`);
+    return true;
+  }
+
+  /**
+   * Forgets a project whose row the caller marked removed, and tells clients with its tombstone.
+   * Returns false when no project has the id.
+   */
+  forget(id: string): boolean {
+    const project = this.#byId.get(id);
+    if (!project) return false;
+    this.#byId.delete(id);
+    this.#byPath.delete(project.path);
+    this.#options.directory.put({ kind: "project", id, data: { removed: true } });
+    this.#options.log(`Removed the project ${id}`);
+    return true;
+  }
+
   writeTrust(id: string, trust: ProjectTrust): void {
     this.#options.db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run(trust, id);
   }
@@ -263,13 +300,18 @@ export class Projects {
     this.#byPath.set(project.path, project);
   }
 
-  #put(project: StoredProject): ProjectEntity {
-    return this.#options.directory.put({
-      kind: "project",
-      id: project.id,
-      data: { name: project.name, path: project.path, trust: project.trust },
-    }) as ProjectEntity;
+  #put(project: StoredProject): void {
+    this.#options.directory.put({ kind: "project", id: project.id, data: projectData(project) });
   }
+}
+
+function projectData({ name, path, trust, env }: StoredProject) {
+  return { name, path, trust, ...(env.length ? { env } : {}) };
+}
+
+/** The project as clients get it. */
+export function clientProject(project: StoredProject): Project {
+  return { id: project.id, ...projectData(project) };
 }
 
 function parseJson(text: unknown): unknown {

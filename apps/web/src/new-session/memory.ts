@@ -13,19 +13,31 @@ export interface WorktreeChoice {
   checked: boolean;
   fromDefault?: boolean;
   base: Base | null;
-  branch: string;
 }
 
 export interface NewSessionMemory {
   machine: string | null;
   picked?: { agent: string; mode: PermissionMode };
-  pickedModel?: { agent: string; model: string | null; level: string | null };
+  pickedModel?: {
+    fast?: boolean;
+    agent: string;
+    model: string | null;
+    level: string | null;
+    /** The model's name where it was picked. */
+    name?: string;
+  };
+  /** The picked model came along from another connection, which may not offer it. */
+  carried?: boolean;
+  /** The picked mode came along from another connection, whose agent may not offer it. */
+  carriedMode?: boolean;
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
   /** The project last chosen, or of the session last opened. */
   project: string | null;
   agent: string | null;
+  /** Whether the agent or model was picked for the session being prepared, not for an earlier one. */
+  prepared: boolean;
   starting: boolean;
 }
 
@@ -38,6 +50,7 @@ const empty: NewSessionMemory = {
   draft: "",
   project: null,
   agent: null,
+  prepared: false,
   starting: false,
 };
 
@@ -64,8 +77,18 @@ export function selectTarget(machine: string, project?: string, explicit = true)
     saved.set(previous, memory);
   }
   saved.delete(machine);
+  const moved = explicit && previous !== machine;
+  const carryModel = moved && memory.prepared && memory.pickedModel;
+  const carryMode = moved && memory.picked;
   remember({
     ...next,
+    ...(carryModel && {
+      agent: memory.agent,
+      pickedModel: memory.pickedModel,
+      prepared: true,
+      carried: true,
+    }),
+    ...(carryMode && { picked: memory.picked, carriedMode: true }),
     machine: explicit ? machine : null,
     ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
   });

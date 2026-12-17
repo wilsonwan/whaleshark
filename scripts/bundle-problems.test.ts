@@ -64,6 +64,21 @@ test("a nested node_modules folder is a problem", () => {
   expect(bundleProblem(dir, x64)).toContain("nested node_modules");
 });
 
+test("a file of a kept package that the server never loads is a problem", () => {
+  for (const path of [
+    "koffi/index.d.ts",
+    "koffi/doc/index.html",
+    "@koromix/koffi-linux-x64/x.map",
+  ]) {
+    rmSync(dir, { recursive: true, force: true });
+    put({ ...good, [`node_modules/${path}`]: "x" });
+    expect(bundleProblem(dir, x64)).toBe(`node_modules/${path} is a file the server never loads`);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  put({ ...good, "node_modules/koffi/LICENSE.md": "MIT" });
+  expect(bundleProblem(dir, x64)).toBeUndefined();
+});
+
 test("a file outside the layout is a problem", () => {
   put({ ...good, "README.md": "text" });
   expect(bundleProblem(dir, x64)).toContain("README.md is not part of a bundle's layout");

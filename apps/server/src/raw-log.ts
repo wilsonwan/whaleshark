@@ -1,3 +1,6 @@
+import { logsFolderName } from "@whaleshark/server-release";
+
+export { logsFolderName };
 import { bestEffort } from "./best-effort.ts";
 import {
   closeSync,
@@ -13,7 +16,6 @@ import { preparePrivateFolder } from "./backup.ts";
 import { octal } from "./database.ts";
 import { osReason } from "./exit.ts";
 
-export const logsFolderName = "logs";
 export const rawLogFileName = "agents.log";
 /** The name the raw log is renamed to once it passes its size. */
 export const rotatedRawLogFileName = "agents.log.1";

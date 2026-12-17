@@ -178,6 +178,14 @@ test.each(["added", "changed"])(
   },
 );
 
+test("the user message retains the model and effort at the start of a turn", () => {
+  const { timeline, clock, published } = setup();
+  const a = timeline("a");
+  const turn = { model: "opus", effort: "high" };
+  a.commit(() => a.addUser("hello", clock.now(), [], turn));
+  expect(JSON.parse(published[0]!.batch.versions[0]!.body)).toMatchObject({ kind: "user", turn });
+});
+
 test("a final suffix follows only the last page of a streamed message", () => {
   const { timeline, published, clock } = setup();
   const history = timeline("a");

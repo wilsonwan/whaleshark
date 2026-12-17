@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,7 +15,20 @@ data class DictationState(
     val cleanUp: Boolean?,
     val provider: String,
     val engineFailure: String?,
+    /** The cloud providers this server offers, empty on a server without cloud dictation. */
+    val cloud: List<CloudProvider> = emptyList(),
 )
+
+/** [model] is null until the person sets one, which only the custom provider needs. */
+data class CloudProvider(
+    val id: String,
+    val model: String?,
+    val keySet: Boolean,
+    val consented: Boolean,
+)
+
+/** The cloud providers in the order the protocol lists them. */
+val cloudProviders = listOf("openai", "xai", "groq", "openrouter", "custom")
 
 data class DictationModel(
     val id: String,
@@ -71,7 +85,7 @@ sealed interface DictationEvent : KnownEvent {
 
 private val recordingId = Regex("[A-Za-z0-9-]+")
 private val modelId = Regex("[a-z][a-z0-9.-]*")
-private val providers = setOf("openai", "xai", "groq", "openrouter", "custom")
+private val providers = cloudProviders.toSet()
 private val cloudModel = Regex("[A-Za-z0-9._/:-]{1,200}")
 
 private fun Fields.dictation() =
@@ -117,21 +131,29 @@ private fun readDictationModel(f: Fields): DictationModel {
     )
 }
 
-private fun readProvider(f: Fields): String {
+private fun readProvider(f: Fields): Pair<String, List<CloudProvider>> {
     f.boolean("cloudFallback")
     f.orNull("customAddress") { value, path -> readText(value, path, 2048) }
     readDownload(f.fields("voiceDetection"))
-    f.list("providers", max = providers.size) { entry ->
-        if (entry.string("id") !in providers) invalid(entry.at("id"), "invalid provider")
-        entry.boolean("keySet")
-        entry.boolean("consented")
-        entry.orNull("model") { value, path ->
-            if (!cloudModel.matches(readString(value, path))) invalid(path, "invalid cloud model")
+    val offered =
+        f.list("providers", max = providers.size) { entry ->
+            val id = entry.string("id")
+            if (id !in providers) invalid(entry.at("id"), "invalid provider")
+            val keySet = entry.boolean("keySet")
+            val consented = entry.boolean("consented")
+            val model =
+                entry.orNull("model") { value, path ->
+                    readString(value, path).also {
+                        if (!cloudModel.matches(it)) invalid(path, "invalid cloud model")
+                    }
+                }
+            CloudProvider(id, model, keySet, consented)
         }
-    }
-    return f.string("provider").also {
-        if (it != "local" && it !in providers) invalid(f.at("provider"), "invalid provider")
-    }
+    val provider =
+        f.string("provider").also {
+            if (it != "local" && it !in providers) invalid(f.at("provider"), "invalid provider")
+        }
+    return provider to offered
 }
 
 internal fun readDictationState(f: Fields): DictationState {
@@ -157,13 +179,15 @@ internal fun readDictationState(f: Fields): DictationState {
             "starting" -> null
             else -> invalid(engine.at("state"), "invalid engine state")
         }
+    val cloud = f.optional("cloud") { _, _ -> readProvider(f.fields("cloud")) }
     return DictationState(
         f.model("model"),
         f.list("models", max = Limits.MAX_DICTATION_MODELS, read = ::readDictationModel),
         f.boolean("dictating"),
         f.optional("cleanUp") { _, _ -> f.boolean("cleanUp") },
-        f.optional("cloud") { _, _ -> readProvider(f.fields("cloud")) } ?: "local",
+        cloud?.first ?: "local",
         failure,
+        cloud?.second.orEmpty(),
     )
 }
 
@@ -245,10 +269,40 @@ fun readDictationEvent(event: Event) =
 
 fun subscribeDictation() = SessionCall(SessionMethods.dictationSubscribe, JsonObject(emptyMap()))
 
-fun beginDictation(project: String?, agent: String?) =
+/** A word from a project's word list, and what speech of it tends to come out as. */
+data class DictationTerm(val term: String, val heardAs: List<String>)
+
+/**
+ * [engine] is `local` or a cloud provider, and [terms] at most 500 entries of another server's word
+ * list; a server without `dictation-engines` ignores both.
+ */
+fun beginDictation(
+    project: String?,
+    agent: String?,
+    engine: String? = null,
+    terms: List<DictationTerm>? = null,
+) =
     SessionCall(
         SessionMethods.dictationBegin,
         buildJsonObject {
+            if (engine != null) {
+                require(engine == "local" || engine in providers)
+                put("engine", engine)
+            }
+            if (terms != null) {
+                require(terms.size <= 500)
+                put(
+                    "terms",
+                    JsonArray(
+                        terms.map { term ->
+                            buildJsonObject {
+                                put("term", term.term)
+                                put("heardAs", JsonArray(term.heardAs.map(::JsonPrimitive)))
+                            }
+                        }
+                    ),
+                )
+            }
             if (project != null) put("project", entityId(project))
             if (agent != null) {
                 require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
@@ -296,3 +350,75 @@ fun downloadDictation(model: String) =
 
 fun cancelDictationDownload(model: String) =
     SessionCall(SessionMethods.dictationCancelDownload, modelParams(model))
+
+/** What to change: each field left null stays as it is, except [clearsAddress]. */
+data class DictationChange(
+    val model: String? = null,
+    val device: String? = null,
+    val cleanUp: Boolean? = null,
+    val provider: String? = null,
+    val cloudModels: Map<String, String>? = null,
+    val customAddress: String? = null,
+    val clearsAddress: Boolean = false,
+    val cloudFallback: Boolean? = null,
+)
+
+fun configureDictation(change: DictationChange) =
+    SessionCall(
+        SessionMethods.dictationConfigure,
+        buildJsonObject {
+            change.model?.let {
+                require(it.length <= Limits.MAX_DICTATION_MODEL_ID_LENGTH && modelId.matches(it))
+                put("model", it)
+            }
+            change.device?.let {
+                require(it in setOf("auto", "gpu", "cpu"))
+                put("device", it)
+            }
+            change.provider?.let {
+                require(it == "local" || it in providers)
+                put("provider", it)
+            }
+            change.cloudModels?.let { models ->
+                require(models.all { (id, model) -> id in providers && cloudModel.matches(model) })
+                put(
+                    "cloudModels",
+                    buildJsonObject { models.forEach { (id, model) -> put(id, model) } },
+                )
+            }
+            if (change.clearsAddress) put("customAddress", JsonNull)
+            else change.customAddress?.let { put("customAddress", it) }
+            change.cloudFallback?.let { put("cloudFallback", it) }
+            change.cleanUp?.let { put("cleanUp", it) }
+        },
+    )
+
+fun configureDictation(cleanUp: Boolean) = configureDictation(DictationChange(cleanUp = cleanUp))
+
+private val keyText = Regex("[!-~]{1,1024}")
+
+/**
+ * [key] is 1 to 1,024 printable ASCII characters without spaces. It is sent once and never read
+ * back.
+ */
+fun setDictationKey(provider: String, key: String) =
+    SessionCall(
+        SessionMethods.dictationSetKey,
+        buildJsonObject {
+            require(provider in providers && keyText.matches(key))
+            put("provider", provider)
+            put("key", key)
+        },
+    )
+
+/** [address] is the custom provider's address the person agreed to send to. */
+fun consentDictation(provider: String, given: Boolean, address: String? = null) =
+    SessionCall(
+        SessionMethods.dictationConsent,
+        buildJsonObject {
+            require(provider in providers)
+            put("provider", provider)
+            if (address != null) put("address", address)
+            put("given", given)
+        },
+    )

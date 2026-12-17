@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
-import { ConnectionPool } from "./connections.ts";
+import { ConnectionPool, type PoolOptions } from "./connections.ts";
 import { recoverClones } from "./clone.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
@@ -44,6 +44,8 @@ export interface ServerSetup {
   hostName: HostNameSetup;
   /** Clock for shutdown waits. Defaults to real time. */
   clock?: SessionClock;
+  /** Limits on held output, for tests that reach them without the real sizes. */
+  outputLimits?: Pick<PoolOptions, "maxHeldBytes" | "maxHeldOutputBytes">;
 }
 
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
@@ -104,7 +106,7 @@ interface Running {
 
 async function start(
   dataDir: string,
-  { migrations, handlers, hostName, clock = systemSessionClock }: ServerSetup,
+  { migrations, handlers, hostName, clock = systemSessionClock, outputLimits }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
   const realDataDir = prepareDataDir(dataDir);
@@ -137,10 +139,12 @@ async function start(
   const machine = new Machine({
     directory,
     readHostName: () => hostName.read(realDataDir),
+    detectIcon: () => hostName.detectIcon?.(realDataDir),
     log,
   });
   const stopWork: (() => Promise<void>)[] = [];
   const pool = new ConnectionPool({
+    ...outputLimits,
     app: serverApp,
     log,
     handlers: handlers({

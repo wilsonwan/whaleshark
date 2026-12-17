@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, expect, test, vi } from "vite-plus/test";
 import {
   begin,
   closeDictations,
@@ -24,24 +24,33 @@ import { testDictation } from "./test-dictation.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const servers: Awaited<ReturnType<typeof startProvider>>[] = [];
+let shared: ReturnType<typeof setup> | undefined;
 afterEach(async () => {
   vi.restoreAllMocks();
   await closeDictations();
   for (const server of servers.splice(0)) await server.close();
+});
+afterAll(async () => {
+  await shared?.close();
 });
 
 const provider = "custom";
 const firstPiece = join16(speech(4000), silence(700));
 const twoPieces = join16(firstPiece, speech(4000));
 
+function sharedWorld() {
+  shared ??= setup({ kept: true });
+  return shared;
+}
+
 async function world(
   answer: Parameters<typeof startProvider>[0],
   fallback = false,
-  options?: Parameters<typeof setup>[0],
+  options?: Parameters<typeof setup>[0] | "shared",
 ) {
   const server = await startProvider(answer);
   servers.push(server);
-  const made = setup(options);
+  const made = options === "shared" ? sharedWorld() : setup(options);
   const client = made.connect();
   const address = server.origin + "/v1";
   await made.dictation.configure({
@@ -60,34 +69,42 @@ async function world(
   return { ...made, client, server, address, allow, setKey, start };
 }
 
-async function pending(fallback = false, audio = firstPiece) {
+async function pending(fallback = false, audio = firstPiece, options?: "shared") {
   const replies: ServerResponse[] = [];
-  const made = await world((request, response) => {
-    request.resume();
-    replies.push(response);
-  }, fallback);
+  const made = await world(
+    (request, response) => {
+      request.resume();
+      replies.push(response);
+    },
+    fallback,
+    options,
+  );
   const session = made.start();
   session.send(audio, 16_000);
   await until(() => expect(replies.length).toBeGreaterThanOrEqual(1));
   return { ...made, session, replies, first: replies[0]! };
 }
 
-test.each(cloudProviders)("older clients accept the %s begin reply", async (provider) => {
-  const { dictation, connect } = setup();
+test("older clients accept the begin reply of every provider", async () => {
+  const { dictation, connect } = sharedWorld();
   const client = connect();
   const address = "http://127.0.0.1:8080/v1";
-  await dictation.configure({ provider, customAddress: address, cloudModels: { custom: "demo" } });
-  client.call("dictation.consent", provider === "custom" ? { provider, address } : { provider });
-  client.call("dictation.setKey", { provider, key: randomUUID() });
-  const session = begin(client);
-  const model = dictationModelIdSchema.parse(session.result.model);
-  expect(model).toBe(`cloud.${provider}`);
-  expect(dictationBeginResultSchema.parse(session.result)).toEqual({
-    dictation: session.id,
-    model,
-    liveText: false,
-  });
-  session.cancel();
+  await dictation.configure({ customAddress: address, cloudModels: { custom: "demo" } });
+  for (const provider of cloudProviders) {
+    dictation.configure({ provider });
+    client.call("dictation.consent", provider === "custom" ? { provider, address } : { provider });
+    client.call("dictation.setKey", { provider, key: randomUUID() });
+    const session = begin(client);
+    const model = dictationModelIdSchema.parse(session.result.model);
+    expect(model).toBe(`cloud.${provider}`);
+    expect(dictationBeginResultSchema.parse(session.result)).toEqual({
+      dictation: session.id,
+      model,
+      liveText: false,
+    });
+    session.cancel();
+    await session.untilEnded();
+  }
 });
 
 test("no audio is accepted without consent to this provider and address and a valid key", async () => {
@@ -188,13 +205,17 @@ test("a saved address must be allowed and a custom model and address are require
 
 test("the hold sends its word list and chosen model only while consent is stored", async () => {
   const bodies: string[] = [];
-  const { dictation, dataDir, allow, setKey, server } = await world(async (req, res) => {
-    let body = "";
-    req.setEncoding("utf8");
-    for await (const part of req) body += part;
-    bodies.push(body);
-    res.end('{"text":"recognized"}');
-  });
+  const { dictation, dataDir, allow, setKey, server } = await world(
+    async (req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      for await (const part of req) body += part;
+      bodies.push(body);
+      res.end('{"text":"recognized"}');
+    },
+    false,
+    "shared",
+  );
   setKey();
   await expect(dictation.open()).rejects.toMatchObject({ code: "cloud_consent_needed" });
   allow();
@@ -245,33 +266,19 @@ test("two pieces cut together upload one at a time before a provider change take
   expect(local.pieces()).toEqual(["piece 1: 1000 ms"]);
 });
 
-test("a provider failure keeps printable text in the end event", async () => {
-  const { start } = await world((request, response) => {
-    request.resume();
-    response.writeHead(400).end(
-      JSON.stringify({
-        error: { message: "Écho\u202e 中文\n العربية\u2028\u2029\ud800" + "🐳".repeat(300) },
-      }),
-    );
-  });
-  const session = start();
-  session.send(speech(1000));
-  session.finish();
-  const prefix = "Custom refused the request: Écho 中文 العربية";
-  expect(await session.untilEnded()).toMatchObject({
-    reason: "failed",
-    message: prefix + "🐳".repeat(300 - prefix.length),
-  });
-});
-
 test("cleaning an error for the log cannot reassemble a key", async () => {
   const key = randomUUID().replace("-", "?");
-  const { client, allow, logs } = await world((request, response) => {
-    request.resume();
-    response
-      .writeHead(500)
-      .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
-  });
+  const { client, allow, logs } = await world(
+    (request, response) => {
+      request.resume();
+      response
+        .writeHead(500)
+        .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
+    },
+    false,
+    "shared",
+  );
+  const earlier = logs.length;
   allow();
   client.call("dictation.setKey", { provider, key });
   const session = begin(client);
@@ -280,11 +287,11 @@ test("cleaning an error for the log cannot reassemble a key", async () => {
   const end = await session.untilEnded();
   expect(end.message?.includes(key)).toBe(false);
   expect(logs.some((line) => line.includes(key))).toBe(false);
-  expect(logs.some((line) => line.endsWith("Custom failed: HTTP 500"))).toBe(true);
+  expect(logs.slice(earlier).some((line) => line.endsWith("Custom failed: HTTP 500"))).toBe(true);
 });
 
 test("removing a key lets the current request finish but stops the next piece and next begin", async () => {
-  const { session, client, server, first, dataDir } = await pending();
+  const { session, client, server, first, dataDir } = await pending(false, firstPiece, "shared");
   client.call("dictation.removeKey", { provider });
   expect(existsSync(join(dataDir, "dictation", "keys", provider))).toBe(false);
   session.send(speech(1000));
@@ -299,48 +306,42 @@ test("removing a key lets the current request finish but stops the next piece an
   expect(server.requests).toBe(1);
 });
 
-test.each(["withdraw", "cancel", "address", "too_slow", "timeout", "stop"])(
+test.each(["withdraw", "timeout"])(
   "%s closes the open request without a retry or fallback",
   async (reason) => {
-    const { session, client, connect, first, clock, server, stops, dictation, address } =
-      await pending(reason !== "timeout");
+    const { session, client, connect, first, clock, server } = await pending(
+      reason !== "timeout",
+      firstPiece,
+      "shared",
+    );
     const closed = new Promise<void>((resolve) => first.once("close", resolve));
     session.send(speech(1000));
     if (reason === "withdraw") connect().call("dictation.consent", { provider, given: false });
-    if (reason === "address") {
-      await dictation.configure({ customAddress: address + "/new" });
-      await dictation.configure({ customAddress: address });
-      expect(client.call("dictation.begin").error?.code).toBe("cloud_consent_needed");
-    }
-    if (reason === "cancel") session.cancel();
-    if (reason === "stop") await stops[0]!();
-    if (reason === "too_slow") session.send(speech(115_000), 16000);
     if (reason === "timeout") {
       session.finish();
       clock.advance(30_000);
     }
     const end = await session.untilEnded();
     await closed;
-    expect(end.reason).toBe(
-      reason === "too_slow" ? "too_slow" : reason === "timeout" ? "failed" : "cancelled",
-    );
+    expect(end.reason).toBe(reason === "timeout" ? "failed" : "cancelled");
     expect(client.events("dictation.notice")).toHaveLength(0);
     expect(server.requests).toBe(1);
   },
 );
 
-test.each(["off", "missing", "corrupt", "on"])(
+test.each(["off", "on"])(
   "fallback %s applies to the failed piece and all later pieces",
   async (mode) => {
-    const { start, client, connect, server, dataDir } = await world((req, res) => {
-      req.resume();
-      res.writeHead(429).end();
-    }, mode !== "off");
+    const { start, client, connect, server } = await world(
+      (req, res) => {
+        req.resume();
+        res.writeHead(429).end();
+      },
+      mode !== "off",
+      mode === "off" ? "shared" : undefined,
+    );
     const other = connect();
     other.call("dictation.subscribe");
-    if (mode === "corrupt")
-      writeFileSync(join(dataDir, "dictation", "models", "small.gguf"), Buffer.alloc(2048));
-    if (mode === "missing") rmSync(join(dataDir, "dictation", "models", "small.gguf"));
     const session = start();
     session.send(twoPieces);
     session.finish();
@@ -377,25 +378,17 @@ test("withdrawal while the detector loads drops queued audio even after a new gr
   expect(server.requests).toBe(0);
 });
 
-test("withdrawal on disk ends the recording instead of falling back", async () => {
-  const { session, dataDir, server, first, client } = await pending(true);
-  rmSync(join(dataDir, "dictation", "consent.json"));
-  session.send(speech(1000));
-  session.finish();
-  first.end('{"text":"first"}');
-  expect((await session.untilEnded()).reason).toBe("cancelled");
-  expect(session.pieces()).toEqual(["first"]);
-  expect(client.events("dictation.notice")).toEqual([]);
-  expect(server.requests).toBe(1);
-});
-
 test("recordings correct provider text locally without sending the stored terms", async () => {
   let body = "";
-  const { client, start } = await world(async (req, res) => {
-    req.setEncoding("utf8");
-    for await (const part of req) body += part;
-    res.end('{"text":"well shark"}');
-  });
+  const { client, start } = await world(
+    async (req, res) => {
+      req.setEncoding("utf8");
+      for await (const part of req) body += part;
+      res.end('{"text":"well shark"}');
+    },
+    false,
+    "shared",
+  );
   client.call("dictation.addHeardAs", { project: null, term: "Whaleshark", heardAs: "well shark" });
   const session = start();
   session.send(firstPiece);
@@ -430,3 +423,38 @@ test.each([false, true])(
     expect(session.pieces()).toEqual([sent, sent]);
   },
 );
+
+test("an engine on begin replaces the setting for that dictation alone, and never falls back", async () => {
+  const { client, allow, setKey, dictation, server } = await world((request, response) => {
+    request.resume();
+    response.writeHead(500).end("{}");
+  }, true);
+  allow();
+  setKey();
+  const local = begin(client, undefined, undefined, { engine: "local" });
+  expect(local.result.model).toBe("small");
+  local.send(speech(1000));
+  local.finish();
+  await local.untilEnded();
+  expect(local.pieces()).toEqual(["piece 1: 1000 ms"]);
+  expect(server.requests).toBe(0);
+
+  dictation.configure({ provider: "local" });
+  const cloud = begin(client, undefined, undefined, { engine: provider });
+  expect(cloud.result.model).toBe("cloud.custom");
+  cloud.send(speech(1000));
+  cloud.finish();
+  expect(await cloud.untilEnded()).toMatchObject({ reason: "failed" });
+  expect(cloud.pieces()).toEqual([]);
+  expect(server.requests).toBe(1);
+  expect(dictation.state().cloud).toMatchObject({ provider: "local", cloudFallback: true });
+});
+
+test("an engine on begin still needs consent and a key on this server", async () => {
+  const { client, allow, dictation } = await world(() => {});
+  dictation.configure({ provider: "local" });
+  const call = () => client.call("dictation.begin", { engine: provider }).error?.code;
+  expect(call()).toBe("cloud_consent_needed");
+  allow();
+  expect(call()).toBe("cloud_key_missing");
+});

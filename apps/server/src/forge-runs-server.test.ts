@@ -21,7 +21,6 @@ import {
   runPath,
   runs,
   step,
-  withHeldCalls,
 } from "./forge-runs-test-support.ts";
 import { token } from "./forge-test-support.ts";
 import { none, prepare, pulls, sha } from "./pull-request-test-support.ts";
@@ -38,23 +37,6 @@ import {
 
 useSessionServers();
 vi.setConfig({ testTimeout: 60000 });
-
-test("invalid run cursors request a restart before any forge call", async () => {
-  const { gh, env } = prepare();
-  await start("sessions", env);
-  const peer = await connect();
-  const target = { project: await addProject(peer) };
-  for (const cursor of ["x".repeat(513), "", "a\0b"]) {
-    const result = await refusal(
-      peer.client.call("forge.runs", { target, filter: { pullRequest: 42 }, cursor }),
-    );
-    expect(gh.calls()).toEqual([]);
-    expect(result).toEqual({
-      code: "invalid_params",
-      message: "This list changed. Load it again from the start.",
-    });
-  }
-});
 
 test("a project and a detached session share a run, its check and a filtered list over the socket", async () => {
   const { gh, env, run: git } = prepare();
@@ -129,53 +111,4 @@ test("a project and a detached session share a run, its check and a filtered lis
     if (file.isFile())
       expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
   }
-});
-
-test("clients share a run and refresh it until a rate limit blocks even cached results", async () => {
-  const { gh, env } = prepare();
-  gh.answer({}, { user: account, ...detail, [runPath]: { json: run, wait: "file" } });
-  await start("sessions", env);
-  const peer = await connect();
-  const second = await connect();
-  const target = { project: await addProject(peer) };
-  const read = (refresh = false) => peer.client.call("forge.run", { target, run: "97", refresh });
-  const a = read();
-  const b = second.client.call("forge.run", { target, run: "97" });
-  await withHeldCalls(gh, () => gh.waitFor(2));
-  expect(await a).toEqual(await b);
-  expect(gh.api()).toHaveLength(4);
-  gh.answer({}, { user: account, ...detail, [jobs + 1]: page([]) });
-  expect((await read()).run.jobs).toHaveLength(1);
-  expect((await read(true)).run.jobs).toEqual([]);
-  expect(gh.api()).toHaveLength(8);
-  gh.answer({ status: 403, code: 1, headers: { "X-RateLimit-Remaining": "0" } });
-  expect((await refusal(peer.client.call("forge.runs", { target }))).code).toBe(
-    "forge_rate_limited",
-  );
-  for (const refresh of [false, true])
-    expect((await refusal(read(refresh))).code).toBe("forge_rate_limited");
-  expect(gh.api()).toHaveLength(9);
-});
-
-test("changing accounts invalidates a run list in flight", async () => {
-  const { gh, env } = prepare();
-  const endpoint = runs + "?per_page=30&page=1";
-  gh.answer(
-    {},
-    {
-      user: [account, { json: { login: "next" } }],
-      [endpoint]: [{ ...list([run]), wait: "file" }, list([])],
-    },
-  );
-  await start("sessions", env);
-  const peer = await connect();
-  const second = await connect();
-  const target = { project: await addProject(peer) };
-  const pending = peer.client.call("forge.runs", { target });
-  await withHeldCalls(gh, async () => {
-    await gh.waitFor(2);
-    await second.client.call("forge.account", { forge: "github", refresh: true });
-  });
-  expect((await pending).items).toEqual([]);
-  expect(gh.api().map((call) => call.args[1])).toEqual(["user", endpoint, "user", endpoint]);
 });

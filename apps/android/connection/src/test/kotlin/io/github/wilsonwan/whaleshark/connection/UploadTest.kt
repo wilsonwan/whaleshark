@@ -88,8 +88,8 @@ class UploadTest {
                     }
                 }
             }
-        val carrier = AttachCarrier(scope, link, command, "Demo", AttachLimits()) {}
-        val session = ProtocolSession(carrier, "Demo", "1", lastTransfer)
+        val carrier = AttachCarrier(scope, link, command, { "Demo" }, AttachLimits()) {}
+        val session = ProtocolSession(carrier, { "Demo" }, "1", lastTransfer)
 
         suspend fun start() {
             server.answer = {

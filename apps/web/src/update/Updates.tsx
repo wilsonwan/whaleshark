@@ -93,12 +93,14 @@ export function UpdateSettings() {
   return (
     <SettingsGroup title="Updates">
       {!update ? (
-        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-small">
-          <p>
+        <div className="flex items-center gap-4 px-3.5 py-1.5 text-small">
+          <p className="min-w-0 flex-1">
             This copy of Whaleshark is not updated by itself. Get new versions from the project's
             releases.
           </p>
-          <Button onClick={() => open()}>Open releases</Button>
+          <Button className="shrink-0" onClick={() => open()}>
+            Open releases
+          </Button>
         </div>
       ) : (
         state && (

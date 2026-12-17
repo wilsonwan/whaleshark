@@ -29,7 +29,7 @@ export class AcpSteering {
     text: string,
     attachments: readonly AdapterAttachment[],
     hooks: AcpHooks,
-    image: boolean,
+    prompt: { image: boolean; audio?: boolean },
     sessionId: string,
     link: AcpLink,
     accepting: () => boolean,
@@ -42,7 +42,7 @@ export class AcpSteering {
         const token = randomUUID();
         const params = await acpInput(
           hooks,
-          image,
+          prompt,
           sessionId,
           () => link.nextId,
           text,

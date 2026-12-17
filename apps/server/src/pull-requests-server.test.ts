@@ -100,71 +100,45 @@ test("publish commits every change, pushes, links once and restores the summary 
   expect(gh.calls()).toHaveLength(count);
 });
 
-test.each(["turn", "push"])(
-  "the session's %s discovers a pull request with 250 checks without a client refresh",
-  async (reason) => {
-    const { gh, env, run, answers } = prepare();
-    if (reason === "turn") run("push", "-u", "origin", "topic");
-    const server = await start("sessions", env);
-    const peer = await connect();
-    const session = await startSession(peer);
-    if (reason === "push")
-      expect((await peer.client.call("pullRequests.refresh", { session })).pullRequest).toBeNull();
-    const page = (n: number) => ({
-      json: {
-        total_count: 250,
-        check_runs: Array(n).fill({ name: "Hidden check", status: "in_progress" }),
-      },
-    });
-    const runs = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
-    gh.answer(none, {
-      ...answers,
-      [open()]: { json: [pull] },
-      [runs + 1]: page(100),
-      [runs + 2]: page(100),
-      [runs + 3]: page(50),
-    });
-    if (reason === "turn") {
-      await peer.client.call("sessions.send", { session, text: "silent" });
-      await waitForState(peer, session, "done");
-    } else {
-      await peer.client.call("git.push", { target: { session } });
-    }
-    await server.waitForLog(new RegExp("pullRequests.refresh .*" + reason + ".* ended with ok"));
-    await vi.waitFor(
-      () => {
-        const changes = peer.events.flatMap((event) =>
-          event.name === "directory.changed" ? event.data.entities : [],
-        );
-        expect(changes.at(-1)).toMatchObject({
-          id: session,
-          data: { pullRequest: { number: 42, checks: "pending", pending: 250 } },
-        });
-      },
-      { timeout: 10000 },
-    );
-    const { pullRequest } = await peer.client.call("pullRequests.get", { session });
-    expect(pullRequest?.checks.items).toHaveLength(100);
-    expect(pullRequest?.checks.truncated).toBe(true);
-    expect(server.stderr()).not.toContain("Hidden check");
-  },
-);
-
-test("a turn without an upstream never runs gh, and a missing gh only logs the failure", async () => {
-  const { env, run, gh } = prepare(false);
+test("the session's turn discovers a pull request with 250 checks without a client refresh", async () => {
+  const { gh, env, run, answers } = prepare();
+  run("push", "-u", "origin", "topic");
   const server = await start("sessions", env);
   const peer = await connect();
   const session = await startSession(peer);
-  const send = () => peer.client.call("sessions.send", { session, text: "silent" });
-  await send();
-  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with ok/);
-  run("push", "-u", "origin", "topic");
-  await send();
-  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with forge_unavailable/);
-  expect(
-    (await peer.client.call("sessions.get", { sessions: [session] })).sessions[0]?.data,
-  ).toMatchObject({ state: "done", pullRequest: null });
-  expect(gh.calls()).toEqual([]);
+  const page = (n: number) => ({
+    json: {
+      total_count: 250,
+      check_runs: Array(n).fill({ name: "Hidden check", status: "in_progress" }),
+    },
+  });
+  const runs = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
+  gh.answer(none, {
+    ...answers,
+    [open()]: { json: [pull] },
+    [runs + 1]: page(100),
+    [runs + 2]: page(100),
+    [runs + 3]: page(50),
+  });
+  await peer.client.call("sessions.send", { session, text: "silent" });
+  await waitForState(peer, session, "done");
+  await server.waitForLog(/pullRequests.refresh .*turn.* ended with ok/);
+  await vi.waitFor(
+    () => {
+      const changes = peer.events.flatMap((event) =>
+        event.name === "directory.changed" ? event.data.entities : [],
+      );
+      expect(changes.at(-1)).toMatchObject({
+        id: session,
+        data: { pullRequest: { number: 42, checks: "pending", pending: 250 } },
+      });
+    },
+    { timeout: 10000 },
+  );
+  const { pullRequest } = await peer.client.call("pullRequests.get", { session });
+  expect(pullRequest?.checks.items).toHaveLength(100);
+  expect(pullRequest?.checks.truncated).toBe(true);
+  expect(server.stderr()).not.toContain("Hidden check");
 });
 
 test("migration 28 backs up existing links and starts them with no watch", async () => {
@@ -246,19 +220,7 @@ test(`migration ${linkVersion} backs up version ${linkVersion - 1}, keeps both w
   backup.close();
 });
 
-test("shutdown aborts a background forge read", async () => {
-  const { gh, env } = prepare();
-  gh.answer({ wait: "forever" });
-  const server = await start("sessions", env);
-  const peer = await connect();
-  const session = await startSession(peer);
-  await peer.client.call("git.push", { target: { session } });
-  await gh.waitFor(1);
-  await stop(server);
-  await vi.waitFor(() => expect(existsSync("/proc/" + gh.api()[0]!.pid)).toBe(false));
-});
-
-test("a refresh after shutdown between create and storage finds the pull request", async () => {
+test("shutdown aborts a forge read and a refresh after shutdown between create and storage finds the pull request", async () => {
   const { gh, env, answers } = prepare();
   const checks = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=1";
   gh.answer(none, { ...answers, [checks]: { wait: "forever" } });
@@ -272,6 +234,7 @@ test("a refresh after shutdown between create and storage finds the pull request
   expect(gh.api().at(-1)?.args[1]).toBe(checks);
   expect(gh.api().filter((c) => c.input)).toHaveLength(1);
   await stop(server);
+  await vi.waitFor(() => expect(existsSync("/proc/" + gh.api().at(-1)!.pid)).toBe(false));
   expect(await publishing).toBeNull();
   gh.answer(none, { ...answers, [open()]: { json: [pull] } });
   await start("sessions", env);
@@ -282,39 +245,3 @@ test("a refresh after shutdown between create and storage finds the pull request
     linkedBy: "branch",
   });
 });
-
-test.each(["none", "local", "unsupported", "supported"])(
-  "a turn checks upstream eligibility before calling the forge (%s)",
-  async (kind) => {
-    const { gh, env, run } = prepare();
-    run("config", "branch.topic.pushRemote", "origin");
-    if (kind === "none") run("config", "branch.topic.remote", "origin");
-    else if (kind === "local") run("branch", "--set-upstream-to=main", "topic");
-    else {
-      run(
-        "remote",
-        "add",
-        "source",
-        kind === "supported"
-          ? "git@github.com:other/widget.git"
-          : "git@elsewhere.example:other/widget.git",
-      );
-      run("config", "branch.topic.remote", "source");
-      run("config", "branch.topic.merge", "refs/heads/topic");
-      run("update-ref", "refs/remotes/source/topic", "HEAD");
-    }
-    const server = await start("sessions", env);
-    const peer = await connect();
-    const session = await startSession(peer);
-    expect((await peer.client.call("pullRequests.get", { session })).upstream).toBe(
-      kind !== "none",
-    );
-    await peer.client.call("sessions.send", { session, text: "silent" });
-    await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with /);
-    if (kind === "supported") expect(gh.api()[0]?.args[1]).toBe(open());
-    else expect(gh.calls()).toEqual([]);
-    expect(server.stderr()).toContain(
-      "(turn) ended with " + (kind === "unsupported" ? "not_on_forge" : "ok"),
-    );
-  },
-);

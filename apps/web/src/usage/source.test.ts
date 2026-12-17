@@ -5,6 +5,7 @@ import { readOutcome } from "../desktop/server";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { appFailures, failed, ok } from "../sessions/project-actions";
 import { agent, liveSource, result, sessionEntity } from "../test/server";
+import { project, session, T0 } from "../test/sessions";
 
 const window: LimitWindow = {
   id: "~".repeat(64),
@@ -190,3 +191,28 @@ test("a reset requires both offers, a current matching reading and a ready, limi
     expect(banked(ready, { ...entry, ...change })).toBe(0);
   expect(banked(ready)).toBe(0);
 });
+
+const ready = sampleAgents[0]!;
+
+test.each(["limits", "spendReset"])("the scripted agent cannot spend without %s", async (key) => {
+  const source = createMockSource(
+    { projects: [], sessions: [] },
+    { agents: [{ ...ready, capabilities: { ...ready.capabilities, [key]: false } }] },
+  );
+  expect((await source.spendReset({ agent: ready.id })).ok).toBe(false);
+});
+
+test.each(["message", "compaction"])(
+  "a sample %s turn clears the previous wait as it starts",
+  async (kind) => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("a", { state: "error", limitWait: { action: "continue", resetsAt: T0 } })],
+    });
+    const result =
+      kind === "message" ? await source.send("a", "Continue", "start") : await source.compact("a");
+    expect(result.ok).toBe(true);
+    expect(source.getState()?.sessions[0]?.state).toBe("working");
+    expect(source.getState()?.sessions[0]?.limitWait).toBeUndefined();
+  },
+);

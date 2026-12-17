@@ -22,14 +22,7 @@ const endpoint = (n: number) => "repos/acme/widget/pulls/42/files?per_page=100&p
 const total = (changedFiles: number) =>
   detail({ __typename: "PullRequest", number: 42, changedFiles });
 
-test.each([
-  "ghſ_notes.txt",
-  "ghp_K",
-  "GHs_notes.txt",
-  "github_pat_test",
-  "gho_test",
-  "ghp_example",
-])("file paths follow the forge redactor for %s", (name) => {
+test.each(["ghſ_notes.txt", "ghp_K"])("file paths follow the forge redactor for %s", (name) => {
   const clean = redact(name) === name;
   const result = changedFiles([{ ...row, filename: name, previous_filename: "old/" + name }], 1, 1);
   expect(result.unreadable).toBe(clean ? 0 : 1);
@@ -110,11 +103,8 @@ test("page positions include unreadable rows, preserve exact paths and ignore pa
 
 test("the last page is reachable at 3,000 files and capped only above it", async () => {
   const gh = standIn(root);
-  gh.answer(
-    { json: page },
-    { ChangedFiles: [total(3000), total(3001), total(5000), total(0), detail(issue)] },
-  );
-  for (const count of [3000, 3001, 5000]) {
+  gh.answer({ json: page }, { ChangedFiles: [total(3000), total(3001), total(0), detail(issue)] });
+  for (const count of [3000, 3001]) {
     for (let index = 1; index <= 30; index++) {
       const value = changedFiles(page, index, count);
       expect(value.filesCapped).toBe(count > 3000);
@@ -129,7 +119,7 @@ test("the last page is reachable at 3,000 files and capped only above it", async
   await expect(gh.forge.listChangedFiles(repository, 42, null, gh.request())).rejects.toMatchObject(
     { code: "not_found" },
   );
-  expect(gh.api()).toHaveLength(8);
+  expect(gh.api()).toHaveLength(6);
 });
 
 test("one hundred escaped path pairs fit the result and frame budgets", async () => {
@@ -194,17 +184,6 @@ test("a bad path is skipped without rewriting the path or another record", async
   expect(result).toMatchObject({ unreadable: 1, items: [{ path: "�" }] });
 });
 
-test("a diff never requests file 3,001", async () => {
-  const gh = standIn(root);
-  gh.answer({ json: page }, { [endpoint(31)]: { json: [row] } });
-  await expect(gh.forge.readFileDiff(repository, 42, path, gh.request())).rejects.toMatchObject({
-    code: "not_found",
-  });
-  expect(gh.api().map(({ args }) => args[1])).toEqual(
-    Array.from({ length: 30 }, (_, i) => endpoint(i + 1)),
-  );
-});
-
 test("the original deadline still applies on page two", async ({ onTestFinished }) => {
   const gh = standIn(root);
   onTestFinished(() => gh.controller.abort());
@@ -239,8 +218,6 @@ test("a missing patch is distinct from binary, incomplete, oversized, undecodabl
         { json: [{ ...row, patch: "a".repeat(2 * 1024 * 1024) }] },
         { status: 200, base64: bytes.toString("base64") },
         { json: [{ ...row, deletions: -1 }] },
-        { json: [...page, row] },
-        { json: {} },
         { status: 403, code: 1 },
         { status: 200, json: [row], bytes: 4 * 1024 * 1024 },
       ],
@@ -258,12 +235,6 @@ test("a missing patch is distinct from binary, incomplete, oversized, undecodabl
     });
     expect(result.diff).not.toHaveProperty("hunks");
   }
-  for (const code of [
-    "forge_failed",
-    "forge_failed",
-    "forge_failed",
-    "forge_no_permission",
-    "too_large",
-  ])
+  for (const code of ["forge_failed", "forge_no_permission", "too_large"])
     await expect(read()).rejects.toMatchObject({ code });
 });

@@ -38,6 +38,11 @@ interface Part extends ArchivePart {
   stop: () => void;
   stopNotifications?: () => void;
 }
+function sameFields<T extends object>(a: T, b: T) {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
 function listen<T>(listeners: Set<T>) {
   return (listener: T) => {
     listeners.add(listener);
@@ -77,6 +82,7 @@ export function mergedSource(
   const notifications = new Set<Receive>();
   let pending: { part: Part; item: Notification; first: boolean }[] = [];
   const removedProjects = new Set<string>();
+  const removedOnServer = new Set<string>();
   const removed = new Set<string>();
   const retired = new Set<string>();
   let frame: number | undefined;
@@ -105,7 +111,7 @@ export function mergedSource(
     cancel();
     if (closed) return;
     const before = state;
-    const machines: SourceMachine[] = rows.map(({ id, name, active, kind, state }) => {
+    const machines: SourceMachine[] = rows.map(({ id, name, icon, active, kind, state }) => {
       const part = parts.get(id);
       const data = part?.source.getState();
       const connection = part?.source.getConnection() ?? {
@@ -115,9 +121,10 @@ export function mergedSource(
         tooOld: false,
         machine: null,
       };
-      return {
+      const machine: SourceMachine = {
         id,
         name,
+        ...(icon && { icon }),
         kind,
         active,
         connection,
@@ -125,6 +132,8 @@ export function mergedSource(
         settings: data?.settings ?? null,
         archivedCount: data?.archivedCount ?? null,
       };
+      const previous = before?.machines.find((row) => row.id === id);
+      return previous && sameFields(previous, machine) ? previous : machine;
     });
     const projects = [];
     const sessions = [];
@@ -180,12 +189,14 @@ export function mergedSource(
       projects: changedProjects,
       sessions: changedSessions,
       removedProjects: [...removedProjects],
+      ...(removedOnServer.size > 0 && { removedOnServer: [...removedOnServer] }),
       removedSessions: [...removed],
       ...(settings !== before?.settings && { settings }),
       ...(archivedCount !== before?.archivedCount && { archivedCount }),
       archived,
     };
     removedProjects.clear();
+    removedOnServer.clear();
     removed.clear();
     retired.clear();
     for (const listener of listeners) listener(change);
@@ -205,7 +216,11 @@ export function mergedSource(
     if (!notifications.size || part.stopNotifications) return;
     part.stopNotifications = part.source.subscribeNotifications((item, first) => {
       if (part.retired.aborted) return;
-      pending.push({ part, item: { ...item, session: part.translate.key(item.session) }, first });
+      const subject =
+        item.session === undefined
+          ? { schedule: part.translate.key(item.schedule!) }
+          : { session: part.translate.key(item.session) };
+      pending.push({ part, item: { ...item, ...subject }, first });
       schedule();
     });
   }
@@ -219,6 +234,7 @@ export function mergedSource(
         identities.delete(id);
         removedProjects.add(translate.key(id));
       }
+      for (const id of change.removedOnServer ?? []) removedOnServer.add(translate.key(id));
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();
     });
@@ -404,6 +420,7 @@ export function mergedSource(
     return {
       ...bind(scoped, id),
       schedules: part?.source.schedules,
+      favorites: part?.source.favorites,
       currentMcp: (target, project) =>
         !!ownerTarget(target) && (project === undefined || !!localProject(project)),
       async scanMcp(target) {

@@ -3,10 +3,18 @@ import {
   describeIssue,
   errorCode,
   maxModels,
+  type AddedModel,
+  withAddedModels,
   type AgentModel,
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import {
+  agentEnvironment,
+  MissingSecretError,
+  scrubbedError,
+  type AgentVariablesReader,
+} from "./variables.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -24,8 +32,11 @@ export interface AgentModelsOptions {
   check: (adapter: AgentAdapter) => Promise<AgentCheck>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  variables?: AgentVariablesReader;
   clock: SessionClock;
   log: (line: string) => void;
+  /** The models a person added to an agent by id on this connection. */
+  added?: (agent: string) => readonly AddedModel[];
 }
 
 interface Held {
@@ -46,7 +57,8 @@ export class AgentModels {
   }
 
   /**
-   * The agent's models, in its order, once its check found it ready. It fails with `unsupported`
+   * The agent's models, in its order, once its check found it ready, then the models added to it
+   * by id that it does not list, marked `added`. It fails with `unsupported`
    * for an agent that offers no choice of model, `agent_unavailable` for one that is not ready or
    * whose listing failed, and `timed_out` for a listing that passed 30 seconds.
    */
@@ -59,22 +71,33 @@ export class AgentModels {
     }
     const check = await this.#options.check(adapter);
     if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-    return this.#listing(adapter);
+    return withAddedModels(await this.#listing(adapter), this.#options.added?.(adapter.id) ?? []);
   }
 
   /**
    * Fails with `model_unavailable` unless the model is in the agent's list and the level, when
-   * given, is one of the model's. A null model passes.
+   * given, is one of the model's. A null model passes. The agent's alias for its default is
+   * checked as the default model, and passes when the list marks none.
    */
-  async checkChoice(adapter: AgentAdapter, model: string | null, thinkingLevel: string | null) {
+  async checkChoice(
+    adapter: AgentAdapter,
+    model: string | null,
+    thinkingLevel: string | null,
+    fast = false,
+  ) {
     if (model === null) return;
-    const offered = (await this.list(adapter)).find((listed) => listed.id === model);
+    const models = await this.list(adapter);
+    const alias = model === adapter.defaultModelAlias;
+    const offered = models.find((listed) => (alias ? listed.default : listed.id === model));
     if (offered === undefined) {
+      if (alias) return;
       throw new MethodError(
         errorCode.modelUnavailable,
         `The agent ${quote(adapter.id, 64)} does not offer the model ${quote(model)}`,
       );
     }
+    if (fast && !offered.fast)
+      throw new MethodError(errorCode.modelUnavailable, "Fast mode is unavailable for this model");
     if (
       thinkingLevel !== null &&
       !offered.thinkingLevels.some((level) => level.id === thinkingLevel)
@@ -113,14 +136,18 @@ export class AgentModels {
   }
 
   async #run(adapter: AgentAdapter): Promise<AgentModel[]> {
-    const { clock, environment, log } = this.#options;
+    const { clock, environment, variables, log } = this.#options;
     const controller = new AbortController();
     let timer: unknown;
+    let scrub = (text: string) => text;
     const timedOut = new Promise<"timed-out">((resolve) => {
       timer = clock.setTimeout(() => resolve("timed-out"), listModelsMs);
     });
-    const listing = (async () =>
-      adapter.listModels({ env: await environment(), signal: controller.signal }))();
+    const listing = (async () => {
+      const run = agentEnvironment(await environment(), adapter.id, variables);
+      scrub = run.scrub;
+      return adapter.listModels({ env: run.env, signal: controller.signal });
+    })();
     try {
       const reported = await Promise.race([listing, timedOut]);
       if (reported === "timed-out") {
@@ -135,9 +162,10 @@ export class AgentModels {
       }
       return this.#read(adapter.id, reported);
     } catch (error) {
-      if (error instanceof MethodError) throw error;
+      if (error instanceof MethodError || error instanceof MissingSecretError)
+        throw scrubbedError(error, scrub);
       log(
-        `The listing of the models of the agent ${adapter.id} failed: ${quote(error instanceof Error ? error.message : String(error), 200)}`,
+        `The listing of the models of the agent ${adapter.id} failed: ${quote(scrub(error instanceof Error ? error.message : String(error)), 200)}`,
       );
       throw new MethodError(errorCode.agentUnavailable, listingFailedText);
     } finally {

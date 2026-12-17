@@ -1,10 +1,11 @@
 import { linux, type Platform } from "../platform";
 import { spawn as nodeSpawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
-import { ServerConnection, sshBackoff } from "../server-connection";
+import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
 import type { AskpassServer } from "./askpass-server";
 import { noAnswerMessage, sshCarrier } from "./carrier";
 import { endsWithApp, sshEnvironment } from "./command";
+import { checkStep, configTarget } from "./check";
 import { describeMachine } from "./describe";
 import type { MachineEntry } from "./entry";
 import type { RegistryOptions } from "./machines";
@@ -31,6 +32,7 @@ export interface SshLinkOptions {
   extraArgs?: readonly string[];
   spawn?: Spawn;
   home?: string;
+  backoff?: Backoff;
 }
 
 export interface SshLinks {
@@ -40,6 +42,7 @@ export interface SshLinks {
   commands: WeakMap<ServerConnection, ReturnType<typeof sshCarrier>["setup"]>;
   connect: RegistryOptions["connect"];
   describe: RegistryOptions["describe"];
+  check: RegistryOptions["check"];
 }
 
 export function sshLinks(options: SshLinkOptions): SshLinks {
@@ -96,7 +99,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         portForwardStreams: !platform.sshMultiplexing,
         socket,
         machine: id,
-        backoff: sshBackoff,
+        backoff: options.backoff ?? sshBackoff,
         app: options.app,
         log: options.log,
         random: options.random,
@@ -107,5 +110,10 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
       return connection;
     },
     describe: (entry) => describeMachine(entry, tailnet),
+    check: (entry, step) =>
+      checkStep(entry, step, {
+        openssh: () => gate.current(),
+        target: configTarget({ ...tailnet, gate }),
+      }),
   };
 }

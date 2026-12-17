@@ -5,6 +5,7 @@ import { highlight } from "../markdown/highlight";
 import { hunk } from "../sessions/sample-tools";
 import { T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
+import { EditCards, type EditCall } from "../timeline/EditCards";
 import { TimelineEntry } from "../timeline/Items";
 import type { TimelineItem, Tool } from "../timeline/model";
 import { codePointName, hiddenRanges } from "./Revealed";
@@ -26,6 +27,17 @@ function draw(item: TimelineItem) {
   return render(<TimelineEntry item={item} header={false} now={T0} />);
 }
 
+const added = (path: string, text: string): Tool => ({
+  kind: "edit",
+  changes: [{ change: "modified", path, binary: false, hunks: [hunk(1, 1, [`+${text}`])] }],
+});
+
+async function openEdit(tool: Tool) {
+  const view = render(<EditCards edits={[toolItem(1, tool) as EditCall]} />);
+  await userEvent.click(screen.getByRole("button", { expanded: false }));
+  return view;
+}
+
 function toolsWith(character: string): Record<string, Tool> {
   const text = `a${character}b`;
   return {
@@ -34,12 +46,7 @@ function toolsWith(character: string): Record<string, Tool> {
     search: { kind: "search", query: text, path: text, results: 1, output: text },
     fetch: { kind: "fetch", url: text, output: text },
     other: { kind: "other", name: text, summary: text, input: text, output: text },
-    edit: {
-      kind: "edit",
-      changes: [
-        { change: "modified", path: text, binary: false, hunks: [hunk(1, 1, [`+${text}`])] },
-      ],
-    },
+    edit: added(text, text),
   };
 }
 
@@ -70,30 +77,36 @@ describe("hidden characters", () => {
     ]);
   });
 
-  test.each(characters.map((character) => [codePointName(character), character]))(
-    "%s is drawn as its mark in every field the rule covers",
-    async (name, character) => {
-      const user = userEvent.setup();
-      for (const [kind, tool] of Object.entries(toolsWith(character))) {
-        const { unmount } = draw(toolItem(1, tool));
-        const article = screen.getAllByRole("article")[0]!;
-        const line = kind === "edit" ? article : article.querySelector("button, div")!;
-        const onLine = marks(line).length;
-        if (kind !== "edit" && kind !== "read") await user.click(screen.getByRole("button"));
-        const counts: Record<string, number> = {
-          command: 3,
-          read: 1,
-          search: 5,
-          fetch: 3,
-          other: 4,
-          edit: 2,
-        };
-        expect([kind, marks(article)]).toEqual([kind, Array(counts[kind]).fill(name)]);
-        expect(onLine).toBeGreaterThan(0);
-        unmount();
-      }
-    },
-  );
+  test("every hidden character is drawn as its mark in every field the rule covers", async () => {
+    const user = userEvent.setup();
+    const every = draw(toolItem(1, toolsWith(characters.join("")).command!));
+    await user.click(screen.getByRole("button"));
+    expect(marks(every.container)).toEqual(
+      Array.from({ length: 3 }, () => characters.map(codePointName)).flat(),
+    );
+    every.unmount();
+    const character = String.fromCharCode(0x202e);
+    const name = "U+202E";
+    for (const [kind, tool] of Object.entries(toolsWith(character))) {
+      const { unmount } = draw(toolItem(1, tool));
+      const article = screen.getAllByRole("article")[0]!;
+      const onLine = marks(article.querySelector("button, div")!).length;
+      if (kind !== "edit" && kind !== "read") await user.click(screen.getByRole("button"));
+      const counts: Record<string, number> = {
+        command: 3,
+        read: 1,
+        search: 5,
+        fetch: 3,
+        other: 4,
+        edit: 1,
+      };
+      expect([kind, marks(article)]).toEqual([kind, Array(counts[kind]).fill(name)]);
+      expect(onLine).toBeGreaterThan(0);
+      unmount();
+    }
+    const card = await openEdit(added(`a${character}b`, `a${character}b`));
+    expect(marks(card.container)).toEqual([name, name]);
+  });
 
   test("messages are drawn as they are", () => {
     const text = `שלום${characters.join("")}world`;
@@ -104,7 +117,7 @@ describe("hidden characters", () => {
     ]) {
       const { container, unmount } = draw(item);
       if (item.kind === "thinking")
-        fireEvent.click(screen.getByRole("button", { name: "Thought" }));
+        fireEvent.click(screen.getByRole("button", { name: "Reasoning summary" }));
       expect(marks(container)).toEqual([]);
       expect(container.textContent).toContain(text);
       unmount();
@@ -132,14 +145,7 @@ describe("hidden characters", () => {
 
   test("a diff line keeps its highlighting around the mark", async () => {
     const text = `const a${String.fromCharCode(0x200b)} = "b";`;
-    draw(
-      toolItem(1, {
-        kind: "edit",
-        changes: [
-          { change: "modified", path: "a.ts", binary: false, hunks: [hunk(1, 1, [`+${text}`])] },
-        ],
-      }),
-    );
+    await openEdit(added("a.ts", text));
     await act(async () => {
       await highlight("ts", text);
     });

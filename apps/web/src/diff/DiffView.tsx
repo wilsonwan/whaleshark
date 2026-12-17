@@ -1,5 +1,4 @@
 import { forgeFilePathSchema } from "@whaleshark/protocol";
-import { Button } from "../ui/Button";
 import { plainText } from "../git/paths";
 import {
   Fragment,
@@ -21,7 +20,7 @@ import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import { languageForPath } from "./language";
-import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
+import { diffLength, hunkHeader, placed, type DiffLineKind, type Hunk } from "./model";
 import { count } from "../ui/count";
 
 /** The lines an open diff shows at first. */
@@ -44,12 +43,21 @@ type SelectLine = (
   extend: boolean,
 ) => void;
 
-function lineButton(select: SelectLine, hunk: number, side: LineSelection["side"], line?: number) {
-  if (line === undefined || !Number.isInteger(line) || line < 1 || line > 2147483647) return null;
+function lineButton(
+  select: SelectLine,
+  hunk: number,
+  side: LineSelection["side"],
+  gutter: string,
+  line?: number,
+) {
+  const cell = cx("box-content pr-2 pl-1 text-right", gutter);
+  if (line === undefined || !Number.isInteger(line) || line < 1 || line > 2147483647)
+    return <span aria-hidden className={cell} />;
   return (
-    <Button
+    <button
+      type="button"
       aria-label={`Select ${side} line ${line}`}
-      className="px-1 py-0"
+      className={cx(cell, "cursor-pointer text-subtle hover:bg-hover hover:text-primary")}
       onClick={(event) => {
         if (event.detail <= 1) select(hunk, side, line, event.shiftKey);
       }}
@@ -60,8 +68,8 @@ function lineButton(select: SelectLine, hunk: number, side: LineSelection["side"
           select(hunk, side, line, event.shiftKey);
       }}
     >
-      {side} {line}
-    </Button>
+      {line}
+    </button>
   );
 }
 
@@ -71,8 +79,11 @@ interface Row {
   newLine?: number;
   kind: DiffLineKind;
   text: string;
-  /** The new line number for context and added lines, the old one for removed lines. */
-  number: number;
+  /**
+   * The new line number for context and added lines, the old one for removed lines. Absent when
+   * the hunk's place in the file is not known.
+   */
+  number?: number;
 }
 
 interface Block {
@@ -92,9 +103,15 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     if (shown >= limit) break;
     let old = hunk.oldStart;
     let next = hunk.newStart;
+    const known = placed(hunk);
     const rows: Row[] = [];
     for (const line of hunk.lines) {
       if (shown >= limit) break;
+      if (!known) {
+        rows.push({ ...line });
+        shown++;
+        continue;
+      }
       const oldLine = line.kind === "added" ? undefined : old++;
       const newLine = line.kind === "removed" ? undefined : next++;
       const number = newLine ?? oldLine!;
@@ -106,12 +123,32 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
       blocks.push({
         hunkIndex,
         key: `${hunkIndex}:${start}`,
-        header: start === 0 ? hunkHeader(hunk) : null,
+        header: start === 0 && known ? hunkHeader(hunk) : null,
         rows: rows.slice(start, start + blockSize),
       });
     }
   }
   return { blocks, widest };
+}
+
+/** Pairs a block's rows for side-by-side: each pair holds an index into `rows` for the old side, the new side or both. */
+export function splitRows(rows: readonly Pick<Row, "kind">[]) {
+  const pairs: { old?: number; next?: number }[] = [];
+  let index = 0;
+  while (index < rows.length) {
+    if (rows[index]!.kind === "context") {
+      pairs.push({ old: index, next: index });
+      index++;
+      continue;
+    }
+    const removed: number[] = [];
+    const added: number[] = [];
+    while (index < rows.length && rows[index]!.kind === "removed") removed.push(index++);
+    while (index < rows.length && rows[index]!.kind === "added") added.push(index++);
+    for (let at = 0; at < Math.max(removed.length, added.length); at++)
+      pairs.push({ old: removed[at], next: added[at] });
+  }
+  return pairs;
 }
 
 function useSeen<T extends Element>() {
@@ -229,9 +266,11 @@ const DiffBlock = memo(function DiffBlock({
   gutter,
   select,
   annotations,
+  wrap,
 }: {
   annotations?: Annotations;
   select?: SelectLine;
+  wrap: boolean;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -257,8 +296,8 @@ const DiffBlock = memo(function DiffBlock({
               >
                 {select ? (
                   <>
-                    {lineButton(select, block.hunkIndex, "old", row.oldLine)}
-                    {lineButton(select, block.hunkIndex, "new", row.newLine)}
+                    {lineButton(select, block.hunkIndex, "old", gutter, row.oldLine)}
+                    {lineButton(select, block.hunkIndex, "new", gutter, row.newLine)}
                   </>
                 ) : (
                   <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
@@ -272,7 +311,12 @@ const DiffBlock = memo(function DiffBlock({
               {row.kind === "context" ? null : (
                 <span className="sr-only select-none">{row.kind} </span>
               )}
-              <span className="pr-3 whitespace-pre">
+              <span
+                className={cx(
+                  "pr-3",
+                  wrap ? "min-w-0 break-all whitespace-pre-wrap" : "whitespace-pre",
+                )}
+              >
                 {line ? <Tokens tokens={line} /> : <Revealed text={row.text} />}
               </span>
             </div>
@@ -280,6 +324,90 @@ const DiffBlock = memo(function DiffBlock({
           </Fragment>
         );
       })}
+    </div>
+  );
+});
+
+function SplitSide({
+  row,
+  line,
+  tokens,
+  gutter,
+  wrap,
+  repeated,
+}: {
+  row: Row | undefined;
+  line: number | undefined;
+  tokens: CodeToken[] | undefined;
+  gutter: string;
+  wrap: boolean;
+  repeated: boolean;
+}) {
+  if (!row) return <div aria-hidden className="min-w-0 bg-canvas" />;
+  const drawn = drawnTokens(tokens, row.text);
+  return (
+    <div
+      data-line={row.kind}
+      aria-hidden={repeated || undefined}
+      className={cx("flex min-w-0", rowBackground[row.kind])}
+    >
+      <span className={cx("flex shrink-0 select-none", rowBackground[row.kind])}>
+        <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
+        <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
+          {signs[row.kind].sign}
+        </span>
+      </span>
+      {row.kind === "context" ? null : <span className="sr-only select-none">{row.kind} </span>}
+      <span
+        className={cx(
+          "min-w-0 pr-3",
+          wrap ? "break-all whitespace-pre-wrap" : "overflow-hidden whitespace-pre",
+        )}
+      >
+        {drawn ? <Tokens tokens={drawn} /> : <Revealed text={row.text} />}
+      </span>
+    </div>
+  );
+}
+
+const SplitBlock = memo(function SplitBlock({
+  block,
+  lang,
+  gutter,
+  wrap,
+}: {
+  block: Block;
+  lang: string | null;
+  gutter: string;
+  wrap: boolean;
+}) {
+  const { element, seen } = useSeen<HTMLDivElement>();
+  const tokens = useRowTokens(lang, block.rows, seen);
+  const pairs = useMemo(() => splitRows(block.rows), [block.rows]);
+  return (
+    <div ref={element} data-highlighted={tokens ? "" : undefined}>
+      {block.header ? (
+        <div className="bg-diff-hunk px-3 whitespace-pre text-diff-hunk-fg">{block.header}</div>
+      ) : null}
+      {pairs.map((pair, index) => (
+        <div key={index} data-pair className="grid grid-cols-2 divide-x divide-line">
+          {(["old", "next"] as const).map((side) => {
+            const at = pair[side];
+            const row = at === undefined ? undefined : block.rows[at];
+            return (
+              <SplitSide
+                key={side}
+                row={row}
+                line={side === "old" ? row?.oldLine : row?.newLine}
+                tokens={at === undefined ? undefined : tokens?.[at]}
+                gutter={gutter}
+                wrap={wrap}
+                repeated={side === "old" && row?.kind === "context"}
+              />
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 });
@@ -293,8 +421,14 @@ export const DiffView = memo(function DiffView({
   full = false,
   onSelectLine,
   annotations,
+  wrap = false,
+  split = false,
 }: {
   annotations?: Annotations;
+  /** Shows the old and new lines in two columns. Line selection and annotations are left out. */
+  split?: boolean;
+  /** Wraps long lines instead of scrolling sideways. */
+  wrap?: boolean;
   onSelectLine?: (selection: LineSelection) => void;
   /** The file's path, which gives its language. */
   path: string;
@@ -347,30 +481,35 @@ export const DiffView = memo(function DiffView({
         tabIndex={0}
         className="overflow-x-auto font-code text-code text-primary outline-offset-[-2px]"
       >
-        <div className="w-max min-w-full">
-          {blocks.map((block) => (
-            <DiffBlock
-              key={block.key}
-              block={block}
-              lang={lang}
-              gutter={gutter}
-              select={selectable ? select : undefined}
-              annotations={annotations}
-            />
-          ))}
+        <div className={wrap || split ? "w-full" : "w-max min-w-full"}>
+          {blocks.map((block) =>
+            split ? (
+              <SplitBlock key={block.key} block={block} lang={lang} gutter={gutter} wrap={wrap} />
+            ) : (
+              <DiffBlock
+                key={block.key}
+                block={block}
+                lang={lang}
+                gutter={gutter}
+                select={selectable ? select : undefined}
+                annotations={annotations}
+                wrap={wrap}
+              />
+            ),
+          )}
         </div>
       </div>
       {!expanded && more > 0 ? (
         <button
           type="button"
           onClick={showMore}
-          className="flex h-7 w-full items-center border-t border-line px-3 text-small text-accent hover:bg-hover"
+          className="flex h-7 w-full items-center  px-3 text-small text-accent hover:bg-hover"
         >
           Show {count(more)} more {lines(more)}
         </button>
       ) : null}
       {(expanded || more <= 0) && hidden > 0 ? (
-        <p className="border-t border-line px-3 py-1 text-small text-muted">
+        <p className=" px-3 py-1 text-small text-muted">
           {count(hidden)} {lines(hidden)} not shown
         </p>
       ) : null}

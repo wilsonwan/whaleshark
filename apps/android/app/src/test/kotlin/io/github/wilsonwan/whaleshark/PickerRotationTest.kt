@@ -38,7 +38,6 @@ class PickerRotationTest : ConversationFixture() {
             await(hasTestTag(tag))
             compose.onNodeWithTag(tag).performClick()
         }
-        tap("open-m")
         tap("session-s")
         settle()
         tap("attach")

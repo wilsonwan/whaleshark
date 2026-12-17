@@ -1,10 +1,9 @@
-import { LoaderCircle } from "lucide-react";
 import { sessionDraft } from "../composer/drafts";
 import { knownAgent, useAgentList, useKnownAgent } from "../new-session/agents";
 import { families, type Families } from "../sessions/subagents";
-import { actionState, useConnection, useSource, useSourceState } from "../sessions/data";
+import { actionState, useSource, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
-import { Select, type SelectItem } from "../ui/Select";
+import type { SelectItem } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
 import {
   enforcerDescriptions,
@@ -35,46 +34,37 @@ function ceiling(tree: Families, id: string) {
   return maximum;
 }
 
-export function SessionModePicker({ session }: { session: Session }) {
+export const modeNotChanged =
+  "The permission mode did not change: the session changed while it was chosen. Choose it again.";
+
+export function useSessionMode(session: Session) {
   const source = useSource();
-  const connection = useConnection();
   const { reload } = useAgentList(source);
-  const { busy: switching, wrapper, run } = useSelectAction();
+  const { busy: switching, run } = useSelectAction();
   const offered = useKnownAgent(source, session.agent)?.modes ?? null;
 
   const limit = ceiling(families(useSourceState()?.sessions), session.id);
   const mode = session.mode;
-  if (mode === null || !offered || offered.length === 0) return null;
-  const items: SelectItem<string>[] = modeItems(offered).map((item) =>
-    permissionModes.indexOf(item.value) > limit
-      ? {
-          ...item,
-          disabled: true,
-          detail:
-            "A subagent cannot have a higher permission mode than the session that started it",
-        }
-      : item,
-  );
-  if (!items.some((item) => item.value === mode)) {
-    const current = { value: mode, label: modeName(mode), disabled: true };
-    const rank = isPermissionMode(mode) ? permissionModes.indexOf(mode) : -1;
-    const at = items.findIndex(
-      (item) => permissionModes.indexOf(item.value as PermissionMode) > rank,
-    );
-    items.splice(at === -1 ? items.length : at, 0, current);
-  }
-
+  const refusal = (next: PermissionMode) => {
+    if (permissionModes.indexOf(next) <= limit) return undefined;
+    return limit < 0
+      ? "The permission mode of the session that started this subagent is not known"
+      : "A subagent cannot have a higher permission mode than the session that started it";
+  };
   const choose = (next: string) => {
     if (next === mode || !isPermissionMode(next) || switching) return;
-    const tree = families(actionState(source, connection)?.sessions);
+    const draft = sessionDraft(source, session.id);
+    const tree = families(actionState(source, source.getConnection())?.sessions);
     if (
       tree.directory.get(session.id)?.agent !== session.agent ||
       tree.directory.get(session.id)?.mode !== mode ||
       !knownAgent(source, session.agent)?.modes?.some((item) => item.mode === next) ||
       permissionModes.indexOf(next) > ceiling(tree, session.id)
-    )
+    ) {
+      draft.update({ failure: modeNotChanged });
+      reload();
       return;
-    const draft = sessionDraft(source, session.id);
+    }
     void run(() => source.setMode(session.id, next)).then((outcome) => {
       if (outcome.ok) return;
       draft.update({ failure: outcome.failure.message });
@@ -82,17 +72,5 @@ export function SessionModePicker({ session }: { session: Session }) {
     });
   };
 
-  return (
-    <div ref={wrapper} className="@container w-56 max-w-full min-w-0">
-      <Select
-        aria-label="Permission mode"
-        aria-busy={switching || undefined}
-        items={items}
-        value={mode}
-        onValueChange={choose}
-        disabled={switching || limit < 0}
-        icon={switching ? <LoaderCircle aria-hidden data-spinner className="animate-spin" /> : null}
-      />
-    </div>
-  );
+  return { mode: offered?.length ? mode : null, refusal, choose, switching };
 }

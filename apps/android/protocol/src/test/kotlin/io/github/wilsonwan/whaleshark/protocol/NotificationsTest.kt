@@ -48,6 +48,11 @@ class NotificationsTest {
         assertThrows(JsonReadException::class.java) {
             SessionMethods.notifications.result(reply(101))
         }
+        val oneBad = buildJsonObject {
+            put("epoch", "e")
+            put("notifications", JsonArray(listOf(full, notice.with("id", ""), full)))
+        }
+        assertEquals(2, SessionMethods.notifications.result(oneBad).notifications.size)
         for (bad in
             listOf(
                 JsonObject(notice - "request"),
@@ -68,11 +73,7 @@ class NotificationsTest {
                 listOf("", "a".repeat(65), "zz-", "a--a", "-a", "A", "a1").map {
                     notice.with("cause", it)
                 }) {
-            val server = FakeServer().apply { accept() }
-            server.receive(
-                encodeMessage(Event("notifications.sent", event.with("notification", bad)))
-            )
-            assertEquals("protocol_error", server.lastSent.str("reason"))
+            assertEventLeftOut("notifications.sent", event.with("notification", bad))
         }
         for (epoch in listOf("", "🐳".repeat(101))) assertThrows(JsonReadException::class.java) {
             readSentNotification(event.with("epoch", epoch))

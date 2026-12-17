@@ -4,7 +4,7 @@ import { forgeChangedFileSchema, forgeFileDiffSchema, forgeFilePathSchema } from
 import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
+import { forgeResultSchema, pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
 import { byteLength, codePointsUpTo } from "./worktrees.ts";
 
 const repository = pullRequestMethods["pullRequests.get"].result.shape.repository.unwrap();
@@ -68,9 +68,17 @@ const issueSummary = relatedIssue.extend({
   url: pullRequestSchema.shape.url,
   stateReason: z.enum(["completed", "not-planned", "duplicate", "reopened"]).nullable(),
   subIssues: z.object({ total: safeCount(), completed: safeCount() }).nullable(),
+  startedSessions: z.array(entityIdSchema).max(10).optional(),
+});
+const closingPull = z.object({
+  number,
+  title: pullRequestSchema.shape.title,
+  state: pullRequestSchema.shape.state,
 });
 const issue = issueSummary.extend({
   ...detail,
+  closedBy: z.array(closingPull).max(10).optional(),
+  closedByMore: z.boolean().optional(),
   parent: relatedIssue.nullable(),
   subIssueItems: z.array(relatedIssue).max(50),
   subIssuesMore: z.boolean(),
@@ -89,6 +97,8 @@ const pullSummary = pullRequestSchema.omit({ linkedBy: true, checkedAt: true }).
   deletions: safeCount(),
   changedFiles: safeCount(),
   sessions: z.array(entityIdSchema).max(10),
+  fromFork: z.boolean().optional(),
+  unread: z.boolean().optional(),
 });
 const commit = z.object({
   id: pullRequestSchema.shape.headCommit,
@@ -118,6 +128,8 @@ const thread = z.object({
 const mergeMethod = z.enum(["merge", "squash", "rebase"]);
 const pullRequest = pullSummary.extend({
   ...detail,
+  closesIssues: z.array(relatedIssue).max(10).optional(),
+  closesIssuesMore: z.boolean().optional(),
   checks,
   commits: z.array(commit).max(100),
   commitsTotal: safeCount(),
@@ -193,9 +205,7 @@ const runFilter = z
   .refine(({ branch, pullRequest }) => branch === undefined || pullRequest === undefined);
 const progress = {
   status: z.enum(["queued", "waiting", "running", "completed"]),
-  result: z
-    .enum(["passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral"])
-    .nullable(),
+  result: forgeResultSchema.nullable(),
   startedAt: safeCount().nullable(),
 };
 const task = {
@@ -346,6 +356,8 @@ const logLine = z.object({
 });
 export type ForgeLogLine = z.output<typeof logLine>;
 export const maxForgeLogBytes = 1024 * 1024;
+export const maxForgeLogEndLines = 40;
+export const maxForgeLogEndBytes = 32 * 1024;
 
 export const forgeMethods = {
   "forge.lineComment": write(
@@ -486,6 +498,10 @@ export const forgeMethods = {
     result: page.extend({ items: z.array(pullSummary).max(50) }),
   },
   "forge.pullRequest": { params: item, result: z.object({ repository, pullRequest }) },
+  "forge.markSeen": {
+    params: z.object({ target, number, updatedAt: safeCount() }),
+    result: z.object({}),
+  },
   "forge.changedFiles": {
     params: item.extend({ cursor: cursor.optional() }),
     result: z
@@ -538,6 +554,12 @@ export const forgeMethods = {
         more: z.boolean(),
       })
       .refine((page) => byteLength(JSON.stringify(page)) <= maxForgeLogBytes),
+  },
+  "forge.logEnd": {
+    params: z.object({ target, job: logJob }),
+    result: z
+      .object({ lines: z.array(logLine).max(maxForgeLogEndLines), total: safeCount() })
+      .refine((end) => byteLength(JSON.stringify(end)) <= maxForgeLogEndBytes),
   },
   "forge.logSearch": {
     params: z.object({

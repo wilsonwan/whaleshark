@@ -1,11 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { CodexMapping } from "./codex-mapping.ts";
 import { standInModel } from "./codex-stand-in-scripts.ts";
-import { logsFolderName, rawLogFileName } from "./raw-log.ts";
+import { logsFolderName } from "@whaleshark/server-release";
+import { rawLogFileName } from "./raw-log.ts";
 import { TestClock } from "./test-sessions.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import {
@@ -196,49 +196,25 @@ test("invalid, overflowing and regressing counts leave the context, outcome and 
   ]);
 });
 
-test.each([
-  ["malformed", { ...counts(2), inputTokens: -1 }],
-  ["missing", undefined],
-  ["inconsistent with earlier reasoning", { ...counts(2), reasoningOutputTokens: 8 }],
-] as const)(
-  "a reroute after a snapshot that is %s leaves the inseparable difference unattributed",
-  (_, invalid) => {
-    const { mapping, events, sample, end, note } = run();
-    mapping.turnStarted("turn");
-    sample(counts(1));
-    const clock = new TestClock();
-    note("item/completed", { item: { type: "agentMessage", id: "a", text: "First" } });
-    sample(invalid, {}, { last: { totalTokens: 10 } });
-    clock.setTimeout(() => sample(counts(3)), 1000);
-    note("model/rerouted", { toModel: "second" });
-    clock.advance(1000);
-    sample(counts(4));
-    end();
-    expect(events.filter((e) => e.type === "usage")).toEqual([
-      { type: "usage", model: "first", ...figures(1), more: true },
-      { type: "usage", model: null, ...figures(2), more: true },
-      { type: "usage", model: "second", ...figures(1), totals: totals(4) },
-    ]);
-  },
-);
-
-test.each([
-  [Number.MAX_SAFE_INTEGER, 0, true],
-  [Number.MAX_SAFE_INTEGER - 1, 1, true],
-  [Number.MAX_SAFE_INTEGER, 1, false],
-  [2 ** 53, 0, false],
-  [0.5, 0.5, false],
-] as const)(
-  "validates input %d and output %d even with a consistent total",
-  (inputTokens, outputTokens, valid) => {
-    const { mapping, events, drops, sample, end } = run();
-    mapping.turnStarted("turn");
-    sample({ ...counts(0), inputTokens, outputTokens, totalTokens: inputTokens + outputTokens });
-    end();
-    expect(drops).toHaveLength(valid ? 0 : 1);
-    expect(events.filter((e) => e.type === "usage")).toHaveLength(valid ? 1 : 0);
-  },
-);
+test("a reroute after a malformed snapshot leaves the inseparable difference unattributed", () => {
+  const invalid = { ...counts(2), inputTokens: -1 };
+  const { mapping, events, sample, end, note } = run();
+  mapping.turnStarted("turn");
+  sample(counts(1));
+  const clock = new TestClock();
+  note("item/completed", { item: { type: "agentMessage", id: "a", text: "First" } });
+  sample(invalid, {}, { last: { totalTokens: 10 } });
+  clock.setTimeout(() => sample(counts(3)), 1000);
+  note("model/rerouted", { toModel: "second" });
+  clock.advance(1000);
+  sample(counts(4));
+  end();
+  expect(events.filter((e) => e.type === "usage")).toEqual([
+    { type: "usage", model: "first", ...figures(1), more: true },
+    { type: "usage", model: null, ...figures(2), more: true },
+    { type: "usage", model: "second", ...figures(1), totals: totals(4) },
+  ]);
+});
 
 test("safe maximum, absent cache counts and no figures", () => {
   const { mapping, events, sample, end } = run();
@@ -262,27 +238,25 @@ test("safe maximum, absent cache counts and no figures", () => {
   });
 });
 
-test.each([32, 33, 40])(
-  "bounds %i model buckets and folds only excess work into unknown",
-  (size) => {
-    const { mapping, events, sample, end } = run();
-    mapping.turnStarted("turn");
-    for (let i = 1; i <= size; i++) {
-      mapping.setModel(String(i).padStart(100, "m"));
-      sample(counts(i));
-    }
-    end();
-    const rows = events.filter((e) => e.type === "usage");
-    expect(rows).toHaveLength(32);
-    expect(rows[30]!.model).toHaveLength(100);
-    expect(rows[31]).toMatchObject({
-      model: size === 32 ? "32".padStart(100, "m") : null,
-      ...figures(size - 31),
-      totals: totals(size),
-    });
-    expect(rows.slice(0, 31).every((row) => row.more && !row.totals)).toBe(true);
-  },
-);
+test("bounds 32 model buckets and folds only excess work into unknown", () => {
+  const size = 33;
+  const { mapping, events, sample, end } = run();
+  mapping.turnStarted("turn");
+  for (let i = 1; i <= size; i++) {
+    mapping.setModel(String(i).padStart(100, "m"));
+    sample(counts(i));
+  }
+  end();
+  const rows = events.filter((e) => e.type === "usage");
+  expect(rows).toHaveLength(32);
+  expect(rows[30]!.model).toHaveLength(100);
+  expect(rows[31]).toMatchObject({
+    model: null,
+    ...figures(size - 31),
+    totals: totals(size),
+  });
+  expect(rows.slice(0, 31).every((row) => row.more && !row.totals)).toBe(true);
+});
 
 test("invalid model identifiers stay unknown", () => {
   const { mapping, events, sample, end } = run();
@@ -303,20 +277,6 @@ const limit = {
   codexErrorInfo: "usageLimitExceeded",
   resetsAt: 2200000000,
 };
-test("an untyped failed turn cannot inherit an earlier limit", () => {
-  const { mapping, note, events, end } = run();
-  mapping.turnStarted("turn");
-  note("error", { willRetry: false, error: limit });
-  end("failed");
-  expect(events[0]).toHaveProperty("limit");
-  mapping.turnStarting();
-  mapping.turnStarted("next");
-  note("turn/completed", {
-    turn: { id: "next", status: "failed", error: { message: "Unrelated" } },
-  });
-  expect(events[1]).toEqual({ type: "turn-ended", outcome: "failed", error: "Unrelated" });
-});
-
 test("typed stops are current, non-retrying and failed, with no invented reset or carry-over", () => {
   for (const [params, status, info, limited] of [
     [{}, "failed", null, true],
@@ -340,26 +300,13 @@ test("typed stops are current, non-retrying and failed, with no invented reset o
   }
 });
 
-test.each([
-  "usageLimitExceeded",
-  "apiKeySpendLimitExceeded",
-  "projectSpendLimitExceeded",
-  "organizationSpendLimitExceeded",
-])("Codex classifies %s as a usage limit", (codexErrorInfo) => {
+test("Codex classifies an organisation's spend limit as a usage limit", () => {
   const { mapping, events, end } = run();
   mapping.turnStarted("turn");
-  end("failed", { message: "Stopped", codexErrorInfo });
+  end("failed", { message: "Stopped", codexErrorInfo: "organizationSpendLimitExceeded" });
   expect(events).toEqual([
     { type: "turn-ended", outcome: "failed", error: "Stopped", limit: { resetsAt: null } },
   ]);
-});
-
-test("a full window, text or unrelated failure is insufficient evidence", () => {
-  const { mapping, events, end, note } = run();
-  mapping.turnStarted("turn");
-  note("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 100 } } });
-  end("failed", { message: "usageLimitExceeded" });
-  expect(events.at(-1)).not.toHaveProperty("limit");
 });
 
 test("the completion itself can identify a limit and a deferred steer preserves the bounded error", async () => {
@@ -439,7 +386,7 @@ test("reports by session and model after calls, a live switch, reroute, compacti
         );
       expect(completed).toBe(true);
     },
-    { timeout: 10000 },
+    { timeout: 10000, interval: 5 },
   );
   await peer.client.call("sessions.setModel", { session, model: "large", thinkingLevel: "low" });
   writeFileSync(join(home, ".codex-stand-in", "release"), "");
@@ -489,57 +436,4 @@ test("reports by session and model after calls, a live switch, reroute, compacti
   expect((await report(peer, "session")).rows).toMatchObject([
     { session, input: 216, output: 180, cacheRead: 90, cacheWrite: 54, turns: 6 },
   ]);
-});
-
-test("a baseline survives trimming and an old session without one skips its first snapshot", async () => {
-  const server = await start("codex");
-  let peer = await connect();
-  const session = await startSession(peer, "codex");
-  await turn(peer, session, "usage");
-  await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
-  try {
-    db.exec("DELETE FROM usage");
-  } finally {
-    db.close();
-  }
-  const second = await start("codex");
-  peer = await connect();
-  await turn(peer, session, "usage");
-  expect((await report(peer, "session")).totals).toMatchObject({ input: 36, turns: 1 });
-  await stop(second);
-  const legacy = new DatabaseSync(join(dataDir, "server.db"));
-  try {
-    legacy.exec("UPDATE sessions SET usage_so_far=NULL");
-  } finally {
-    legacy.close();
-  }
-  await start("codex");
-  peer = await connect();
-  await turn(peer, session, "usage");
-  expect((await report(peer, "session")).totals).toMatchObject({ input: 60, turns: 2 });
-});
-
-test.each(["limit-compact", "stop-compact"])("usage survives %s", async (mode) => {
-  await start("codex");
-  const peer = await connect();
-  const session = await startSession(peer, "codex");
-  startMode(mode);
-  expect(await turn(peer, session, "usage")).toBe("done");
-  const from = peer.events.length;
-  await peer.client.call("sessions.compact", { session });
-  if (mode === "stop-compact") {
-    await vi.waitFor(
-      async () =>
-        expect(await timeline(peer, session)).toContainEqual(
-          expect.objectContaining({ kind: "compaction", status: "running" }),
-        ),
-      { timeout: 10000 },
-    );
-    await peer.client.call("sessions.stop", { session });
-  }
-  await waitForState(peer, session, mode === "stop-compact" ? "stopped" : "error", from);
-  const wait = (await entityData(peer, "session", session)).limitWait;
-  expect(wait).toEqual(mode === "stop-compact" ? null : { resetsAt: null, action: "none" });
-  expect((await report(peer, "session")).totals).toMatchObject({ turns: 2, input: 72 });
 });

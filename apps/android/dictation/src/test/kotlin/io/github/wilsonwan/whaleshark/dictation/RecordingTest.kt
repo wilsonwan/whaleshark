@@ -39,7 +39,7 @@ class RecordingTest {
             val actions =
                 SessionActions(
                     machine,
-                    "test",
+                    { "test" },
                     scope.backgroundScope,
                     StandardTestDispatcher(scope.testScheduler),
                 )

@@ -1,10 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
-import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
 import org.junit.Assert.*
 import org.junit.Test
+
+internal fun DirectorySnapshot.home(now: Long = 0) =
+    homeList(sessions().map { HomeRow("m", it) }, now)
 
 class SessionListTest {
     @Test
@@ -24,19 +27,21 @@ class SessionListTest {
                 "c" to pin,
                 "recent" to session(WORKING, 200),
             )
-        val before = directory.sessionList("project", 39)
-        assertEquals(8, before.chosen.count)
-        assertEquals(8, before.projects.first().count)
-        assertEquals(listOf("waiting"), before.needsYou.map { it.id })
-        assertEquals(listOf("c", "d", "old", "recent"), before.others.map { it.id })
-        assertEquals(listOf("a", "b", "later"), before.snoozed.map { it.id })
+        val before = directory.home(39)
+        assertEquals(8, directory.projectList("project").chosen.count)
+        assertEquals(listOf("waiting"), before.waiting.map { it.row.id })
+        assertEquals(
+            listOf("d", "c", "old", "recent"),
+            before.recent.map { it.row.id },
+        )
+        assertEquals(listOf("a", "b", "later"), before.snoozed.map { it.row.id })
         assertEquals(
             "\u2068אב\u2069, demo, agent, Done, unread, pinned",
-            before.snoozed.first().label("agent"),
+            before.snoozed.first().row.label("agent"),
         )
         assertEquals(
-            listOf("a", "b", "c", "d", "old", "recent"),
-            directory.sessionList(null, 40).others.map { it.id },
+            listOf("d", "a", "b", "c", "old", "recent"),
+            directory.home(40).recent.map { it.row.id },
         )
         assertNotNull(directory.sessions().find { it.id == "gone" })
         assertEquals(
@@ -60,23 +65,40 @@ class SessionListTest {
     }
 
     @Test
-    fun requestsUseWaitingTimeAndThenIdBeforeRowsWithoutASummary() {
-        fun waiting(at: Long, activity: Long) =
-            session(NEEDS_YOU, activity).copy(request = SessionRequest("r", "question", at, 1))
-        val directory =
+    fun connectionsShareOneOrderAndMayRepeatAnId() {
+        fun rows(connection: String, vararg sessions: Pair<String, EntityData.Session>) =
+            snapshot(*sessions).sessions().map { HomeRow(connection, it) }
+        val all =
+            rows("m", "a" to session(DONE, 10), "b" to session(NEEDS_YOU, 30)) +
+                rows(
+                    "n",
+                    "a" to session(WORKING, 20),
+                    "c" to session(DONE, 5).copy(pinnedAt = 1),
+                    "d" to session(NEEDS_YOU, 40),
+                )
+        val list = homeList(all, now = 100)
+        assertEquals(listOf("n/d", "m/b"), list.waiting.map { it.key })
+        assertEquals(listOf("n/c", "n/a", "m/a"), list.recent.map { it.key })
+        assertEquals(listOf("n/d", "m/b", "n/c", "n/a", "m/a"), list.all.map { it.key })
+    }
+
+    @Test
+    fun aSearchLooksInTheTitlesOfEveryGroup() {
+        val all =
             snapshot(
-                "e" to session(NEEDS_YOU, 1),
-                "b" to waiting(20, 90),
-                "a" to waiting(20, 80),
-                "d" to session(NEEDS_YOU, 10),
-                "c" to waiting(15, 70),
-                "x" to session(DONE, 100),
-                "z" to session(WORKING, 110),
-                "w" to session(IDLE, 100),
-            )
-        val list = directory.sessionList(null)
-        assertEquals(listOf("c", "a", "b", "d", "e"), list.needsYou.map { it.id })
-        assertEquals(listOf("z", "w", "x"), list.others.map { it.id })
+                    "a" to session(DONE, 10, title = "Fix the Upload page"),
+                    "b" to session(NEEDS_YOU, 20, title = "Retry uploads"),
+                    "c" to session(DONE, 30, title = "Release notes"),
+                    "d" to session(DONE, 40, title = "Upload icons").copy(snoozedUntil = 200),
+                )
+                .sessions()
+                .map { HomeRow("m", it) }
+        val found = homeList(all, now = 100, search = " UPLOAD ")
+        assertEquals(listOf("m/b"), found.waiting.map { it.key })
+        assertEquals(listOf("m/a"), found.recent.map { it.key })
+        assertEquals(listOf("m/d"), found.snoozed.map { it.key })
+        assertTrue(homeList(all, now = 100, search = "upload notes").all.isEmpty())
+        assertEquals(4, homeList(all, now = 100, search = "  ").all.size)
     }
 
     @Test
@@ -104,7 +126,7 @@ class SessionListTest {
                 "one" to session(NEEDS_YOU),
                 "two" to session(ERROR),
             )
-        val list = directory.sessionList("project")
+        val list = directory.projectList("project")
         assertEquals(
             listOf(
                 ProjectChoice(null, "All projects", 3),
@@ -114,11 +136,7 @@ class SessionListTest {
             ),
             list.projects,
         )
-        assertEquals(listOf("one"), list.needsYou.map { it.id })
-        assertEquals(listOf("two"), list.others.map { it.id })
-        assertEquals("No sessions in Beta.", directory.sessionList("b").emptyText("office"))
-        assertEquals("No sessions on office yet.", snapshot().sessionList(null).emptyText("office"))
-        assertNull(directory.sessionList("missing").chosen.id)
+        assertNull(directory.projectList("missing").chosen.id)
     }
 
     @Test

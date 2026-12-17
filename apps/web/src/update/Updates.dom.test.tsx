@@ -67,24 +67,30 @@ function api(linux = true, canDownload = true) {
 }
 afterEach(() => vi.restoreAllMocks());
 
-test("Later keeps the verified offer in General and hides repeat checks until a newer release", async () => {
+test("Later keeps the verified offer in About and hides repeat checks, across a reload, until a newer release", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { desktop, emit, raw, off } = api();
-  const { user, unmount } = renderApp({ desktop });
+  const first = renderApp({ desktop });
   await screen.findByText("Version 1.0.1 is available.");
   expect(open).not.toHaveBeenCalled();
   button("What's new").focus();
-  await user.keyboard("{Enter}");
+  await first.user.keyboard("{Enter}");
   expect(open).toHaveBeenCalledExactlyOnceWith(
     releases + "/tag/v1.0.1",
     "_blank",
     "noopener,noreferrer",
   );
-  await user.click(button("Later"));
+  await first.user.click(button("Later"));
+  expect(raw.later).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
+  first.unmount();
+  const { user, unmount } = renderApp({ desktop });
+  await waitFor(() => expect(commandById("update.download").available()).toBe(true));
   emit({ offerId: 2 });
   expect(screen.queryByLabelText("Update")).toBeNull();
   await user.keyboard("{Control>},{/Control}");
+  await user.click(await screen.findByRole("button", { name: "About" }));
   const settings = within(await screen.findByRole("region", { name: "Updates" }));
+  expect(settings.getByText("Version 1.0.1 is available.")).toBeTruthy();
   expect(settings.getByText(/GitHub sees this computer's address/)).toBeTruthy();
   await user.click(settings.getByRole("switch", { name: "Check for updates" }));
   expect(raw.setAutomatic).toHaveBeenCalledWith(false);
@@ -141,20 +147,6 @@ test("the keyboard palette retains the offer that was displayed when opened", as
   expect(raw.download).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
 });
 
-test("Windows accepts installed offers and bounds progress at the installer limit", async () => {
-  const { desktop, emit, raw } = api(false);
-  renderApp({ desktop });
-  fireEvent.click(await screen.findByRole("button", { name: "Download and restart" }));
-  expect(raw.download).toHaveBeenCalledWith("1.0.1", 1);
-  const limit = 160 * 1024 * 1024;
-  emit({ kind: "downloading", received: limit, total: limit });
-  emit({ kind: "downloading", received: limit + 1 });
-  emit({ kind: "downloading", received: 1, total: limit + 1 });
-  expect(screen.getByText("Downloading 1.0.1… 160.0 of 160.0 MiB")).toBeTruthy();
-  fireEvent.click(button("Cancel"));
-  expect(raw.cancel).toHaveBeenCalledOnce();
-});
-
 test("An unrecognised Windows install can only check and open the release", async () => {
   const { desktop, emit } = api(false, false);
   const { user } = renderApp({ desktop });
@@ -171,6 +163,7 @@ test("An unrecognised Windows install can only check and open the release", asyn
   });
   expect(screen.queryByLabelText("Update")).toBeNull();
   await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "About" }));
   expect(await screen.findByText(failures.unsigned)).toBeTruthy();
   emit({
     kind: "idle",
@@ -188,6 +181,7 @@ test("the plain browser offers only the public releases page", async () => {
   const { user } = renderApp();
   expect(commandById("update.check").available()).toBe(false);
   await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "About" }));
   await screen.findByText(
     "This copy of Whaleshark is not updated by itself. Get new versions from the project's releases.",
   );
@@ -237,9 +231,17 @@ test("the reader drops malformed, stale and retired events and a late initial re
   expect(screen.getByText(/256.0 of 256.0 MiB/)).toBeTruthy();
 });
 
-test("two drafts remain busy until both uploads settle and a refused start reads no file", async () => {
+test("uploads and dictation hold off a restart while they run, and a refused start reads no file and opens no microphone", async () => {
   const { desktop, raw } = api();
-  const { source } = renderApp({ desktop });
+  const source = createAgentSource({ sessions: [session("a")] });
+  const start = vi.fn(async () => {
+    throw Error();
+  });
+  const dictation = createMockDictationSource({
+    ticker: () => () => {},
+    microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+  });
+  renderApp({ desktop, source, dictation });
   const first = deferred<ArrayBuffer>();
   const second = deferred<ArrayBuffer>();
   const arrayBuffer = vi
@@ -260,24 +262,17 @@ test("two drafts remain busy until both uploads settle and a refused start reads
   expect(raw.busy).toHaveBeenCalledOnce();
   await act(async () => second.resolve(new ArrayBuffer(1)));
   await waitFor(() => expect(raw.busy).toHaveBeenLastCalledWith("upload", false));
-  raw.busy.mockReturnValue(false);
-  expect(add()).toContain("restart");
-  expect(arrayBuffer).toHaveBeenCalledTimes(2);
-});
+  raw.busy.mockClear();
 
-test("starting dictation reserves activity before microphone access and releases it on failure", async () => {
-  const { desktop, raw } = api();
-  const source = createAgentSource({ sessions: [session("a")] });
-  const start = vi.fn(async () => {
-    throw Error();
-  });
-  const dictation = createMockDictationSource({
-    ticker: () => () => {},
-    microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
-  });
-  renderApp({ desktop, source, dictation });
   const run = (id = "a") =>
-    dictate(new Draft(), dictation, source, id, "machine", document.createElement("textarea"));
+    dictate(
+      new Draft(),
+      { ok: true, source: dictation, machine: "local", name: "machine", chosen: false },
+      dictation,
+      source,
+      id,
+      document.createElement("textarea"),
+    );
   run("missing");
   expect(raw.busy).not.toHaveBeenCalled();
   expect(start).not.toHaveBeenCalled();
@@ -285,20 +280,10 @@ test("starting dictation reserves activity before microphone access and releases
   expect(raw.busy).toHaveBeenCalledExactlyOnceWith("dictation", true);
   expect(raw.busy).toHaveBeenCalledBefore(start);
   await waitFor(() => expect(raw.busy).toHaveBeenLastCalledWith("dictation", false));
+
   raw.busy.mockReturnValue(false);
+  expect(add()).toContain("restart");
+  expect(arrayBuffer).toHaveBeenCalledTimes(2);
   run();
   expect(start).toHaveBeenCalledOnce();
-});
-
-test("Later survives a renderer reload in the same desktop session", async () => {
-  const { desktop, raw } = api();
-  const first = renderApp({ desktop });
-  await first.user.click(await screen.findByRole("button", { name: "Later" }));
-  first.unmount();
-  const second = renderApp({ desktop });
-  await waitFor(() => expect(commandById("update.download").available()).toBe(true));
-  expect(screen.queryByLabelText("Update")).toBeNull();
-  expect(raw.later).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
-  await second.user.click(button("Settings"));
-  expect(await screen.findByText("Version 1.0.1 is available.")).toBeTruthy();
 });

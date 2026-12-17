@@ -12,7 +12,7 @@ import {
   type ServerProcess,
 } from "../apps/server/src/test-support";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
-import { connectDesktop, live, until, type Desktop } from "./desktop-support";
+import { connectDesktop, fastBackoff, live, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let desktop: Desktop | undefined;
@@ -44,7 +44,7 @@ describe("starting a session through a real server", () => {
     };
     let server = await startServer("sessions");
 
-    desktop = connectDesktop(socketPath);
+    desktop = connectDesktop(socketPath, fastBackoff);
     const { source } = desktop;
     const connection = await live(desktop);
 

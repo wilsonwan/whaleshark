@@ -1,8 +1,8 @@
 import { methods } from "@whaleshark/protocol";
-import { useState } from "react";
-import { Button } from "../ui/Button";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Input } from "../ui/Input";
-import { Select } from "../ui/Select";
+import { Select } from "../ui/SearchSelect";
+import { ShowSelect } from "./ListParts";
 import { useForge, useRead } from "./reads";
 import type { Fields, Tab } from "./navigation";
 import type { Reply } from "./source";
@@ -33,9 +33,16 @@ export function filterFor(tab: Tab, fields: Fields) {
   return parsed.success ? ({ tab, value: parsed.data } as const) : undefined;
 }
 
-export function Filters({ fields, change }: { fields: Fields; change: (fields: Fields) => void }) {
+export function Filters({
+  fields,
+  change,
+  open,
+}: {
+  fields: Fields;
+  change: (fields: Fields) => void;
+  open: boolean;
+}) {
   const { view, forge } = useForge();
-  const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<Reply<"choices">>();
   const load = useRead();
   const pulls = view.tab === "pullRequests";
@@ -76,20 +83,23 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
     );
   }
   const people = ["@me", ...(choices?.assignable.items.map((p) => p.login) ?? [])];
+  const wanted = open && !runs && !choices;
+  const readChoices = useEffectEvent(() => {
+    if (!load.pending()) load.read(() => forge.choices({}), setChoices);
+  });
+  useEffect(() => {
+    if (wanted) readChoices();
+  }, [wanted]);
   return (
     <>
-      <Button
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-          if (!open && !runs && !choices && !load.busy)
-            load.read(() => forge.choices({}), setChoices);
-        }}
-      >
-        Filters
-      </Button>
       {open && (
         <div className="grid w-full grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2">
+          {!runs && (
+            <div className="flex min-w-0 flex-col gap-1 text-small">
+              Show
+              <ShowSelect tab={view.tab} fields={fields} change={change} />
+            </div>
+          )}
           {runs ? (
             <>
               {field("branch", "Branch")}

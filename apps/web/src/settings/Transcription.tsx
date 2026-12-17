@@ -1,5 +1,3 @@
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
 import {
   cloudKeySchema,
   cloudModelSchema,
@@ -7,20 +5,20 @@ import {
   type CloudProvider,
   type ModelDownload,
 } from "@whaleshark/protocol";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useCloudActions, watchCloudTarget } from "../dictation/cloud-actions";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { chooseSpeechUse, shownProvider, useSpeechChoices } from "../dictation/place";
+import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
 import type { Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
-import { Switch } from "../ui/Switch";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import { Select } from "../ui/SearchSelect";
+import { SettingsRow } from "./SettingsGroup";
 
-type Provider = CloudSettings["provider"];
 type Entry = CloudSettings["providers"][number];
-type Prompt =
+export type Prompt =
   | { kind: "key" | "remove"; provider: CloudProvider }
   | { kind: "consent"; provider: CloudProvider; address?: string };
 
@@ -41,6 +39,10 @@ function VoiceDetection({ download }: { download: ModelDownload }) {
         </span>
       );
   }
+}
+
+export function providerLabel(provider: CloudProvider) {
+  return provider === "custom" ? "Custom (OpenAI-compatible)" : providerNames[provider];
 }
 
 interface Edit {
@@ -113,16 +115,12 @@ function useField(saved: string | null, field: CloudProvider | "address") {
 function ProviderFields({
   entry,
   cloud,
-  prompting,
-  setup,
-  choose,
+  machine,
   show,
 }: {
   entry: Entry;
   cloud: CloudSettings;
-  prompting: boolean;
-  setup: boolean;
-  choose: (provider: Provider, opener?: HTMLElement) => void;
+  machine: string;
   show: (prompt: Prompt, opener: HTMLElement) => void;
 }) {
   const source = useDictationSource();
@@ -130,14 +128,8 @@ function ProviderFields({
   const model = useField(entry.model, entry.id);
   const address = useField(cloud.customAddress, "address");
   const custom = entry.id === "custom";
-  const ready = custom && !!entry.model && !!cloud.customAddress && !model.dirty && !address.dirty;
-  const [renew, setRenew] = useState(false);
-  useEffect(() => {
-    if (ready && (setup || renew)) {
-      setRenew(false);
-      if (!pending && !prompting) choose("custom");
-    }
-  }, [ready, setup, renew, choose, pending, prompting]);
+  const ready =
+    !custom || (!!entry.model && !!cloud.customAddress && !model.dirty && !address.dirty);
   return (
     <>
       {custom && (
@@ -146,7 +138,7 @@ function ProviderFields({
           description={
             <span className="block whitespace-normal">
               Enter a base URL. The server adds /audio/transcriptions. Use HTTPS for a public host,
-              or HTTP or HTTPS for loopback on that machine.
+              or HTTP or HTTPS for loopback on the computer that runs it.
             </span>
           }
           failure={address.failure}
@@ -163,7 +155,6 @@ function ProviderFields({
                       ? undefined
                       : "Use 1 to 2,048 characters.",
                   (customAddress) => source.configure({ customAddress }),
-                  () => setRenew(true),
                 )
               }
             />
@@ -186,98 +177,86 @@ function ProviderFields({
                     ? undefined
                     : "Use 1 to 200 ASCII letters, digits or . _ / : -",
                 (value) => source.configure({ cloudModels: { [entry.id]: value } }),
-                () => {
-                  if (custom && !entry.model) setRenew(true);
-                },
               )
             }
           />
         )}
       />
-      {!setup && (
-        <>
-          <SettingsRow
-            name="Key"
-            description={entry.keySet ? "Key set" : "No key"}
-            failure={error("key") ?? error("remove")}
-            control={() => (
-              <div className="flex gap-2">
-                <Button
-                  focusableWhenDisabled
-                  disabled={pending}
-                  onClick={(event) =>
-                    show({ kind: "key", provider: entry.id }, event.currentTarget)
-                  }
-                >
-                  Set key…
-                </Button>
-                {entry.keySet && (
-                  <Button
-                    focusableWhenDisabled
-                    disabled={pending}
-                    onClick={(event) =>
-                      show({ kind: "remove", provider: entry.id }, event.currentTarget)
-                    }
-                  >
-                    Remove key
-                  </Button>
-                )}
-              </div>
-            )}
-          />
-          <SettingsRow
-            name="If the provider fails, use the local model"
-            description="The local model must be downloaded"
-            failure={error("fallback")}
-            control={(id) => (
-              <Switch
-                aria-labelledby={id}
-                checked={cloud.cloudFallback}
+      <SettingsRow
+        name="Key"
+        description={
+          entry.keySet
+            ? `Key saved on ${machine}`
+            : `No key yet. Add a key to use ${providerLabel(entry.id)}.`
+        }
+        failure={error("key") ?? error("remove")}
+        control={() => (
+          <div className="flex gap-2">
+            <Button
+              focusableWhenDisabled
+              disabled={pending}
+              aria-label={entry.keySet ? "Replace key" : undefined}
+              onClick={(event) => show({ kind: "key", provider: entry.id }, event.currentTarget)}
+            >
+              {entry.keySet ? "Replace" : "Add key"}
+            </Button>
+            {entry.keySet && (
+              <Button
+                focusableWhenDisabled
                 disabled={pending}
-                onCheckedChange={(cloudFallback) =>
-                  void run("fallback", entry.id, () => source.configure({ cloudFallback }))
+                aria-label="Remove key"
+                onClick={(event) =>
+                  show({ kind: "remove", provider: entry.id }, event.currentTarget)
                 }
-              />
+              >
+                Remove
+              </Button>
             )}
-          />
-          <SettingsRow
-            name="Consent"
-            description={entry.consented ? "Allowed" : "Not allowed"}
-            failure={error("consent")}
-            control={() =>
-              entry.consented ? (
-                <Button
-                  focusableWhenDisabled
-                  disabled={pending}
-                  onClick={() =>
-                    void run(
-                      "consent",
-                      entry.id,
-                      () => source.consent({ provider: entry.id, given: false }),
-                      "local",
-                    )
-                  }
-                >
-                  Withdraw
-                </Button>
-              ) : (
-                <Button
-                  focusableWhenDisabled={pending}
-                  disabled={pending || (custom && !ready)}
-                  onClick={(event) => choose(entry.id, event.currentTarget)}
-                >
-                  Allow…
-                </Button>
-              )
-            }
-          />
-        </>
-      )}
+          </div>
+        )}
+      />
+      <SettingsRow
+        name="Consent"
+        description={entry.consented ? "Allowed" : "Not allowed"}
+        failure={error("consent")}
+        control={() =>
+          entry.consented ? (
+            <Button
+              focusableWhenDisabled
+              disabled={pending}
+              onClick={() =>
+                void run("consent", entry.id, () =>
+                  source.consent({ provider: entry.id, given: false }),
+                )
+              }
+            >
+              Withdraw
+            </Button>
+          ) : (
+            <Button
+              focusableWhenDisabled={pending}
+              disabled={pending || !ready}
+              onClick={(event) =>
+                show(
+                  {
+                    kind: "consent",
+                    provider: entry.id,
+                    ...(custom && { address: cloud.customAddress! }),
+                  },
+                  event.currentTarget,
+                )
+              }
+            >
+              Allow…
+            </Button>
+          )
+        }
+      />
     </>
   );
 }
 
-function CloudDialog({
+export function CloudDialog({
   prompt,
   machine,
   keySet,
@@ -308,7 +287,7 @@ function CloudDialog({
   const title = consent
     ? `Send dictation to ${name}?`
     : setting
-      ? `Set the ${name} key`
+      ? `${keySet ? "Replace" : "Add"} the ${name} key`
       : `Remove the ${name} key from ${machine}?`;
   function confirm() {
     if (!setting) return submit();
@@ -370,9 +349,10 @@ function CloudDialog({
       {consent && (
         <>
           <p>
-            When you dictate on {machine}, your recorded audio and the terms of your word list are
-            sent to {name} to be transcribed. {name}'s own terms apply to what it receives. Silence
-            is removed first. No audio or word list is sent until you dictate.
+            When you dictate with {name}, {machine} sends your recorded audio and the terms of your
+            word list to {name} to be transcribed, with the key saved on {machine}. {name}'s own
+            terms apply to what it receives. Silence is removed first. No audio or word list is sent
+            until you dictate.
           </p>
           {prompt.address && (
             <>
@@ -386,134 +366,90 @@ function CloudDialog({
   );
 }
 
-export function Transcription({ cloud, machine }: { cloud: CloudSettings; machine: string }) {
+/**
+ * The cloud settings of one connection, as rows: the provider this app uses there, its model, key and
+ * consent. Nothing opens until the person presses a button; adding a first key goes on to consent.
+ */
+export function Transcription({
+  cloud,
+  machine,
+  machineId,
+}: {
+  cloud: CloudSettings;
+  /** The connection's name, as used in a sentence. */
+  machine: string;
+  machineId: string;
+}) {
   const source = useDictationSource();
-  const [generation, setGeneration] = useState(0);
-  const [setup, setSetup] = useState(false);
+  const { uses } = useSpeechChoices();
   const [prompt, setPrompt] = useState<Prompt & { opener: HTMLElement | null }>();
-  const { pending, run, error, clearFailure } = useCloudActions();
-  const radios = useRef(new Map<Provider, HTMLElement>());
-
-  const selected = cloud.providers.find((item) => item.id === cloud.provider);
-  const editing = setup ? cloud.providers.find((item) => item.id === "custom") : selected;
+  const { run, clearFailure } = useCloudActions();
+  const shown = shownProvider(uses[machineId], cloud);
+  const entry = cloud.providers.find((item) => item.id === shown);
   const showing = cloud.providers.find((item) => item.id === prompt?.provider);
-
-  useLayoutEffect(() => {
-    function reset() {
-      setSetup(false);
-      setPrompt(undefined);
-      setGeneration((n) => n + 1);
-    }
-    const stop = watchCloudTarget(source, (target) => {
-      if (target === "provider") reset();
-      else setPrompt((current) => (current?.provider === "custom" ? undefined : current));
-    });
-    return () => {
-      stop();
-      reset();
-    };
-  }, [source]);
 
   function show(next: Prompt, from: HTMLElement | null) {
     clearFailure();
     setPrompt({ ...next, opener: from });
   }
 
-  function choose(provider: Provider, from?: HTMLElement) {
-    const target = cloud.providers.find((item) => item.id === provider);
-    clearFailure();
-    if (provider === "custom" && (!cloud.customAddress || !target?.model)) {
-      setSetup(true);
-      return;
-    }
-    setSetup(false);
-    if (provider === "local" || target?.consented) {
-      if (provider !== cloud.provider)
-        void run("choice", provider, () => source.configure({ provider }));
-      return;
-    }
+  function askConsent(provider: CloudProvider, opener: HTMLElement | null) {
+    const status = source.state();
+    const now = status.status === "available" ? status.state.cloud : undefined;
+    const item = now?.providers.find((candidate) => candidate.id === provider);
+    if (!now || !item?.keySet || item.consented || !item.model) return;
+    if (provider === "custom" && !now.customAddress) return;
     show(
       {
         kind: "consent",
         provider,
-        ...(provider === "custom" && { address: cloud.customAddress! }),
+        ...(provider === "custom" && { address: now.customAddress! }),
       },
-      from ?? radios.current.get(provider) ?? null,
+      opener,
     );
   }
 
   function submit(key?: string) {
     if (!prompt) return;
-    const { provider } = prompt;
+    const { provider, opener } = prompt;
+    const adding = !showing?.keySet;
     setPrompt(undefined);
     if (prompt.kind === "key" && key)
-      void run("key", provider, () => source.setKey({ provider, key }));
+      void run("key", provider, () => source.setKey({ provider, key })).then((saved) => {
+        if (saved && adding) askConsent(provider, opener);
+      });
     if (prompt.kind === "remove")
       void run("remove", provider, () => source.removeKey({ provider }));
     if (prompt.kind === "consent") {
       const { address } = prompt;
-      void run(
-        provider === cloud.provider ? "consent" : "choice",
-        provider,
-        () => source.consent({ provider, given: true, ...(address && { address }) }),
-        provider === cloud.provider ? undefined : provider,
+      void run("consent", provider, () =>
+        source.consent({ provider, given: true, ...(address && { address }) }),
       );
     }
   }
 
   return (
-    <SettingsGroup title="Transcription">
+    <>
       <SettingsRow
-        name="Where speech is transcribed"
-        failure={error("choice")}
+        name="Provider"
         control={(id) => (
-          <RadioGroup<Provider>
+          <Select<CloudProvider>
             aria-labelledby={id}
-            value={cloud.provider}
+            className="max-w-60"
+            items={cloud.providers.map((item) => ({
+              value: item.id,
+              label: providerLabel(item.id),
+            }))}
+            value={shown}
             onValueChange={(provider) => {
-              if (!setup || provider !== "custom") choose(provider);
+              clearFailure();
+              chooseSpeechUse(machineId, { cloud: true, provider });
             }}
-            disabled={pending}
-            className="flex flex-col gap-2 text-small"
-          >
-            {(["local", ...cloud.providers.map((item) => item.id)] as const).map((provider) => (
-              <label key={provider} className="flex items-center gap-2">
-                <Radio.Root
-                  value={provider}
-                  ref={(node) => {
-                    if (node) radios.current.set(provider, node);
-                    else radios.current.delete(provider);
-                  }}
-                  className="flex size-3.5 items-center justify-center rounded-full border border-line-strong data-checked:border-accent"
-                >
-                  <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
-                </Radio.Root>
-                {provider === "local"
-                  ? "On this machine (local model)"
-                  : provider === "custom"
-                    ? "Custom (OpenAI-compatible)"
-                    : providerNames[provider]}
-              </label>
-            ))}
-          </RadioGroup>
+          />
         )}
       />
-      {setup && (
-        <SettingsRow
-          name="Set up Custom"
-          control={() => <Button onClick={() => setSetup(false)}>Cancel setup</Button>}
-        />
-      )}
-      {editing && (
-        <ProviderFields
-          key={generation + editing.id}
-          entry={editing}
-          cloud={cloud}
-          prompting={!!prompt}
-          setup={setup}
-          choose={choose}
-          show={show}
-        />
+      {entry && (
+        <ProviderFields key={entry.id} entry={entry} cloud={cloud} machine={machine} show={show} />
       )}
       <SettingsRow
         name="Voice detection"
@@ -529,6 +465,6 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
           opener={prompt.opener}
         />
       )}
-    </SettingsGroup>
+    </>
   );
 }

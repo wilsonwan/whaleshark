@@ -91,7 +91,7 @@ export async function readHtmlFile(call: FileCall, path: string): Promise<string
   });
 }
 
-async function withFile<T>(
+export async function withFile<T>(
   call: FileCall,
   path: string,
   read: (file: OpenFile, stat: OpenFileStat, opened: Buffer) => Promise<T>,
@@ -120,7 +120,7 @@ async function withFile<T>(
   }
 }
 
-async function readBytes(
+export async function readBytes(
   call: FileCall,
   file: OpenFile,
   offset: number,

@@ -33,7 +33,7 @@ function handle(size: number, regular = true) {
   return opened;
 }
 const send = (attachment: AdapterAttachment, options = hooks) =>
-  acpInput(options, true, "a1", () => 1, "", [attachment]);
+  acpInput(options, { image: true }, "a1", () => 1, "", [attachment]);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -66,7 +66,7 @@ test("attachment metadata must be valid before looking up any path", async () =>
 });
 
 test("text is counted in code points at the message limit", async () => {
-  const sendText = (text: string) => acpInput(hooks, true, "a1", () => 1, text, []);
+  const sendText = (text: string) => acpInput(hooks, { image: true }, "a1", () => 1, text, []);
   const full = "🦈".repeat(maxMessageLength);
   expect((await sendText(full)).prompt).toEqual([{ type: "text", text: full }]);
   await expect(sendText("x".repeat(maxMessageLength + 1))).rejects.toThrow();
@@ -97,6 +97,17 @@ test("one pass over an image handles short reads and checks one byte beyond the 
   ]);
   expect(opened.close).toHaveBeenCalledOnce();
 });
+test("a recording goes as an audio block only when the agent said its prompts take audio", async () => {
+  const recording: AdapterAttachment = { ...file, kind: "audio", mediaType: "audio/wav" };
+  await expect(send(recording)).rejects.toThrow(/cannot take recordings/);
+  expect(files.realpath).not.toHaveBeenCalled();
+  handle(3).read.mockResolvedValueOnce({ bytesRead: 3 });
+  const hearing = await acpInput(hooks, { image: false, audio: true }, "a1", () => 1, "", [
+    recording,
+  ]);
+  expect(hearing.prompt).toEqual([{ type: "audio", mimeType: "audio/wav", data: "AAAA" }]);
+});
+
 test.each([2, 4])(
   "a three-byte image changed to %i bytes after opening is refused",
   async (size) => {

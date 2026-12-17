@@ -130,11 +130,13 @@ export class CodexRpc {
    * Rejects with `CodexAnswerError` on an error answer, `CodexSilentError` on a timeout or too many
    * open requests, and `CodexEndedError` after `end`.
    */
+  /** `sent` is told the request's id as it is sent. */
   request(
     method: string,
     params: Fields,
     timeoutMs: number,
     onResult?: (result: unknown) => void,
+    sent?: (id: number) => void,
   ): Promise<unknown> {
     if (this.#ended) return Promise.reject(new CodexEndedError("Codex has ended"));
     if (this.#pending.size >= maxPendingRequests) {
@@ -150,6 +152,7 @@ export class CodexRpc {
         reject(new CodexSilentError(`Codex did not answer ${method} in time`));
       }, timeoutMs);
       this.#pending.set(id, { method, resolve, reject, timer, onResult });
+      sent?.(id);
       this.#send(line);
     });
   }

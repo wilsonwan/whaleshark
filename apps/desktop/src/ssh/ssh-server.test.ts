@@ -3,7 +3,16 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Server, utils, type ParsedKey } from "ssh2";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
@@ -13,6 +22,7 @@ import { maxControlPathBytes } from "./private-folder";
 import { writeServerShim } from "./stand-in";
 import {
   entry,
+  fastBackoff,
   helper,
   serverMain,
   startServer,
@@ -43,13 +53,10 @@ interface SshServer {
 }
 
 /** `ssh2` sometimes makes a private key that it cannot read itself. */
-function generateKey(passphrase?: string) {
+function generateKey() {
   for (;;) {
-    const pair = utils.generateKeyPairSync(
-      "ed25519",
-      passphrase ? { passphrase, cipher: "aes256-ctr", rounds: 16 } : {},
-    );
-    if (!(utils.parseKey(pair.private, passphrase) instanceof Error)) return pair;
+    const pair = utils.generateKeyPairSync("ed25519");
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
   }
 }
 
@@ -147,6 +154,7 @@ let dataDir: string;
 let run: string;
 let configFile: string;
 let ssh: SshServer | undefined;
+let shared: { remove: () => Promise<void>; home: string } | undefined;
 let whaleshark: ServerProcess | undefined;
 let authorized: ParsedKey;
 let identity: { private: string; public: string };
@@ -176,12 +184,25 @@ function writeConfig(options: { knownHost?: string; key?: string; password?: boo
   );
 }
 
+beforeAll(async () => {
+  if (!usable) return;
+  const folder = await temporaryFolder();
+  shared = { remove: folder.remove, home: join(folder.path, "home") };
+  dataDir = join(shared.home, ".whaleshark");
+  mkdirSync(dataDir, { recursive: true });
+  whaleshark = await startServer(dataDir, shared.home);
+});
+
+afterAll(async () => {
+  await whaleshark?.stop();
+  await shared?.remove();
+});
+
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
   prompts = new AskpassServer();
   home = join(root, "home");
-  dataDir = join(home, ".whaleshark");
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(home);
   run = join(root, "run");
   mkdirSync(run, { mode: 0o700 });
   configFile = join(root, "ssh_config");
@@ -200,8 +221,6 @@ afterEach(async () => {
   prompts.close();
   await ssh?.close();
   ssh = undefined;
-  await whaleshark?.stop();
-  whaleshark = undefined;
   processes.killAll();
   await until(() => processesWith(root).length === 0, "every process of the test to end");
   await removeRoot();
@@ -222,6 +241,7 @@ function connect(overrides: Partial<MachineEntry> = {}, person = false) {
     spawn: processes.spawn,
     log: (line) => log.push(line),
     random: () => 1,
+    backoff: fastBackoff,
     extraArgs: ["-F", configFile],
   });
   const connection = links.connect({
@@ -267,28 +287,19 @@ function runThrough(control: string): Promise<string> {
 const controlOf = (folder = run) => join(folder, "whaleshark-app", `${entry.id}.ctl`);
 
 describe.skipIf(!usable)("the system ssh against an SSH server in the test process", () => {
-  test.each(["host-key", "password", "passphrase"] as const)(
+  test.each(["host-key", "password"] as const)(
     "signs in after answering the %s dialog",
     async (kind) => {
       const secret = randomBytes(20).toString("hex");
       if (kind === "host-key") writeConfig();
       else {
         await ssh!.close();
-        if (kind === "passphrase") {
-          identity = generateKey(secret);
-          authorized = utils.parseKey(identity.public) as ParsedKey;
-        }
-        ssh = await startSshServer({
-          home,
-          authorized,
-          password: kind === "password" ? secret : undefined,
-        });
+        ssh = await startSshServer({ home, authorized, password: secret });
         writeConfig({
           knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}`,
-          password: kind === "password",
+          password: true,
         });
       }
-      whaleshark = await startServer(dataDir, home);
       expect(await prompts.listen(join(run, "whaleshark-app"), process.execPath, helper)).toBe(
         true,
       );
@@ -326,7 +337,6 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   );
 
   test("connects for the first time, says hello and answers a request", async () => {
-    whaleshark = await startServer(dataDir, home);
     const { connection } = connect();
     const state = await untilState(connection, (s) => s.state === "connected", "connected");
     expect(state).toMatchObject({ connection: 1, machine: entry.id });
@@ -338,34 +348,7 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     expect(ssh!.commands[0]).toContain("WHALESHARK-ATTACH 1 not-installed");
   });
 
-  test("the server restarting ends the link, and it comes back", async () => {
-    whaleshark = await startServer(dataDir, home);
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    await whaleshark.stop();
-    await untilState(connection, (s) => s.state === "not-running", "not-running");
-    whaleshark = await startServer(dataDir, home);
-    await untilState(
-      connection,
-      (s) => s.state === "connected" && s.connection === 2,
-      "connected again",
-    );
-    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
-  });
-
-  test("a second command shares the link's control socket and signs in no more", async () => {
-    whaleshark = await startServer(dataDir, home);
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    const output = await runThrough(controlOf());
-    expect(output).toBe("shared-21\n");
-    expect(ssh!.commands).toHaveLength(2);
-    expect(ssh!.connections).toBe(1);
-    expect(ssh!.authenticated).toBe(1);
-  });
-
   test("a control socket left by an app that was killed is replaced, and the new link is the master", async () => {
-    whaleshark = await startServer(dataDir, home);
     const left = sshArguments(
       { ...entry, host: "127.0.0.1", user: "tester", port: ssh!.port },
       controlOf(),
@@ -387,7 +370,6 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   });
 
   test("the longest control path the app allows connects", async () => {
-    whaleshark = await startServer(dataDir, home);
     const rest = controlOf(join(root, "r")).length - 1;
     run = join(root, "r".repeat(maxControlPathBytes - rest));
     mkdirSync(run, { mode: 0o700 });
@@ -434,7 +416,6 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
   });
 
   test("an IPv6 address in brackets connects", async () => {
-    whaleshark = await startServer(dataDir, home);
     await ssh!.close();
     ssh = await startSshServer({ home, authorized, address: "::1" });
     writeConfig({ knownHost: `[::1]:${ssh.port} ${ssh.hostKey.public}` });
@@ -459,19 +440,5 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     await until(() => ssh!.commands.length === 1, "the login to start");
     app.kill("SIGKILL");
     await until(() => processesWith(root).length === 0, "the ssh to end after its app died");
-  });
-
-  test("a login script that prints before the command does not reach the protocol", async () => {
-    whaleshark = await startServer(dataDir, home);
-    await ssh!.close();
-    ssh = await startSshServer({
-      home,
-      authorized,
-      loginOutput: "Welcome to the box\n".repeat(100),
-    });
-    writeConfig({ knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}` });
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
   });
 });

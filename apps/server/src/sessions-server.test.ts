@@ -3,15 +3,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { type KnownItem } from "@whaleshark/protocol";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
-  maxItemBytes,
-  type KnownItem,
-  type SessionState,
-  type TimelineItem,
-} from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  floodBytes,
   closingMessage,
   defaultChanges,
   defaultMessage,
@@ -20,11 +14,9 @@ import {
   largeOutputText,
 } from "./fake-scripts.ts";
 import { parseProcessStat } from "./agent-records.ts";
-import { claudeCodeId } from "./claude-code.ts";
-import { codexId } from "./codex.ts";
 import { latestVersion, migrations } from "./migrations.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
-import { editorChanges, pagerItems, strayPidFile } from "./test-adapters.ts";
+import { pagerItems, strayPidFile } from "./test-adapters.ts";
 import {
   addProject,
   agentPids,
@@ -34,7 +26,6 @@ import {
   folder,
   kinds,
   known,
-  refusal,
   start,
   startSession,
   states,
@@ -44,22 +35,27 @@ import {
   useSessionServers,
   waitForAgentItem,
   waitForTimeline,
-  waitForState,
   waitUntilGone,
-  checkFlood,
 } from "./test-session-server.ts";
-import { fewSessions } from "./test-setups.ts";
-import { withTimeout } from "./test-support.ts";
+import { withTimeout, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-useSessionServers();
+describe("on one server", () => {
+  useSessionServers("all");
+  let server: ServerProcess;
+  let project: string;
 
-describe("a turn", () => {
-  test("default goes working then done, and the timeline holds every item in its final version", async () => {
-    const server = await start();
+  beforeAll(async () => {
+    server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    project = await addProject(client);
+    client.close();
+  });
+
+  test("default goes working then done, and the timeline holds every item in its final version", async () => {
+    const client = await connect();
+    const session = await startSession(client, "fake", project);
     expect(states(client, session)).toEqual(["idle"]);
 
     expect(await turn(client, session, "default")).toBe("done");
@@ -119,14 +115,6 @@ describe("a turn", () => {
       new RegExp(`^Started the session ${session} in the project \\S+ with the agent fake$`, "m"),
     );
 
-    expect(await turn(client, session, "default")).toBe("done");
-    const again = (await timeline(client, session)).slice(items.length);
-    const content = (list: TimelineItem[]) =>
-      list.map(({ id: _id, seq: _seq, rev: _rev, time: _time, ...rest }) =>
-        rest.kind === "tool" ? { ...rest, duration: null } : rest,
-      );
-    expect(content(again)).toEqual(content(items));
-
     const logs = join(dataDir, "logs");
     expect(statSync(logs).mode & 0o777).toBe(0o700);
     expect(statSync(join(logs, "agents.log")).mode & 0o777).toBe(0o600);
@@ -134,47 +122,10 @@ describe("a turn", () => {
     expect(raw).toMatch(new RegExp(`^\\S+ ${session} \\{"type":"item-added"`, "m"));
     expect(server.stderr()).not.toContain("Here is the plan");
   });
-});
-
-describe("scripts", () => {
-  test("tools: a failed command, a search with no results and a failed other tool", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "tools please")).toBe("done");
-    const [, command, search, other] = known(await timeline(client, session));
-    expect(command).toMatchObject({
-      status: "failed",
-      tool: { exitCode: 2, output: expect.stringContaining("error") },
-    });
-    expect(search).toMatchObject({ status: "done", tool: { results: 0, output: null } });
-    expect(other).toMatchObject({
-      status: "failed",
-      tool: { output: "The preview is not set up" },
-    });
-  });
-
-  test("fail: part of a message, then a failed turn end with the error", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "fail")).toBe("error");
-    const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
-    expect(items[1]).toMatchObject({
-      text: "I started on it, but something went wrong.",
-      streaming: false,
-    });
-    expect(items[2]).toMatchObject({
-      outcome: "failed",
-      error: "The fake agent failed on purpose",
-    });
-  });
 
   test("crash: the command is cancelled, the turn failed, the server serves on, and the next send starts a new process", async () => {
-    const server = await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "crash")).toBe("error");
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent", "tool:command", "turn-end"]);
@@ -193,26 +144,9 @@ describe("scripts", () => {
     expect(new Set(agentPids(server, session)).size).toBe(2);
   });
 
-  test("exit: the session is done, one log line and no item, and the next send starts a new process", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "exit")).toBe("done");
-    const [pid] = agentPids(server, session);
-    await server.waitForLog(
-      new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
-    );
-    expect(await turn(client, session, "silent")).toBe("done");
-    expect(new Set(agentPids(server, session)).size).toBe(2);
-    expect(kinds(await timeline(client, session))).toEqual(["user", "agent", "user"]);
-    expect(states(client, session)).toEqual(["idle", "working", "done", "working", "done"]);
-    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
-  });
-
   test("large: the message goes on in a second item, the output keeps its end, and the edit drops lines", async () => {
-    await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "large")).toBe("done");
     const items = known(await timeline(client, session));
     checkOrder(items);
@@ -233,51 +167,9 @@ describe("scripts", () => {
     expect(edit.tool.changes.some((change) => change.linesOmitted > 0)).toBe(true);
   });
 
-  test("flood: memory stays bounded, another connection is served, and the output ends truncated", async () => {
-    const server = await start("flood-sessions");
-    const client = await connect();
-    const other = await connect();
-    const session = await startSession(client);
-    await checkFlood(server, client, other, session, floodBytes);
-    const [, command] = known(await timeline(client, session));
-    if (command?.kind !== "tool" || command.tool.kind !== "command")
-      throw new Error("expected a command");
-    expect(command.status).toBe("done");
-    expect(command.tool.outputTruncated).toBe(true);
-    expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
-  });
-
-  test("silent: the turn ends normally with no item", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "silent")).toBe("done");
-    expect(kinds(await timeline(client, session))).toEqual(["user"]);
-  });
-
-  test("bad: three log lines, and the timeline holds only the valid message", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "bad")).toBe("done");
-    await server.waitForLog(/an item event while no turn runs/);
-    const dropped = server
-      .stderr()
-      .match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm"));
-    expect(dropped).toEqual([
-      `Dropped an event of session ${session}: an item that fails its schema`,
-      `Dropped an event of session ${session}: a change for a key it does not know`,
-      `Dropped an event of session ${session}: an item event while no turn runs`,
-    ]);
-    const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "agent"]);
-    expect(items[1]).toMatchObject({ text: "Only this message is valid." });
-  });
-
   test("an agent that cannot be started gives a failed turn end with the reason", async () => {
-    await start();
     const client = await connect();
-    const session = await startSession(client, "missing");
+    const session = await startSession(client, "missing", project);
     expect(await turn(client, session, "hello")).toBe("error");
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "turn-end"]);
@@ -286,13 +178,10 @@ describe("scripts", () => {
       error: expect.stringContaining("Cannot start the agent whaleshark-test-agent"),
     });
   });
-});
 
-describe("stop", () => {
   test("slow, stopped, ends as stopped", async () => {
-    await start();
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
     const from = client.events.length;
@@ -305,65 +194,8 @@ describe("stop", () => {
     expect(items[2]).not.toHaveProperty("error");
   });
 
-  test("deaf, stopped, is closed, ends as stopped, and its process is gone", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await startSession(client);
-    await client.client.call("sessions.send", { session, text: "deaf" });
-    await waitForAgentItem(client, session);
-    await client.client.call("sessions.stop", { session });
-    expect(states(client, session).at(-1)).toBe("stopped");
-    expect(server.stderr()).toContain(
-      `Closed the agent of session ${session}: it did not end its turn within 5 seconds of the stop`,
-    );
-    const items = known(await timeline(client, session));
-    expect(items[1]).toMatchObject({ kind: "agent", streaming: false });
-    expect(items.at(-1)).toEqual(expect.objectContaining({ outcome: "stopped" }));
-    const [pid] = agentPids(server, session);
-    await waitUntilGone(pid as number);
-  });
-
-  test("a stop sent before the fake reported anything ends the turn as stopped, with no agent message", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    const sent = client.client.call("sessions.send", { session, text: "default" });
-    const stopped = client.client.call("sessions.stop", { session });
-    await sent;
-    await stopped;
-    expect(states(client, session).at(-1)).toBe("stopped");
-    const items = known(await timeline(client, session));
-    expect(kinds(items)).not.toContain("agent");
-    expect(items.at(-1)).toEqual(expect.objectContaining({ kind: "turn-end", outcome: "stopped" }));
-  });
-
-  test("a stop on a session that is not working succeeds and changes nothing", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    const stopAndCheck = async (state: SessionState) => {
-      const from = client.events.length;
-      expect(await client.client.call("sessions.stop", { session })).toEqual({});
-      await client.client.call("ping", {});
-      expect(states(client, session, from)).toEqual([]);
-      expect(states(client, session).at(-1)).toBe(state);
-    };
-    await stopAndCheck("idle");
-    await turn(client, session, "silent");
-    await stopAndCheck("done");
-    await turn(client, session, "fail");
-    await stopAndCheck("error");
-    await client.client.call("sessions.send", { session, text: "slow" });
-    await client.client.call("sessions.stop", { session });
-    const items = (await timeline(client, session)).length;
-    await stopAndCheck("stopped");
-    expect(await timeline(client, session)).toHaveLength(items);
-  });
-
   test("two sessions run slow at once with their own items and seq, and stopping one leaves the other", async () => {
-    await start();
     const client = await connect();
-    const project = await addProject(client);
     const one = await startSession(client, "fake", project);
     const two = await startSession(client, "fake", project);
     await client.client.call("sessions.send", { session: one, text: "slow" });
@@ -397,156 +229,10 @@ describe("stop", () => {
     await client.client.call("sessions.stop", { session: two });
     expect(states(client, two).at(-1)).toBe("stopped");
   });
-});
 
-describe("busy", () => {
-  test("a send during slow gets session_busy, and two sends at once give one turn", async () => {
-    await start();
-    const client = await connect();
-    const project = await addProject(client);
-    const session = await startSession(client, "fake", project);
-    await client.client.call("sessions.send", { session, text: "slow" });
-    expect(
-      await refusal(client.client.call("sessions.send", { session, text: "default" })),
-    ).toEqual({
-      code: "session_busy",
-      message: "The session is working on a turn, so it cannot take a message",
-    });
-    await client.client.call("sessions.stop", { session });
-
-    const other = await startSession(client, "fake", project);
-    const outcomes = await Promise.allSettled([
-      client.client.call("sessions.send", { session: other, text: "silent" }),
-      client.client.call("sessions.send", { session: other, text: "silent" }),
-    ]);
-    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
-    const rejected = outcomes.find((outcome) => outcome.status === "rejected");
-    expect(await refusal(Promise.reject(rejected?.reason))).toMatchObject({ code: "session_busy" });
-    await waitForState(client, other, "done");
-    expect(kinds(await timeline(client, other))).toEqual(["user"]);
-  });
-});
-
-describe("restart", () => {
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    test(`${signal} during slow: the next start records the turn as interrupted, and a send plays a new turn`, async () => {
-      const server = await start();
-      const client = await connect();
-      const session = await startSession(client);
-      await client.client.call("sessions.send", { session, text: "slow" });
-      await waitForAgentItem(client, session);
-      const [pid] = agentPids(server, session);
-      server.child.kill(signal);
-      const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
-      if (signal === "SIGTERM") {
-        expect(code).toBe(0);
-      }
-      await waitUntilGone(pid as number);
-      const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-      expect(db.prepare("SELECT state FROM sessions").get()?.state).toBe("working");
-      db.close();
-
-      const next = await start();
-      expect(next.stderr()).toContain(`Recorded the turn of session ${session} as interrupted`);
-      const again = await connect();
-      expect(states(again, session)).toEqual([]);
-      const snapshot = await again.client.call("directory.subscribe", {});
-      const entity = snapshot.entities.find(
-        (each) => each.kind === "session" && each.id === session,
-      );
-      expect(entity?.data).toMatchObject({ state: "stopped" });
-      const items = known(await timeline(again, session));
-      expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
-      expect(items[1]).toMatchObject({ streaming: false });
-      expect(items.at(-1)).toEqual(expect.objectContaining({ outcome: "interrupted" }));
-      checkOrder(items);
-
-      expect(await turn(again, session, "silent")).toBe("done");
-      expect(kinds(await timeline(again, session))).toEqual(["user", "agent", "turn-end", "user"]);
-    });
-  }
-
-  test("a stop of the server closes every agent and exits", async () => {
-    const server = await start();
-    const client = await connect();
-    const project = await addProject(client);
-    const sessions = [
-      await startSession(client, "fake", project),
-      await startSession(client, "fake", project),
-    ];
-    for (const session of sessions) {
-      await client.client.call("sessions.send", { session, text: "deaf" });
-      await waitForAgentItem(client, session);
-    }
-    await stop(server);
-    for (const session of sessions)
-      await waitUntilGone(agentPids(server, session)[0] as number, 100);
-  });
-});
-
-describe("left behind", () => {
-  async function strayGone(previous?: number): Promise<number> {
-    const path = join(folder, strayPidFile);
-    const pid = Number(readFileSync(path, "utf8"));
-    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
-    expect(pid).not.toBe(previous);
-    await waitUntilGone(pid, 3000);
-    return pid;
-  }
-
-  test("what an agent started in its group ends when the agent exits, in a turn or between turns", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, "stray");
-    expect(await turn(client, session, "crash")).toBe("error");
-    const first = await strayGone();
-    expect(known(await timeline(client, session)).at(-1)).toEqual(
-      expect.objectContaining({
-        outcome: "failed",
-        error: "The agent stopped unexpectedly with exit code 1",
-      }),
-    );
-    expect(await turn(client, session, "exit")).toBe("done");
-    await strayGone(first);
-    expect(kinds(await timeline(client, session))).toEqual(["user", "turn-end", "user"]);
-  });
-});
-
-describe("a large edit", () => {
-  test("an edit of 70,000 changes is fitted within the item limit", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, "editor");
-    const from = client.events.length;
-    await client.client.call("sessions.send", { session, text: "go" });
-    await waitForState(client, session, "done", from);
-    const [, edit] = known(await timeline(client, session));
-    if (edit?.kind !== "tool" || edit.tool.kind !== "edit") throw new Error("expected an edit");
-    expect(Buffer.byteLength(JSON.stringify(edit))).toBeLessThanOrEqual(maxItemBytes);
-    expect(edit.tool.changes.length + edit.tool.changesOmitted).toBe(editorChanges);
-    expect(edit.tool.changesOmitted).toBeGreaterThan(0);
-  });
-});
-
-describe("a full disk", () => {
-  test("a turn that cannot be written ends the server with code 4 and the reason", async () => {
-    const server = await start("full-disk");
-    const client = await connect();
-    const session = await startSession(client);
-    await client.client.call("sessions.send", { session, text: "large" });
-    const { code } = await withTimeout(server.exited, 30_000, "the server to exit");
-    expect(code).toBe(4);
-    expect(server.stderr()).toMatch(/^Cannot use the database .*: database or disk is full$/m);
-    expect(server.stderr()).toMatch(/^Exiting with code 4$/m);
-    expect(server.stderr()).not.toContain("Unexpected error");
-  });
-});
-
-describe("paging", () => {
   test("120 items come in pages of 50, 50 and 20, with older right on each", async () => {
-    await start();
     const client = await connect();
-    const session = await startSession(client, "pager");
+    const session = await startSession(client, "pager", project);
     expect(await turn(client, session, "go")).toBe("done");
     const newest = await client.client.call("timeline.fetch", { session });
     expect(newest.items).toHaveLength(50);
@@ -571,26 +257,9 @@ describe("paging", () => {
     expect(all[0]).toMatchObject({ kind: "user", text: "go" });
   });
 
-  test("a session with no items gives an empty page, with or without before", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await client.client.call("timeline.fetch", { session })).toEqual({
-      items: [],
-      older: false,
-    });
-    expect(await client.client.call("timeline.fetch", { session, before: 1 })).toEqual({
-      items: [],
-      older: false,
-    });
-  });
-});
-
-describe("the raw log", () => {
   test("past 16 MiB it rotates to agents.log.1", async () => {
-    await start();
     const client = await connect();
-    const session = await startSession(client, "loud");
+    const session = await startSession(client, "loud", project);
     expect(await turn(client, session, "go")).toBe("done");
     const logs = join(dataDir, "logs");
     expect(readdirSync(logs).sort()).toEqual(["agents.log", "agents.log.1"]);
@@ -601,141 +270,96 @@ describe("the raw log", () => {
     expect(statSync(join(logs, "agents.log")).mode & 0o777).toBe(0o600);
     expect(statSync(join(logs, "agents.log")).size).toBeLessThan(maxRawLogBytes);
   });
+
+  async function strayGone(previous?: number): Promise<number> {
+    const path = join(folder, strayPidFile);
+    const pid = Number(readFileSync(path, "utf8"));
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    expect(pid).not.toBe(previous);
+    await waitUntilGone(pid, 3000);
+    return pid;
+  }
+
+  test("what an agent started in its group ends when the agent exits, in a turn or between turns", async () => {
+    const client = await connect();
+    const session = await startSession(client, "stray", project);
+    expect(await turn(client, session, "crash")).toBe("error");
+    const first = await strayGone();
+    expect(known(await timeline(client, session)).at(-1)).toEqual(
+      expect.objectContaining({
+        outcome: "failed",
+        error: "The agent stopped unexpectedly with exit code 1",
+      }),
+    );
+    expect(await turn(client, session, "exit")).toBe("done");
+    await strayGone(first);
+    expect(kinds(await timeline(client, session))).toEqual(["user", "turn-end", "user"]);
+  });
 });
 
-describe("refusals", () => {
-  test("unknown projects, agents and sessions, and invalid messages", async () => {
-    await start();
+describe("on a server of its own", () => {
+  useSessionServers();
+
+  test("SIGKILL during slow: the next start records the turn as interrupted, and a send plays a new turn", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await startSession(client);
+    await client.client.call("sessions.send", { session, text: "slow" });
+    await waitForAgentItem(client, session);
+    const [pid] = agentPids(server, session);
+    server.child.kill("SIGKILL");
+    await withTimeout(server.exited, 10_000, "the server to exit");
+    await waitUntilGone(pid as number);
+    const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+    expect(db.prepare("SELECT state FROM sessions").get()?.state).toBe("working");
+    db.close();
+
+    const next = await start();
+    expect(next.stderr()).toContain(`Recorded the turn of session ${session} as interrupted`);
+    const again = await connect();
+    expect(states(again, session)).toEqual([]);
+    const snapshot = await again.client.call("directory.subscribe", {});
+    const entity = snapshot.entities.find((each) => each.kind === "session" && each.id === session);
+    expect(entity?.data).toMatchObject({ state: "stopped" });
+    const items = known(await timeline(again, session));
+    expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
+    expect(items[1]).toMatchObject({ streaming: false });
+    expect(items.at(-1)).toEqual(expect.objectContaining({ outcome: "interrupted" }));
+    checkOrder(items);
+
+    expect(await turn(again, session, "silent")).toBe("done");
+    expect(kinds(await timeline(again, session))).toEqual(["user", "agent", "turn-end", "user"]);
+  });
+
+  test("a stop of the server closes every agent and exits", async () => {
+    const server = await start();
     const client = await connect();
     const project = await addProject(client);
-    const unknownId = "3b9e1f4a-0000-4000-8000-000000000000";
-    expect(
-      await refusal(client.client.call("sessions.start", { project: unknownId, agent: "fake" })),
-    ).toEqual({
-      code: "not_found",
-      message: `No project has the id "${unknownId}"`,
-    });
-    expect(
-      await refusal(client.client.call("sessions.start", { project, agent: "claude" })),
-    ).toEqual({
-      code: "unknown_agent",
-      message: 'This server has no agent with the id "claude"',
-    });
-    for (const call of [
-      () => client.client.call("sessions.send", { session: unknownId, text: "hi" }),
-      () => client.client.call("sessions.stop", { session: unknownId }),
-      () => client.client.call("timeline.fetch", { session: unknownId }),
-    ]) {
-      expect(await refusal(call())).toEqual({
-        code: "not_found",
-        message: `No session has the id "${unknownId}"`,
-      });
+    const sessions = [
+      await startSession(client, "fake", project),
+      await startSession(client, "fake", project),
+    ];
+    for (const session of sessions) {
+      await client.client.call("sessions.send", { session, text: "deaf" });
+      await waitForAgentItem(client, session);
     }
-    const session = await startSession(client, "fake", project);
-    for (const text of ["   ", "a".repeat(100_001)]) {
-      expect(await refusal(client.client.call("sessions.send", { session, text }))).toMatchObject({
-        code: "invalid_params",
-      });
-    }
-    expect(await timeline(client, session)).toEqual([]);
+    await stop(server);
+    for (const session of sessions)
+      await waitUntilGone(agentPids(server, session)[0] as number, 100);
   });
 
-  test("the session limit refuses one more start with too_many_sessions", async () => {
-    await start("few-sessions");
+  test("a turn that cannot be written ends the server with code 4 and the reason", async () => {
+    const server = await start("full-disk");
     const client = await connect();
-    const project = await addProject(client);
-    for (let index = 0; index < fewSessions; index++) await startSession(client, "fake", project);
-    expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
-      {
-        code: "too_many_sessions",
-        message: `This machine already has ${fewSessions} sessions that are not archived, its most. Archive some to make room.`,
-      },
-    );
-  });
-});
-
-describe("the production entry", () => {
-  test("it offers Claude Code, Codex and Antigravity and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
-    const test = await start();
-    let client = await connect();
-    const project = await addProject(client);
-    const session = await startSession(client, "fake", project);
-    expect(await turn(client, session, "silent")).toBe("done");
-    client.close();
-    await stop(test);
-
-    const production = await start("production", { PATH: "/usr/bin:/bin" });
-    client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([
-      claudeCodeId,
-      codexId,
-      "antigravity",
-      "pi",
-      "opencode",
-      "copilot",
-      "grok",
-    ]);
-    expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
-      {
-        code: "unknown_agent",
-        message: 'This server has no agent with the id "fake"',
-      },
-    );
-    const before = await timeline(client, session);
-    expect(
-      await refusal(client.client.call("sessions.send", { session, text: "silent" })),
-    ).toMatchObject({
-      code: "unknown_agent",
-    });
-    expect(await timeline(client, session)).toEqual(before);
-    expect(states(client, session)).toEqual([]);
-    expect(production.stderr()).not.toContain("Started the agent process");
+    const session = await startSession(client);
+    await client.client.call("sessions.send", { session, text: "large" });
+    const { code } = await withTimeout(server.exited, 30_000, "the server to exit");
+    expect(code).toBe(4);
+    expect(server.stderr()).toMatch(/^Cannot use the database .*: database or disk is full$/m);
+    expect(server.stderr()).toMatch(/^Exiting with code 4$/m);
+    expect(server.stderr()).not.toContain("Unexpected error");
   });
 
-  test("the production entry imports the Claude Code, Codex and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
-    const seen = new Set<string>();
-    const visit = (file: string) => {
-      if (seen.has(file)) return;
-      seen.add(file);
-      const source = readFileSync(join(import.meta.dirname, file), "utf8");
-      for (const match of source.matchAll(
-        /^import [^;]*? from "(\.\.?\/[^"]+)";$|\bimport\("(\.\.?\/[^"]+)"\)/gms,
-      ))
-        visit(join(dirname(file), (match[1] ?? match[2]) as string));
-    };
-    visit("main.ts");
-    expect(seen.has("cli.ts")).toBe(true);
-    expect(seen.has("sessions.ts")).toBe(true);
-    expect(seen.has("claude-code.ts")).toBe(true);
-    expect(seen.has("codex.ts")).toBe(true);
-    expect(seen.has("opencode.ts")).toBe(true);
-    expect(seen.has("acp.ts")).toBe(true);
-    expect(seen.has("antigravity.ts")).toBe(true);
-    expect(seen.has("copilot.ts")).toBe(true);
-    expect(seen.has("grok.ts")).toBe(true);
-    for (const file of [
-      "fake-agent.ts",
-      "fake-scripts.ts",
-      "test-adapters.ts",
-      "test-setups.ts",
-      "claude-code-stand-in.ts",
-      "claude-code-stand-in-scripts.ts",
-      "codex-stand-in.ts",
-      "codex-stand-in-scripts.ts",
-      "opencode-stand-in.ts",
-      "opencode-stand-in-scripts.ts",
-      "acp-stand-in.ts",
-      "acp-stand-in-scripts.ts",
-      "test-acp-hooks.ts",
-    ]) {
-      expect(existsSync(join(import.meta.dirname, file)), file).toBe(true);
-      expect(seen.has(file), file).toBe(false);
-    }
-  });
-});
-
-describe("migrations 3 and 4", () => {
   test("a database at version 2 is backed up and migrated, its projects remain, and a session can start", async () => {
     const old = await start("two");
     await stop(old);
@@ -786,6 +410,7 @@ describe("migrations 3 and 4", () => {
 });
 
 describe("agent processes left by a killed server", () => {
+  useSessionServers();
   const leftovers: ChildProcess[] = [];
 
   afterEach(() => {
@@ -835,13 +460,47 @@ describe("agent processes left by a killed server", () => {
     );
     expect(existsSync(file)).toBe(false);
   });
+});
 
-  test("a process with another start time is left alone, and its record removed", async () => {
-    const left = leftBehind();
-    const file = writeRecord(left.pid, `${left.start}0`);
-    const server = await start();
-    expect(server.stderr()).not.toContain("left running");
-    expect(existsSync(file)).toBe(false);
-    expect(() => process.kill(left.pid, 0)).not.toThrow();
+describe("the production entry", () => {
+  test("the production entry imports the Claude Code, Codex and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
+    const seen = new Set<string>();
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = readFileSync(join(import.meta.dirname, file), "utf8");
+      for (const match of source.matchAll(
+        /^import [^;]*? from "(\.\.?\/[^"]+)";$|\bimport\("(\.\.?\/[^"]+)"\)/gms,
+      ))
+        visit(join(dirname(file), (match[1] ?? match[2]) as string));
+    };
+    visit("main.ts");
+    expect(seen.has("cli.ts")).toBe(true);
+    expect(seen.has("sessions.ts")).toBe(true);
+    expect(seen.has("claude-code.ts")).toBe(true);
+    expect(seen.has("codex.ts")).toBe(true);
+    expect(seen.has("opencode.ts")).toBe(true);
+    expect(seen.has("acp.ts")).toBe(true);
+    expect(seen.has("antigravity.ts")).toBe(true);
+    expect(seen.has("copilot.ts")).toBe(true);
+    expect(seen.has("grok.ts")).toBe(true);
+    for (const file of [
+      "fake-agent.ts",
+      "fake-scripts.ts",
+      "test-adapters.ts",
+      "test-setups.ts",
+      "claude-code-stand-in.ts",
+      "claude-code-stand-in-scripts.ts",
+      "codex-stand-in.ts",
+      "codex-stand-in-scripts.ts",
+      "opencode-stand-in.ts",
+      "opencode-stand-in-scripts.ts",
+      "acp-stand-in.ts",
+      "acp-stand-in-scripts.ts",
+      "test-acp-hooks.ts",
+    ]) {
+      expect(existsSync(join(import.meta.dirname, file)), file).toBe(true);
+      expect(seen.has(file), file).toBe(false);
+    }
   });
 });

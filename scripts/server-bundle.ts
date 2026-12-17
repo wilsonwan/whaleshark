@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -15,7 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { build, type Plugin } from "vite-plus";
 import {
   hashFile,
@@ -26,7 +27,7 @@ import {
   type BundleArch,
   type BundleManifest,
 } from "../apps/server/src/bundle/manifest.ts";
-import { keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
+import { isUnloaded, keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
 import { serverPlatforms, type ServerPlatform } from "../apps/server/src/bundle/release.ts";
 import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.ts";
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
@@ -138,6 +139,18 @@ export function parseBundleArgs(
   return { platform: machine, buildId: values.build };
 }
 
+const run = promisify(execFile);
+const stripTimeoutMs = 2 * 60_000;
+
+/**
+ * Removes the symbol table and debug sections of the ELF program at `path` in place. It keeps the
+ * dynamic symbols, which native add-ons link against, and the build id, which names the unstripped
+ * program in Node's release archive.
+ */
+export async function stripProgram(path: string): Promise<void> {
+  await run("strip", ["--strip-all", path], { timeout: stripTimeoutMs });
+}
+
 const executableMode = 0o755;
 const folderMode = 0o755;
 const fileMode = 0o644;
@@ -145,14 +158,21 @@ const entryFile = "lib/main.js";
 const builtPrograms = {
   main: "src/main.ts",
   "engine-program": "src/dictation/engine-program.ts",
+  "voice-program": "src/read-aloud/voice-program.ts",
   "pi-extension": "src/pi-extension.ts",
   "host-main": "src/terminals/host-main.ts",
 };
-const fakeBackendStub = `export function createFakeBackend() {
+const fakeStubs: Readonly<Record<string, string>> = {
+  "dictation/fake-backend.ts": `export function createFakeBackend() {
   throw new Error("The fake speech backend is not part of the server bundle");
 }
-`;
-const stubId = "\0whaleshark-fake-backend-stub";
+`,
+  "read-aloud/fake-voice.ts": `export function fakeVoice() {
+  throw new Error("The fake voice is not part of the server bundle");
+}
+`,
+};
+const stubPrefix = "\0whaleshark-stub:";
 
 export function bundleVersion(packageVersion: string, buildId: string | undefined): string {
   if (buildId !== undefined && !buildIdPattern.test(buildId)) {
@@ -163,18 +183,20 @@ export function bundleVersion(packageVersion: string, buildId: string | undefine
   return version;
 }
 
-/** Replaces `dictation/fake-backend.ts`, which only tests use, with a module that throws. */
+/** Replaces the fake speech backend and the fake voice, which only tests use, with modules that throw. */
 export function withoutFakeBackend(serverSrc: string): Plugin {
-  const fake = join(serverSrc, "dictation", "fake-backend.ts");
+  const stubs = new Map(
+    Object.entries(fakeStubs).map(([path, code]) => [join(serverSrc, path), code] as const),
+  );
   return {
     name: "without-fake-backend",
     enforce: "pre",
     async resolveId(source, importer, options) {
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
-      return resolved?.id === fake ? stubId : undefined;
+      return resolved && stubs.has(resolved.id) ? stubPrefix + resolved.id : undefined;
     },
     load(id) {
-      return id === stubId ? fakeBackendStub : undefined;
+      return id.startsWith(stubPrefix) ? stubs.get(id.slice(stubPrefix.length)) : undefined;
     },
   };
 }
@@ -281,12 +303,14 @@ function findPackage(from: string, name: string): string {
 
 function copyPackage(source: string, destination: string, skip: readonly string[]): void {
   const copy = (relative: string) => {
-    mkdirSync(join(destination, relative), { recursive: true });
     for (const entry of readdirSync(join(source, relative), { withFileTypes: true })) {
       const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (skip.includes(path)) continue;
       if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && !skip.includes(path)) copy(path);
+        if (entry.name !== "node_modules") copy(path);
       } else if (entry.isFile()) {
+        if (isUnloaded(path)) continue;
+        mkdirSync(dirname(join(destination, path)), { recursive: true });
         copyFileSync(join(source, path), join(destination, path));
         chmodSync(join(destination, path), fileMode);
       } else {
@@ -300,7 +324,8 @@ function copyPackage(source: string, destination: string, skip: readonly string[
 /**
  * Copies each package into `<into>/node_modules/<name>`. A package is found from the real folder
  * of the package that depends on it, or from `serverDir`, the way Node would find it. Links are
- * not followed, nested `node_modules` folders and each package's `skip` folders are left out.
+ * not followed. Nested `node_modules` folders, each package's `skip` paths and every file the
+ * server never loads are left out.
  */
 export function copyKeptPackages(
   packages: readonly KeptPackage[],
@@ -362,6 +387,8 @@ export interface BuildOptions {
   cacheDir: string;
   maxBytes?: number;
   log?: (line: string) => void;
+  strip?: (path: string) => Promise<void>;
+  pack?: typeof packRelease;
 }
 
 export interface BuildResult {
@@ -396,6 +423,8 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       const files = await extractNode(archive, options.node.version, options.platform, extracted);
       copyFileSync(files.node, join(partial, "node"));
       chmodSync(join(partial, "node"), executableMode);
+      log("Stripping Node");
+      await (options.strip ?? stripProgram)(join(partial, "node"));
       copyFileSync(files.license, join(partial, "NODE-LICENSE"));
       chmodSync(join(partial, "NODE-LICENSE"), fileMode);
     } finally {
@@ -428,7 +457,7 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     chmodSync(partial, folderMode);
     replaceFolder(partial, options.outDir);
     log("Packing the release file");
-    const tarball = await packRelease({
+    const tarball = await (options.pack ?? packRelease)({
       bundleDir: options.outDir,
       version,
       arch: platform.arch,

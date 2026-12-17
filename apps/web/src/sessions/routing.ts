@@ -144,8 +144,19 @@ export function routed(
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
     listPages: (id) => entity(id, (s, key) => s.listPages(key)),
+    projectIcon: (whole) => {
+      const parsed = splitId(whole);
+      return (parsed && part(parsed.machine)?.source.projectIcon(parsed.id)) ?? null;
+    },
+    watchProjectIcon: (whole, listener) =>
+      subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
+    setProjectVariables: (id, env) => entity(id, (s, key) => s.setProjectVariables(key, env)),
+    setProjectSecret: (id, name, value) =>
+      entity(id, (s, key) => s.setProjectSecret(key, name, value)),
+    projectRemoval: (id) => entity(id, (s, key) => s.projectRemoval(key)),
+    removeProject: (id) => entity(id, (s, key) => s.removeProject(key)),
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);
@@ -252,6 +263,8 @@ export function routed(
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
+    uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
+    readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
     listFolder: (machine, params) =>
       call(machine, async (s, target) => {
         const reply = await s.listFolder(params);
@@ -273,6 +286,8 @@ export function routed(
         }
         return source.updateSettings(change);
       }),
+    setAgentSecret: (machine, agent, name, value) =>
+      call(machine, (source) => source.setAgentSecret(agent, name, value)),
     addProject: (machine, path) =>
       call(machine, async (s, target) => {
         const result = await s.addProject(path);
@@ -324,9 +339,12 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (agent) => source.listModels(machine, agent),
     upload: (...args) => source.upload(machine, ...args),
+    uploadRecording: (...args) => source.uploadRecording(machine, ...args),
+    readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
+    setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
     setupProviders: (params) => source.setupProviders(machine, params),
     setupStart: (params) => source.setupStart(machine, params),

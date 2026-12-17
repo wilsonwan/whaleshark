@@ -1,3 +1,4 @@
+import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
 import { remoteHead } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
@@ -43,7 +44,7 @@ import {
   type CopyResult,
   type IgnoredPaths,
 } from "./worktree-copy.ts";
-import { branchFolderName, branchSlug, repositoryFolderName, suffixed } from "./worktree-names.ts";
+import { branchFolderName, repositoryFolderName, suffixed } from "./worktree-names.ts";
 import { linkedRecord, markFile } from "./worktree-presence.ts";
 import { WorktreeTurns } from "./worktree-turns.ts";
 
@@ -212,7 +213,7 @@ export interface WorktreesOptions {
     paths(): Iterable<string>;
     worktreeSettings(id: string): ProjectWorktreeSettings;
   };
-  settings: () => Pick<SettingsValues, "worktreeFolder" | "branchPrefix">;
+  settings: () => Pick<SettingsValues, "worktreeFolder"> & BranchNamingSettings;
   /** The folders and branches of worktrees not removed yet, which no new worktree is given. */
   held: HeldWorktreeNames;
   dataDir: string;
@@ -477,6 +478,45 @@ export class Worktrees {
         });
       }),
     );
+  }
+
+  /**
+   * Renames the branch of a worktree the create operation made, in the repository's turn, to
+   * `name`, or to the first suffix of it that is free, and returns the branch's name. `record` is
+   * called with the new name before Git renames, and with the old one again when Git did not.
+   */
+  rename(
+    project: string,
+    worktree: WorktreeRecord,
+    name: string,
+    record: (branch: string) => void,
+  ): Promise<string> {
+    return this.#logged("branch rename", project, async () => {
+      const budget = this.#budget(readTimeLimitMs, readLimitMessage);
+      const located = await this.#locate(budget, project);
+      const { id, branch, repository } = worktree;
+      return this.#turns.take(repository, budget.end, budget.timedOut, async () => {
+        await this.#checkBranchName(budget, located, name);
+        const free = await this.#freeBranch(budget, located, id, name, branch);
+        if (free === branch) return branch;
+        record(free);
+        try {
+          const renamed = await budget.git({
+            cwd: located.root,
+            args: ["branch", "-m", "--end-of-options", branch, free],
+            maxStdout: maxSmallOutputBytes,
+            overflow: "drop",
+          });
+          checkExit(renamed, { folders: located.folders });
+        } catch (error) {
+          const old = `refs/heads/${branch}`;
+          if ((await commitAt(this.#cleanUpBudget(), located.root, old)) === null) return free;
+          record(branch);
+          throw error;
+        }
+        return free;
+      });
+    });
   }
 
   /**
@@ -831,12 +871,7 @@ export class Worktrees {
     return urls;
   }
 
-  async #checkBranch(
-    budget: Budget,
-    located: Located,
-    id: string,
-    branch: string,
-  ): Promise<string> {
+  async #checkBranchName(budget: Budget, located: Located, branch: string): Promise<void> {
     const invalid = () =>
       new MethodError(errorCode.invalidBranch, `${shown(branch)} is not a valid branch name.`);
     if (branch.includes("\0")) throw invalid();
@@ -860,6 +895,15 @@ export class Worktrees {
       );
     }
     if (outputLines(output.stdout, 1)[0] !== branch) throw invalid();
+  }
+
+  async #checkBranch(
+    budget: Budget,
+    located: Located,
+    id: string,
+    branch: string,
+  ): Promise<string> {
+    await this.#checkBranchName(budget, located, branch);
     if ((await this.#commit(budget, located, `refs/heads/${branch}`)) !== null) {
       throw branchExists(branch);
     }
@@ -872,10 +916,26 @@ export class Worktrees {
     return branch;
   }
 
-  async #formBranch(budget: Budget, located: Located, id: string, hint: string): Promise<string> {
+  #formBranch(budget: Budget, located: Located, id: string, hint: string): Promise<string> {
+    return this.#freeBranch(
+      budget,
+      located,
+      id,
+      branchNaming(this.#options.settings()).fallback(hint),
+    );
+  }
+
+  /** The name, or the name with the first suffix that is not taken. `own` counts as not taken. */
+  async #freeBranch(
+    budget: Budget,
+    located: Located,
+    id: string,
+    name: string,
+    own?: string,
+  ): Promise<string> {
     const remotes = await this.#remoteNames(budget, located);
-    const name = `${this.#options.settings().branchPrefix}${branchSlug(hint)}`;
     for (const candidate of suffixed(name)) {
+      if (candidate === own) return candidate;
       if (this.#options.held.branch(located.common, candidate, id)) continue;
       const output = await budget.git({
         cwd: located.root,

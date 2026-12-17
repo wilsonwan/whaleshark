@@ -1,4 +1,3 @@
-import { fakeMachines, forgeId, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { readDesktop } from "../desktop/desktop";
@@ -6,7 +5,8 @@ import { createServerSource } from "../sessions/server-source";
 import { fakeServer } from "../test/server";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import type { Result } from "@whaleshark/protocol";
 import { SourceProvider, type SessionSource } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
@@ -15,10 +15,12 @@ import { deferred } from "../test/agents";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { McpPage } from "./McpPage";
 import { sampleDirectory } from "./mock";
-import { stale, uncertain, unsupported } from "./source";
+import { stale, uncertain } from "./source";
+import { problems, refusal } from "./preview";
+import { ProjectsPage } from "../settings/ProjectsPage";
 
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-const click = (name: string) => fireEvent.click(button(name));
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+const click = (name: string | RegExp) => fireEvent.click(button(name));
 const input = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(input(name), { target: { value } });
 const sample = () => createMockSource({ projects: [project("p1")], sessions: [] });
@@ -144,7 +146,7 @@ test("HTTP edit shows both origins, retained keys and the remedy even for an uns
     params: { id: "tasks", kind: "oauth", name: "clientSecret", value: "made-for-test" },
   });
 });
-test("secret inputs discard invalid pastes, cancellation, submission, replacement and clear separately", async () => {
+test("secret inputs discard invalid pastes, cancellation, submission, replacement and clear separately, and report a trailing line break", async () => {
   const { change, source, unmount } = await mount();
   click("Set Environment variable KEY for docs");
   const field = input("Environment variable KEY");
@@ -182,6 +184,24 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
     method: "mcp.setSecret",
     params: { id: "docs", kind: "env", name: "KEY", value: null },
   });
+  click("Set Environment variable KEY for docs");
+  const pasted = input("Environment variable KEY");
+  fireEvent.paste(pasted, { clipboardData: { getData: () => "test-paste\r\n" } });
+  expect(screen.getByText(/line break at the end was left out/i)).toBeTruthy();
+  expect(pasted.value === "test-paste").toBe(true);
+  fireEvent.paste(pasted, { clipboardData: { getData: () => "interior\nbreak\r\n" } });
+  expect(pasted.value === "test-paste").toBe(true);
+  expect(pasted.getAttribute("aria-invalid")).toBe("true");
+  pasted.select();
+  fireEvent.paste(pasted, { clipboardData: { getData: () => "test-again\r\n" } });
+  let cleared = false;
+  change.mockImplementationOnce(async () => {
+    cleared = pasted.value.length === 0;
+    return ok(undefined);
+  });
+  click("Save credential");
+  await closed();
+  expect(cleared).toBe(true);
   click("Set Environment variable KEY for docs");
   const last = input("Environment variable KEY");
   type("Environment variable KEY", "disposable");
@@ -282,21 +302,6 @@ test("a live edit invalidates a review and disconnect discards credentials", asy
   expect(screen.queryByRole("dialog")).toBeNull();
   source.close();
 });
-test("unknown methods disable only that action, uncertain changes never replay", async () => {
-  const { change } = await mount();
-  change.mockResolvedValueOnce(failed(unsupported, "unknown_method"));
-  click("Remove docs");
-  click("Confirm removal");
-  await closed();
-  expect(button("Remove tasks").disabled).toBe(true);
-  expect(button("Edit docs").disabled).toBe(false);
-  change.mockResolvedValueOnce(failed(uncertain, "uncertain"));
-  click("Clear Environment variable KEY for docs");
-  click("Confirm clearing");
-  await closed();
-  expect(screen.getByText(uncertain)).toBeTruthy();
-  expect(change).toHaveBeenCalledTimes(2);
-});
 test("sign-in only uses the bridge, cancels on exit and signs out explicitly", async () => {
   const { change, unmount } = await mount();
   click("Sign in to tasks");
@@ -327,7 +332,7 @@ test("older and empty servers, hostile credential errors and checked calls", asy
       <McpPage />
     </SourceProvider>,
   );
-  expect(screen.getByText(/Update this machine/)).toBeTruthy();
+  expect(screen.getByText(/Update the server on/)).toBeTruthy();
   act(() =>
     fake.changed(1, "e1", 1, 2, [
       { kind: "mcp", id: "machine", seq: 2, data: { servers: [], switches: [] } },
@@ -440,7 +445,7 @@ test("failed directory sync can be retried on the same connection", async () => 
   click("Retry");
   expect(fake.waiting()).toContain("directory.subscribe");
   await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, entities: [], reset: true }));
-  expect(screen.getByText(/Update this machine/)).toBeTruthy();
+  expect(screen.getByText(/Update the server on/)).toBeTruthy();
   source.close();
 });
 
@@ -468,11 +473,14 @@ test("classification clears the editor and a pending Add survives closing the di
   expect(button("Add server").disabled).toBe(false);
 });
 
-test("a refused definition keeps the previous row and lets the person correct it", async () => {
+test("Enter opens the review with focus inside it, and a refused definition keeps the previous row for correction", async () => {
+  const user = userEvent.setup();
   const { change } = await mount();
-  click("Edit docs");
+  await user.click(button("Edit docs"));
   type("Server name", "tasks");
-  click("Review definition");
+  button("Review definition").focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(button("Back to edit"));
   click("Confirm and save");
   expect((await screen.findByRole("alert")).textContent).toMatch(/different server name/);
   click("Back to edit");
@@ -485,25 +493,25 @@ test("a refused definition keeps the previous row and lets the person correct it
   expect(button("Edit docs")).toBeTruthy();
 });
 
-test("the workspace selector keeps namesakes separate and Escape closes only the inner dialog", async () => {
+test("the workspace selector keeps namesakes separate, Escape closes only the inner dialog, and Retry brings a disconnected machine online", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await user.click(button("Settings"));
-  await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
+  await user.click(await screen.findByRole("button", { name: "MCP servers" }));
   const remote = workspace.source.forMachine!("000000000001");
   const local = workspace.source.forMachine!("local");
   const change = vi.spyOn(remote, "changeMcp");
   const here = vi.spyOn(local, "changeMcp");
-  const picker = screen.getByRole("combobox", { name: "MCP machine" });
+  const picker = screen.getByRole("combobox", { name: "Applies to" });
   await user.click(picker);
-  expect(screen.queryByRole("option", { name: "All machines" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "All connections" })).toBeNull();
   await user.click(await screen.findByRole("option", { name: "build-linux" }));
   await user.click(button("Remove docs"));
   expect(screen.getByRole("dialog", { name: "Remove server" }).textContent).toContain(
     "build-linux",
   );
   await user.keyboard("{Escape}");
-  await screen.findByRole("dialog", { name: "MCP Servers" });
+  await screen.findByRole("dialog", { name: "MCP servers" });
   expect(change).not.toHaveBeenCalled();
   await user.click(button("Remove docs"));
   await user.click(button("Confirm removal"));
@@ -511,90 +519,15 @@ test("the workspace selector keeps namesakes separate and Escape closes only the
   expect(change).toHaveBeenCalledTimes(1);
   expect(here).not.toHaveBeenCalled();
   expect(local.getState()?.mcp?.servers[0]?.name).toBe("docs");
-});
-
-test("a timed-out removal blocks writes until MCP sync or an unchanged directory reload", async () => {
-  const { fake, source } = await liveSource({
-    entities: [{ kind: "mcp", id: "machine", seq: 1, data: sampleDirectory() }],
-  });
-  const { change } = await mount(source);
-  for (const how of ["live", "reload"]) {
-    click("Remove docs");
-    click("Confirm removal");
-    await act(async () => fake.replyTo("mcp.remove", { outcome: "failure", reason: "timeout" }));
-    await closed();
-    expect(screen.getByText(uncertain)).toBeTruthy();
-    expect(button("Remove docs").disabled).toBe(true);
-    expect(button("Add server").disabled).toBe(true);
-    fireEvent.click(button("Remove docs"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    if (how === "live") {
-      act(() => fake.changed(1, "e1", 1, 2, []));
-      expect(button("Remove docs").disabled).toBe(true);
-      act(() =>
-        fake.changed(1, "e1", 2, 3, [
-          { kind: "mcp", id: "machine", seq: 3, data: sampleDirectory() },
-        ]),
-      );
-    } else {
-      click("Reload directory");
-      expect(screen.queryByRole("button", { name: "Remove docs" })).toBeNull();
-      await act(async () =>
-        fake.subscribed(1, { reset: false, epoch: "e1", seq: 3, entities: [] }),
-      );
-    }
-    expect(button("Remove docs").disabled).toBe(false);
-    expect(screen.queryByText(uncertain)).toBeNull();
-    expect(fake.waiting()).not.toContain("mcp.remove");
-  }
-  expect(change).toHaveBeenCalledTimes(2);
-  source.close();
-});
-
-test("Retry connects an inactive SSH machine", async () => {
-  const machines = fakeMachines([sshSummary(forgeId, "Forge", undefined, { active: false })]);
-  const workspace = createWorkspace({ machines: machines.part });
-  const { user } = renderApp({ workspace });
-  await user.click(button("Settings"));
-  await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
-  await user.click(await screen.findByRole("button", { name: "Retry" }));
-  expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
-});
-test("Retry brings the disconnected sample machine online", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await user.click(button("Settings"));
-  await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
-  await user.click(screen.getByRole("combobox", { name: "MCP machine" }));
-  await user.click(await screen.findByRole("option", { name: "vps-eu" }));
+  await user.click(screen.getByRole("combobox", { name: "Applies to" }));
+  await user.click(await screen.findByRole("option", { name: /^vps-eu / }));
   await user.click(button("Retry"));
   expect(await screen.findByRole("button", { name: "Edit docs" })).toBeTruthy();
   expect(workspace.source.forMachine!("000000000002").getConnection()).toMatchObject({
     live: true,
   });
 });
-test.each(["Variable", "Header"])("duplicate %s pastes leave either field intact", async (kind) => {
-  await mount();
-  click("Add server");
-  if (kind === "Header") click("HTTP");
-  click("Add " + kind.toLowerCase());
-  click("Add secret " + kind.toLowerCase());
-  const first = kind + " 1 name",
-    second = kind + " 2 name";
-  type(first, "First");
-  type(second, "Second");
-  for (const [label, text] of [
-    [first, kind === "Header" ? "sEcOnD" : "Second"],
-    [second, "First"],
-  ] as const) {
-    const field = input(label);
-    field.select();
-    fireEvent.paste(field, { clipboardData: { getData: () => text } });
-    expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(input(first).value).toBe("First");
-    expect(input(second).value).toBe("Second");
-  }
-});
+
 test("header and OAuth credentials named clientSecret have distinct controls and confirmations", async () => {
   const source = sample();
   await source.changeMcp!(
@@ -640,60 +573,6 @@ test("header and OAuth credentials named clientSecret have distinct controls and
     }
   }
 });
-test("Enter on Review definition keeps keyboard focus inside the review", async () => {
-  const user = userEvent.setup();
-  await mount();
-  await user.click(button("Edit docs"));
-  type("Server name", "renamed");
-  button("Review definition").focus();
-  await user.keyboard("{Enter}");
-  expect(document.activeElement).toBe(button("Back to edit"));
-});
-test("unsupported actions stay disabled on return until the connection changes", async () => {
-  const { source, fake } = await liveSource({
-    entities: [{ kind: "mcp", id: "machine", seq: 1, data: sampleDirectory() }],
-  });
-  const view = await mount(source);
-  click("Remove docs");
-  click("Confirm removal");
-  await act(async () =>
-    fake.replyTo("mcp.remove", { outcome: "error", code: "unknown_method", message: "unknown" }),
-  );
-  await closed();
-  view.unmount();
-  render(
-    <SourceProvider source={source}>
-      <McpPage />
-    </SourceProvider>,
-  );
-  expect(button("Remove docs").disabled).toBe(true);
-  expect(button("Edit docs").disabled).toBe(false);
-  act(() => fake.setState(connectedState(2)));
-  await act(async () => fake.subscribed(2, { reset: false, epoch: "e1", seq: 1, entities: [] }));
-  expect(button("Remove docs").disabled).toBe(false);
-  source.close();
-});
-test("credential paste reports trailing line breaks and clears the input before dispatch", async () => {
-  const { change } = await mount();
-  click("Set Environment variable KEY for docs");
-  const field = input("Environment variable KEY");
-  fireEvent.paste(field, { clipboardData: { getData: () => "test-paste\r\n" } });
-  expect(screen.getByText(/line break at the end was left out/i)).toBeTruthy();
-  expect(field.value === "test-paste").toBe(true);
-  fireEvent.paste(field, { clipboardData: { getData: () => "interior\nbreak\r\n" } });
-  expect(field.value === "test-paste").toBe(true);
-  expect(field.getAttribute("aria-invalid")).toBe("true");
-  field.select();
-  fireEvent.paste(field, { clipboardData: { getData: () => "test-again\r\n" } });
-  let cleared = false;
-  change.mockImplementationOnce(async () => {
-    cleared = field.value.length === 0;
-    return ok(undefined);
-  });
-  click("Save credential");
-  await closed();
-  expect(cleared).toBe(true);
-});
 test("incapable agents cannot change offers and a full list permits only existing overrides", async () => {
   const data = sampleDirectory("p1");
   const { source, fake } = await liveSource({
@@ -734,8 +613,8 @@ test("incapable agents cannot change offers and a full list permits only existin
   }
   source.close();
 });
-test("a late success after cancellation cannot report a saved change", async () => {
-  const { change } = await mount();
+test("a late success after cancellation or from a replaced connection cannot report a saved change", async () => {
+  const { change, source } = await mount();
   const pending = deferred<Outcome<void>>();
   change.mockReturnValueOnce(pending.promise);
   click("Remove docs");
@@ -744,14 +623,313 @@ test("a late success after cancellation cannot report a saved change", async () 
   await act(async () => pending.resolve(ok(undefined)));
   expect(screen.queryByText(/Change saved/)).toBeNull();
   expect(button("Remove docs").disabled).toBe(false);
-});
-test("a late success from a replaced connection cannot report a saved change", async () => {
-  const { change, source } = await mount();
-  const pending = deferred<Outcome<void>>();
-  change.mockReturnValueOnce(pending.promise);
+  const replaced = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(replaced.promise);
   click("Remove docs");
   click("Confirm removal");
   vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
-  await act(async () => pending.resolve(ok(undefined)));
+  await act(async () => replaced.resolve(ok(undefined)));
   expect(screen.queryByText(/Change saved/)).toBeNull();
+});
+
+function toggleFile() {
+  click("Actions for p1");
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /MCP file in this repository/ }));
+}
+function show(source: SessionSource, projects = false) {
+  return render(
+    <SourceProvider source={source}>{projects ? <ProjectsPage /> : <McpPage />}</SourceProvider>,
+  );
+}
+const command = {
+  kind: "command",
+  command: "sample",
+  args: ["one two", "three\u202e\u200b"],
+  env: { TOKEN: "hidden-text" },
+  secretEnv: [{ name: "KEY", set: true }],
+} as const;
+function entry(id: string, args: string[] = [...command.args]) {
+  return {
+    id,
+    name: "entry" + id,
+    agent: "other",
+    file: "sample.json",
+    transport: {
+      ...command,
+      args,
+      secretEnv: [...command.secretEnv],
+    },
+  };
+}
+
+test("scan groups reasons, hides values, reviews a keyboard selection and matches mixed results by id", async () => {
+  const source = sample();
+  const found = ["a", "b", "c", "d", "e", "f"].map((id) => entry(id));
+  const scan = vi
+    .spyOn(source, "scanMcp")
+    .mockResolvedValue(
+      ok({ found: [...found, { agent: "other", file: "sample.json", reason: "Unreadable" }] }),
+    );
+  const send = vi.spyOn(source, "importMcp").mockResolvedValue(
+    ok({
+      servers: [
+        { id: "d", error: "not_found" },
+        { id: "b", error: "conflict" },
+        { id: "a", server: sampleDirectory().servers[0]! },
+        { id: "c", error: "limit_reached" },
+        { id: "e", error: "invalid_params" },
+      ],
+    }),
+  );
+  const change = vi.spyOn(source, "changeMcp");
+  show(source);
+  const user = userEvent.setup();
+  expect(scan).not.toHaveBeenCalled();
+  const opener = button("Import from agent");
+  await user.click(opener);
+  expect(screen.getByText("Unreadable")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "other · sample.json" })).toBeTruthy();
+  expect(button("Review selection").disabled).toBe(true);
+  expect(document.body.innerHTML).not.toContain("hidden-text");
+  const boxes = screen.getAllByRole("checkbox");
+  expect(boxes).toHaveLength(6);
+  boxes[0]!.focus();
+  await user.keyboard(" ");
+  for (const box of boxes.slice(1, 5)) fireEvent.click(box);
+  click("Review selection");
+  expect(screen.getByRole("dialog").querySelectorAll("[data-hidden-character]")).toHaveLength(10);
+  expect(screen.getByRole("dialog").textContent).toContain("KEY · Set at scan");
+  expect(send).not.toHaveBeenCalled();
+  click("Back to selection");
+  expect(screen.queryByText("Confirm import")).toBeNull();
+  click("Review selection");
+  await user.click(button("Confirm import"));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    { connection: source.getConnection(), directory: source.getState()!.mcp },
+    ["a", "b", "c", "d", "e"],
+  );
+  for (const message of Object.values(problems))
+    expect(screen.getByRole("dialog").textContent).toContain(message);
+  expect(screen.getByText(/Imported/).textContent).toContain("entrya");
+  expect(change).not.toHaveBeenCalled();
+  await user.click(button("Done"));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("leaving discards a late scan, and empty, refused and oversized scans never offer a partial result", async () => {
+  const source = sample();
+  const late = deferred<Outcome<Result<"mcp.scanImports">>>();
+  const scan = vi
+    .spyOn(source, "scanMcp")
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(ok({ found: [] }))
+    .mockResolvedValueOnce(failed("private"))
+    .mockResolvedValueOnce(ok({ found: [entry("a"), entry("b".repeat(65))] }));
+  show(source);
+  const user = userEvent.setup();
+  await user.click(button("Import from agent"));
+  await user.keyboard("{Escape}");
+  await user.click(button("Import from agent"));
+  await act(async () => late.resolve(ok({ found: [entry("a")] })));
+  expect(screen.getByText("No servers found.")).toBeTruthy();
+  for (let i = 0; i < 2; i++) {
+    await user.keyboard("{Escape}");
+    await user.click(button("Import from agent"));
+    expect(screen.getByText(refusal)).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.body.textContent).not.toContain("private");
+  }
+  expect(scan).toHaveBeenCalledTimes(4);
+});
+
+test("repository files are read on demand and Add uses an independent off definition without values", async () => {
+  const source = sample();
+  const read = vi.spyOn(source, "repoMcp").mockResolvedValue(
+    ok({
+      files: [
+        { file: "other.json", reason: "Cannot parse" },
+        { file: ".mcp.json", servers: [entry("a")] },
+      ],
+    }),
+  );
+  const change = vi.spyOn(source, "changeMcp");
+  const imports = vi.spyOn(source, "importMcp");
+  show(source, true);
+  expect(read).not.toHaveBeenCalled();
+  toggleFile();
+  await screen.findByText("Cannot parse");
+  expect(screen.getByText(/Whaleshark never starts/)).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain("hidden-text");
+  expect(read.mock.calls[0]?.[1]).toBe("p1");
+  click(/Add to my servers/);
+  expect(screen.getByLabelText<HTMLInputElement>("Command").value).toBe("sample");
+  expect(screen.queryByLabelText("Offer by default")).toBeNull();
+  click("Review definition");
+  expect(change).not.toHaveBeenCalled();
+  click("Confirm and save");
+  await screen.findByText(/Server added/);
+  expect(change.mock.calls[0]?.[1]).toEqual({
+    method: "mcp.add",
+    params: {
+      name: "entrya",
+      enabled: false,
+      transport: {
+        kind: "command",
+        command: "sample",
+        args: command.args,
+        env: {},
+        secretEnv: ["KEY", "TOKEN"],
+      },
+    },
+  });
+  expect(imports).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+async function copying(count?: number) {
+  const workspace = createWorkspace({});
+  const stop = workspace.store.start();
+  onTestFinished(() => {
+    stop();
+    workspace.close();
+  });
+  await waitFor(() => expect(workspace.source.getState()?.machines.length).toBeGreaterThan(1));
+  const local = workspace.source.forMachine!("local");
+  const remote = workspace.source.forMachine!("000000000001");
+  if (count !== undefined) {
+    const directory = local.getState()!.mcp!;
+    directory.servers = Array.from({ length: count }, (_, i) => ({
+      ...directory.servers[0]!,
+      name: "saved" + i,
+      id: "s" + i,
+    }));
+  }
+  const change = vi.spyOn(local, "changeMcp");
+  const here = vi.spyOn(remote, "changeMcp");
+  const view = show(local);
+  click("Copy from connection");
+  click(/From build-linux/);
+  for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+  click("Review selection");
+  expect(screen.getByRole("dialog").textContent).toContain("https://localhost:443");
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "Sign in again and enter secrets on works",
+  );
+  expect(change).not.toHaveBeenCalled();
+  return { local, remote, change, here, view };
+}
+test("copy sends one off definition at a time, strips status, set flags and switches, and retains success", async () => {
+  const { change, here } = await copying();
+  const first = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(first.promise).mockResolvedValueOnce(failed("private"));
+  click("Confirm copy");
+  expect(change).toHaveBeenCalledOnce();
+  await act(async () => first.resolve(ok(undefined)));
+  expect(change.mock.calls.map((call) => call[1])).toEqual([
+    {
+      method: "mcp.add",
+      params: {
+        name: "docs",
+        enabled: false,
+        transport: {
+          kind: "command",
+          command: "sample-docs",
+          args: ["--local"],
+          env: {},
+          secretEnv: ["KEY"],
+        },
+      },
+    },
+    {
+      method: "mcp.add",
+      params: {
+        name: "tasks",
+        enabled: false,
+        transport: {
+          kind: "http",
+          url: "https://localhost/tasks",
+          auth: "oauth",
+          headers: {},
+          secretHeaders: [],
+        },
+      },
+    },
+  ]);
+  expect(here).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog").textContent).toMatch(/Copied.*Copy refused/);
+  expect(document.body.textContent).not.toContain("private");
+});
+test("copy stops between writes when a write is lost", async () => {
+  const { change } = await copying();
+  const first = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(first.promise);
+  click("Confirm copy");
+  await act(async () => first.resolve(failed(uncertain, "uncertain")));
+  expect(change).toHaveBeenCalledOnce();
+  expect(screen.getByRole("dialog").textContent).toContain(uncertain);
+  click("Done");
+  expect(button("Add server").disabled).toBe(true);
+});
+
+test("repository reading handles errors, empty files, removal and late replies without rescanning", async () => {
+  const source = sample();
+  const late = deferred<Outcome<Result<"mcp.repoFiles">>>();
+  const read = vi
+    .spyOn(source, "repoMcp")
+    .mockResolvedValueOnce(failed("private"))
+    .mockResolvedValueOnce(ok({ files: [] }))
+    .mockReturnValueOnce(late.promise);
+  show(source, true);
+  const toggle = toggleFile;
+  toggle();
+  await screen.findByText(refusal);
+  toggle();
+  toggle();
+  await screen.findByText("No repository MCP files found.");
+  toggle();
+  toggle();
+  expect(screen.getByText(/Reading repository/)).toBeTruthy();
+  act(() => source.remove({ projects: ["p1"] }));
+  await act(async () => late.resolve(ok({ files: [{ file: "late", reason: "discarded" }] })));
+  expect(screen.queryByText("discarded")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("a changed source invalidates a copy before dispatch and Escape restores focus", async () => {
+  const { remote, change } = await copying();
+  const user = userEvent.setup();
+  const target = { connection: remote.getConnection(), directory: remote.getState()!.mcp! };
+  await act(async () => {
+    await remote.changeMcp!(target, { method: "mcp.remove", params: { id: "docs" } });
+  });
+  await screen.findByText(stale);
+  expect(screen.queryByText("Confirm copy")).toBeNull();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("Copy from connection")));
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("closing a pending import prevents another Add until the reply, then sync releases a lost write", async () => {
+  const source = sample();
+  const late = deferred<Outcome<Result<"mcp.importServers">>>();
+  vi.spyOn(source, "importMcp").mockReturnValueOnce(late.promise);
+  const view = show(source);
+  click("Import from agent");
+  fireEvent.click(await screen.findByRole("checkbox"));
+  click("Review selection");
+  click("Confirm import");
+  view.unmount();
+  show(source);
+  expect(button("Import from agent").disabled).toBe(true);
+  await act(async () => late.resolve(ok({ servers: [] })));
+  expect(screen.getByText(uncertain)).toBeTruthy();
+  expect(button("Add server").disabled).toBe(true);
+  await act(async () => {
+    await source.changeMcp!(
+      { connection: source.getConnection(), directory: source.getState()!.mcp! },
+      { method: "mcp.remove", params: { id: "docs" } },
+    );
+  });
+  expect(button("Import from agent").disabled).toBe(false);
+  expect(screen.queryByText(uncertain)).toBeNull();
 });

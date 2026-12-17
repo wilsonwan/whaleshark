@@ -34,6 +34,7 @@ const eventTypes = new Set([
   "usage",
   "limits",
   "commands",
+  "prompt-suggestion",
 ]);
 
 async function fakeTitle(
@@ -114,6 +115,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       steer: true,
       images: true,
       files: true,
+      audio: false,
       commands: true,
     },
     tools: "http",

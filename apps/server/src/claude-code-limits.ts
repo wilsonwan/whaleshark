@@ -1,10 +1,13 @@
+import { planAccount } from "./usage/identity.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
 import type { ReportedLimits } from "./adapter.ts";
 import { nextLimitObservation } from "./usage/limits.ts";
 import { isolatedQuery, type ListingOptions } from "./claude-code-models.ts";
-import type { SessionClock } from "./timeline.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { runProgram } from "./agent-versions.ts";
+import { tmpdir } from "node:os";
 
 const hour = 3_600_000;
 function weekly(id: string, scope: string | null) {
@@ -25,14 +28,42 @@ function milliseconds(value: number) {
 
 const iso = z.iso.datetime({ offset: true });
 
+async function claudePlan(options: ListingOptions, subscription: unknown, email?: string) {
+  if (typeof subscription !== "string") return null;
+  if (subscription.toLowerCase() !== "max") return subscription;
+  const { program, signal, env } = options;
+  const status = await runProgram({
+    command: program.command,
+    args: [...program.args, "auth", "status", "--json"],
+    signal,
+    env,
+    cwd: tmpdir(),
+    clock: options.clock ?? systemSessionClock,
+    timeoutMs: 3000,
+  });
+  if (status?.code !== 0) return subscription;
+  try {
+    const profile = z
+      .object({ loggedIn: z.literal(true), planTier: z.string(), email: z.string().optional() })
+      .parse(JSON.parse(status.stdout));
+    if (email && email !== profile.email) return subscription;
+    if (["max_20x", "ultra"].includes(profile.planTier)) return "Ultra";
+    if (profile.planTier === "max_5x") return "Max";
+  } catch {
+    return subscription;
+  }
+  return subscription;
+}
+
 export async function readClaudeLimits(
   options: ListingOptions,
 ): Promise<Limits & { observed: number }> {
-  const { reply, observed } = await isolatedQuery(options, "limits", async (listing) => ({
+  const { reply, observed, account } = await isolatedQuery(options, "limits", async (listing) => ({
     reply: await listing.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
       skipBehaviors: true,
     }),
     observed: nextLimitObservation(),
+    account: await listing.accountInfo().catch(() => undefined),
   })).catch(() => {
     throw new Error("Claude Code could not read the plan limits");
   });
@@ -80,9 +111,34 @@ export async function readClaudeLimits(
       const id = "weekly-model-" + createHash("sha256").update(scope).digest("base64url");
       add(weekly(id, scope), row);
     }
+  const shares = z
+    .object({
+      limits: z.array(z.unknown()),
+      weekly_scoped_shares: z.array(
+        z.object({
+          limit_index: z.int().nonnegative(),
+          used_percent_of_weekly: z.number().min(0).max(100),
+        }),
+      ),
+    })
+    .safeParse(rates);
+  if (shares.success) {
+    for (const share of shares.data.weekly_scoped_shares) {
+      const limit = z
+        .object({
+          kind: z.literal("weekly_scoped"),
+          scope: z.object({ model: z.object({ display_name: z.string() }) }),
+        })
+        .safeParse(shares.data.limits[share.limit_index]);
+      if (!limit.success) continue;
+      const window = result.find((w) => w.scope === limit.data.scope.model.display_name);
+      if (window) window.weeklyShare = share.used_percent_of_weekly;
+    }
+  }
   return {
     observed,
-    plan: typeof reply.subscription_type === "string" ? reply.subscription_type : null,
+    ...planAccount(account?.email, undefined, account?.organization),
+    plan: await claudePlan(options, reply.subscription_type, account?.email),
     windows: result,
     banked: null,
   };

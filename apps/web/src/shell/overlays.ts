@@ -2,6 +2,7 @@ import type { CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "../sessions/data";
 import type { CloneInput } from "../sessions/clones";
 import { useSyncExternalStore } from "react";
+import { noteReturnedFocus } from "../ui/returned-focus";
 
 /*
   At most one is open. Each remembers the element that had focus before it opened, so focus goes
@@ -15,17 +16,24 @@ export type SettingsPage =
   | "connections"
   | "agent-tools"
   | "projects"
+  | "worktrees"
+  | "about"
   | "dictation"
-  | "usage"
+  | "read-aloud"
+  | "conversation"
+  | "sessions"
   | "word-list"
   | "mcp"
   | "agents";
 
-export type AddProjectFrom = "projects" | "elsewhere";
+/** Where the Add project dialog was opened from. After Getting started, it returns there. */
+export type AddProjectFrom = "projects" | "elsewhere" | "start";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
   addMachine?: string;
+  /** The tab the Add project dialog opens on. */
+  addTab?: "existing" | "clone";
   addOpening?: number;
   revealSource?: SessionSource;
   cloneReview?: { source: SessionSource; input: CloneInput };
@@ -33,6 +41,11 @@ export interface Overlays {
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  /**
+    A single setting the page brings into view, focuses and highlights. `at` tells repeated finds
+    apart; `because` is a line the page shows to say why it was opened.
+  */
+  setting?: { name: string; at: number; because?: string };
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
@@ -55,6 +68,7 @@ const closed: Overlays = {
   focusAddProject: false,
 };
 let opening = 0;
+let finds = 0;
 let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
@@ -139,12 +153,18 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 }
 
 /** Opens settings on a page. Opened from the palette, it closes the palette first. */
-export function openSettings(page: SettingsPage) {
+export function openSettings(page: SettingsPage, setting?: string, because?: string) {
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, settings: page });
+  publish({
+    ...closed,
+    settings: page,
+    ...(setting !== undefined && {
+      setting: { name: setting, at: ++finds, ...(because !== undefined && { because }) },
+    }),
+  });
 }
 
 export function openWordList(machine: string, project: string | null, route: string | undefined) {
@@ -164,13 +184,23 @@ export function closeSettings() {
   Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
   shows that page again when it closes.
 */
-export function openAddProject(from: AddProjectFrom = "elsewhere", machine?: string) {
+export function openAddProject(
+  from: AddProjectFrom = "elsewhere",
+  machine?: string,
+  tab?: "existing" | "clone",
+) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, addProject: from, addMachine: machine, addOpening: ++opening });
+  publish({
+    ...closed,
+    addProject: from,
+    addMachine: machine,
+    ...(tab && { addTab: tab }),
+    addOpening: ++opening,
+  });
 }
 
 export function closeAddProject() {
@@ -185,6 +215,16 @@ export function closeAddProject() {
 /** Closes the Add project dialog after it added a project, and shows the project's row. */
 export function showAddedProject(id: string, source: SessionSource) {
   if (current.addProject === null) return;
+  if (current.addProject === "start") return publish(closed);
+  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
+}
+
+/** Opens the Projects page of the settings and brings the project's row into view. */
+export function openProjectSettings(id: string, source: SessionSource) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
   publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
@@ -198,8 +238,9 @@ export function revealed() {
 */
 export function focusAfterClose(): HTMLElement | boolean {
   if (overlayOpen()) return false;
-  if (focusNext) return focusNext() ?? false;
-  return returnFocus?.isConnected ? returnFocus : true;
+  const target = focusNext ? (focusNext() ?? false) : returnFocus?.isConnected ? returnFocus : true;
+  if (target instanceof HTMLElement) noteReturnedFocus(target);
+  return target;
 }
 
 export function resetOverlays() {

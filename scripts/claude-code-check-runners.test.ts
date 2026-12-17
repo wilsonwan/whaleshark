@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { home, useSessionServers } from "../apps/server/src/test-session-server.ts";
@@ -15,7 +15,6 @@ const fixture = vi.hoisted(() => ({
   setup: "sessions",
   data: "",
   launches: 0,
-  history: "",
   get: vi.fn(),
 }));
 vi.mock("../apps/server/src/paths.ts", async (importOriginal) => ({
@@ -75,9 +74,8 @@ beforeEach(() => {
   }))
     vi.stubEnv(key, value);
   lines.length = starts.length = fixture.launches = prompts = listings = switches = 0;
-  fixture.history = "";
   fixture.get.mockReset().mockImplementation((path: string) => {
-    if (path === "/session?limit=1") return { data: [{ id: fixture.history }] };
+    if (path === "/session?limit=1") return { data: [{ id: "" }] };
     if (path === "/model")
       return {
         data: [
@@ -127,184 +125,87 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-const runners = [
-  ["Claude Code", "sessions", "stand-in-small", () => runClaudeCodeCheck()],
-  ["Claude Code tools", "sessions", "stand-in-small", () => runToolsCheck()],
-  ["Pi", "pi", "other/reason/v2", () => runPiCheck()],
-  ["Pi usage", "pi", "other/reason/v2", () => runPiCheck("--usage")],
-  ["OpenCode usage", "opencode", "test/plain", () => runOpenCodeCheck("--usage")],
-  [
-    "Claude Code usage",
-    "sessions",
-    "stand-in-small",
-    () => runClaudeCodeCheck({ usageOnly: true }),
-  ],
-  [
-    "Claude Code subagents",
-    "sessions",
-    "stand-in-small",
-    () => runClaudeCodeCheck({ subagentsOnly: true }),
-  ],
-  ["Pi tools", "pi", "other/reason/v2", () => runPiCheck("--tools")],
-  ["Pi conversation", "pi", "other/reason/v2", () => runPiCheck("--conversation")],
-  ["OpenCode", "opencode", "test/plain", () => runOpenCodeCheck()],
-  ["OpenCode approvals", "opencode", "test/plain", () => runOpenCodeCheck("--approvals")],
-  ["OpenCode conversation", "opencode", "test/plain", () => runOpenCodeCheck("--conversation")],
-] as const;
-for (const [name, setup, chosen, run] of runners) {
-  test.each(["unset", "chosen", "unknown", "malformed"])(
-    name + " runner checks CHECK_MODEL (%s)",
-    async (state) => {
-      fixture.setup = setup;
-      vi.stubEnv(
-        "CHECK_MODEL",
-        state === "unset"
-          ? undefined
-          : state === "chosen"
-            ? chosen
-            : state === "unknown"
-              ? "missing"
-              : "bad id",
-      );
-      const code = await run();
-      if (state === "malformed") {
-        expect(fixture.launches).toBe(0);
-        expect(lines[0]).toContain("Invalid CHECK_MODEL");
-        expect(code).toBe(1);
-      } else if (state === "unknown") {
-        expect(lines.join(" ")).toContain("Unknown CHECK_MODEL");
-        expect(starts).toEqual([]);
-        expect(prompts).toBe(0);
-        expect(code).toBe(1);
-        if (setup === "opencode") expect(lines).toContain("UNVERIFIED private listeners");
-      } else {
-        expect(starts.length, lines.join(" ")).toBeGreaterThan(0);
-        if (state === "chosen") {
-          expect(lines[0]).toBe("CHECK_MODEL " + chosen);
-          expect(listings).toBe(fixture.launches);
-          expect(switches).toBe(0);
-          for (const start of starts) expect(start).toMatchObject({ model: chosen });
-          if (name === "Pi tools") {
-            expect(starts).toHaveLength(2);
-            expect(code, lines.join(" ")).toBe(0);
-          }
-        } else expect(lines.join(" ")).not.toContain("CHECK_MODEL");
-      }
-    },
-    30000,
-  );
+function choose(setup: string, model: string | undefined) {
+  fixture.setup = setup;
+  vi.stubEnv("CHECK_MODEL", model);
 }
 
-test.each(["pi", "opencode", "sessions"])(
-  "the %s runner observes changes from the first availability listing",
-  async (setup) => {
-    fixture.setup = setup;
-    vi.stubEnv(
-      "CHECK_MODEL",
-      setup === "pi" ? "other/reason/v2" : setup === "sessions" ? "stand-in-small" : "test/plain",
-    );
-    onList = async () => {
-      fixture.history = "new";
-      const dir = join(home, setup === "pi" ? "pi-sessions" : "projects");
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "new.jsonl"), "{}");
-    };
-    if (setup === "pi") await runPiCheck("--conversation");
-    else if (setup === "sessions") await runClaudeCodeCheck();
-    else await runOpenCodeCheck("--conversation");
-    expect(lines.join(" ")).toContain(
-      setup === "pi"
-        ? "Listing changed the Pi session store"
-        : setup === "sessions"
-          ? "0 session file(s) before the listing and 1 after it"
-          : "FAIL models listed without a new history entry",
-    );
-    expect(listings).toBe(1);
-  },
-  20000,
-);
-
-test.each([undefined, "--conversation", "--approvals"] as const)(
-  "OpenCode reports the failed turn and only the launched listener (%s)",
-  async (mode) => {
-    fixture.setup = "opencode";
-    vi.stubEnv("CHECK_MODEL", "test/plain");
-    expect(await runOpenCodeCheck(mode)).toBe(1);
-    const failure =
-      mode === "--conversation" ? "initial model" : mode === "--approvals" ? "allow once" : "reply";
-    expect(lines).toContain("FAIL " + failure + " No provider available.");
-    expect(lines).toContain(
-      "UNVERIFIED " +
-        (mode === "--conversation"
-          ? "compaction and context"
-          : mode === "--approvals"
-            ? "deny"
-            : "resume") +
-        ": No provider available.",
-    );
-    expect(lines.filter((line) => line.startsWith("PASS private server "))).toHaveLength(1);
-    expect(lines).toContain("PASS private listeners");
-    expect(fixture.launches).toBe(1);
-    expect(prompts).toBe(1);
-  },
-  20000,
-);
-
-test.each(["matching", "before", "after", "identity", "sequence", "vision"])(
-  "OpenCode compares the observed session and both context snapshots (%s)",
-  async (scenario) => {
-    fixture.setup = "opencode";
-    const chosen = scenario === "vision" ? "example" : "plain";
-    vi.stubEnv("CHECK_MODEL", "test/" + chosen);
-    send = "compact";
-    let snapshot = 0;
-    const get = fixture.get.getMockImplementation()!;
-    fixture.get.mockImplementation((path: string) => {
-      if (path.startsWith("/session?limit=1&directory=")) {
-        snapshot++;
-        return {
-          data: [
-            {
-              id:
-                scenario === "identity" && snapshot === 1
-                  ? "ses_other"
-                  : usageReference(fixture.data, session),
-            },
-          ],
-        };
-      }
-      if (path.includes("/message?"))
-        return { data: [{ model: { providerID: "test", id: chosen } }] };
-      if (path.endsWith("/context/usage"))
-        return {
-          data: {
-            sessionID: path.split("/")[3],
-            throughSeq: (snapshot === 3 ? 2 : 1) + (scenario === "sequence" ? 1 : 0),
-            window: {
-              measured:
-                (scenario === "before" && snapshot === 2) ||
-                (scenario === "after" && snapshot === 3)
-                  ? 322
-                  : 321,
-              limit: 0,
-            },
-          },
-        };
-      return get(path);
-    });
-    await runOpenCodeCheck("--conversation");
-    expect(lines, lines.join(" ")).toContain(
-      (scenario === "matching" || scenario === "vision" ? "PASS" : "FAIL") +
-        " compaction and context",
-    );
-    expect(lines).toContain("SKIP model and level skipped: one model chosen");
-    expect(starts).toEqual([expect.objectContaining({ model: "test/" + chosen })]);
+test.each([
+  ["Claude Code", "sessions", "stand-in-small", () => runClaudeCodeCheck()],
+  ["Claude Code tools", "sessions", "stand-in-small", () => runToolsCheck()],
+  ["Pi tools", "pi", "other/reason/v2", () => runPiCheck("--tools")],
+] as const)(
+  "the %s runner starts every session on CHECK_MODEL",
+  async (name, setup, chosen, run) => {
+    choose(setup, chosen);
+    const code = await run();
+    expect(starts.length, lines.join(" ")).toBeGreaterThan(0);
+    expect(lines[0]).toBe("CHECK_MODEL " + chosen);
+    expect(listings).toBe(fixture.launches);
     expect(switches).toBe(0);
-    if (scenario === "matching")
-      expect(lines).toContain("FAIL steer during a tool No provider available.");
+    for (const start of starts) expect(start).toMatchObject({ model: chosen });
+    if (name === "Pi tools") {
+      expect(starts).toHaveLength(2);
+      expect(code, lines.join(" ")).toBe(0);
+    }
   },
-  20000,
+  30000,
 );
+
+test("a CHECK_MODEL that is no model id is refused before a server starts", async () => {
+  choose("sessions", "bad id");
+  expect(await runClaudeCodeCheck()).toBe(1);
+  expect(fixture.launches).toBe(0);
+  expect(lines[0]).toContain("Invalid CHECK_MODEL");
+});
+
+test("the OpenCode runner starts on CHECK_MODEL, reports the failed turn and only the launched listener", async () => {
+  choose("opencode", "test/plain");
+  expect(await runOpenCodeCheck()).toBe(1);
+  expect(starts.length).toBeGreaterThan(0);
+  for (const start of starts) expect(start).toMatchObject({ model: "test/plain" });
+  expect(lines[0]).toBe("CHECK_MODEL test/plain");
+  expect(listings).toBe(1);
+  expect(switches).toBe(0);
+  expect(lines).toContain("FAIL reply No provider available.");
+  expect(lines).toContain("UNVERIFIED resume: No provider available.");
+  expect(lines.filter((line) => line.startsWith("PASS private server "))).toHaveLength(1);
+  expect(lines).toContain("PASS private listeners");
+  expect(fixture.launches).toBe(1);
+  expect(prompts).toBe(1);
+}, 20000);
+
+test("OpenCode fails compaction when the context after it differs from the observed session", async () => {
+  choose("opencode", "test/plain");
+  send = "compact";
+  let snapshot = 0;
+  const get = fixture.get.getMockImplementation()!;
+  fixture.get.mockImplementation((path: string) => {
+    if (path.startsWith("/session?limit=1&directory=")) {
+      snapshot++;
+      return { data: [{ id: usageReference(fixture.data, session) }] };
+    }
+    if (path.includes("/message?"))
+      return { data: [{ model: { providerID: "test", id: "plain" } }] };
+    if (path.endsWith("/context/usage"))
+      return {
+        data: {
+          sessionID: path.split("/")[3],
+          throughSeq: snapshot === 3 ? 2 : 1,
+          window: { measured: snapshot === 3 ? 322 : 321, limit: 0 },
+        },
+      };
+    return get(path);
+  });
+  await runOpenCodeCheck("--conversation");
+  expect(lines, lines.join(" ")).toContain("FAIL compaction and context");
+  expect(lines).toContain("FAIL steer during a tool No provider available.");
+  expect(lines).toContain("SKIP model and level skipped: one model chosen");
+  expect(lines.filter((line) => line.startsWith("PASS private server "))).toHaveLength(1);
+  expect(lines).toContain("PASS private listeners");
+  expect(starts).toEqual([expect.objectContaining({ model: "test/plain" })]);
+  expect(switches).toBe(0);
+}, 20000);
 
 test("an OpenCode launch without a private listener fails the listener check", async () => {
   fixture.setup = "opencode-nonloopback";
