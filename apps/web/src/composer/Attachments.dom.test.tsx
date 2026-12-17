@@ -96,7 +96,7 @@ test("the chooser takes several files, announces readiness, and the server decid
   expect(second!.querySelector("button,img,p")).toBeNull();
 });
 
-test("a drop waits for the upload, follows its session, and sends the returned id once", async () => {
+test("a drop waits for the upload, follows its session, and sends the returned id once, as a start, a steer or a queued message", async () => {
   const { source, user } = start();
   const reply = deferred<Outcome<Attachment>>();
   const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
@@ -123,6 +123,18 @@ test("a drop waits for the upload, follows its session, and sends the returned i
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "start", ["notes"]);
   expect(screen.queryByText("notes.txt")).toBeNull();
   expect(screen.queryByRole("article", { name: "You" })).toBeNull();
+
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  for (const [delivery, altKey] of [
+    ["steer", false],
+    ["queue", true],
+  ] as const) {
+    drop(note());
+    await chip(/notes.txt.*ready/);
+    fireEvent.keyDown(field(), { key: "Enter", altKey });
+    expect(source.send).toHaveBeenLastCalledWith("a", "", delivery, ["notes"]);
+  }
+  expect(source.send).toHaveBeenCalledTimes(3);
 });
 
 test("removing a pasted file or forgetting its session cancels the upload, and a late result stays gone", async () => {
@@ -433,22 +445,6 @@ test("a first message can be attachment-only, waits for its upload, starts once,
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["dot"]);
 });
 
-test("a steer and a queued message carry uploaded ids", async () => {
-  const { source } = startApp({ sessions: [session("a", { state: "working" })] });
-  vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
-  await openSession();
-  for (const [delivery, altKey] of [
-    ["steer", false],
-    ["queue", true],
-  ] as const) {
-    drop(note("dot.png", "image/png"));
-    await chip(/dot.png.*ready/);
-    fireEvent.keyDown(field(), { key: "Enter", altKey });
-    expect(source.send).toHaveBeenLastCalledWith("a", "", delivery, ["dot"]);
-  }
-  expect(source.send).toHaveBeenCalledTimes(2);
-});
-
 const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
 test("Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
   const { source, user } = start();
@@ -514,27 +510,38 @@ test("changing the chosen agent keeps ready chips but cannot start an unsupporte
 const announcements = (message: string) =>
   screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
 
-test("a late first send failure keeps a newer draft of one uploading chip and leaves the first in New session", async () => {
+test("clearing the New session text cancels its uploads and chips; a late first send failure keeps a newer draft of one uploading chip and leaves the first in New session", async () => {
   const { source } = start();
   const reply = deferred<StartOutcome>();
   vi.spyOn(source, "startSession").mockReturnValue(reply.promise);
   const upload = vi
     .spyOn(source, "upload")
     .mockResolvedValueOnce(ok(stored))
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValueOnce(ok(stored))
     .mockReturnValueOnce(new Promise(() => {}));
   await screen.findByLabelText("Choose files or images");
+  fireEvent.change(field(), { target: { value: "first" } });
+  drop(note(), note("new.txt"));
+  await chip(/notes.txt.*ready/);
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  fireEvent.change(field(), { target: { value: "" } });
+  expect(upload.mock.calls[1]![2].aborted).toBe(true);
+  expect(screen.queryByText("notes.txt")).toBeNull();
+  expect(screen.queryByText("new.txt")).toBeNull();
+
   fireEvent.change(field(), { target: { value: "first" } });
   drop(note());
   await chip(/notes.txt.*ready/);
   enter();
   await openSession();
   drop(note("new.txt"));
-  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
   await act(async () =>
     reply.resolve({ outcome: "not-sent", session: "a", failure: { message: "Busy" } }),
   );
   expect(field().value).toBe("");
-  expect(upload.mock.calls[1]![2].aborted).toBe(false);
+  expect(upload.mock.calls[3]![2].aborted).toBe(false);
   await chip(/new.txt.*uploading/);
   expect(screen.getByText(/Busy.*New session/)).toBeTruthy();
   act(() => showView({ kind: "new" }));
@@ -580,23 +587,6 @@ test.each(["send", "replace"])(
     expect(startSession.mock.calls.at(-1)![0].attachments).toBeUndefined();
   },
 );
-
-test("clearing the New session text cancels an upload and drops the whole chip row", async () => {
-  const { source } = start();
-  const upload = vi
-    .spyOn(source, "upload")
-    .mockResolvedValueOnce(ok(stored))
-    .mockReturnValueOnce(new Promise(() => {}));
-  await screen.findByLabelText("Choose files or images");
-  fireEvent.change(field(), { target: { value: "first" } });
-  drop(note(), note("new.txt"));
-  await chip(/notes.txt.*ready/);
-  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-  fireEvent.change(field(), { target: { value: "" } });
-  expect(upload.mock.calls[1]![2].aborted).toBe(true);
-  expect(screen.queryByText("notes.txt")).toBeNull();
-  expect(screen.queryByText("new.txt")).toBeNull();
-});
 
 test("Send now reserves the field through unqueue and send, then releases it with the failed message", async () => {
   const { source, user } = start();

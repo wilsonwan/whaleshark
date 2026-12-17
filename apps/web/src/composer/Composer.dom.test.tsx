@@ -207,7 +207,7 @@ describe("the send and stop buttons", () => {
     }
     const palette = await openPalette();
     expect(within(palette).queryByRole("option", { name: "Stop the agent" })).toBeNull();
-    await user.keyboard("Alpha");
+    await user.keyboard("Al");
     await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(field()));
@@ -216,7 +216,6 @@ describe("the send and stop buttons", () => {
     expect(await paletteTitles()).toContain("Stop the agent");
     const stop = vi.spyOn(source, "stop");
     const dialog = await openPalette();
-    await user.keyboard("stop");
     await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
     expect(stop).toHaveBeenCalledWith("a");
     await waitFor(() =>
