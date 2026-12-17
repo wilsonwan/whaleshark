@@ -1,10 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, expect, test } from "vite-plus/test";
+import { commandById, commands, runCommand } from "../commands/registry";
+import { getLayout } from "../layout/layout";
+import { getToolsTab } from "../shell/tools-tab";
 import { getCommitDraft, resetCommitDrafts } from "./drafts";
 import { createRepository, type MockRepositoryInit } from "./mock-repository";
-import type { MockGitOptions } from "./mock-source";
-import { openSession, repositoryOf, startOpen } from "../test/git";
+import type { MockGitOptions, MockGitSource } from "./mock-source";
+import { openSession, repositoryOf, startGit, startOpen } from "../test/git";
 
 afterEach(resetCommitDrafts);
 
@@ -313,4 +316,143 @@ test("in a list Up, Down, Home and End move between rows, Enter shows the diff, 
   await user.keyboard("{Enter}");
   expect(await screen.findByRole("region", { name: "Diff of package.json" })).toBeTruthy();
   expect(rowIn("package.json, modified").getAttribute("aria-current")).toBe("true");
+});
+
+const openTools = () => screen.queryByRole("complementary", { name: "Tools" });
+const showGit = "{Control>}{Shift>}g{/Shift}{/Control}";
+const statusReads = (git: MockGitSource) =>
+  git.calls.filter((call) => call.action === "status").length;
+
+async function runFromPalette(user: App["user"], title: string) {
+  await user.keyboard("{Control>}k{/Control}");
+  const input = await screen.findByRole("combobox", { name: "Search commands and sessions" });
+  await user.type(input, title);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+}
+
+async function run(id: string) {
+  await act(async () => {
+    runCommand(commandById(id));
+  });
+}
+
+async function hidePane(user: App["user"]) {
+  await user.click(screen.getByRole("button", { name: "Tools pane" }));
+  await waitFor(() => expect(openTools()).toBeNull());
+}
+
+test("Show Git has the shortcut Ctrl+Shift+G, and the rest have none", () => {
+  expect(commandById("git.show").shortcut).toBe("Ctrl+Shift+G");
+  const titles = commands.filter((command) => command.id.startsWith("git.")).map((c) => c.title);
+  expect(titles).toEqual([
+    "Show Git",
+    "Git: Refresh",
+    "Git: Fetch",
+    "Git: Pull",
+    "Git: Push",
+    "Git: Commit",
+    "Git: Publish",
+    "Git: Refresh pull request",
+    "Git: Open pull request on GitHub",
+  ]);
+  expect(
+    commands.filter((command) => command.id.startsWith("git.") && command.shortcut),
+  ).toHaveLength(1);
+});
+
+test("Show Git does nothing with no session, then opens the Git tab and focuses the first conflict, the first row, or the view", async () => {
+  const app = startGit();
+  const { git, user } = app;
+  const gitCommands = () => commands.filter((command) => command.id.startsWith("git."));
+  expect(gitCommands().map((command) => command.available())).toEqual(Array(9).fill(false));
+  await user.keyboard(showGit);
+  expect(openTools()).toBeNull();
+
+  await openSession("s1");
+  expect(gitCommands().map((command) => command.available())).toEqual([
+    ...Array(6).fill(true),
+    false,
+    false,
+    false,
+  ]);
+  expect(openTools()).toBeNull();
+  expect(statusReads(git)).toBe(1);
+  await user.keyboard(showGit);
+  expect(getLayout().state.tools).toBe(true);
+  expect(getToolsTab()).toBe("git");
+  await loaded();
+  await waitFor(() => expect(active()).toBe("docs/guide.md, modified"));
+  expect(document.activeElement!.closest("ul")!.getAttribute("aria-label")).toBe("Staged, 3");
+  expect(statusReads(git)).toBe(2);
+
+  await user.click(field());
+  await user.keyboard(showGit);
+  expect(active()).toBe("docs/guide.md, modified");
+
+  await showRepository(app, {
+    files: [
+      { path: "z.ts", head: "1\n", conflict: "both-modified", worktree: "x\n" },
+      { path: "a.ts", head: "1\n", index: "2\n", worktree: "2\n" },
+    ],
+  });
+  await screen.findByRole("button", { name: "z.ts, conflicted, both modified" });
+  await user.keyboard(showGit);
+  expect(active()).toBe("z.ts, conflicted, both modified");
+
+  await showRepository(app, { files: [] });
+  await waitFor(() => expect(within(tools()).queryByRole("list")).toBeNull());
+  await user.keyboard(showGit);
+  expect(tools().contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
+});
+
+test("Git: Commit from the palette focuses the message, and Refresh opens the hidden pane with one read", async () => {
+  const { git, user } = startGit();
+  await openSession("s1");
+  await runFromPalette(user, "Git: Commit");
+  await loaded();
+  await waitFor(() => expect(document.activeElement).toBe(field()));
+
+  await hidePane(user);
+  const hiddenReads = statusReads(git);
+  await run("git.refresh");
+  await loaded();
+  expect(getLayout().state.tools).toBe(true);
+  await waitFor(() => expect(statusReads(git)).toBe(hiddenReads + 1));
+  await act(async () => {});
+  expect(statusReads(git)).toBe(hiddenReads + 1);
+});
+
+test("the Fetch and Pull commands do what their buttons do, and Push does nothing while Fetch runs", async () => {
+  const { git } = await startOpen({ options: { hold: ["fetch"] } });
+  await loaded();
+  await run("git.fetch");
+  await waitFor(() => expect(git.pending()).toHaveLength(1));
+  await run("git.push");
+  await act(async () => {});
+  expect(actionCalls(git)).toHaveLength(1);
+  act(() => git.pending()[0]!.release());
+  expect(await screen.findByText("Fetched.")).toBeTruthy();
+  git.setHold([]);
+  await run("git.pull");
+  expect(await screen.findByText("Already up to date.")).toBeTruthy();
+  expect(actionCalls(git).map((call) => call.action)).toEqual(["fetch", "pull"]);
+});
+
+test("with the pane hidden an action waits for the first read, then runs", async () => {
+  const { git } = startGit();
+  git.setHold(["status"]);
+  await openSession("s1");
+  await run("git.fetch");
+  expect(getLayout().state.tools).toBe(true);
+  expect(actionCalls(git)).toEqual([]);
+  git.setHold([]);
+  act(() => git.pending()[0]!.release());
+  expect(await screen.findByText("Fetched.")).toBeTruthy();
+  expect(
+    git.calls
+      .filter((c) => !["account", "getPullRequest", "refreshPullRequest"].includes(c.action))
+      .map((c) => c.action),
+  ).toEqual(["status", "fetch"]);
 });
